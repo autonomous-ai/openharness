@@ -26,7 +26,7 @@ import { narrows, wantsAll } from '../narrows.js'
 import { askedIn, asksNow, asTold, isRemark, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingIn, lastingOf } from '../lasting.js'
 import { eachAsked, eachIn, eachSaid, joined, splitFor } from '../eachOwn.js'
-import { lostLimit } from '../lostLimit.js'
+import { goesToo, lostLimit } from '../lostLimit.js'
 import { justOf, saysIt, saysThem, talkOfWhom } from '../saidWhom.js'
 import { isUnnamed, pointsAt, whichThingSaid } from '../thatOne.js'
 import { lowered, REMOVES, staysOf, withLimit, saysWhatStays, behindAnswer, blindSaid, goesOf, goesSaid, hasAll, isHalfLimit, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, yesInItsWords, type Second } from '../second.js'
@@ -490,7 +490,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     // What the model left out of what each is to do: each by the words for it alone.
     const isNew = !turn.second && turn.earlier === undefined, apart = isNew ? eachIn(agents, heard) : undefined, names = agents.map(({ name }) => name)
     const wordsFor = (one: { agents: string[] }): string | undefined => (!isNew || apart === 'unsure' ? undefined : apart ? apart.each.find(({ agents: of }) => one.agents.every((id) => of.includes(id)))?.words : all_.length === 1 && !turn.sent.length ? heard : undefined)
-    const withLeft = <T extends { agents: string[]; words: string }>(one: T): T => { const own = wordsFor(one), left = own === undefined ? undefined : lostLimit(one.words, own, names, apart !== undefined); return left === undefined ? one : { ...one, words: withLimit(one.words, left) } }
+    const withLeft = <T extends { agents: string[]; words: string }>(one: T): T => { const own = wordsFor(one), left = own === undefined ? undefined : lostLimit(one.words, own, names, apart !== undefined); return left === undefined ? one : { ...one, words: withLimit(one.words, left), left } }
     const its_ = withLeft(given), second = its_ === given ? given : { ...its_, key: keyOf(its_.agents, its_.words) }, its = splitFor(agents, second.words, second.agents)
     if (its?.length === 1) return { ...second, key: keyOf(second.agents, its[0]!.message), words: its[0]!.message }
     if (its || turn.second) return second
@@ -518,7 +518,10 @@ export function openAsksBack(talk: Talking): AsksBack {
     if (!saysMore(all) || within(all, of) || (d ? isLedByAnswer(said) || second.option !== d.yes || (stays === undefined && !REMOVES.test(plain(of)) && !limitsIt(said)) : isOrder(all)) || (stays === undefined && (startsDoing(plain(all), talk.tongue) || isUnsure(said)))) return second
     return withPart(second, lead, all)
   }
-  const askSecond: AsksBack['askSecond'] = async (turn, given) => {
+  const askSecond: AsksBack['askSecond'] = async (turn, given_) => {
+    // "Yes, all of it, the map too.": what code had put there goes out again.
+    const was = turn.second?.left?.split(', ') ?? [], said = turn.whole ?? turn.heard, out = was.filter((one) => goesToo(said, one, given_.words)), words__ = out.reduce((all, one) => all.replace(`, ${one}`, ''), given_.words)
+    const given = words__ === given_.words ? given_ : { ...given_, words: words__, key: keyOf(given_.agents, words__, given_.decision) }
     const whole_ = withTheirs(turn, given)
     if (whole_ === 'unsure') return sayNotIn(turn, given.decision === undefined ? undefined : talk.decisions.get(given.decision))
     const second_ = await inOne(turn, whole_)
@@ -540,7 +543,8 @@ export function openAsksBack(talk: Talking): AsksBack {
     const all_ = inPairs(turn, second)
     // "Yes, but the menu in blue.", and what the model made of it says nothing of blue.
     if (turn.mustHave !== undefined) { const has = new Set(content([all_.words, ...turn.sent.filter(({ ok }) => ok).flatMap(({ agent, text }) => [talk.nameOf(agent), text ?? ''])].join(' '))); if (content(turn.mustHave).some((word) => !has.has(word))) return sayNotIn(turn) }
-    const { text, stands } = secondOf(turn, all_)
+    const { text, stands } = secondOf(turn, all_), left = all_.left ?? was.filter((one) => !out.includes(one) && all_.words.includes(`, ${one}`)).join(', ')
+    if (left && stands.second) stands.second.left = left
     turn.code.push('that needs a second yes: the whole of it is read back first, and goes with their next yes')
     const whole = plain(text) === plain(turn.before) ? askWhole(turn, decision === undefined ? undefined : talk.decisions.get(decision)) : undefined
     if (whole) return whole

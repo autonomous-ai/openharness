@@ -339,15 +339,64 @@ it.each(['Yes, keep the map.', 'Yes, but keep the map.', 'Yes. And keep the map,
   expect(went()).toEqual(['Garden: Delete the drafts, but keep the map.'])
 })
 
-it.each<[string, string, string, string, string, RegExp]>([
-  ['Ask Garden to delete the drafts, but keep the map.', 'Delete the drafts, but keep the map.', 'Yes, all of it, the map too.', 'Yes.', 'Should I ask Garden to delete the drafts, all of it, the map too?', /^Garden: Delete the drafts, all of it, the map too/],
-  ['Ask Garden to delete the drafts, but keep the map.', 'Delete the drafts, but keep the map.', 'Yes, and the map as well.', 'Yes.', 'Should I ask Garden to delete the drafts and the map as well?', /^Garden: Delete the drafts and the map as well/],
-  ['Ask Garden to delete the drafts, but keep the map.', 'Delete the drafts, but keep the map.', 'Yes, and keep the plan too.', 'Yes.', 'Should I ask Garden to delete the drafts, but keep the map and keep the plan too?', /^Garden: Delete the drafts, but keep the map and keep the plan too/],
-  ['Ask Garden to delete the drafts, except the map.', 'Delete the drafts, except the map.', 'Yes, the map too.', 'Yes.', 'Should I ask Garden to delete the drafts, the map too?', /^Garden: Delete the drafts, the map too/],
-  ['Bảo Garden xóa bản nháp, trừ bản đồ.', 'Xóa bản nháp, trừ bản đồ.', 'Ừ, xóa luôn bản đồ.', 'Ừ.', 'Bảo Garden xóa bản nháp, xóa luôn bản đồ, đúng không?', /^Garden: Xóa bản nháp, xóa luôn bản đồ/],
-])('"%s", written as "%s": "%s" takes away what it says, and no more', async (heard, message, answer, yes, back, goes) => {
-  writes = [[['Garden', message]]]
-  await say(heard)
-  expect([await say(answer), went()]).toEqual([back, []])
-  await say(yes); expect(went()).toEqual([expect.stringMatching(goes)])
+describe('what was to stay stays, until they say that this very thing goes too', () => {
+  const ORDER = 'Ask Garden to delete the drafts, but keep the map.', KEPT = 'Delete the drafts, but keep the map.', LEFT = 'Delete the drafts.'
+  // Put there in their own words, it goes out of it again where they say so.
+  it.each([['Yes, all of it, the map too.'], ['Yes, and delete the map too.'], ['Yes. The map can go too.']])('"%s"', async (answer) => {
+    writes = [[['Garden', LEFT]]]
+    await say(ORDER)
+    const back = await say(answer)
+    expect(went()).toEqual([])
+    expect(back).toMatch(/the map/); expect(back).not.toMatch(/keep/)
+    await say('Yes.'); expect(went()).toEqual([expect.stringMatching(/^Garden: Delete the drafts.*the map/)])
+  })
+  it.each(['Ừ, xóa luôn bản đồ.', 'Ừ, xóa cả bản đồ nhé.'])('"%s"', async (answer) => {
+    writes = [[['Garden', 'Xóa bản nháp.']]]
+    await say('Bảo Garden xóa bản nháp, trừ bản đồ.')
+    const back = await say(answer)
+    expect(back).toMatch(/(?:luôn|cả) bản đồ/); expect(back).not.toMatch(/trừ/); expect(went()).toEqual([])
+  })
+  // Any other word of it takes nothing out, and neither is a limit that the model wrote ever taken out.
+  it.each<[string, string]>([LEFT, KEPT].flatMap((goes) => ['Yes, and print the map too.', 'Yes, and send me the map as well.', 'Yes, Anna needs the map too.', 'Yes, I like the map too.', 'Yes, and keep the plan too.', 'Yes, and delete the plan too.', 'Yes, today.', 'Yes, do it now.'].map((answer): [string, string] => [goes, answer])).concat([[KEPT, 'Yes, and delete the map too.'], [KEPT, 'Yes, all of it, the map too.']]))('written as "%s", "%s"', async (goes, answer) => {
+    writes = [[['Garden', goes]]]
+    await say(ORDER); await say(answer); await say('Yes.')
+    for (const one of went()) expect(one).toMatch(/keep the map/)
+  })
+  it('of two that stay together, one alone takes neither out', async () => {
+    writes = [[['Garden', LEFT]]]
+    await say('Ask Garden to delete the drafts, except the map and the letter.'); await say('Yes, and delete the letter too.'); await say('Yes.')
+    for (const one of went()) expect(one).toMatch(/except the map/)
+  })
+})
+
+describe('who has an order of their own in that breath is never left out', () => {
+  it.each<[string, string, string]>([
+    ['Ask Garden to draw the map, and ask Bakery to bake the cake without Garden.', 'Draw the map.', 'Bake the cake without Garden.'],
+    ['Ask Garden to draw the map, and tell Bakery to go on without Garden.', 'Draw the map.', 'Go on without Garden.'],
+    ['Ask Garden to draw the map, and tell Bakery it is from me, not Garden.', 'Draw the map.', 'It is from me, not Garden.'],
+    ['Bảo Garden vẽ bản đồ, và bảo Bakery làm bánh không cần Garden.', 'Vẽ bản đồ.', 'Làm bánh không cần Garden.'],
+  ])('"%s"', async (heard, one, other) => {
+    writes = [[['Garden', one], ['Bakery', other]]]
+    await say(heard); expect(went()).toEqual([`Bakery: ${other}`, `Garden: ${one}`])
+  })
+  it.each<[string, string]>([
+    ['Tell Garden and Bakery the cake is for Docs, not for Garden.', 'The cake is for Docs, not for Garden.'],
+    ['Tell everybody the lead is Bakery, not Garden.', 'The lead is Bakery, not Garden.'],
+  ])('what the order says of one is no word of whom it is for: "%s"', async (heard, message) => {
+    writes = [[['Garden,Bakery', message]]]
+    await say(heard); expect(went()).toEqual([`Bakery: ${message}`, `Garden: ${message}`])
+  })
+  it.each(['Tell everybody the menu is for Bakery, except Docs.', 'Tell Garden and Bakery the menu is from me, not Docs.'])('and who is left out is, whatever the order says of another: "%s"', async (heard) => {
+    writes = [[['Garden,Bakery,Docs', 'The menu is ready.']]]
+    await say(heard); expect(went()).toEqual(['Bakery: The menu is ready.', 'Garden: The menu is ready.'])
+  })
+  it.each<[string, string]>([
+    ["Don't ask Garden to delete the map, ask it to print the map.", 'Print the map.'],
+    ["Don't tell Garden to draw the map, tell it to draw the lake.", 'Draw the lake.'],
+    ["Garden doesn't need to do anything today, but tell it thanks.", 'Thanks.'],
+    ['Đừng bảo Garden vẽ bản đồ, bảo nó vẽ cái hồ.', 'Vẽ cái hồ.'],
+  ])('told another thing right behind it: "%s"', async (heard, message) => {
+    writes = [[['Garden', message]]]
+    await say(heard); expect(went()).toEqual([`Garden: ${message}`])
+  })
 })
