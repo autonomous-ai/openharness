@@ -22,7 +22,7 @@ import { saysAllDo } from '../saidWhom.js'
 import { SessionFailed } from '../session.js'
 import { calledOf, isForPerson } from '../toWhom.js'
 import { loudness } from '../volume.js'
-import { passedOn } from '../words.js'
+import { holdsBack, passedOn } from '../words.js'
 import type { Answering, Talking } from './talking.js'
 
 /** What the model is asked before it is known that it answers them. */
@@ -79,12 +79,13 @@ export function openEarly(talk: Talking): Early {
     if (shortOf(heard) || saysBye(heard) || hadEnough(heard) || saysThanks(heard) || talk.whatDecided(heard) || asksElse(heard) || asksLimits(heard) || asksDone(heard, names, []) || asksReady(heard) || asksOfWork(heard, names) !== undefined) return false
     if (asksSent(heard, named.map((one) => one.heard)) || loudness(heard, asked, named.length > 0) || pick(heard, talk.waits(), { asked, queue: talk.queue }, talk.now())) return false
     if (isGreeting(heard) || asksOfItself(heard) || asksWhatsNew(heard, asked !== undefined, talk.past.at(-1)?.said ?? '')) return false
-    // "Tell Docs to use the smaller logo." says nothing to the one that asks.
-    const isForOther = named.some(({ agent, score }) => score >= NAMED && agent.id !== asked?.agent)
+    // "Tell him no" is the answer, which code has (byCode.ts). "Tell Site to draft a slogan", while Site asks, is an order as any other: taken for an answer
+    // too, it was thought about only once the microphone was shut, one to two seconds later (2027-01-01).
+    const passed = passedOn(plain(heard)), isPassed = passed !== undefined && (isYesOrNo(passed) || holdsBack(passed))
     // What has its answer from code alone, whatever stands before the model.
     const [came] = talk.recent()?.opens?.length === 1 ? talk.openOf(talk.recent()!.opens!).filter(isIdea) : []
     if (asksForIdea(heard) || (came && wantsIdea(heard, came.topic)) || (asked && isIdea(asked) && asksWhose(heard))) return false
-    if (asked && (asksWhy(heard) || asksOptions(heard) || asksView(heard) || (passedOn(plain(heard)) !== undefined && !isForOther) || talk.thenElse(heard, asked))) return false
+    if (asked && (asksWhy(heard) || asksOptions(heard) || asksView(heard) || isPassed || talk.thenElse(heard, asked))) return false
     return talk.whoWaits(heard) === undefined && talk.pageSays(heard, asked) === undefined
   }
   const hasOrder: Early['hasOrder'] = (turn) => {
