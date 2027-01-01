@@ -25,7 +25,7 @@ import { withoutTags } from './offerMark.js'
 import { findAgent, handles, madeBy } from './names.js'
 import { veiled, veiledFound, VEILED_BY } from './notAloud.js'
 import type { Notes } from './notes.js'
-import { sectionsOf, stamp, writeSection, type Section } from './page.js'
+import { noMoreIn, sectionsOf, stamp, writeSection, type Section } from './page.js'
 import { readRule } from './rules.js'
 import { untraced } from './steps.js'
 import type { Mind } from './session.js'
@@ -218,11 +218,14 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const its = (one: Section): boolean => one.project.toLowerCase() === text(input.project).trim().toLowerCase(), other = notes.unread().find(its)
         // It came from another computer since this session was given the page: written over, that computer's lines were gone and Think knew nothing of them.
         if (other) { notes.give([other]); return `Not written: another computer wrote it too. There it says:\n${other.lines.join('\n')}\nWrite it again with what holds of both.` }
-        const page = writeSection(notes.page(), text(input.project), kept.join('\n'), now())
+        const had = sectionsOf(notes.page(), now()).find(its), page = writeSection(notes.page(), text(input.project), kept.join('\n'), now())
         if (!page.ok) throw new Refused(page.why)
         notes.writePage(page.page)
-        notes.give(sectionsOf(page.page, now()).filter(its))
-        return isCut ? `Written, but for ${all.length - kept.length} of its lines. ${cut}` : 'Written.'
+        const has = sectionsOf(page.page, now()).filter(its), gone = has[0] ? noMoreIn(had?.lines ?? [], has[0].lines) : []
+        notes.give(has)
+        // It keeps nothing of the rounds before but the page: what it leaves out by writing of other news is known to nobody any more.
+        const left = gone.length ? ` This stood there and is given no more:\n${gone.join('\n')}\nWhere it still holds, write the project again with it beside the others.` : ''
+        return `${isCut ? `Written, but for ${all.length - kept.length} of its lines. ${cut}` : 'Written.'}${left}`
       },
     },
     {

@@ -4,7 +4,7 @@
  * that begin with ">": code speaks them, and the model that talks reads them.
  */
 import { redact } from '../listen/redact.js'
-import type { Tongue } from './heard.js'
+import { content, type Tongue } from './heard.js'
 
 /** Of the points. What is said aloud comes on top. */
 export const PAGE_BYTES = 8 * 1024
@@ -201,6 +201,13 @@ export function writeSection(page: string, project: string, said: string | strin
   const isSame = had !== undefined && asWritten(had.lines) === asWritten(lines)
   const next = lines.length ? [{ project: name, lines: lines.map((l) => `- ${l}`), passing: isSame ? had.passing : {} }, ...others] : others
   return { ok: true, page: fitted(next, now) }
+}
+
+/** Those of the points that stood there ([had]) of which none there now tells, and for which there is room. */
+export function noMoreIn(had: string[], now: string[]): string[] {
+  if (now.length >= SECTION_LINES) return []
+  const told = now.map((line) => new Set(content(bare(line))))
+  return had.filter((line) => { const its = content(bare(line)); return its.length > 0 && !told.some((words) => its.filter((word) => words.has(word)).length * 2 >= its.length) })
 }
 
 /** The page with what is said of a project beside the points it was made from. Undefined once these are others. */

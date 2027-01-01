@@ -362,6 +362,16 @@ describe('Think', () => {
     expect(decisions.all().map((d) => d.how)).toEqual(['moved_on', undefined])
   })
 
+  // Each round of Think begins anew, with the page alone: of 64 lines that stood there and were still so, 12 went by its writing of other news (2027-01-01).
+  it('tells which points of a project are given no more, once, and nothing of one that is only told anew', async () => {
+    const at = (text: string): string => `${text} (${stamp(Date.now())})`
+    await use('think', 'write_page', { project: 'Gamma', text: [at('Berths are paid by card'), at('The calendar of free berths is being built'), at('The sign-in is broken for two skippers')].join('\n') })
+    const { text } = await use('think', 'write_page', { project: 'gamma', text: [at('The calendar of free berths is done'), at('The sign-in works again for both skippers')].join('\n') })
+    expect(text).toBe(`Written. This stood there and is given no more:\n- ${at('Berths are paid by card')}\nWhere it still holds, write the project again with it beside the others.`)
+    expect((await use('think', 'write_page', { project: 'Gamma', text: [at('The calendar of free berths is done'), at('The sign-in works again for both skippers')].join('\n') })).text).toBe('Written.')
+    expect((await use('think', 'write_page', { project: 'Gamma', text: '' })).text).toBe('Written.')
+  })
+
   it('writes over no line that another computer put there meanwhile, before it was given it', async () => {
     const line = (text: string): string => `${text} (${stamp(Date.now())})`
     await use('think', 'write_page', { project: 'Beta', text: line('Ready') })
