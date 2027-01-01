@@ -59,6 +59,7 @@ import { BYES } from '../../standby.js'
 import { otherThing, thingChosen, twoSaid } from '../otherThing.js'
 import { withChange } from '../withChange.js'
 import { yesWords } from '../ownOffer.js'
+import { tellsOfThemselves } from '../settled.js'
 import { insteadOf, insteadWith, goesOf, hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, keyOf, limitOf, limitsIt, limitsNot, saysWhatStays, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst, yesInItsWords, yesWithMore, sendsIt } from '../second.js'
 import { dueSaid, asksDeadline, asksOnly, asksWho, deadlineSaid, namesDue, saidTimeOf, spokeOfTime, tooLateSaid } from '../deadline.js'
 import { againAt, offersToKeep, wantsTime } from '../time.js'
@@ -929,6 +930,8 @@ export function openByCode(talk: Talking): ByCode {
     if (telling && !turn.signal.aborted && said !== 'back') {
       const how = await telling, to = it.own?.agents ?? [asked!.agent]
       if (turn.signal.aborted) return true
+      // Their own noon is a part of what is told, and no time to tell it (settled.ts): that is an order to it, and no answer.
+      if (!it.own && (how === 'hold' || how === 'later') && tellsOfThemselves(turn.heard)) { turn.code.push('they tell of themselves, and when that is: that goes as it is, and answers nothing'); return undefined }
       // A no to an offer sends nothing anyway, and a plain no or wait to a question is its answer (deliver.ts).
       if ((how === 'hold' || how === 'later') && (it.own ? said?.is !== 1 && said?.is !== 'over' : said?.is === 'own' || said?.asks || talk.delivery.speaksOfTelling(turn, asked!))) return did('they do not want it told now: nothing is sent, and it stays open', () => talk.finish(turn, notToldSaid(to.map(talk.nameOf), talk.tongue), {}))
       // Nobody can tell, and they speak of the telling: what was offered is asked once more.

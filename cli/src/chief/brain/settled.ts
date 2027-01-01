@@ -51,7 +51,7 @@ function isPlainOrder(said: string, message: string): boolean {
 /** "Let it know I am out until noon.": they tell of themselves, and when that is, is a part of the message. It was taken for "not before noon", and nothing went (2027-01-01). */
 const OF_THEMSELVES = /^(?:(?:let (?:\S+ ){1,3}know|tell (?:(?!(?:at|on|in|by|after|tonight|tomorrow|this) )\S+ ){1,3}?)(?: ?that)? ?(?:i|we)(?: ?m| am| are| ?re| ?ll| will| have| ?ve| was| were| need| want)|(?:báo|bảo|nhắn|nói)(?: với| cho)? (?:\S+ ){1,3}?(?:là |rằng )?(?:tôi|mình|anh|chị|em) )(?= |\S|$)/u
 const WAITS_TO_TELL = /(?:^| )(?:but|yet|later|not|don ?t|if|unless|when|once|before|after i|i (?:say|tell you)|nhưng|khoan|chưa|đừng|nếu|lát nữa)(?= |$)/u
-const tellsOfThemselves = (said: string): boolean => { const one = plain(said).replace(LED, ''); return OF_THEMSELVES.test(one) && !WAITS_TO_TELL.test(one) && !/[.!?]\s+\S/u.test(said) }
+export const tellsOfThemselves = (said: string): boolean => { const one = plain(said).replace(LED, ''); return OF_THEMSELVES.test(one) && !WAITS_TO_TELL.test(one) && !/[.!?]\s+\S/u.test(said) }
 /** [settledBy], and what code knows itself: a plain order is not undecided, nor is "Can Garden come up with a name?" where the reader of orders finds one in it ([isOrdered]): that was asked back three times of three (2026-12-31). That it is to wait is for the judge alone. */
 export function settledAs({ said, message, asks }: Pick<Wanting, 'said' | 'message' | 'asks'>, odds: readonly number[], isOrdered?: boolean): Settled {
   const is = settledBy(odds), [, hold, later] = odds as [number, number, number, number]

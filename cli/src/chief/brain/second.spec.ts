@@ -913,6 +913,10 @@ describe('a payment is read back with its sum, and to whom it goes where that wa
     ["Whether the flower shop's 120 euros gets paid", 'Flower shop — pay the 120 euros?', 'Pay the 120 euros', 'en', 'Flower shop. Should I ask Lamp to pay the 120 euros?', 'Flower shop. Pay the 120 euros.'],
     ['Tiệm hoa hỏi trả 120 euro, có nên trả không?', 'Tiệm hoa hỏi 120 euro. Có nên trả không?', 'Có, trả 120 euro', 'vi', 'Tiệm hoa hỏi 120 euro. Bảo Lamp trả 120 euro, đúng không?', 'Tiệm hoa hỏi 120 euro. Trả 120 euro.'],
     ['Tiệm hoa 120 euro, trả nhé?', 'Tiệm hoa 120 euro, trả nhé?', 'Trả 120 euro', 'vi', 'Tiệm hoa 120 euro. Bảo Lamp trả 120 euro, đúng không?', 'Tiệm hoa 120 euro. Trả 120 euro.'],
+    ['Flower shop: send the 120 euros?', 'Flower shop: send the 120 euros?', 'Yes, pay it', 'en', 'Flower shop. Should I ask Lamp to pay the 120 euros?', 'Flower shop. Pay the 120 euros.'],
+    ['Flower shop: send the 120 euros?', 'Flower shop: send the 120 euros?', 'Send the 120 euros', 'en', 'Flower shop. Should I ask Lamp to send the 120 euros?', 'Flower shop. Send the 120 euros.'],
+    ['Flower shop: send the 120 euros?', 'Flower shop: send the 120 euros?', 'Send it', 'en', 'Flower shop. Should I ask Lamp to send the 120 euros?', 'Flower shop. Send the 120 euros.'],
+    ['Tiệm hoa: chuyển 120 euro nhé?', 'Tiệm hoa: chuyển 120 euro nhé?', 'Ừ, chuyển đi', 'vi', 'Tiệm hoa. Bảo Lamp chuyển 120 euro, đúng không?', 'Tiệm hoa. Chuyển 120 euro.'],
     ['Có trả tiệm hoa 120 euro không?', 'Có trả tiệm hoa 120 euro không?', 'Có', 'vi', 'Bảo Lamp trả tiệm hoa 120 euro, đúng không?', 'Trả tiệm hoa 120 euro.'],
   ] as const)('"%s" / "%s" [%s]: how much and to whom are in what is read back, and in what another one is given', (question, spoken, option, tongue, back, goes) => {
     const d = { question, spoken, options: [option, 'No'], yes: 0, no: 1 } as never

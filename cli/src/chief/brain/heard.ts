@@ -862,10 +862,10 @@ export function ordersIt(words: string, names: string[]): boolean {
   return tellsWhat(words, names)
 }
 /** "Hỏi Docs khi nào xong", as "ask Docs when it is done". Only of one of [names], and with something to ask: "hỏi vợ đã" is time to think, and
- *  "hỏi Docs đi" tells nobody what. */
-function asksNamed(words: string, names: string[]): boolean {
+ *  "hỏi Docs đi" tells nobody what. "Hỏi Docs chưa?" asks Chief whether it has. */
+export function asksNamed(words: string, names: string[]): boolean {
   const its = names.length ? new RegExp(`^(?:(?:em|chief|rồi|ừ|ok|giúp|hãy|nhờ em) )*hỏi (?:con |bên )?(?:${names.map(plain).filter(Boolean).join('|')}) (.+)$`, 'u').exec(plain(words)) : null
-  return its !== null && tellsWhat(its[1]!, names)
+  return its !== null && !/^(?:chưa|rồi)(?= |$)/u.test(its[1]!) && tellsWhat(its[1]!, names)
 }
 /** Words an answer begins with, and no order does. */
 const JOINS = set('yes no but if when once until unless after before with without for instead rather either neither both all none half except not nhưng nếu khi sau trước cho cả không')

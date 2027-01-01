@@ -38,7 +38,10 @@ function actOf(d: Pick<Decision, 'question' | 'spoken'>): string | undefined {
     // "Do you want to see the photos before I delete them?", "do you want to pay it yourself?": the order is no more than what comes later, or not the agent's.
     if ((first !== act && !lastingOf(first)) || NOT_ITS.test(plain(act))) return undefined
     if (!lets && (NO_ORDER.test(plain(act)) || / (?:or|hay|hoặc) /iu.test(act))) return undefined
-    return lets ? `let ${lets[1]} ${lets[2]}` : inside(act.replace(/^\p{Ll}/u, (first) => first.toUpperCase()))
+    if (lets) return `let ${lets[1]} ${lets[2]}`
+    const order = inside(act.replace(/^\p{Ll}/u, (first) => first.toUpperCase())), before = beforeAsks(act), pays = before ? inside(act.slice(act.indexOf(before) + before.length).replace(/^\s*[,:—–-]\s+/u, '')) : ''
+    // "Flower shop: send the 120 euros?" says whom it is for before the order: that is said before it, once (paymentOf).
+    return content(before).length > 0 && isBarePay(pays) ? pays : order
   }
   return undefined
 }
@@ -210,14 +213,14 @@ function sumIn(asks: string): string | undefined {
   return all.size === 1 ? [...all][0]!.trim() : undefined
 }
 /** It pays so much, and does not say to whom. */
-const isBarePay = (does: string): boolean => HAS_SUM.test(does) && plain(does).replace(PAYS, '').split(' ').every((word) => /^(?:\d+|the|all|of|it|that|this|them|nó|hết|đi|luôn|tiền|usd|eur|vnd|dollars?|euros?|pounds?|bucks|đồng|đô|nghìn|ngàn|triệu|tỷ|trăm|k|đ|)$/u.test(word))
+const isBarePay = (does: string): boolean => HAS_SUM.test(does) && plain(does).replace(PAYS, '').replace(/^(?:send|wire|gửi) /u, '').split(' ').every((word) => /^(?:\d+|the|all|of|it|that|this|them|nó|hết|đi|luôn|tiền|usd|eur|vnd|dollars?|euros?|pounds?|bucks|đồng|đô|nghìn|ngàn|triệu|tỷ|trăm|k|đ|)$/u.test(word))
 /** What stands before the order in the question itself: "Flower shop" of "Flower shop — pay the 120 euros?". */
 const beforeAsks = (asks: string): string => /^(.*\S)(?:,|\s[—–-]|:)\s+(?=\S)/u.exec(asks.replace(ENDS_VI, ''))?.[1]?.trim() ?? ''
 /** The payment that [option] of [d] is: [does] as the option has it, [all] as the question does where the sum or the receiver is in that, and [told], what the agent said of the money, all of it:
  *  of two sums the one that fits may be the wrong one. */
 function paymentOf(d: Pick<Decision, 'question' | 'spoken' | 'options' | 'yes'>, option: number): { does: string; all?: string; told?: string } | undefined {
   const said = inside(bareOption(d.options[option]!)), act = actOf(d), asks = sentences(d.spoken).filter((one) => /\?\s*$/u.test(one)).at(-1)?.trim().replace(/\?+$/u, '') ?? '', does = isYesOrNo(said) ? act ?? inside(asks.replace(ENDS_VI, '')) : said
-  if (option !== (d.yes ?? option) || !does || saysNot(does) || !(PAYS.test(plain(does)) || lastingOf(does) === 'pay')) return undefined
+  if (option !== (d.yes ?? option) || !does || saysNot(does) || !(PAYS.test(plain(does)) || lastingOf(does) === 'pay' || (act !== undefined && (IT.test(does) || onlyDoes(does)) && doesWhat(does) === doesWhat(act) && lastingOf(act) === 'pay'))) return undefined
   const tells = sentences(d.spoken).filter((one) => !/\?\s*$/u.test(one)).map((one) => one.trim())
   // "Send the 120 euros?" with "Yes, pay it": the sum is in what they were asked, in other words than the option's (2027-01-01).
   const sum = HAS_SUM.test(does) || (act !== undefined && HAS_SUM.test(act) && isAllOf(does, act)) || !(IT.test(does) || onlyDoes(does)) ? undefined : sumIn(asks) ?? (HAS_SUM.test(tells.join(' ')) ? undefined : sumIn(d.question))
@@ -256,7 +259,9 @@ export function wholeSaid(who: string, whole: Whole, tongue: Tongue): string {
   const last = sentences(back).at(-1)!.trim(), before = back.slice(0, back.length - last.length).trim()
   // So much, and nothing of whom it is for, or the sum in other words of the question: both are said.
   if (told !== undefined && (all === undefined ? HAS_SUM.test(does) : isAllOf(does, all)) && !/^(?:The question is long|Câu hỏi dài)/u.test(back)) {
-    const question = last === asks(does) ? asks(all ?? does) : last
+    // "Send the 120 euros: should I ask Lamp to pay it?" is one payment in two words.
+    const [first = '', behind = ''] = last.split(/: (?=\S)/u), isOne = last === asks(does) || (isBarePay(first) && behind.toLowerCase() === asks(does).toLowerCase())
+    const question = isOne ? asks(all ?? does) : last
     return before.length > MOST_BEFORE ? question : ` ${plain(before)} `.includes(` ${plain(told)} `) ? `${before} ${question}` : `${told} ${question}`
   }
   if (all && back === asks(does)) return isAllOf(does, all) ? asks(all) : `${all.replace(/^\p{Ll}/u, (one) => one.toUpperCase())}: ${back.replace(/^\p{Lu}/u, (one) => one.toLowerCase())}`
