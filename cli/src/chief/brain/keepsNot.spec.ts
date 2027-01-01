@@ -295,6 +295,14 @@ describe('an order to the one that asks, that does more than choose', () => {
     model = acts(async (turn) => { await delivery.tell(turn, { agents: ['Shop'], message: `${order[0]!.toUpperCase()}${order.slice(1)}.`, words: turn.heard }) })
     await say(words); expect(went().map((one) => one.toLowerCase())).toEqual([expect.stringMatching(new RegExp(`^(?:\\w+: )?${order}[.]?$`, 'i'))])
   })
+  it.each([['Tell Shop to make them cloth.', 0], ['Tell Shop to make it the wooden case.', 1], ['Have Shop draw them wooden, at nine.', 1]] as const)('"%s" has "them" for what is asked about: that is the answer', async (words, at) => {
+    const id = await ASKS().then(() => decisions.open()[0]!.id); takes = at; sure = 0.95
+    await say(words); expect([decisions.get(id)!.how, went().length]).toEqual(['said', 1])
+  })
+  it.each(['Tell Shop to photograph them.', 'Tell Shop to make them glow in the dark.'])('and "%s" has more: that is an order', async (words) => {
+    const id = await ASKS().then(() => decisions.open()[0]!.id); takes = 0; sure = 0.95
+    await say(words); expect(decisions.get(id)!.how).toBeUndefined()
+  })
   it.each(['Tell Shop to use the cloth pouch.', 'Tell Shop to take the wooden case.'])('"%s" is the choice, as ever', async (words) => {
     await ASKS(); takes = words.includes('cloth') ? 0 : 1; sure = 0.95; await say(words); expect(went()).toHaveLength(1)
   })
