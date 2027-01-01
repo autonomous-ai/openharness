@@ -503,8 +503,12 @@ describe('what they asked for is words', () => {
     ['a request with no question mark', 'The new photo is on the first page. Tell me which one you want on the second page.', done('the new photo is on the first page')],
     ['work that is said to be words', 'The new photo is on the first page. Tell me which one you want on the second page.', gives('long', 'the new photo is on the first page')],
     ['nothing done, said to be words', 'I did not touch the photo.', gives('long', 'the launch photo is on the first page')],
-    ['a letter that waits for a yes', `Dear guests, thank you for coming. ${'It was a joy to see all of you in the garden. '.repeat(5)}\n\nShall I send it to all forty?`, gives('long', 'a letter that thanks the guests for coming to the garden')],
-    ['a letter that did not go out', `Dear guests, thank you for coming. ${'It was a joy to see all of you in the garden. '.repeat(5)}\n\nI could not send it: the mail server refused.`, gives('long', 'a letter that thanks the guests for coming to the garden')],
+    ['one row of two that it asks about', 'Two fit:\n\n1. **Early Heron**\n2. **Low Tide**\n\nWhich one do you want?', gives('Early Heron', 'two names fit')],
+    ['one row of two that it has them pick from', '- **Early Heron**: out before all others\n- **Low Tide**: calm\n\nPick one and I paint it on.', gives('Early Heron', 'two names fit')],
+    ['what it only asks about', 'Early Heron? Low Tide? Your call.', gives('Early Heron', 'two names fit')],
+    ['half of a longer name', 'I named it Early Heron Bay.', gives('Early Heron', '')],
+    ['what it did not take', 'I did not call it **Early Heron**, that one is taken.', gives('Early Heron', '')],
+    ['a letter that did not go out', `Dear guests, thank you for coming. ${'It was a joy to see all of you in the garden. '.repeat(5)}\n\nI could not send it: the mail server refused.\nThe text is kept.`, gives('long', 'a letter that thanks the guests for coming to the garden')],
   ])('but never as done: %s', async (_, wrote, written) => {
     mind = () => written
     expect((await comesOf('tell Shelf to write a name and use the photo', wrote)).filter((one) => one.startsWith('Shelf is done'))).toEqual([])
@@ -520,9 +524,36 @@ describe('what they asked for is words', () => {
     ['that promise something', '**We’ll keep your coffee warm.**', 'We’ll keep your coffee warm.', 'We’ll keep your coffee warm.'],
     ['in lines', 'Snow on the old gate\na blackbird waits for the sun\nnobody comes by', 'Snow on the old gate\na blackbird waits for the sun\nnobody comes by', 'Snow on the old gate, a blackbird waits for the sun, nobody comes by.'],
     ['with a smile', 'The ladder was tired. 😄', 'The ladder was tired. 😄', 'The ladder was tired.'],
+    ['all of several', '1. **Early Heron**\n2. **Low Tide**\n3. Mist', 'Early Heron\nLow Tide\nMist', 'Early Heron, Low Tide, Mist.'],
+    ['one, with its reasons in rows', '**Early Heron**\n\n- out before all others\n- short', 'Early Heron', 'Early Heron.'],
+    ['with a hyphen', '**Half-Past Four**', 'Half-Past Four', 'Half-Past Four.'],
+    ['inside a sentence', 'I named it Early Heron.', 'Early Heron', 'Early Heron.'],
+    ['with the why behind them', 'Early Heron, because it is out before all others.', 'Early Heron', 'Early Heron.'],
+    ['in single quotes', "The name is 'Early Heron' now.", 'Early Heron', 'Early Heron.'],
+    ['with a word behind them', 'What has hands and never claps? Hope you like it.', 'What has hands and never claps?', 'What has hands and never claps?'],
+    ['with an offer in its own sentence', 'Early Heron. Should I paint it on the side?', 'Early Heron', 'Early Heron.'],
   ])('and they are said as they stand there: %s', async (_, wrote, words, whole) => {
     mind = () => gives(words)
     expect(await comesOf('tell Shelf to write a line', wrote)).toEqual([`Shelf is done: ${whole}`])
+  })
+  // Two of three were there, and they heard that two are there.
+  it.each([
+    ['Early Heron\n\nI have no good second one yet.', 'one name is ready, but the second is not', 'Early Heron', 'Early Heron. One name is ready, but the second is not.'],
+    ['1. Early Heron\n2. Low Tide\n\nI have no third one yet.', 'two names for the boat, but no third', 'Early Heron and Low Tide.', 'Early Heron and Low Tide. Two names for the boat, but no third.'],
+    ['1. Early Heron\n2. Low Tide\n\nI have no third one yet.', 'two names for the boat, but no third', 'Early Heron\nLow Tide', 'Early Heron, Low Tide. Two names for the boat, but no third.'],
+    ['Early Heron\n\nI have no good second one yet.', 'Early Heron is one, but the second is not ready', 'Early Heron', 'early Heron is one, but the second is not ready.'],
+    ['Not Early Heron. I have no good second one yet.', 'one name is ready, but the second is not', 'Early Heron', 'one name is ready, but the second is not.'],
+  ])('and of a part, those that are there: "%s"', async (wrote, written, words, whole) => {
+    mind = () => JSON.stringify({ done: 'part', said: written, words })
+    expect(await comesOf('tell Shelf to find names for the boat', wrote)).toEqual([`Shelf is partly done: ${whole}`])
+  })
+  it('a word of theirs is said back in the form that the agent gave it', async () => {
+    mind = () => done('it is merged and shipped to everyone')
+    expect(await comesOf('tell Shelf to merge the branch and ship it', 'Merged the branch into main and shipped it to everyone.')).toEqual(['Shelf is done: it is merged and shipped to everyone.'])
+  })
+  it('of a long letter what it is about is said in other words than its own, also with an offer behind it', async () => {
+    mind = () => gives('long', 'a letter on the noise and how long it will last')
+    expect(await comesOf('tell Shelf to write to the neighbours', `Dear neighbours,\n\n${'We build until the end of May, from eight to five, and we are sorry for the hammering. '.repeat(4)}\n\nWant me to make it shorter?`)).toEqual(['Shelf is done: a letter on the noise and how long it will last. More on its screen.'])
   })
   it.each(['Call 5551234567 for a table.', 'Book at https://example.com/t today.'])('and never with a hole: "%s"', async (words) => {
     mind = () => gives(words, 'there is a line on how to book a table')

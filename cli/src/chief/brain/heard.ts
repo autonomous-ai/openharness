@@ -1335,8 +1335,10 @@ export const saysThere = (words: string): boolean => THERE.test(plain(words))
 export const wantsMore = (text: string): boolean => asksMore(text) || LONG.test(text.normalize('NFC'))
 /** What only those who build it say. */
 const BUILDERS = /\b(?:specs?|unit tests?|e2e|test suites?|branch(?:es)?|commits?|committed|merged?|merging|rebas(?:ed?|ing)|refactor(?:s|ed|ing)?|pull requests?|PRs?|repos?|repositor(?:y|ies)|CI|lint(?:er|ing)?|endpoints?|payloads?|schemas?|stack traces?|push(?:ed|ing)|TypeScript|APIs?|SDK|JSON|HTTP|regex|codebase)\b/g
-/** The words of [text] that only those who build it say, but for those the person says themselves. */
-export const buildersWords = (text: string, heard: string): string[] => { const theirs = new Set(plain(heard).split(' ')); return [...new Set(text.match(BUILDERS) ?? [])].filter((word) => !plain(word).split(' ').some((one) => theirs.has(one))) }
+/** "Merged" and "merging" are "merge" in another form. */
+const formOf = (word: string): string => word.replace(/(?:ing|ed|es|e|s)$/u, '').replace(/(.)\1$/u, '$1')
+/** The words of [text] that only those who build it say, but for those the person says themselves, in whatever form. */
+export const buildersWords = (text: string, heard: string): string[] => { const theirs = new Set(plain(heard).split(' ').map(formOf)); return [...new Set(text.match(BUILDERS) ?? [])].filter((word) => !plain(word).split(' ').some((one) => theirs.has(formOf(one)))) }
 
 /** "Tell me about the shop", with or without "can you" before it. */
 const TELLS_ME = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays'])}(?:(?:can|could|will|would) you (?:(?:please|just|quickly|also) )*)?(?:(?:tell|give|show|read|explain)(?: (?:it|that|this))?(?: to)? (?:me|us)|explain|describe|summari[sz]e|compare|(?:kể|giải thích|tóm tắt|nói)(?: cho)? (?:tôi|anh|em|chị|mình) (?:nghe|biết|hiểu)|(?:em )?cho (?:tôi|anh|em|chị|mình) (?:biết|nghe|(?:xem|coi)(?= .)))(?= |$)`, 'u')

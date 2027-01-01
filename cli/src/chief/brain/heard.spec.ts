@@ -374,6 +374,10 @@ it('how a piece of work stands', () => all(asksStatus,
 it('words of those who build it, but for those they say themselves', () => {
   expect(buildersWords('Three specs fail on the branch, and the PR is not merged.', 'how is the beta')).toEqual(['specs', 'branch', 'PR', 'merged'])
   expect(buildersWords('The new API answers in half the time.', 'how is the API')).toEqual([])
+  // What they said themselves they know in its other forms too.
+  expect(buildersWords('The branches are merged, and all of it is committed.', 'merge the branch and commit it')).toEqual([])
+  expect(buildersWords('Merging is done, one commit is pushed.', 'push what is committed')).toEqual([])
+  expect(buildersWords('The repository is rebased.', 'merge it')).toEqual(['repository', 'rebased'])
   expect(buildersWords('You can try the new price page now. Payments come on Thursday.', 'how is the shop')).toEqual([])
 })
 
