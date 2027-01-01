@@ -94,6 +94,12 @@ it('what they asked Chief themselves is answered, and a yes before the end of th
   await hear('Yes.', 6_000); expect(sent()).toEqual([])
   await hear('Yes.', 6_000); expect(sent()).toEqual(['Delete them'])
 })
+// "Keep the last one?" is taken up in what Chief reads back behind it: that yes is to this, and was asked for once more.
+it.each(['Can you keep the last one?', "Can we keep Dana's?"])('a question of theirs that Chief takes up is between nothing: "%s", and a yes to what it says to that', async (asks) => {
+  await readBack(KINDS[0]); room = 5
+  await hear(asks, 1_500); expect(devices.clips.at(-1)!.text).toMatch(/last one|Dana's/); expect(sent()).toEqual([])
+  await hear('Yes.', 6_000); expect(sent()).toEqual([expect.stringMatching(/^Delete them, .*(?:last one|Dana's)/)])
+})
 const SOON = [3, -1, -3.9].flatMap((odds) => [300, 1_300].map((gap) => [odds, gap] as const))
 it.each(KINDS.flatMap((kind) => SOON.map((one) => [kind, ...one] as const)))('%j, where the model is quick (%d), and a yes %d ms behind the question: nothing goes', async (kind, odds, gap) => {
   await readBack(kind); room = odds

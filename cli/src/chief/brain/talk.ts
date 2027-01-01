@@ -607,6 +607,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // "Yes.", and at once a question that was made out before it: which of them was first is not sure enough for what cannot be taken back.
     if (between.before === talk.before) return isLasting || (between.isSure && between.isRooms === true && turn.from >= between.by.from)
     between.next ??= talk.before
+    // "Can you keep the last one?" "Should I ask Bakery to delete them, but keep the last one?": what Chief says takes that question up with a word of it, and the yes is to this. So it is behind "Can you hear me?", which it answered.
+    const all = between.by.whole ?? between.by.heard, had = new Set(content(between.before.text)), says = new Set(content(talk.before.text))
+    if (asksOfItself(all) === 'hearsMe' || content(all).some((word) => says.has(word) && !had.has(word))) return false
     return isLasting && between.next === talk.before && (endedAt < talk.before.at || turn.from < endedAt)
   }
   /** "Do you want a coffee.", as the recognizer writes some. */
