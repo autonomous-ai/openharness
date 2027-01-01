@@ -2,7 +2,9 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WebSocket } from 'ws'
-import { AFTER_LATE_MS, ANSWER_OVERDUE_MS, PING_OVERDUE_MS, watchAnswers } from './linkWatch.js'
+import { AFTER_LATE_MS, ANSWER_OVERDUE_MS, GIVEN_UP_WITHIN_MS, watchAnswers } from './linkWatch.js'
+
+const PING_OVERDUE_MS = 6_000
 
 /** A socket that says nothing unless the test does. */
 class FakeSocket extends EventEmitter {
@@ -17,7 +19,7 @@ class FakeSocket extends EventEmitter {
 let ws: FakeSocket
 /** What the watch said when it gave the link up: when it was last heard. */
 let silent: number[]
-const watch = () => watchAnswers(ws as unknown as WebSocket, (heardAt) => { silent.push(heardAt) })
+const watch = () => watchAnswers(ws as unknown as WebSocket, PING_OVERDUE_MS, (heardAt) => { silent.push(heardAt) })
 /** Lets time pass, and what was due look (it looks a turn after its timer). */
 async function pass(ms: number): Promise<void> {
   await vi.advanceTimersByTimeAsync(ms)
@@ -33,6 +35,8 @@ const goneAfter = async (answers: ReturnType<typeof watch>): Promise<number> => 
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
+  // Given up as soon as may be, unless the test says otherwise.
+  vi.spyOn(Math, 'random').mockReturnValue(0)
   ws = new FakeSocket()
   silent = []
 })
@@ -53,6 +57,13 @@ describe('an answer that is overdue', () => {
     expect(ws.terminate).toHaveBeenCalledTimes(1)
     expect(silent).toEqual([Date.now() - ANSWER_OVERDUE_MS - PING_OVERDUE_MS])
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('is not given up by all links at the same moment', async () => {
+    const answers = watch()
+    ws.open()
+    vi.mocked(Math.random).mockReturnValue(0.5)
+    expect(await goneAfter(answers)).toBe(ANSWER_OVERDUE_MS + PING_OVERDUE_MS + GIVEN_UP_WITHIN_MS / 2)
   })
 
   it.each(['message', 'ping', 'pong'])('a %s is an answer, before the ping or after it', async (frame) => {

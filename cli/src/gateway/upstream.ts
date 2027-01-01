@@ -10,7 +10,7 @@
  *
  * Mirrors the hosted runtime’s managerSocket: idempotent connect, jittered exponential backoff (1s→30s),
  * WS liveness (`lib/wsLiveness.ts`: ping every 20s, 60s deadline on silence; `lib/linkWatch.ts`: a ping nobody answers
- * ends the link after about 9s) + a 15s app-level
+ * ends the link after 18 to 24s) + a 15s app-level
  * `{t:'ping'}` that refreshes the backend presence key, and a bounded FIFO queue for client-facing
  * outbound frames.
  *
@@ -35,6 +35,9 @@ const APP_PING_MS = 15_000
 // at five). `open` is never held back — it is the one that counts as a session in
 // `user_daily_presence`.
 const APP_PRESENCE_UP_MS = 60_000
+/** Every running daemon holds this link, so one that answers nothing is given this long: a server that stalls for a while is
+ *  not dialled by all of them. */
+const PING_OVERDUE_MS = 15_000
 const BASE_DELAY_MS = 1_000
 const MAX_DELAY_MS = 30_000
 // How long a link must stay up before its backoff starts over. Resetting on 'open' alone let a pod that
@@ -211,7 +214,7 @@ export class UpstreamLink {
     // On timeout `ws` emits 'error' ("Opening handshake has timed out") then 'close', which lands in
     // onGone below and re-enters the ordinary backoff — the same path a refused connection takes.
     const ws = new WebSocket(this.url, [token], { handshakeTimeout: this.dialTime.next() })
-    const answers = watchAnswers(ws, (lastHeardAt) => {
+    const answers = watchAnswers(ws, PING_OVERDUE_MS, (lastHeardAt) => {
       if (this.ws === ws) console.log(`[backend] no answer for ${Math.round((Date.now() - lastHeardAt) / 1000)}s — terminating the link`)
     })
     this.ws = ws

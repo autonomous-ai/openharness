@@ -156,20 +156,33 @@ function serverPings(): void {
 const both = [['the main link', mainLink], ['the lane', laneLink]] as const
 
 describe('a link gone silent', () => {
-  it('the main link is given up 9 s after a ping nobody answered', async () => {
+  it('the main link is given up 18 to 24 s after a ping nobody answered', async () => {
     const link = await mainLink()
-    await pass(40_000)
+    await pass(40_500)
     server.silent()
-    expect(await pass(90_000, () => !link.isUp())).toBeLessThanOrEqual(30_000)
+    const gone = await pass(90_000, () => !link.isUp())
+    expect(gone).toBeGreaterThan(19_500 + 18_000 - 1_000)
+    expect(gone).toBeLessThanOrEqual(19_500 + 24_000 + 1_000)
   })
 
-  it('the lane is given up 9 s after a request nobody answered', async () => {
+  it('the main link waits out a server that only stalls for 15 s', async () => {
+    const link = await mainLink()
+    await pass(39_500)
+    server.silent()
+    await pass(15_500)
+    server.heard()
+    await pass(60_000)
+    expect(link.isUp()).toBe(true)
+    expect(server.links).toHaveLength(1)
+  })
+
+  it('the lane is given up 9 to 15 s after a request nobody answered', async () => {
     const link = await laneLink()
     serverPings()
     await pass(31_000)
     server.silent()
     const asked = link.lane.rpc('ask', {}, 'cloud-machine').catch((error: Error) => error.message)
-    expect(await pass(90_000, () => !link.isUp())).toBeLessThanOrEqual(10_000)
+    expect(await pass(90_000, () => !link.isUp())).toBeLessThanOrEqual(16_000)
     expect(await asked).toContain('socket closed')
   })
 
@@ -178,7 +191,7 @@ describe('a link gone silent', () => {
     serverPings()
     await pass(31_000)
     server.silent()
-    expect(await pass(90_000, () => !link.isUp())).toBeLessThanOrEqual(45_000)
+    expect(await pass(90_000, () => !link.isUp())).toBeLessThanOrEqual(51_000)
   })
 
   it.each(both)('%s whose answer comes late stays up, for one ping more', async (_which, open) => {
@@ -317,14 +330,28 @@ describe('a link that is well', () => {
   })
 })
 
+it.each(both)('%s dials again at a moment of its own', async (_which, open) => {
+  await open()
+  await pass(31_000)
+  for (const [random, wait] of [[0, 1_000], [0.999, 2_000]] as const) {
+    vi.spyOn(Math, 'random').mockReturnValue(random)
+    const dials = dialLimits.length
+    server.links.at(-1)!.terminate()
+    await pass(500)
+    const waited = 500 + await pass(10_000, () => dialLimits.length > dials)
+    expect(Math.abs(waited - wait)).toBeLessThanOrEqual(500)
+    await pass(31_000)
+  }
+})
+
 describe('a dial nobody answers', () => {
-  it.each(both)('%s gives the first two after a steady link 5 s, and every other 15', async (_which, open) => {
+  it.each(both)('%s gives the first after a steady link 5 s, and every other 15', async (_which, open) => {
     const link = await open()
     await pass(31_000)
     server.hang(true)
     for (const ws of server.links) ws.terminate()
     await pass(120_000, () => dialLimits.length === 5)
-    expect(dialLimits).toEqual([15_000, 5_000, 5_000, 15_000, 15_000])
+    expect(dialLimits).toEqual([15_000, 5_000, 15_000, 15_000, 15_000])
     server.hang(false)
     await pass(120_000, () => link.isUp())
     expect(link.isUp()).toBe(true)

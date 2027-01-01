@@ -11,16 +11,18 @@
  *   - one with much on its way: bytes that still come in are life, and what just went out has the time it needs, down to an
  *     uplink of 32 KB a second;
  *   - one this process could not listen to, as it slept or was held.
- * One that was quick, has nothing on its way and then says nothing at all for 9 s is not told from a dead one.
+ * One that was quick, has nothing on its way and then says nothing at all for that long is not told from a dead one. Nor is
+ * a server that stalls: so that its links do not all dial it while it is at its weakest, the main link waits longer, and
+ * each link gives up at a moment of its own.
  */
 import type { Socket } from 'node:net'
 import type { WebSocket } from 'ws'
 
 /** How long an answer may take before it is asked for. A round trip is well under one second, a loaded server's under two. */
 export const ANSWER_OVERDUE_MS = 3_000
-/** How long the ping's own answer may take: on the lane it is the only one that is sure to come. */
-export const PING_OVERDUE_MS = 6_000
-/** On a link that answers slowly each is twice its slowest round trip of late, and no more than this. */
+/** The ping's own answer has the time the link's owner gives it, and up to this much more, at random. */
+export const GIVEN_UP_WITHIN_MS = 6_000
+/** On a link that answers slowly each wait is twice its slowest round trip of late, and no more than this. */
 const MOST_OVERDUE_MS = 15_000
 /** What marks the ping sent here among the owner's own. */
 const AGAIN = 'again'
@@ -53,9 +55,9 @@ export interface AnswerWatch {
   stop(): void
 }
 
-/** Watch a socket from its dial on. `onSilent` is told right before one that answers nothing is terminated, with when it was
- *  last heard (a `Date.now()`). */
-export function watchAnswers(ws: WebSocket, onSilent: (lastHeardAt: number) => void): AnswerWatch {
+/** Watch a socket from its dial on. The ping's own answer may take [pingOverdueMs]. `onSilent` is told right before a socket
+ *  that answers nothing is terminated, with when it was last heard (a `Date.now()`). */
+export function watchAnswers(ws: WebSocket, pingOverdueMs: number, onSilent: (lastHeardAt: number) => void): AnswerWatch {
   let socket: Pick<Socket, 'bytesRead' | 'bytesWritten'> = { bytesRead: 0, bytesWritten: 0 }
   const dialledAt = performance.now()
   let heardAt = dialledAt
@@ -126,7 +128,8 @@ export function watchAnswers(ws: WebSocket, onSilent: (lastHeardAt: number) => v
         }
         pingedAt = performance.now()
         ws.ping(AGAIN)
-        wait(Math.max(PING_OVERDUE_MS, overdueMs) + Math.min(MOST_SENDING_MS, stillSending() / SLOWEST_BYTES_PER_MS), true)
+        const sendingMs = Math.min(MOST_SENDING_MS, stillSending() / SLOWEST_BYTES_PER_MS)
+        wait(Math.max(pingOverdueMs, overdueMs) + Math.random() * GIVEN_UP_WITHIN_MS + sendingMs, true)
       })
     }, ms)
     timer.unref()
@@ -164,15 +167,18 @@ export function watchAnswers(ws: WebSocket, onSilent: (lastHeardAt: number) => v
 const DIAL_MS = 15_000
 /** The slowest dial that worked in two days of three computers' logs took under 3.5 s. */
 const QUICK_DIAL_MS = 5_000
-const QUICK_DIALS = 2
 
 /**
- * How long each dial may go without a word. A network just back often leaves the first dial hanging while the next one gets through, so
- * the first two after a link that held are short. Later ones have the full time: a slow server is not dialled harder.
+ * How long each dial may go without a word. A network just back often leaves the first dial hanging while the next one gets
+ * through, so the first after a link that held is short. Later ones have the full time: a slow server is not dialled harder.
  */
 export class DialTime {
-  private quick = 0
+  private quick = false
   /** A link that had held was lost. */
-  lost(): void { this.quick = QUICK_DIALS }
-  next(): number { return this.quick > 0 ? (this.quick--, QUICK_DIAL_MS) : DIAL_MS }
+  lost(): void { this.quick = true }
+  next(): number {
+    const ms = this.quick ? QUICK_DIAL_MS : DIAL_MS
+    this.quick = false
+    return ms
+  }
 }

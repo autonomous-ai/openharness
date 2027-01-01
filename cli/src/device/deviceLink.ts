@@ -86,6 +86,8 @@ const QUIET_MS = 30_000
 const PING_EVERY_MS = 15_000
 /** The backend pings this socket every 15 s (backend hub.ts): its ping this late is asked after. */
 const QUIET_LANE_MS = 20_000
+/** The ping of the watch is the one question here whose answer is sure to come, and somebody waits for what was asked. */
+const PING_OVERDUE_MS = 6_000
 const BASE_DELAY_MS = 1_000
 const MAX_DELAY_MS = 30_000
 /**
@@ -865,7 +867,7 @@ export class DeviceLink {
       const sendOnly = this.sendOnlyWanted()
       const ws = new WebSocket(sendOnly ? `${url}&lane=send` : url, [token], { handshakeTimeout: this.dialTime.next() })
       this.ws = ws
-      this.answers = watchAnswers(ws, (lastHeardAt) => this.onSilent(lastHeardAt))
+      this.answers = watchAnswers(ws, PING_OVERDUE_MS, (lastHeardAt) => this.onSilent(lastHeardAt))
       this.sendOnly = sendOnly
       const onError = (err: Error): void => { cleanup(); reject(err) }
       const onOpen = (): void => {
@@ -1125,11 +1127,12 @@ export class DeviceLink {
   }
 
   private reconnectLater(): void {
-    const delay = Math.min(MAX_DELAY_MS, BASE_DELAY_MS * 2 ** Math.min(this.attempts++, 5))
+    // 1 to 2 s, then twice that each time: at random, or all the lanes a server ended at once would dial it at once.
+    const most = Math.min(MAX_DELAY_MS, BASE_DELAY_MS * 2 ** Math.min(1 + this.attempts++, 5))
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
       this.reconnect()
-    }, delay)
+    }, (most / 2) * (1 + Math.random()))
   }
 
   /**

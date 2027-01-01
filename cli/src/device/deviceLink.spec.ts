@@ -14,7 +14,7 @@
  */
 import { readFileSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { LaneOpened, LaneSeal, LaneSealed } from '../core/api.js'
 import { FAKE_COMPUTER_NAME } from '../__fixtures__/computerNameFake.js'
@@ -112,6 +112,8 @@ function fakeSeal() {
 
 const links: DeviceLink[] = []
 const servers: Array<{ close(): Promise<void> }> = []
+/** Where between a redial's least wait and its most: the least, unless a test says otherwise. */
+beforeEach(() => { vi.spyOn(Math, 'random').mockReturnValue(0) })
 afterEach(async () => {
   for (const link of links.splice(0)) link.stop()
   for (const server of servers.splice(0)) await server.close()
