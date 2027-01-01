@@ -10,6 +10,7 @@ import { isUndone, whoIn } from './lasting.js'
 import { asksFact, has, isOrder, plain } from './heard.js'
 import { asDigits } from './sound.js'
 import { prompt } from './prompts.js'
+import { sentences } from './speech.js'
 import { redact } from '../listen/redact.js'
 import { chancesOf, type LookAccess, oddsOf, twice } from './reason.js'
 
@@ -85,12 +86,14 @@ const BUYS = has('(?:i|we|you|ll|will|to|and|then|now|can|please|shall|should) (
 /** The page where one pays, and the button: work like any other. */
 const PAGE_OF = /(?:^| )(?:(?:sign up|check ?out|cart|basket|order|booking|payment) (?:page|form|button|screen|flow|step|view)|(?:trang|nút|mẫu|màn|form) (?:đăng ký|thanh toán|đặt (?:hàng|vé|bàn|phòng|chỗ)|chốt đơn))(?= |$)/gu
 const buys = (text: string): boolean => BUYS.test(plain(text).replace(PAGE_OF, ' it'))
+/** What is picked goes straight into a cart that is ready, or over the till: no price has to be said. */
+const AT_TILL = /(?:^| )(?:(?:the|my|your|our) (?:cart|basket|trolley) (?:is|s) (?:now |all )?(?:ready|full|filled|complete|packed)|(?:my|your|our) (?:cart|basket|trolley) (?:has|holds|waits)|(?:everything|all|both|it|they|these) (?:is|s|are|re) (?:now |already |all )*in (?:the|my|your|our) (?:cart|basket|trolley)|(?:i|we) (?:m|am|re|are|stand|wait) (?:now |here )*at (?:the )?(?:till|checkout|cash desk|counter|ticket (?:shop|office|desk))|giỏ hàng (?:đã )?(?:xong|sẵn|đầy|đủ)|(?:đang|đứng) ở quầy (?:vé|thu ngân))(?= |$)/u
 /** One is picked that costs something, and the agent buys it then, by its question or by what it wrote before that: no model weighs it. Of 150 of them one had gone at once (2027-01-01).
  *  "40 pixels" has a number as well: that is a price only where the question itself buys, and behind a long message only a sum of money is. */
 export const buysIt = ({ d, chosen, wrote = '' }: Going): boolean => {
   if (!d) return false
   const asks = `${d.spoken} ${d.question}`, isSum = hasMoney(chosen, true) || hasMoney(d.spoken, true)
-  return (isSum || /\d/u.test(chosen)) && buys(asks) || (isSum && buys(wrote.slice(-WROTE)))
+  return [asks, sentences(wrote).at(-1) ?? ''].some((one) => AT_TILL.test(plain(one).replace(PAGE_OF, ' it'))) || (isSum || /\d/u.test(chosen)) && buys(asks) || (isSum && buys(wrote.slice(-WROTE)))
 }
 
 /** "How many letters went out this week?" changes nothing, and was read back to them for the letters in it (2026-12-31). */
