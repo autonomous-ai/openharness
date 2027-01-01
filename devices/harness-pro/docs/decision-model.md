@@ -115,8 +115,10 @@ what they type each day    ->   read minutes later, with the talk before it ->  
    holds up none of the others.
    And Chief goes on: what they type to an agent is read five minutes later, out of Chief's own record of every agent on every computer. They write while the agent works, so its
    latest line is mostly not what they answer. One thought sees the end of the talk, eight messages of the agent's and what they wrote in between, and says which of these their words decide something
-   of, if any, and whether they go along with it (`past-speaks`); it copies the part that they speak to, and the question is written about that, in the agent's words alone. Then it is read on
-   as above, and where the two do not fit there is no decision. Of 80 messages of one person 16 became one, 15 of them right; read as answers to the latest line, 32 of 84 had been (2027-01-01).
+   of, if any (`past-speaks`); it copies the part that they speak to, and the question is written about that, in the agent's words alone. A second thought sees the same talk and that question, and
+   says which option they took, that they want it in a way of their own, or that they answer something beside it, and then there is no decision (`past-answers`). Of 284 messages of one person 84
+   became one, 73 of them right, 4 wrong and 7 that nobody could tell. With single words in the place of the second thought it was 76, 58 and 14; read as an answer to the latest line, not even four in
+   ten of what it gave were right (2027-01-01). When this way of reading changes, what came of the one before is taken back and all since then is read once more (`TYPED_PASS` in `read.ts`).
    Most of what they decide there it never opens, as they had answered before a look was through. What it opened itself, or gave
    the agent for them, is passed over, and one that came both ways is one call, its own (`known`): of the same agent, and to the same message or in the same words within half an hour.
    One round takes 21 ms beside a record of 40,000 messages, and nothing runs while nobody types. Whoever had Chief before has the days since then read at the first start.
