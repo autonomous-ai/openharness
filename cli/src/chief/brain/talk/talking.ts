@@ -581,7 +581,7 @@ export interface Turns {
   /** Whom Chief has just told something, where nothing was asked since and these words name nobody: they are of that first, and not of what waits. */
   justTold(turn: Answering): string[] | undefined
   /** [words] only stop, right behind what went and cannot be taken back, and the question of another that came with it is not about a stop: they are to what went. */
-  stopsForGood(turn: Answering, words: string): 'goes' | 'asks' | undefined
+  stopsForGood(turn: Answering, words: string): 'goes' | 'asks' | 'which' | undefined
   /** They are asked whether it is for those. */
   askBehind(turn: Answering, agents: string[]): Promise<void>
   stayOn(): void

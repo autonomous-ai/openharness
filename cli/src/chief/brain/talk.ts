@@ -931,7 +931,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // "Stop." or "Actually, no need.", right behind their own order, the judge takes for the room's wherever it is said. Alone it is to that order. With others about, whoever it is from, that agent is
     // asked about (`howToStop`), and it says nothing of the room. The order may still be on its way.
     const ordered = Math.max(isAfterSent ? talk.lastOrder?.from ?? 0 : 0, talk.stillSending?.from ?? 0)
-    if (!isAcross && !names.length && talk.stopsForGood(turn, all)) { turn.vague = undefined; if (stopsThat(all)) turn.isStop = true; return true }
+    if (!isAcross && !names.length && (talk.stopsForGood(turn, all) || (turn.stands.which && turn.asked && stopsThat(all)))) { turn.vague = undefined; if (stopsThat(all)) turn.isStop = true; return true }
     if (!isAsked && !isAcross && !names.length && ((isMany ? maybeStops(all) : stopsThat(all)) || (needless(all, talk.orderOf()) && !isAskedByOther())) && turn.from - ordered < STOP_MS) { turn.vague = undefined; turn.isStop = true; return true }
     // Two sentences of people in the room were answered, and code and the judge had both for Chief's: "Copy that.", "What is up? Let me know." Only the sound tells (2026-12-31). What
     // they say at a touch is theirs all the same, and what answers Chief, and the same words once more.

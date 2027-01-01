@@ -322,6 +322,8 @@ export function sendingSaid(state: Sending, to: string | string[], tongue: Tongu
 const wentOnSaid = ({ who, inApp }: Told, tongue: Tongue): string => (inApp === undefined ? (tongue === 'vi' ? `[concerned] ${who} chưa dừng, vẫn đang làm.` : `[concerned] ${who} did not stop. It is still at work.`)
   : tongue === 'vi' ? `[sorry] Không ngắt được ${who}${inApp && ` trong ${inApp}`}. Làm xong thì ${who} mới nhận được lời dừng.` : `[sorry] I can't interrupt ${who}${inApp && ` in ${inApp}`}. It gets your stop when it finishes.`)
 /** They took back what these had already, and each was told to stop: what became of that ([told]). [isBeside]: who gets it instead is said behind it. */
+/** "Stop." may be to what has just gone to these, or the answer to [other], who asks whether to stop something. */
+export const whichStopsSaid = (who: string[], other: string, tongue: Tongue): string => tongue === 'vi' ? `[curious] Dừng cái nào: ${some(who, 'và', (n) => `${n} agent khác`)}, hay việc ${other} đang hỏi?` : `[curious] Which one should stop: ${some(who, 'and', (n) => `${n} others`)}, or what ${other} asks about?`
 export function stoppedSaid(told: Told[], tongue: Tongue, isBeside = false): string {
   const known = told.filter((one) => one.stop || one.inApp !== undefined)
   if (known.length) {

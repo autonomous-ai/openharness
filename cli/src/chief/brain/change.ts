@@ -237,7 +237,7 @@ export const bringsNothing = (text: string, known: string): boolean => {
 /** What an agent that they stop by its name is told, whatever it is at. */
 export const stopWork = (tongue: Tongue): string => (tongue === 'vi' ? 'Dừng việc đang làm nhé.' : 'Please stop what you are doing.')
 /** "Khoan dừng Falcon.", "Falcon không dừng.", "Falcon bảo dừng." say the opposite, or only tell of a stop: a comma makes an order of them, or the name between. */
-const NO_STOP = /(?:^|[^\p{L}])(?:không|khoan|đã|bảo|nhắn|nói|kêu)\s+(?:dừng|ngừng|ngưng)(?!\p{L})/iu
+export const NO_STOP = /(?:^|[^\p{L}])(?:không|khoan|đã|bảo|nhắn|nói|kêu)\s+(?:dừng|ngừng|ngưng)(?!\p{L})/iu
 /** "Stop Falcon.", "Tell Falcon to stop.", "Falcon and Harbor, stop.": whom they stop by name, of [names] by id, where the words say nothing else. */
 export function stopsWhom(heard: string, names: ReadonlyMap<string, string>): string[] {
   if (/\?\s*$/.test(heard) || NO_STOP.test(heard.normalize('NFC'))) return []

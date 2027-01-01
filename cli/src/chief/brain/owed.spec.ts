@@ -227,7 +227,7 @@ describe('the answer to what Chief asked for them', () => {
     over: { options: [0, 0], ways: { own: 0, later: 0, over: 0.95, else: 0 } }, later: { options: [0, 0], ways: { own: 0, later: 0.95, over: 0, else: 0 } },
   }
   // Nothing came of it: it was no answer to the reader (2027-01-02).
-  it.each(['Stop.', 'Stop it.', 'I said stop.', 'Yes, stop it.', 'Stop Falcon.', 'Dừng lại.'].flatMap((words) => Object.keys(READ_AS).map((as) => [words, as] as const)))('"%s" to "Stop Falcon?" is the yes, whatever a reader makes of it: %s', async (words, as) => {
+  it.each(['Stop.', 'Stop it.', 'I said stop.', 'Yes, stop it.', 'Stop Falcon.', 'Dừng lại.', 'No, stop.', 'No, no, stop it!', 'Không, dừng lại.'].flatMap((words) => Object.keys(READ_AS).map((as) => [words, as] as const)))('"%s" to "Stop Falcon?" is the yes, whatever a reader makes of it: %s', async (words, as) => {
     let reading: Reading | undefined
     await talk.close(); await open(new Book(folder()), undefined, async () => reading)
     const order = 'Tell Falcon to print the map.'
@@ -400,11 +400,66 @@ describe('the answer to what Chief asked for them', () => {
     expect(await say(words)).toBe('Stop Falcon?')
     expect(devices.sends).toHaveLength(1)
   })
-  it.each([['Should I halt the press?', 'Halt it'], ['Shall I pause the upload?', 'Pause it'], ['Có nên ngưng in không?', 'Ngưng in']])('and "Stop." answers a question that asks just that: "%s"', async (next, option) => {
+  it.each(['No.', "No, don't stop.", 'Không dừng.', "No, don't."])('"%s" to "Stop Falcon?" stops nothing', async (words) => {
+    await wentAndAsked('Should I delete the old maps?', 'Delete them')
+    reader.change(falcon, { state: 'working' }); await pass(20_000)
+    expect(await say('Stop!')).toBe('Stop Falcon?')
+    await heardAll(); await say(words)
+    expect(devices.sends).toHaveLength(1)
+  })
+  // It was Harbor's answer, and the delete ran on (2027-01-02).
+  const WHICH = 'Which one should stop: Falcon, or what Harbor asks about?'
+  it.each([['Stop.', 'Falcon.', 'falcon'], ['Stop!', 'The delete.', 'falcon'], ['Stop.', 'Stop.', 'falcon'], ['No, stop.', 'Both.', 'falcon'], ['Stop.', 'Harbor.', 'harbor'], ['Stop it.', 'The press.', 'harbor'], ['Stop.', 'No.', ''], ['Stop.', 'Neither.', ''], ['Stop.', 'Everything.', 'falcon'], ['Stop.', 'Both of them.', 'falcon'], ['Stop.', "Don't delete them!", 'falcon'], ['Stop.', 'Cancel that.', 'falcon'], ['Stop.', 'Falcon and Harbor.', 'falcon'], ['Stop.', 'The first one.', 'falcon'], ['Stop.', 'The second one.', 'harbor'], ['Stop.', 'The press, please.', 'harbor'], ['Stop.', 'Stop Falcon.', 'falcon']].flatMap((row) => ['no', 'else'].map((as) => [...row, as] as [string, string, string, string])))('"%s" to "Should I stop the press?" right behind a delete: they are asked which, and "%s" stops %s, read as %s', async (words, one, who, as) => {
+    let reading: Reading | undefined
+    await talk.close(); await open(new Book(folder()), undefined, async () => reading)
+    await wentAndAsked('Should I delete the old maps?', 'Delete them', 'Should I stop the press?', ['Stop it', 'Let it run'])
+    reading = { options: [0.97, 0], ways: { own: 0, later: 0, over: 0, else: 0 } }
+    expect(await say(words)).toBe(WHICH)
+    expect(devices.sends).toHaveLength(1)
+    reading = READ_AS[as]; await heardAll(); await say(one)
+    expect(devices.sends.slice(1).map(({ agentId, text }) => [agentId.split('-')[0], text.split('\n')[0]])).toEqual(who === 'harbor' ? [['harbor', 'Stop it']] : who ? [['falcon', expect.stringMatching(/stop that/)]] : [])
+    if (who !== 'harbor') expect(decisions.open().map(({ agent }) => agent)).toEqual([harbor.id])
+  })
+  it.each(['The other one.', "Don't stop Falcon.", "Harbor can go on.", 'Harbor, not Falcon.', 'Tell Harbor to check the press.'].flatMap((one) => ['no', 'else', 'yes'].map((as) => [one, as] as const)))('"%s" to that says it not plainly: they are asked once more, and nothing goes, read as %s', async (one, as) => {
+    let reading: Reading | undefined
+    await talk.close(); await open(new Book(folder()), undefined, async () => reading)
+    await wentAndAsked('Should I delete the old maps?', 'Delete them', 'Should I stop the press?', ['Stop it', 'Let it run'])
+    expect(await say('Stop.')).toBe(WHICH)
+    reading = READ_AS[as] ?? { options: [0.97, 0], ways: { own: 0, later: 0, over: 0, else: 0 } }; await heardAll()
+    expect(await say(one)).toBe(WHICH)
+    expect(devices.sends).toHaveLength(1)
+    await heardAll(); await say('Falcon.')
+    expect(devices.sends.slice(1).map(({ agentId }) => agentId)).toEqual([falcon.id])
+  })
+  it.each(["Don't stop the press.", 'Let it run.', 'Not the press.'])('"%s" to that is no stop of it', async (one) => {
+    let reading: Reading | undefined
+    await talk.close(); await open(new Book(folder()), undefined, async () => reading)
+    await wentAndAsked('Should I delete the old maps?', 'Delete them', 'Should I stop the press?', ['Stop it', 'Let it run'])
+    await say('Stop.'); reading = READ_AS.no; await heardAll(); await say(one)
+    expect(devices.sends.slice(1).map(({ text }) => text.split('\n')[0])).toEqual(['Let it run'])
+  })
+  it('and "The press." is never the option that lets it go on', async () => {
+    await wentAndAsked('Should I delete the old maps?', 'Delete them', 'Should I stop the press?', ['Never stop it', 'Stop it'])
+    await say('Stop.'); await heardAll(); await say('The press.')
+    expect(devices.sends.slice(1).map(({ text }) => text.split('\n')[0])).toEqual(['Stop it'])
+  })
+  it.each([-3, -6])('"Stop." once more stops the delete, as the judge takes it for the room\'s: %s', async (odds) => {
+    await talk.close(); await open(new Book(folder()), async () => (devices.sends.length === 1 ? odds : 6))
+    await wentAndAsked('Should I delete the old maps?', 'Delete them', 'Should I stop the press?', ['Stop it', 'Let it run'])
+    expect(await say('Stop.')).toBe(WHICH)
+    await heardAll(); await say('Stop.')
+    expect(devices.sends.slice(1).map(({ agentId }) => agentId)).toEqual([falcon.id])
+  })
+  it('and later than ten seconds, or named, it is the answer', async () => {
+    await wentAndAsked('Should I delete the old maps?', 'Delete them', 'Should I stop the press?', ['Stop it', 'Let it run'])
+    await pass(31_000); await say('Stop it.'); if (devices.sends.length < 2) { await heardAll(); await say('Yes.') }
+    expect(devices.sends.slice(1).map(({ agentId }) => agentId)).toEqual([harbor.id])
+  })
+  it.each([['Should I halt the press?', 'Halt it'], ['Shall I pause the upload?', 'Pause it'], ['Có nên ngưng in không?', 'Ngưng in']])('and "Stop." to a question that asks just that is asked back, and nothing goes: "%s"', async (next, option) => {
     await talk.close(); await open(new Book(folder()), undefined, async () => ({ options: [0.97, 0], ways: { own: 0, later: 0, over: 0, else: 0 } }))
     await wentAndAsked('Should I delete the old maps?', 'Delete them', next, [option, 'Go on'])
-    await say('Stop.')
-    expect(devices.sends.slice(1).map(({ agentId }) => agentId)).toEqual([harbor.id])
+    expect(await say('Stop.')).toMatch(/^Which one should stop: Falcon, or what Harbor asks about|^Dừng cái nào: Falcon, hay việc Harbor đang hỏi/)
+    expect(devices.sends).toHaveLength(1)
   })
   // "Shall I tell Falcon: stop?", and the delete ran on (2027-01-02).
   it.each(['Stop!', 'No, stop.', 'Stop it!', 'Dừng lại.'].flatMap((words) => [undefined, 6, -3.7].map((odds) => [words, odds] as const)))('"%s" stops what cannot be taken back with the question of another before them too, and that one is asked again (the judge: %s)', async (words, odds) => {
