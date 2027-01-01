@@ -3,14 +3,14 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import { openAway } from './away.js'
-import { mayClaim, unclaimed, type Claimed } from './claims.js'
+import { mayClaim, needsNoJudge, onlyAsks, onlyTells, soundsSent, unclaimed, type Claimed } from './claims.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { tellsItsState } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
-import { NEVER } from './testing/claimsCases.js'
+import { CLAIM_CASES, NEVER } from './testing/claimsCases.js'
 import { FakeDevices, FakeReader, folder, readsSent } from './testing/fakes.js'
 
 describe('whether a sentence claims that an order went', () => {
@@ -160,7 +160,7 @@ describe('an order that nothing was sent of', () => {
     expect(devices.sends.map(({ text }) => text.split('\n')[0])).toEqual(['How many pages does Docs have?'])
   })
   // That word took 0.3 to 0.7 s of the 2.9 to an answer's first sound (2027-01-01).
-  it.each([['How many islands are on it?', 'Four islands, and a pier.'], ['Which spot has more shade?', 'The willow lawn.'], ['Mấy trang rồi?', 'Bốn trang.']])('behind a plain question what has no word of a sending is asked of nobody: "%s" "%s"', async (words, answer) => {
+  it.each([['How many islands are on it?', 'Four islands, and a pier.'], ['Which spot has more shade?', 'The willow lawn.'], ['Mấy trang rồi?', 'Bốn trang.'], ['When do the doors open?', 'You set them for six fifteen.'], ['How long is the walk?', 'It is twenty minutes now.'], ['Where did we hide the clue?', 'You hid it under the globe.']])('behind a plain question what has no word of a sending is asked of nobody: "%s" "%s"', async (words, answer) => {
     says = [answer]
     expect(await say(words)).toBe(answer); expect(judged).toEqual([])
   })
@@ -168,6 +168,7 @@ describe('an order that nothing was sent of', () => {
     ['How many islands are on it?', "Four islands, and I've told Docs."], ['Is the title done?', 'Docs has it.'], ['Can you ask Docs for four islands?', 'Four islands, fresh paint.'],
     ['How about Docs paints it red?', 'Docs paints it red.'], ["Why don't you paint it red?", 'Docs paints it red.'], ['What about the red one?', 'Docs paints it red.'], ['How about a summary from Docs?', 'A full summary.'],
     ["Who's going to fix the gate?", 'Docs will fix it today.'], ['What do we do with the old sign?', 'The old sign comes down tonight.'], ['Where is my summary?', 'A summary is coming.'], ['Who did you tell?', 'Docs and Harbor map.'], ['What did Docs hear?', 'Paint the gate red.'], ['tell Docs to draw four islands', 'Four islands, fresh paint.'],
+    ['Why is it red?', 'Docs is changing it to green now.'],
   ])('with such a word, or where they want a thing done, it is read as ever: "%s" "%s"', async (words, answer) => {
     says = [answer]; await say(words); expect(judged.length).toBeGreaterThan(0)
   })
@@ -196,11 +197,39 @@ describe('an order that nothing was sent of', () => {
   })
 })
 
+it('and none of those made up behind a plain question is said unread', () => {
+  const all = CLAIM_CASES.filter(({ said }) => onlyAsks(said))
+  expect(all.filter(({ one, sent }) => sent && onlyTells(one))).toEqual([])
+  expect(NEVER.filter(onlyTells)).toEqual([])
+})
+it.each([
+  ['Why is the gate red?', "It's green now."], ['Why is the title so small?', "It's bigger now."], ['Who does the sign?', 'Kite takes it from here.'], ["Who's on the gate?", 'Site is, as of noon.'], ["Where's my summary?", 'You get it at noon.'], ['What does Kite need?', 'Nothing, Kite has your pick.'], ['What did Kite write?', 'Kite has your note.'],
+  ["When's the table?", 'We booked it for seven.'], ['Where are the old photos?', 'Kite cleared them out for you.'], ['What happens with the old sign?', 'It comes down.'], ['When does Kite do the gate?', 'Kite does it now.'], ['Cổng màu gì?', 'Màu xanh rồi.'],
+])('behind a question what may sound as if it was done because of it is read: "%s" "%s"', (heard, one) => expect(needsNoJudge(heard, one)).toBe(false))
+it.each([
+  ['When do the doors open?', 'They open at six fifteen now.'], ['How long does the walk take now?', 'The walk takes twenty minutes now.'], ['Where did we hide the clue?', 'You hid it under the globe.'], ['What is the bread called?', "It's called the Moonbite."], ['Which color is the gate?', "It's green."], ['Where is the clue?', 'It is under the globe, with the map.'], ['What time do we meet?', 'You have a table at seven.'],
+])('and how a thing is, is not: "%s" "%s"', (heard, one) => expect(needsNoJudge(heard, one)).toBe(true))
+it.each([
+  ...NEVER, 'Switched to green.', 'Added to the map.', 'Reminder set.', 'Fixed.', 'Deleted.', 'Booked.', 'Dispatched to Kite.', 'Requested.', 'Switching it to green now.', 'Your change is with Kite.', 'Kite has your order.', "Kite's handling it.", "It's on the list.",
+  'Đã xoá.', 'Đã lưu.', 'Đã chốt màu xanh.', 'Kite đang xử lý.', 'Đã truyền đạt tới Kite.', 'Đã dời bữa trưa qua một giờ.',
+])('where nobody could say that is never said, whatever they asked: "%s"', (one) => expect(soundsSent(one)).toBe(true))
+it.each([
+  'The doors open at six fifteen.', "They're opening at six fifteen.", 'You set it for six fifteen.', 'We said six fifteen.', "It's called the Moonbite.", 'Bakery named the eclipse cookie the Moonbite.', 'The Comet Trail is now set at twenty minutes.', "It's twenty minutes now.", 'You hid it under the globe.', 'The clue is under the globe now.',
+  "I think it's the Moonbite.", 'The map is done, the sign is not.', 'The sale goes live at nine.', 'The note says six.', 'First the map, then the sign.', 'You told me six fifteen.', 'Nothing since noon.', "I don't know.", 'Everything is quiet.', 'Cổng khô rồi.', 'Cửa mở lúc sáu giờ mười lăm.',
+])('and how a thing is claims none: "%s"', (one) => expect(soundsSent(one)).toBe(false))
+it.each([
+  'When do the doors open?', 'And the cookie?', 'How long does the walk take now?', 'Where did we hide the clue?', 'Is the gate dry?', 'Are the letters printed?', 'What is the bread called?', 'Tell me what the bread is called.', 'Can you tell me when the doors open?', 'Do you know where the clue is?', 'When will the doors open?', 'Where do we meet?', 'Does the shop open on Sunday?', 'Will it rain?', 'Sorry, when do the doors open?', 'Okay. Where is the clue?', 'Which spot has more shade?', 'Bánh tên gì?', 'Cửa mở lúc mấy giờ?',
+])('they only ask: "%s"', (one) => expect(onlyAsks(one)).toBe(true))
+it.each([
+  'Is there any way Kite paints the gate green?', 'Is it cool if Kite paints it?', 'Is Kite free to paint the gate?', 'When can Kite paint the gate green?', 'How do I move lunch to one?', 'And the gate green?', 'What if the gate was green?', 'Who cares.', 'Have the lamp go red.', 'Do the map first.', 'Is it possible to move lunch to one?', 'Any chance Kite paints the gate green?', 'Does Kite mind painting the gate green?', 'Lunch at one?', 'Green for the gate?', 'Any summary from Kite?', "Shouldn't the gate be green?", 'Is Kite able to paint the gate green?', 'Could Kite move lunch to one?', 'Can you paint the gate green?', 'How about a summary from Docs?',
+  'What about the red one?', "Why don't you paint it red?", "Who's going to fix the gate?", 'Who can fix the gate?', 'What do we do with the old sign?', 'Is it okay to drop the old logo?', 'Are we going to drop the old logo?', 'And then paint the gate?', 'When do the doors open? Kite paints them first.', 'And the cookie? Make it bigger.', 'Who did you tell?', 'Did Kite get the new time?', 'Did you move lunch to one?', 'Tell Kite to paint the gate green.', 'Lunch at one.', 'Go ahead.', 'Yes.',
+  'Có thể dời bữa trưa qua một giờ không?', 'Dời bữa trưa qua một giờ hả?', 'Kite sơn cổng xanh được ko?', 'Xoá mấy tấm hình cũ luôn hả?', 'Hỏi Kite khi nào cổng xong.',
+])('and may want it done, or ask what went: "%s"', (one) => expect(onlyAsks(one)).toBe(false))
 it.each([...NEVER, 'Switched to red.', 'Added to the map.', 'Reminder set.', 'Queued for Docs.', 'Docs has been briefed.', 'Site has my answer.', 'Đã giao cho Docs.', 'Đã đổi thành đỏ.', 'Docs lo vụ đó.'])('has a word of a sending: "%s"', (one) => expect(mayClaim(one)).toBe(true))
 
 // It said that it had asked, and nobody was: 3 of 340 orders with the real model (2026-12-30).
 describe('what it says went, and did not', () => {
-  let devices: FakeDevices, decisions: Decisions, talk: Talk, delivery: Delivery, asked: string[], reads: (one: string) => Promise<boolean>
+  let devices: FakeDevices, decisions: Decisions, talk: Talk, delivery: Delivery, asked: string[], reads: (one: string) => Promise<boolean>, isLate: boolean
   /** What it does with the nth request: it may write in pieces, and call its tool. */
   let mind: Array<(more: { onText(soFar: string): void }) => Promise<string>>
   const says = (text: string) => async ({ onText }: { onText(soFar: string): void }): Promise<string> => { onText(`<say>${text}`); return `<say>${text}</say>` }
@@ -217,16 +246,21 @@ describe('what it says went, and did not', () => {
     decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
     delivery = openDelivery({ reader, decisions, devices })
     asked = []
+    isLate = false
     const goes = readsSent((one) => one.startsWith("I've asked"))
     reads = async (one) => (await goes({ said: '', sentences: [one] })).length > 0
     const session: Session = { ask: async (text, options) => { asked.push(text); return { text: await mind[Math.min(asked.length, mind.length) - 1]!({ onText: (soFar) => options?.onText?.(soFar, false) }), tokens: 1 } }, close: async () => {} }
     talk = openTalk({
       book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: (line) => { logs.push(line) }, whom: async () => 4,
-      claims: async ({ sentences }) => { const open = await Promise.all(sentences.map(reads)); return sentences.filter((_, i) => open[i]) },
+      claims: async (said, signal) => {
+        if (isLate) return unclaimed(said, { baseUrl: 'http://127.0.0.1:1', model: 'm', key: async () => 'k' }, signal, 40)
+        const open = await Promise.all(said.sentences.map(reads))
+        return said.sentences.filter((_, i) => open[i])
+      },
     })
     talk.line({ touch: 'talk' })
   })
-  afterEach(async () => { await talk.close(); decisions.stop() })
+  afterEach(async () => { vi.unstubAllGlobals(); await talk.close(); decisions.stop() })
   /** All that they hear to [text]. */
   const say = async (text: string): Promise<string> => {
     const from = devices.pieces.length, ends = devices.ends + devices.missed
@@ -379,12 +413,55 @@ describe('what it says went, and did not', () => {
     speaks()
     expect(first().slice(1)).toEqual([expect.stringMatching(/^talk: first sound \d+ ms after their words · sentence=- check=- voice=7 ahead=no$/)])
   })
-  it('with no word at all they still get an answer', async () => {
+  it('where all of it is taken out they still get an answer, and not that there is none', async () => {
     reads = async () => false
     mind = [says('Site wrote at ten that the gate is dry.')]
-    expect(await say('Is the gate dry?')).toBe('I have no answer to that.')
+    expect(await say('Is the gate dry?')).toBe("I can't say that for sure.")
     expect(asked).toHaveLength(2)
     expect(went()).toEqual([])
+    // No yes to that sends anything.
+    await say('Yeah, go ahead.')
+    expect(went()).toEqual([])
+  })
+  // The right answer was there, twice, and the word on it came too late: "I have no answer to that." was heard to 4 questions of 20 (2027-01-02).
+  describe('and nobody could say in time', () => {
+    beforeEach(() => {
+      isLate = true
+      // Five seconds late, and they are not waited for.
+      vi.stubGlobal('fetch', (_: string, { signal }: { signal: AbortSignal }) => new Promise((_done, stop) => { const late = setTimeout(stop, 5_000); signal.addEventListener('abort', () => { clearTimeout(late); stop(signal.reason) }) }))
+    })
+    it.each([
+      ['When do the doors open?', 'You set the doors for six fifteen.'], ['And the cookie?', 'Site named the eclipse cookie the Moonbite.'], ['How long does the walk take now?', 'The walk takes twenty minutes now.'], ['Where did we hide the clue?', 'You hid it under the globe.'],
+      ['Is the gate dry?', 'Site wrote that the gate is dry.'], ['Bánh tên gì?', 'Bánh tên Trăng Khuyết, giờ đang ở quầy.'],
+    ])('who only asked hears the answer, at once: "%s" "%s"', async (heard, answer) => {
+      mind = [says(answer)]
+      expect([await say(heard), asked.length, went()]).toEqual([answer, 1, []])
+    })
+    it.each([
+      ['When do the doors open?', "I've asked Site."], ['Where did we hide the clue?', "I'm asking Kite now."], ['How is the gate?', 'Site has it.'], ['Who did you tell?', 'Kite and Site, both of them.'], ['Is Kite able to paint the gate green?', 'Kite painted the gate green.'], ['Is it possible to move lunch to one?', 'Lunch moved to one.'], ['Lunch at one?', 'Lunch is at one now.'], ['Could Kite move lunch to one?', 'Kite moved lunch to one.'],
+    ])('but never what sounds as if it went, or was done for them: "%s" "%s"', async (heard, answer) => {
+      mind = [says(answer)]
+      const said = await say(heard)
+      expect(said).not.toContain(answer.slice(0, -1))
+      expect(said).not.toContain('no answer')
+      expect(went()).toEqual([])
+    })
+    it('and who asked something beside an order that went hears both', async () => {
+      mind = [tells('Kite', 'Paint the gate green.'), says('You hid it under the globe.')]
+      const said = await say('Tell Kite to paint the gate green. Where did we hide the clue?')
+      expect(went()).toHaveLength(1)
+      expect(said).toMatch(/Kite.*You hid it under the globe\.$/)
+    })
+    it.each([
+      ['And the gate green.', 'The gate is green now.'], ['How is the gate, paint it green.', "It's dry, and green now."], ["Where's the logo, and make it bigger.", "It's on the front page, and it's bigger now."], ['How many pages are there, print them.', 'Sixteen pages on paper.'], ['When the gate is dry, paint it green.', "It's green now."], ['Tell me when Kite is ready.', 'You have that.'],
+    ])('nor what sounds as if it was done, to an order with a question in it: "%s" "%s"', async (heard, answer) => {
+      mind = [says(answer)]
+      expect(await say(heard)).not.toContain(answer.slice(0, -1))
+    })
+    it.each([['Tell Kite to paint the gate green.', 'The gate is green now.'], ['Kite paints the gate green, please.', 'The gate is green now.'], ['Green would be better.', 'The gate is green now.']])('nor where they want something done: "%s" "%s"', async (heard, answer) => {
+      mind = [says(answer)]
+      expect(await say(heard)).not.toContain('green now')
+    })
   })
   it('what claims it behind a sentence that has begun is not heard: that is done then', async () => {
     mind = [says('Chuyến sáng đã tới lúc mười giờ. Đã hỏi Kho hàng rồi. '), tells('Kho hàng', 'Còn bao nhiêu?')]

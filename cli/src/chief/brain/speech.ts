@@ -1045,6 +1045,8 @@ export const SAID = {
   notToldMe: { en: '[calm] You have not told me that yet.', vi: '[calm] Chuyện đó chưa nghe nói tới.' },
   nothingOfIt: { en: '[calm] Nobody has said anything of it.', vi: '[calm] Chưa ai nói gì về cái đó.' },
   noAnswer: { en: '[sorry] I have no answer to that.', vi: '[sorry] Câu này chưa trả lời được.' },
+  /** There was one, and it may not be said as it was. */
+  notSure: { en: "[sorry] I can't say that for sure.", vi: '[sorry] Câu này chưa nói chắc được.' },
   /** Twice nothing could be made of what was heard, where others speak: they lead from here. */
   loud: { en: "[calm] It's too noisy for me to hear clearly. I'll pause here.", vi: '[calm] Ở đây ồn quá, nghe không rõ. Tạm dừng nhé.' },
   worksOn: { en: 'It works on meanwhile.', vi: 'Trong lúc đó nó vẫn làm tiếp.' },
@@ -1112,4 +1114,4 @@ export const asksHalf = (said: string): boolean => Object.values(SAID.notIn).som
 /** Chief asked for the whole of what they said once more. */
 export const asksWhole = (said: string): boolean => [SAID.unsent, SAID.whole, SAID.notIn].flatMap((one) => Object.values(one)).some((one) => said.endsWith(sentences(one).at(-1)!))
 /** Chief could not answer what they asked. */
-export const hadNoAnswer = (said: string): boolean => Object.values(SAID.noAnswer).some((one) => said.endsWith(one.replace(/^\[\w+\] /, '')))
+export const hadNoAnswer = (said: string): boolean => [SAID.noAnswer, SAID.notSure].flatMap((one) => Object.values(one)).some((one) => said.endsWith(one.replace(/^\[\w+\] /, '')))

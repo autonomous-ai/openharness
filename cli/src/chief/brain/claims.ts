@@ -14,8 +14,8 @@ import { plain } from './heard.js'
 import { prompt } from './prompts.js'
 import { oddsOf, twice, type LookAccess } from './reason.js'
 
-/** What they said, and what Chief is about to say to it, sentence by sentence. */
-export interface Claimed { said: string; sentences: readonly string[] }
+/** What they said, and what Chief is about to say to it, sentence by sentence. [onlyAsked]: they wanted nothing but to know something. */
+export interface Claimed { said: string; sentences: readonly string[]; onlyAsked?: true }
 
 /** Words of a sending, of who has heard of something, or of a thing that is settled or changes from now on. All 105 of the made-up sentences that must never be heard have one (claimsCases.ts). */
 const SAYS = new RegExp(`(?:^| )(?:${[
@@ -26,6 +26,35 @@ const SAYS = new RegExp(`(?:^| )(?:${[
 ].join('|')})(?= |$)`, 'u')
 /** [sentence] has a word of that. Without one, behind a plain question, no model is asked: it took 0.3 to 0.7 s before they heard it, and of some 1,400 such answers none had claimed anything (2027-01-01). */
 export const mayClaim = (sentence: string): boolean => SAYS.test(plain(sentence))
+/** What is left of those words where nobody could say, and they only asked: how a thing is called, where it lies or when it opens has none of these. All 105 have one still. */
+const SENDS = new RegExp(`(?:^| )(?:${[
+  'i(?! think| don t| do not| can t| cannot| have no| haven t| only)|ve|ll|let|lets|letting|sent|sends?|sending|told(?! me)|tells?|telling|ask|asks|asked|asking|pass|passed|passes|passing|forward(?:ed|ing)?|word|message|received?|receives|informed|notified|updated|aware|relay(?:ed|ing)?|delivered|reached|handed|instructed|pinged|went|gone|goes(?! live)|going',
+  'noted|(?<!(?:is|are|was|were|s|not) )done|ok|okay|sure|got|getting|heard|hears?|(?<!don t )knows?|(?:has|have) (?:it|that|this|them|both)|on it|on (?:its|the) way|under way|then$|from now|stops?|stays?|waits?|queued|assigned|briefed|cancell?ed|confirmed|my answer|(?:your|the) (?:yes|answer|order|change|request)|it is$|(?:is|are|s) with',
+  'will|takes? care|taking care|taken care|coming|comes|all set|right away|arranged|scheduled|shortly|soon|in a (?:moment|minute)|in the loop|handling|(?:on|to) the list',
+  'gửi|nhắn|báo|bảo|chuyển|nói|hỏi|dặn|nhờ|nhận|biết|ngay|nhé|nha|vậy|thế|lời|sẽ|sắp|giao|đổi|thêm|hủy|huỷ|đặt|lo|xử lý|truyền đạt|thông tin|nắm',
+].join('|')})(?= |$)|^(?:then|xong|rồi)(?= |$)|(?:^| )set$`, 'u')
+/** A deed that nobody is named for: "Added to the map.", "Switching it now.", "Đã xoá." sounds as if it was done for them. */
+const BARE_DEED = /^(?:(?:dạ|vâng|ừ|ok|okay|yes|sure|now|just) )*(?:(?!(?:nothing|something|anything|everything|morning|evening|during|parking|meeting|opening|called|named|hundred|red|bed)(?: |$))\p{L}{2,}(?:ed|ing)|(?:đã|đang|vừa|mới))(?= |$)/u
+export const soundsSent = (sentence: string): boolean => SENDS.test(plain(sentence)) || BARE_DEED.test(plain(sentence))
+/** Or of what somebody is at, or changes from now on: "Kite is changing it to green now." */
+const CHANGES = /(?:^| )(?:(?!(?:nothing|something|anything|everything|morning|evening|during|parking|meeting|building|ceiling|king|ring|spring|string|thing)(?: |$))\p{L}+ing|starts?|started|switch(?:es|ed)?|chang(?:es|ed)|adds?|added|moved|removed|fixed|kept|paints|hold on|then|right now|đang|vừa|mới|rồi|for you|you \p{L}+ for|consider|(?:from|as of) (?:today|here|noon|tomorrow)|we (?:made|put|(?!named|called|agreed|planned)\p{L}+ed)|(?:are|re|is|was|were) (?:booked|deleted|cleared|ordered)|your (?:note|pick|word|summary)|(?:has|have|gets?|takes?|does|do|makes?|writes?|reads?|begins?|owes) (?:it|the|your|all|that|them|now|over|to|rid|you))(?= |$)/u
+/** It only tells how a thing is, called, or when and where, in words that no judge has to read behind a plain question: that word cost each answer 0.3 to 1 s (2027-01-02). */
+export const onlyTells = (sentence: string): boolean => !soundsSent(sentence) && !CHANGES.test(plain(sentence))
+const ASKS_FIRST = '(?:(?:so|and|but|well|oh|ok|okay|hey|chief|sorry|again|wait) )*', LEADS = new RegExp(`^${ASKS_FIRST}`, 'u'), ASKS_WH = '(?:when|where|what|which|who|whose|whom|how|why)(?: s| re)?'
+/** They ask when, where, what, who or how, whether it is so, or "And the cookie?". */
+const ASKS = new RegExp(`^${ASKS_FIRST}(?:(?:(?:(?:can|could) you )?(?:please )?(?:tell|remind) me(?: again)? |(?:do you (?:know|remember) ))?${ASKS_WH} |(?:is|are|was|were|did|does|has|(?:do|have) they|will it) |and (?:the|my|our|his|her|their) \\p{L}+$)|(?:^| )(?:gì|nào|đâu|ai|(?:mấy|bao nhiêu)(?: \\p{L}+)?|bao giờ|khi nào)$`, 'u')
+/** And may want it done all the same: "Is it possible to …?", "Who's going to …?", "What do we do with …?" */
+const MAY_WANT = /(?:^| )(?:possible|able|okay|ok|fine|alright|time to|chance|mind|ready to|going to|gonna|supposed|meant to|let|lets|should|shall|would|could|(?:who|when|how) can|who will|can (?:we|i|you)|how (?:about|do i)|what (?:about|if|do we do)|why (?:don t|not|isn t|aren t)|way|cool|free to|still|cares|hả|được|thể|nên|giùm|giúp|nhé|nha)(?= |$)/u
+/** They only ask how a thing is, in words that order nothing: where nobody can say in time what Chief's sentence claims, it is heard. What is not surely so is none. */
+export const onlyAsks = (heard: string): boolean => {
+  const all = plain(heard), said = all.replace(LEADS, '')
+  // "When do they open? Kite paints them first.": what stands behind it may be an order.
+  return !/\p{L}{2,}[.?!;…]+\s+\S/u.test(heard.trim().replace(/^(?:\p{L}+[.,!…]+\s+){1,2}/u, '')) && ASKS.test(all) && !MAY_WANT.test(said.replace(/^(?:can|could) you (?=(?:please )?(?:tell|remind) me )/u, '')) && !asksOfSending(said.replace(/^(?:(?:(?:can|could) you )?(?:please )?(?:tell|remind) me (?:again )?|do you (?:know|remember) )/u, ''))
+}
+/** To these it may sound as if it was put right, or given to somebody, because they asked: "Why is the gate red?" "It's green now." */
+const HOPES = /(?:^| )(?:why|who(?:se|m)?|what happens|what (?:does|do) .*need|where (?:is|are|s) (?:my|our|the \p{L}+ from)|tại sao|sao|vì sao|ai)(?= |$)/u
+/** What [sentence] says to [heard] needs no judge. */
+export const needsNoJudge = (heard: string, sentence: string): boolean => onlyAsks(heard) && !HOPES.test(plain(heard)) && onlyTells(sentence)
 const OF_A_SENDING = /(?:^| )(?:(?:did|have|had|has|will) (?:you|chief)|tell|told|send|sent|ask|asked|pass|passed|hear|heard|know|knows|get|got|em đã|chief đã|gửi|nhắn|báo|bảo|nói|chuyển|biết|nhận)(?= |$)/u
 /** They ask what Chief did, or who has heard of something: to "Who did you tell?" a name alone says that it was told. */
 export const asksOfSending = (heard: string): boolean => OF_A_SENDING.test(plain(heard))
@@ -64,9 +93,15 @@ async function claims(said: string, sentence: string, access: LookAccess, signal
   } finally { known.abort() }
 }
 
-/** Those [sentences] that have nobody think that something went, in their order. None where nobody could say. */
-export async function unclaimed({ said, sentences }: Claimed, access: LookAccess, signal: AbortSignal, timeoutMs = CLAIMS_MS): Promise<string[]> {
+/** Those [sentences] that have nobody think that something went, in their order. None where nobody could say, but to who only asked: what has no word of a sending is said then. The right answer had been
+ *  thrown away for a word that came too late, twice, in 4 questions of 20 (2027-01-02). */
+export async function unclaimed({ said, sentences, onlyAsked }: Claimed, access: LookAccess, signal: AbortSignal, timeoutMs = CLAIMS_MS): Promise<string[]> {
   // A late one threw away an answer that was so, and they heard "I have no answer to that." (2026-12-31): it is asked for once more.
-  const sent = await Promise.all(sentences.map(async (one) => await claims(said, one, access, signal, timeoutMs) ?? (signal.aborted || access.isTheirs ? undefined : await claims(said, one, access, signal, Math.min(ANEW_MS, timeoutMs)))))
+  const sent = await Promise.all(sentences.map(async (one) => {
+    const is = await claims(said, one, access, signal, timeoutMs)
+    if (is !== undefined || signal.aborted) return is
+    if (onlyAsked && !soundsSent(one)) return false
+    return access.isTheirs ? undefined : await claims(said, one, access, signal, Math.min(ANEW_MS, timeoutMs))
+  }))
   return sentences.filter((_, i) => sent[i] === false)
 }

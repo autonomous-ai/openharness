@@ -558,7 +558,7 @@ export function openSays(talk: Talking): Says {
     const isOfThis = isIts && isOfIt(heard, `${turn.also?.text ?? ''} ${d ? `${d.question} ${d.spoken}` : ''}`)
     const unsaid = all.find((one) => !one.endsWith('?') && ((asksFact(heard) ? leavesUntold : saysUntold)(one, agents.map(({ id }) => talk.nameOf(id))) || (isOfThis && foundNothing(one)))), offers = all.find((one) => one.endsWith('?') && !hasThemDo(one) && (offersToAsk(one) || agents.some(({ id }) => passesOn(one, talk.nameOf(id)))))
     // What the model claimed was taken out as nobody wrote it: what is left tells nothing, and that is no answer either. Not where they have heard the answer, as it was said before the rest was written.
-    const isNothing = isOfThis && !saidIn(turn) && (all.every((one) => one.endsWith('?') || isTheirDoubt(heard, one)) || said === missingTime(heard, talk.tongue) || plain(untagged(said)) === plain(untagged(SAID.noAnswer[talk.tongue]))) && namedIn(agents, said).every(({ id }) => id === whose)
+    const isNothing = isOfThis && !saidIn(turn) && (all.every((one) => one.endsWith('?') || isTheirDoubt(heard, one)) || said === missingTime(heard, talk.tongue) || [SAID.noAnswer, SAID.notSure].some((none) => plain(untagged(said)) === plain(untagged(none[talk.tongue])))) && namedIn(agents, said).every(({ id }) => id === whose)
     const one = unsaid ?? offers ?? (isNothing ? '' : undefined)
     if (one === undefined || (isIts && isOfNone(heard)) || (isIts && namedIn(agents, heard).some(({ id }) => id !== whose))) return undefined
     const its = namedIn(agents, one), named = its.length || !asksFact(heard) ? its : namedIn(agents, heard)

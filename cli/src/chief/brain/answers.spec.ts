@@ -102,7 +102,7 @@ describe('an answer to a question that claims to have sent or done something', (
       expect(devices.sends).toHaveLength(n)
       // What became of what they have just sent code may know by itself.
       if (asked.length === told) continue
-      expect(said).toBe(isSo || 'I have no answer to that.')
+      expect(said).toBe(isSo || "I can't say that for sure.")
       expect(asked.at(-1)).toMatch(/^You sent nothing just now/)
       talk.line({ over: 'silence' })
     }
