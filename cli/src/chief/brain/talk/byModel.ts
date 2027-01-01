@@ -10,6 +10,7 @@ import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LAST_WORDS, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
 import { alike, isBreach, isIdea } from '../check.js'
 import { asksTheQuestion, asksNamed, clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, promisesEach, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, asksAgain, asksOfIt, asksOptions, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, asksHowOneIs, asksWhether, asksNicely, saysTheOther } from '../heard.js'
+import { asksJustSo } from '../heard.js'
 import { callsChief, asSaid, withJoin } from '../lead.js'
 import { hasLeftOut, saysKept, veiled, VEILED_BY } from '../notAloud.js'
 import { mentioned, NAMED } from '../names.js'
@@ -468,8 +469,15 @@ export function openByModel(talk: Talking): ByModel {
       }))
       return [...new Set([...shown.slice(-QUOTED_LINES).map((one) => outward(one, { most: QUOTED_LETTERS, flat: true })), ...wrote_.flat()])]
     }
+    /** They asked for it word for word, and so it stands in what the model was shown or Chief has just said: true words were struck for what they tell of (2027-01-01). */
+    const isJustSo = (sentence: string): boolean => {
+      if (acting || maybe || turn.sent.length || !asksJustSo(heard)) return false
+      const one = plain(sentence.replace(/\[\w+\]\s*/g, '').replace(/^[^"“:]{0,60}(?::\s*|\s(?=["“]))/u, ''))
+      return one.split(' ').length >= 2 && [...written, ...wrote, ...turn.found ?? [], ...talk.past.slice(-3).map(({ said }) => said)].some((its) => ` ${plain(its.replace(/\[\w+\]\s*/g, ''))} `.includes(` ${one} `))
+    }
     /** Whether each sentence is so: of what went, and of what it has an agent say. */
     const readOf = (sentence: string): Read => {
+      if (isJustSo(sentence)) return IS_SO
       const its = claimOf(sentence), one = sentence.replace(/\[\w+\]\s*/g, '').trim(), who = talk.wroteSo === undefined || did() ? [] : quotedIn(one, names_())
       if (!who.length) return its
       const had = quotes.get(one)

@@ -71,6 +71,11 @@ describe('what they only spoke of did not go, whatever that agent was told befor
     await before(); await say('How long is the trailer?')
     expect(await hear('Did Shop get that?')).toMatch(/Shop is busy, and gets it when it finishes\.$/)
   })
+  it.each(['Did both of them get that?', 'Did they both get that?', 'Do both have that?', 'Did they get that?', 'Hai bên nhận được chưa?'])('one word to two of them: "%s", and both have it, no more', async (asks) => {
+    await say('Tell Shop and Site to close early on Friday.'); expect(sent()).toHaveLength(2)
+    answer = 'Both are at work on it now.'
+    expect(await hear(asks)).toMatch(/^Shop (?:and|với|và) Site (?:both )?(?:have it|have that|nhận được rồi|đều nhận được rồi).*close early on Friday\.$/)
+  })
   it.each(['Shop should know that.', 'Shop should get that.'])('"%s", and whether it does: nothing goes before their yes', async (words) => {
     await before(); await say(words)
     expect([await hear('Does Shop know that?'), sent()]).toEqual([expect.stringMatching(/^Shop doesn't have that yet\. .*\?$/), [TRAILER]])

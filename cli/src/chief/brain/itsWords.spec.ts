@@ -19,10 +19,13 @@ const begin = async (): Promise<void> => {
   const session = { ask: async (text: string) => { asks++; put = text; const turn = talk.turn(); if (asksIt && turn) { const { words, to } = asksIt; asksIt = undefined; await delivery.ask(turn, { agents: [to], words, isWanted: true }) } if (found) Object.assign(talk.turn()!, { looks: ['read_agent'], hasFound: true }); return { text: written(`${says.length > 1 ? says.shift()! : says[0]!}`, text), tokens: 1 } }, close: async () => {} }
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {},
-    reads: async ({ d }) => (reading === undefined ? undefined : { options: d.options.map(() => 0.01), ways: { own: 0.01, later: 0.01, over: 0.01, else: 0.95 } }), orders: async () => isOrder, whom: async () => odds, claims: async ({ sentences }) => [...sentences], wroteSo: async ({ sentence, who, wrote }) => { read = { who, wrote }; return !made.includes(sentence) }, bears: async ({ sentences }) => sentences.filter(borne),
+    reads: async ({ d }) => (reading === undefined ? undefined : { options: d.options.map(() => 0.01), ways: { own: 0.01, later: 0.01, over: 0.01, else: 0.95 } }), orders: async () => isOrder, whom: async () => odds, claims: async ({ sentences }) => sentences.filter((one) => !struck.test(one)), wroteSo: async ({ sentence, who, wrote }) => { read = { who, wrote }; return !made.includes(sentence) }, bears: async ({ sentences }) => sentences.filter(borne),
   })
 }
 let reading: 'else' | undefined
+/** What the reader of claims takes for untrue. */
+let struck = /^(?!)/u
+beforeEach(() => { struck = /^(?!)/u })
 /** What the model has an agent asked with its next answer. */
 let asksIt: { to: string; words: string } | undefined
 beforeEach(() => { asksIt = undefined })
@@ -1059,5 +1062,24 @@ describe('a yes or a no alone behind something small they had asked is never met
     says = ['The buttons are square on every page now.']
     await say('How are the buttons now?')
     expect([await then('Ừ.'), wentNow()]).toEqual(['', []])
+  })
+})
+describe('said again word for word, because they asked for it', () => {
+  it.each(['Could you repeat it word for word?', 'Could you repeat that, word for word, please?'])('"%s" is said by code, just as it was', async (heard) => {
+    reader.write(agent('Otter'), 'agent', 'Lift your colors, ride the wind!')
+    says = ['Otter wrote: Lift your colors, ride the wind!']
+    const first = await say('What did Otter write?'), model = asks
+    struck = /colors|crates/u
+    expect([await say(heard), asks]).toEqual([first, model])
+  })
+  it.each(['What did Otter write, word for word?', 'Otter viết nguyên văn là gì vậy?'])('"%s": what the agent wrote passes, and nothing else does', async (heard) => {
+    reader.write(agent('Otter'), 'agent', 'Lift your colors, ride the wind!')
+    says = ['Otter wrote: Lift your colors, ride the wind!']
+    expect(await say('What did Otter write?')).toContain('ride the wind')
+    struck = /colors|crates/u
+    says = ['Otter wrote: Lift your colors, ride the wind!']
+    expect(await say(heard)).toContain('Lift your colors, ride the wind!')
+    says = ['I have just sent the crates.', 'I have just sent the crates.']
+    expect(await say(heard)).not.toContain('sent the crates')
   })
 })

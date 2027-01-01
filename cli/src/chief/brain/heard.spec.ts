@@ -513,8 +513,8 @@ describe('a goodbye, with what people say around it', () => {
 
 // "Say it." after "Shall I tell Van …?" had the offer again: it was read as "say it again" (2026-12-30).
 describe('they want it said again, or said', () => {
-  it.each(['Say it again.', 'Say that once more please.', 'Can you say that again slowly?', 'Could you say it slower for me?', 'Say it for me one more time.', 'Repeat that for me please.', 'Repeat it.', 'Once more please.', 'Pardon me?', 'Nói lại xem nào.', 'Nhắc lại đi em.'])('"%s": again', (words) => { expect(asksAgain(words)).toBe(true) })
-  it.each(['Say it.', 'Say that.', 'Say it, please.', 'Say it for me.', 'Please say that.', 'Nói đi.'])('"%s" does not ask for it again', (words) => { expect(asksAgain(words)).toBe(false) })
+  it.each(['Say it again.', 'Say that once more please.', 'Can you say that again slowly?', 'Could you say it slower for me?', 'Say it for me one more time.', 'Repeat that for me please.', 'Repeat it.', 'Once more please.', 'Pardon me?', 'Nói lại xem nào.', 'Nhắc lại đi em.', 'Could you repeat it word for word?', 'Can you repeat that word for word, please?', 'Repeat it exactly.', 'Nhắc lại nguyên văn đi.'])('"%s": again', (words) => { expect(asksAgain(words)).toBe(true) })
+  it.each(['Say it.', 'Say that.', 'Say it, please.', 'Say it for me.', 'Please say that.', 'Nói đi.', 'Say it word for word.', 'What did Docs write, word for word?', 'Repeat it word for word to Docs.'])('"%s" does not ask for it again', (words) => { expect(asksAgain(words)).toBe(false) })
 })
 
 describe('what wants an answer, and nothing done', () => {
