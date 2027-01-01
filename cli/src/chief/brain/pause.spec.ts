@@ -227,6 +227,11 @@ describe('what is over in the middle of a sentence', () => {
     expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).not.toContain('what?')
     expect(devices.read.at(-1)![1]).toBeGreaterThanOrEqual(0.5)
   })
+  // Nothing comes behind it: the microphone stood open for 12 s (2027-01-01). "Hmm." and "Um." are the beginning of something.
+  it.each([['Mm.', true], ['Mm', true], ['Mm,', false], ['Mm…', false], ['Mm...', false], ['Hmm.', false], ['Um.', false], ['Mm, tell the', false]])('"%s" alone is whole: %s', async (words, isWhole) => {
+    await says(words, 0.03)
+    expect(devices.read.at(-1)![1] >= 0.5).toBe(isWhole)
+  })
   // "Tell Beacon to draft a slogan, no, wait, two." kept the microphone open for 12 s, was asked "… what?" and was not sent, 8 of 8 (2027-01-01).
   it.each(['Tell Site to draft a slogan, no, wait, two.', 'Tell Site to draft a slogan. No, wait. Two.', 'Tell Site to draft a slogan, actually, make it three.', 'Tell Site to add one picture, no, two', 'Tell Site to order 5 lamps, I mean 12.', 'Tell Site to plant ten trees, sorry, twenty five.', 'Tell Site to draft a slogan, no, um, two please.', 'Remind Site at three to draft a slogan, no, two.', 'Tell Site to draft the slogan, no, wait, two.', 'Bảo Site viết một câu, à không, hai.'])('"%s" is whole: the number is put right, and that was all', async (words) => {
     isOrder = true

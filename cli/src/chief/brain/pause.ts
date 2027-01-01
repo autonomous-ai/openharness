@@ -44,6 +44,8 @@ const TELLS_MS = 5_000
 const TOLD = { ms: 3_000, sure: 0.95 }
 /** Small talk is answered as a friend would: thought about from the look that is sure of it, and over after so long. It had waited for five seconds as well (2027-01-01). */
 const SMALL = { ms: 2_500, sure: 0.9 }
+/** "Mm." alone: nothing comes behind it, and they had waited 12 s (2027-01-01). "Hmm" and "um" are thinking. */
+const MM = /^\W*m{2,}\s*[.!]?\s*$/iu
 /** A pause is told so long after their last sound. */
 const TOLD_MS = 450
 
@@ -66,7 +68,7 @@ export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<
       if (is === undefined || now !== its || n < (its.last?.at ?? 0)) return
       // The reader took "My boss has to say that." for a half: they waited 12 s, and were asked "… what?" (2027-01-01). So it did with a number put
       // right, "…, no, wait, two.", and the order never went.
-      const least = endsInThat(its.said) || endsInCount(its.said) ? EVEN : 0
+      const least = endsInThat(its.said) || endsInCount(its.said) || MM.test(its.said) ? EVEN : 0
       const whole = Math.max(least, is.through + is.telling), chance = SILENCES[n]! < TELLS_MS ? Math.max(least, is.through) : whole
       its.last = { at: n, chance }
       if (SILENCES[n]! <= EARLY_MS && chance >= EVEN) its.stood.isWhole = true

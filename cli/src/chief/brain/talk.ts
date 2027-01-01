@@ -2151,9 +2151,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           if (line.said.ok) endedAt = talk.saidAt = talk.now()
         }
         const over = talk.voice.line(line)
-        if (over?.heard === Infinity) talk.heardWhole(over.clip.text)
+        if (over?.heard === Infinity) { talk.heardWhole(over.clip.text); talk.saidWhole(talk.feelings.words(over.clip.text)) }
         else if (over) {
-          if (!talk.dropped(over.clip)) talk.cutOff(over.clip, over.heard)
+          if (!talk.dropped(over.clip, over.heard)) talk.cutOff(over.clip, over.heard)
           talk.cutShort(over.clip.text)
           if (!talk.talking) talk.opening.changed()
         }
@@ -2210,6 +2210,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         // They may have hung up in the middle of a word: Chief thinks, and Auto answers, from here on.
         spoke()?.()
         isOver = line.over !== 'lost' && line.over !== 'elsewhere'
+        if (line.over === 'tap') talk.shutOver()
         talk.endsBy(line.over)
         if (line.over === 'elsewhere') talkEnds('elsewhere', ['they took it over at another Pro, where it goes on'])
         else talkEnds(({ silence: 'silence', tap: 'touch', end: 'goodbye', lost: 'lost' } as const)[line.over])

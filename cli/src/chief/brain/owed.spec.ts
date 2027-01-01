@@ -100,9 +100,9 @@ describe('the answer to what Chief asked for them', () => {
     }
     says = 'All right.'
     await cut(); await say('The roses are nice this year.'); await heardAll(); talk.line({ speaking: true }); await pass(3_100)
-    if (!heard) await cut()
+    await cut()
     for (const words of ['The tulips are late.', 'The lilies are late too.']) { await say(words); await heardAll(); talk.line({ speaking: true }); await pass(3_100) }
-    const all = ['All right.', ...(heard ? [] : ['Falcon says: It has 40 pages.']), 'All right.', 'All right.'].join(' | ')
+    const all = ['All right.', 'Falcon says: It has 40 pages.', 'All right.', 'All right.'].join(' | ')
     expect(clips(from)).toBe(all)
     // Nor does a talk begin with it.
     await over(); await pass(10 * 60_000)
@@ -111,15 +111,17 @@ describe('the answer to what Chief asked for them', () => {
     expect(await say('What did Falcon say?')).toContain('40 pages')
   })
   // One small word as it began, and the answer that Chief had fetched for them was never heard (2027-01-01).
-  it.each(['Mm.', 'Okay.', 'Yes?', 'And?', 'So?', 'What?', 'Sorry?', 'Hm?', 'Go on.', 'Sorry, what did it say?', 'What did it say?', 'What did you say?', 'Say that again.'])('is heard where "%s" fell as it began', async (words) => {
+  it.each(['Mm.', 'Okay.', 'Yes?', 'And?', 'So?', 'What?', 'Sorry?', 'Hm?', 'Go on.', 'Sorry, what did it say?', 'What did it say?', 'What did you say?', 'Say that again.'].flatMap((words) => [[words, 0], [words, 600]] as const))('is heard where "%s" fell %d ms after it began', async (words, ms) => {
     await asks(ROWS[0].question, ROWS[0].first); await heardAll()
     talk.line({ speaking: true }); answers(ROWS[0].answer); await pass(4_000)
     const from = devices.clips.length
-    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: false } }); says = 'All right.'
+    const { id } = devices.clips.at(-1)!
+    if (ms) { talk.line({ speaks: { id, voice: 1, began: 1 } }); await pass(ms) }
+    talk.line({ said: { id, ok: false } }); says = 'All right.'
     await say(words); await heardAll(); talk.line({ speaking: true }); await pass(10_000); await heardAll(); await pass(10_000)
     expect(clips(from).split('40 pages').length - 1).toBe(1)
   })
-  it.each(['Not now.', 'Not now, please.', 'Later.', 'Maybe later.', 'Tell me later.', 'Stop.', 'Stop it.', 'No.', 'Never mind.', 'Enough.', 'Để sau.', 'Dừng.'])('"%s" over its beginning is a no: it does not come again by itself, and is there as they ask', async (words) => {
+  it.each(['Not now.', 'Not now, please.', 'Later.', 'Maybe later.', 'Tell me later.', 'Tell me that later.', 'Stop.', 'Stop it.', 'No.', 'Never mind.', 'Enough.', 'Để sau.', 'Dừng.'])('"%s" over its beginning is a no: it does not come again by itself, and is there as they ask', async (words) => {
     await asks(ROWS[0].question, ROWS[0].first); await heardAll()
     talk.line({ speaking: true }); answers(ROWS[0].answer); await pass(4_000)
     talk.line({ said: { id: devices.clips.at(-1)!.id, ok: false } }); says = ''
@@ -138,6 +140,41 @@ describe('the answer to what Chief asked for them', () => {
     const from = devices.clips.length
     talk.line({ heard: { id: 'small', text: words } }); await pass(300); if (devices.clips.length > from) await heardAll(); talk.line({ speaking: true }); await pass(10_000)
     expect(clips(from)).toContain('40 pages')
+  })
+  // "Docs s...", "Mm.", and it never came back (2027-01-01).
+  it.each([[300, 2], [700, 2], [2_500, 1]])('is begun once more where it was cut before they heard what it says: after %d ms, %d in all', async (ms, times) => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    const from = devices.clips.length
+    talk.line({ speaking: true }); answers(ROWS[0].answer); await pass(4_000)
+    const cut = async (): Promise<void> => { const { id } = devices.clips.at(-1)!; talk.line({ speaks: { id, voice: 1, began: 1 } }); await pass(ms); talk.line({ said: { id, ok: false } }) }
+    await cut(); says = ''
+    talk.line({ heard: { id: 'mm', text: 'Mm.' } }); await pass(300); talk.line({ speaking: true }); await pass(10_000)
+    expect(clips(from).split('40 pages').length - 1).toBe(times)
+    if (times === 1) return
+    await cut(); talk.line({ heard: { id: 'mm2', text: 'Mm.' } }); await pass(300); talk.line({ speaking: true }); await pass(20_000)
+    expect(clips(from).split('40 pages').length - 1).toBe(times)
+    expect(await say('What did Falcon say?')).toContain('40 pages')
+  })
+  const cutAfter = async (ms: number): Promise<number> => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    talk.line({ speaking: true }); answers(ROWS[0].answer); await pass(4_000)
+    const { id } = devices.clips.at(-1)!, from = devices.clips.length
+    if (ms) { talk.line({ speaks: { id, voice: 1, began: 1 } }); await pass(ms) }
+    talk.line({ said: { id, ok: false } })
+    return from
+  }
+  it.each(['What?', 'Sorry?', 'Huh?', 'Say that again.', 'What was that?'])('"%s" behind the first sound of it is answered with it at once, and then not once more', async (words) => {
+    const from = await cutAfter(600)
+    expect(await say(words)).toContain('40 pages')
+    await heardAll(); talk.line({ speaking: true }); await pass(20_000); await over(); await pass(10 * 60_000)
+    expect(clips(from).split('40 pages').length - 1).toBe(1)
+  })
+  it.each([0, 600, 1_200])('tapped shut %d ms into it, it does not begin a talk again', async (ms) => {
+    const from = await cutAfter(ms)
+    await over('tap'); await pass(10 * 60_000)
+    expect(clips(from)).toBe('')
+    talk.line({ touch: 'talk' }); says = 'I do not know.'
+    expect(await say('What did Falcon say?')).toContain('40 pages')
   })
   it.each(['Mm.', 'And then', 'Hold on.'])('and never on top of what they say next: "%s"', async (words) => {
     await asks(ROWS[0].question, ROWS[0].first); await heardAll()
