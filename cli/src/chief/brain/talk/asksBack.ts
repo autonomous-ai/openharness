@@ -25,7 +25,7 @@ import { STANDS } from '../refused.js'
 import { narrows, wantsAll } from '../narrows.js'
 import { askedIn, asksNow, asTold, isRemark, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingIn, lastingOf } from '../lasting.js'
-import { eachSaid, joined, splitFor } from '../eachOwn.js'
+import { eachAsked, eachSaid, joined, splitFor } from '../eachOwn.js'
 import { justOf, saysIt, saysThem, talkOfWhom } from '../saidWhom.js'
 import { isUnnamed, pointsAt, whichThingSaid } from '../thatOne.js'
 import { lowered, REMOVES, staysOf, withLimit, saysWhatStays, behindAnswer, blindSaid, goesOf, goesSaid, hasAll, isHalfLimit, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, yesInItsWords, type Second } from '../second.js'
@@ -453,8 +453,8 @@ export function openAsksBack(talk: Talking): AsksBack {
   const stoodFor: AsksBack['stoodFor'] = (d) => {
     const at = askedAt(d), past = at < 0 ? [] : talk.past.slice(at + 1)
     if (past.some((one) => isReadBack(one, d))) return undefined
-    // "Louder", "Lamp, use only the first two." and "The rest tomorrow." are of something else, and half a limit is none.
-    return standsWith(d, past.filter((one) => one.stands?.later === undefined && one.stands?.rest === undefined && !setsLoudness(one.heard) && !asksRest(one.said) && !isToAnother(one.heard, d) && !isHalfLimit(behindAnswer(one.heard), talk.reader.agents().map(({ name }) => name))), talk.tongue)
+    // "Louder", "Lamp, use only the first two." and "The rest tomorrow." are of something else, and half a limit is none. So is "sorry, white", put to them for the one who got the last answer.
+    return standsWith(d, past.filter((one) => (one.stands === undefined || isToIts(one.stands, d)) && one.stands?.later === undefined && one.stands?.rest === undefined && !setsLoudness(one.heard) && !asksRest(one.said) && !isToAnother(one.heard, d) && !isHalfLimit(behindAnswer(one.heard), talk.reader.agents().map(({ name }) => name))), talk.tongue)
   }
   const asBefore: AsksBack['asBefore'] = (turn, d, words) => {
     const held = heldOf(d)
@@ -488,7 +488,10 @@ export function openAsksBack(talk: Talking): AsksBack {
     const agents = talk.reader.agents(), its = splitFor(agents, second.words, second.agents)
     if (its?.length === 1) return { ...second, key: keyOf(second.agents, its[0]!.message), words: its[0]!.message }
     if (its || turn.second) return second
-    const all = [second, ...(turn.seconds?.all ?? []).slice(1)], to = all.flatMap((one) => one.agents), said = new Set(to).size === to.length ? joined(agents, all, talk.nameOf) : undefined
+    // The model has written of one of them so far, or of one alone: what the other may not get without a yes either is in the same question. It had been lost without a word.
+    const asked = eachAsked(agents, turn.whole ?? turn.heard, talk.nameOf), at = (one: { agents: string[] }): number => asked?.each.findIndex(({ agents: of }) => of.some((id) => one.agents.includes(id))) ?? 0
+    const waits = (turn.seconds?.all ?? []).slice(1), others = waits.length ? [] : (asked?.each ?? []).filter((one) => !one.agents.some((id) => second.agents.includes(id) || turn.sent.some(({ agent }) => agent === id)) && lastingOf(one.words) !== undefined)
+    const all = [second, ...waits, ...others].sort((a, b) => at(a) - at(b)), to = all.flatMap((one) => one.agents), said = new Set(to).size === to.length ? joined(agents, all, talk.nameOf) : undefined
     return said === undefined || !isHeardWhole(eachSaid(said, talk.tongue)) ? second : { key: keyOf(to, said), agents: to, words: said }
   }
   /** What they said to the question that is open, where the model left it out of what it wanted to send: "Everything but the soups." had "Delete the old dishes." read back, and the yes to that deleted
