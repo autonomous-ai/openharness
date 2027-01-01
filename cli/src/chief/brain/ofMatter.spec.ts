@@ -280,7 +280,7 @@ describe('a question that Chief told of in its own words, while they talk of it,
   const TOLD = '[calm] Garden wants to know which picture for the postcard: the white orchid close-up or the wide garden view.', WHAT = 'Okay, what does garden want?'
   const alone = async (isVi = false): Promise<Decision> => {
     const spoken = isVi ? 'Bưu thiếp dùng ảnh cận hoa lan hay ảnh toàn khu vườn?' : 'Which picture for the postcard, the white orchid close-up or the wide garden view?'
-    const d = asked(garden, spoken, isVi ? ['Ảnh cận hoa lan', 'Ảnh toàn khu vườn'] : ['White orchid close-up', 'Wide garden view'], spoken, isVi ? 'ảnh bưu thiếp' : 'postcard picture')
+    const d = asked(garden, spoken, isVi ? ['Ảnh cận hoa lan', 'Ảnh toàn khu vườn'] : ['White orchid close-up', 'Wide garden view'], spoken, isVi ? 'ảnh bưu thiếp' : 'postcard picture', isVi ? { why: 'Nhìn nhẹ mắt hơn.' } : {})
     talk.changed(); await pass(500)
     return d
   }
@@ -306,6 +306,86 @@ describe('a question that Chief told of in its own words, while they talk of it,
     const from = asks.length; await say(words, '[curious] Which one?')
     expect(asks.slice(from).join()).not.toContain(`They were just asked ${d.id}`)
     expect(devices.sends).toEqual([])
+  })
+  it.each(['So what do you suggest?', 'Any suggestions?', 'What do you think?', 'What would you recommend?', 'Any ideas?', 'And what is your suggestion?'])('"%s" asks for the one that Chief would take, with its reason', async (words) => {
+    await alone(); await say(WHAT, TOLD); await say('And why does it ask?', '[calm] The printer needs one picture.')
+    expect(await say(words, '[calm] Hm.')).toMatch(/white orchid close-up.*lighter/i)
+  })
+  it.each(['Em đề xuất gì?', 'Có gợi ý gì không?', 'Em nghĩ sao?', 'Em chọn cái nào?', 'Theo em thì sao?'])('so does "%s"', async (words) => {
+    await alone(true); await say('Garden cần gì vậy?', '[calm] Garden hỏi bưu thiếp dùng ảnh nào: cận hoa lan hay toàn khu vườn.')
+    expect(await say(words, '[calm] Hừm.')).toMatch(/cận hoa lan/i)
+  })
+  it('"Em đã chọn cái nào rồi?" is of what Chief took for them', async () => {
+    await alone(true); await say('Garden cần gì vậy?', '[calm] Garden hỏi bưu thiếp dùng ảnh nào: cận hoa lan hay toàn khu vườn.')
+    expect(await say('Em đã chọn cái nào rồi?')).toBe('Chưa tự quyết gì cả.')
+  })
+  describe('a question of theirs about it gets its answer, and the question is not read out for it', () => {
+    const OWN = '[calm] It needs your pick by noon — the white orchid close-up, pale and soft, or the wide garden view, more colour.', CARD_ = 'Which picture for the postcard, the white orchid close-up or the wide garden view?'
+    const VI = 'Bưu thiếp dùng ảnh cận hoa lan hay ảnh toàn khu vườn?', OWN_VI = '[calm] Garden cần chọn ảnh trước trưa: ảnh cận hoa lan thì nhẹ, hay ảnh toàn khu vườn thì nhiều màu.'
+    it.each([
+      ['Which picture has more colour?', 'The wide garden view, though small print is hard to read on it.'],
+      ['Is the close-up sharp enough?', 'Yes, the close-up is sharp at that size.'],
+      ['How big is the postcard?', 'The postcard is six inches wide.'],
+    ])('told in words of its own, "%s": what the model answers is heard, and ends there', async (words, answer) => {
+      await alone(); await say(WHAT, OWN)
+      expect(await say(words, `[calm] ${answer}`)).toBe(answer)
+      expect(devices.sends).toEqual([])
+    })
+    it('and what they pick behind that goes', async () => {
+      const d = await alone(); await say(WHAT, OWN); await say('Which picture has more colour?', '[calm] The wide garden view has more colour.')
+      expect(await say('The close-up then.', '[calm] The close-up it is.')).toMatch(/^Shall I tell garden:/)
+      await say('Yes.')
+      expect([decisions.get(d.id)?.how !== undefined, devices.sends.length]).toEqual([true, 1])
+    })
+    it.each(['What do you mean?', 'So, the close-up?'])('"%s", asked back by the model, is not that question: nobody is asked', async (back) => {
+      await alone(); await say(WHAT, OWN); await say('Which picture is sharper?', `[curious] ${back}`)
+      expect(devices.sends).toEqual([])
+    })
+    it.each(['What time does the library open?', 'Which market is open on Sunday?'])('"%s" is of something else, and goes to no agent', async (words) => {
+      await alone(); await say(WHAT, OWN); await say(words, `[curious] ${CARD_}`)
+      expect(devices.sends).toEqual([])
+    })
+    it('so it is in Vietnamese', async () => {
+      await alone(true); await say('Garden cần gì vậy?', OWN_VI)
+      expect(await say('Ảnh nào nhiều màu hơn?', '[calm] Ảnh toàn khu vườn nhiều màu hơn.')).toBe('Ảnh toàn khu vườn nhiều màu hơn.')
+    })
+    it.each([true, false])('where the model only reads the question again, its agent is asked at once (read out before: %s)', async (isRead) => {
+      const d = await alone()
+      if (isRead) { talk.line({ touch: 'next', decision: d.id }); await pass(3_000); heardAll(); await pass(500) } else await say(WHAT, OWN)
+      const said = await say('Which picture is sharper?', `[curious] ${CARD_}`)
+      expect(said).toMatch(/I'm asking garden\.$/i)
+      expect(said).not.toContain('?')
+      expect(devices.sends.map((one) => [one.agentId, one.text.split('\n')[0]])).toEqual([[garden.id, 'Which picture is sharper?']])
+      expect(decisions.get(d.id)?.how).toBeUndefined()
+    })
+    it('in Vietnamese as well', async () => {
+      await alone(true); await say('Garden cần gì vậy?', OWN_VI)
+      const said = await say('Ảnh nào nét hơn?', `[curious] ${VI}`)
+      expect([said.endsWith('Để hỏi garden.'), said.includes('?'), devices.sends.length]).toEqual([true, false, 1])
+    })
+    it('what garden wrote of it before is looked for first, and no agent is asked where it tells that', async () => {
+      await alone(); reader.write(garden, 'agent', 'The close-up picture is the sharper one, 600 dots to the inch.')
+      await say(WHAT, OWN)
+      const said = await sayAnew('Which picture is sharper?', `[curious] ${CARD_}`, '[calm] The close-up is sharper.')
+      expect([said.endsWith('The close-up is sharper.'), said.includes('?'), devices.sends]).toEqual([true, false, []])
+    })
+    it.each(['Read me the question again.', 'What was the question?', 'What are the options?', 'Say that again?', 'What does garden want from me?'])('only where they ask for it is it read: "%s"', async (words) => {
+      const d = await alone(); talk.line({ touch: 'next', decision: d.id }); await pass(3_000); heardAll(); await pass(500)
+      expect(await say(words, `[curious] ${CARD_}`)).toMatch(/close-up.*wide garden view/i)
+      expect(devices.sends).toEqual([])
+    })
+    it('of one that they have not heard yet the question still comes behind the answer', async () => {
+      await alone()
+      expect(await say('Is the postcard picture sharp enough?', '[calm] The postcard picture is sharp enough.')).toContain(CARD_)
+    })
+  })
+  it.each(['So what do you suggest?', 'Any ideas?'])('"%s" is a wish for an idea where no question is talked of', async (words) => {
+    await alone(); expect(await say(words)).toMatch(/^Nothing good enough yet/)
+    await say(WHAT, TOLD); await say('What does shop do now?', '[calm] Shop sorts the coats.'); expect(await say(words)).toMatch(/^Nothing good enough yet/)
+  })
+  it.each(['What should we do next?', 'Any other ideas?', 'Give me a new idea.'])('and "%s" always is', async (words) => {
+    await alone(); await say(WHAT, TOLD)
+    expect(await say(words)).toMatch(/^Nothing good enough yet/)
   })
   it('"The other one then." is of it behind the one that Chief would take', async () => {
     const d = await alone()

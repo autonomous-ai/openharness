@@ -602,7 +602,7 @@ export const asksWhy = (words: string): boolean => WHY.test(plain(words))
 const WHY_NOT = /^(?:(?:but|and|so|then|ok|okay|hm+|well|oh|chief|mà|nhưng|vậy|thế|ủa|ơ) )*(?:why not|why (?:don t|do not|shouldn t|can t|won t|not) (?:we|i|you|they|it)|(?:(?:tại|vì) )?sao (?:(?:lại|mình|anh|em|ta|chúng ta) )*(?:không|chưa)) (?!(?:then|chief|please|really|indeed|em|anh|chị|nhỉ|ta|chứ|ha|nhé|nha) ?$)/u
 export const asksWhyNot = (words: string): boolean => { const all = words.split(/[,.;!?…]+\s+/u), last = plain(all.at(-1)!); return WHY_NOT.test(`${last} `) && !/^(?:.* )?(?:why not|sao không|sao chưa)$/u.test(last) && !all.slice(0, -1).some(isYes) }
 /** They ask for Chief's own view, and of nothing but [about], which is before them. "I don't know" before it says why they ask. */
-export const asksViewOf = (words: string, about: string): boolean => asksView(words) && within(words, `${about} don know clue think recommend suggest prefer advise pick choose choice opinion view advice take yourself idea better best gut`)
+export const asksViewOf = (words: string, about: string): boolean => asksView(words) && within(words, `${about} don know clue think recommend suggest prefer advise pick choose choice opinion view advice take yourself idea better best gut theo`)
 /** So they do of [d], which is before them, whose agent is [name]: code has that. "Which one did you recommend earlier?" asks of more. */
 export const asksViewOn = (words: string, d: Pick<Decision, 'question' | 'spoken' | 'options' | 'topic'>, name: string): boolean => asksViewOf(words, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${name}`)
 const RETRY = has('again|retry|resend|once more|gửi lại|thử lại|lần nữa')
@@ -1507,7 +1507,15 @@ export const asksAgain = (words: string): boolean => { const all = parted(words)
 /** "Huh?" was a sound to code, and got nothing for good. */
 const ONE_SOUND = /^\W*(?:huh|hm+|eh|what|sorry|pardon|hả|hở|hử|gì)\s*\?+\s*$/iu
 // No sounds before it: "uh, huh?" would be every "uh-huh".
-const AGAIN = new RegExp(`^${led(['joins', 'calls', 'okays', 'stops'], 'excuse me|oh|well')}(?:what (?:was|did) (?:said|that|it|the question|you (?:just )?(?:say|ask|said)|chief say)(?: (?:again|just now|to me|before))*|what(?: s| is) the question(?: again)?|(?:can|could) you (?:say|repeat) (?:it|that)(?: again)?(?: please)?|say (?:it |that )?(?:again|once more)|i (?:didn t|did not|couldn t) (?:hear|catch|get|understand)(?: (?:you|that|it|what you said))?|(?:one|once) more(?: time)?|sorry|what|huh|excuse me|(?:em )?(?:vừa )?nói (?:gì|cái gì)(?: (?:vậy|thế|đó))?|nghe không (?:rõ|kịp)|không nghe (?:rõ|kịp|thấy))$`, 'u')
+const AGAIN = new RegExp(`^${led(['joins', 'calls', 'okays', 'stops'], 'excuse me|oh|well')}(?:what (?:was|did) (?:said|that|it|the question|you (?:just )?(?:say|ask|said)|chief say)(?: (?:again|just now|to me|me|before))*|what(?: s| is) the question(?: again)?|(?:can|could) you (?:say|repeat) (?:it|that)(?: again)?(?: please)?|say (?:it |that )?(?:again|once more)|i (?:didn t|did not|couldn t) (?:hear|catch|get|understand)(?: (?:you|that|it|what you said))?|(?:one|once) more(?: time)?|sorry|what|huh|excuse me|(?:em )?(?:vừa )?nói (?:gì|cái gì)(?: (?:vậy|thế|đó))?|nghe không (?:rõ|kịp)|không nghe (?:rõ|kịp|thấy))$`, 'u')
+
+const WHAT_WAS_ASKED = new RegExp(`^${led(['joins', 'calls', 'okays', 'stops'], 'excuse me|oh|well')}(?:what did you (?:just )?want(?: (?:to know|to ask|from me|me to (?:say|answer)))?|(?:tell|ask|told|to) (?:who|whom|which one)(?: (?:what|again|exactly))?|(?:who|which one|which|whom)(?: (?:was|is) (?:it|that|this)(?: (?:for|to|again|about))?)?|tell (?:them|it|him|her) what|(?:em |chief )?(?:vừa |mới )?(?:nãy )?(?:hỏi|nói|nhắn|bảo) (?:gì|cái gì|ai|cho ai|đứa nào|cái nào)(?: (?:vậy|thế|đó|cơ|nhỉ|ạ))*|(?:cái|đứa|ai|con) nào(?: (?:vậy|thế|đó|cơ|nhỉ|ạ))*|ai (?:vậy|thế|cơ))$`, 'u')
+/** They ask what Chief has just asked them, or of whom that was: "Tell who?" It is for where Chief had offered something, and tells nothing anywhere else. */
+export const asksWhatAsked = (words: string): boolean => asksAgain(words) || WHAT_WAS_ASKED.test(plain(words))
+
+const ADDS_TO = /^(?:(?:oh|ok|okay|yes|à|ừ) )*(?:and|also|plus|và|cả|thêm)(?= )| (?:too|as well|also|nữa)$/u
+/** "And for the evening texts as well." Behind an order, it adds to that. */
+export const addsToIt = (words: string): boolean => ADDS_TO.test(plain(words))
 
 const WHAT_IT_WAS = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays'])}(?:what (?:was|is|s) (?:it|that|the question|the thing)(?: (?:about|again|then|you (?:asked|wanted)))*|what did you (?:just )?(?:ask|want)(?: me)?(?: again)?|(?:câu hỏi|chuyện đó|việc đó|cái đó|hồi nãy|nãy) (?:là )?(?:hỏi )?gì(?: (?:vậy|thế|nhỉ|đó))*)$`, 'u')
 /** "So, what was it?": the question that they had put off, and not what Chief said to that. */

@@ -176,7 +176,7 @@ const MOST_WORDS = Math.max(24, ...[...CHIEFS.keys()].map((one) => one.split(' '
 /** What it says as their word goes, which nobody else says: what came of it follows in the same breath. */
 const GOES = new Set([...GOT.en, ...GOT.vi].map((one) => plain(one.replace(/\[\w+\] ?/g, ''))))
 /** What it says of whoever took their word, or would (speech.ts WENT_TO, answerSaid), to its full stop: with none to be heard, what follows may be theirs. */
-const TOOK = [/^(?:Told|Asked) ([^:]+): .+\.$/iu, /^Đã (?:nhắn|hỏi) ([^:]+): .+\.$/iu, /^(?:Sent to|Done, it is with) (.+)[.!]$/iu, /^Gửi cho (.+) rồi nhé[.!]$/iu, /^[^,]+(?:,[^,]+)*, sent to ([^,]+)\.$/iu, /^[^,]+(?:,[^,]+)*, gửi cho ([^,]+) rồi\.$/iu, /^It is with (.+) now[.!]$/iu, /^(.+) (?:nhận được rồi|có rồi nhé)[.!]$/iu]
+const TOOK = [/^(?:Told|Asked) ([^:]+): .+\.$/iu, /^Đã (?:nhắn|hỏi) ([^:]+): .+\.$/iu, /^(?:Sent to|Done, it is with) (.+)[.!]$/iu, /^Gửi cho (.+) rồi nhé[.!]$/iu, /^[^,]+(?:,[^,]+)*, sent to ([^,]+?)(?:, with .+)?\.$/iu, /^[^,]+(?:,[^,]+)*, gửi cho ([^,]+) rồi(?:, kèm .+)?\.$/iu, /^It is with (.+) now[.!]$/iu, /^(.+) (?:nhận được rồi|có rồi nhé)[.!]$/iu]
 /** "Sent to me", "sent to the printer": with nothing of Chief's before it, that is a person's. */
 const NO_NAME = /^(?:the|a|an|my|your|our|his|their|me|you|us|him|her|them|it|this|that|these|those|everyone|cái|con|anh|em|chị|tôi|mình|nó|họ|mọi người)(?: |$)/iu
 /** [alone]: with nothing of Chief's before it a person may say most of them. */

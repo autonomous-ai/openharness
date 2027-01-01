@@ -2791,6 +2791,38 @@ describe('how long they are waited for as they stop', () => {
     other.pro.pro.recorded(true)
     expect(other.pro.logged.at(-1)).toMatch(/told=- sounds=1 last=1200ms long=150ms voiced=120ms$/)
   })
+  // Behind a knock in the room the microphone had stayed open for 2.4 s, until the recognizer was known to have listened to a second without a word (2027-01-01).
+  const knock = async (isBehind = 0, farMs = 0) => {
+    const { desk, lines, pro } = recording(), at = await stops(pro, 'Tell the shop to paint the sign.'), wait = (ms: number) => pass(at + ms - performance.now())
+    desk.through(perhaps(lines)[0]!.id, { chance: 1, ready: true })
+    // The sound goes on coming, [isBehind] late, and nothing is told of it.
+    const comes = setInterval(() => { pro.words = { ...pro.words!, ...(farMs && { farMs }), behindMs: performance.now() - isBehind - pro.words!.listenedMs } }, 50)
+    await wait(1_500)
+    pro.control('resume')
+    await wait(2_050)
+    pro.control('pause')
+    return { pro, lines, at, wait, ends: () => { clearInterval(comes); return over(pro, at)[0] } }
+  }
+  it('a short sound holds it no longer than a word in it takes to be told', async () => {
+    const { wait, ends } = await knock()
+    await wait(5_000)
+    const ended = ends()
+    expect(ended).toBeGreaterThanOrEqual(1_600 + 1_300)
+    expect(ended).toBeLessThanOrEqual(1_600 + 1_450)
+  })
+  it('a soft "But..." in it, told as late as it can be, is waited for', async () => {
+    const { pro, wait, ends } = await knock()
+    await wait(1_600 + 1_250)
+    pro.words = { ...pro.words!, text: 'Tell the shop to paint the sign. But', behindMs: 100, listenedMs: performance.now() - 100 }
+    pro.pro.listened()
+    await wait(3_600)
+    expect(ends()).toBeUndefined()
+  })
+  it.each([['the sound reaches this computer late', 500, 0], ['the recognizer is far away', 0, 400]])('and where %s, so much longer', async (_, isBehind, farMs) => {
+    const { wait, ends } = await knock(isBehind, farMs)
+    await wait(1_600 + 1_700)
+    expect(ends()).toBeUndefined()
+  })
   it('and where one of them was their voice, its first word is waited for', async () => {
     const { desk, lines, pro } = recording(), at = await stops(pro, 'Tell the shop to paint the sign.'), look = (text = pro.words!.text) => { pro.words = { ...pro.words!, text, behindMs: 250, listenedMs: performance.now() - 250 }; pro.pro.listened() }
     desk.through(perhaps(lines)[0]!.id, { chance: 1, ready: true })

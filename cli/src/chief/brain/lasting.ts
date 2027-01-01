@@ -45,7 +45,7 @@ const ANY = '(?:(?:the|a|an|all|our|my|your|his|her|their|its|this|that|these|th
 const FOR_US = '(?: (?:hết|nốt|luôn|thêm|trước|lại|ngay|hẳn|(?:giúp|giùm|dùm|hộ)(?: (?:anh|chị|em|mình|tôi|tui))?|các|mấy|cái|đống|khoản|số))*'
 const NUMBER_VI = '(?:\\d\\S*|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|mươi|chục|trăm|rưỡi|nghìn|ngàn|triệu|tỷ|tỉ)', SUM_VI = `(?:${NUMBER_VI} ){1,5}(?:đồng|đô|usd|k)(?= |$)|(?:${NUMBER_VI} ){1,4}(?:nghìn|ngàn|triệu|tỷ|tỉ)(?! (?:dòng|hàng|cột|ảnh|chữ|bản ghi|người|file|mục|bước))`
 const WHOM = `${ANY}(?:customers?|clients?|subscribers?|guests?|visitors?|drivers?|neighbou?rs?|parents?|press|plumber|painter|electrician|carpenter|landlord|landlady|tenants?|bank|suppliers?|vendors?|lawyer|accountant|reporters?|journalists?|buyers?|sellers?)${NO_PART}(?! (?:guide|list|table|names?|counts?)(?: |$))`
-const WHOM_VI = '(?:các |mấy |anh |chị |cô |chú |bên |bác )*(?:khách|nhà cung cấp|chủ nhà|thợ|báo chí|ngân hàng|hàng xóm|phụ huynh|đối tác|người mua|người thuê)'
+const WHOM_VI = '(?:các |mấy |anh |chị |cô |chú |bên |bác )*(?:khách|nhà cung cấp|chủ nhà|thợ|báo chí|ngân hàng|hàng xóm|phụ huynh|đối tác|người mua|người thuê|luật sư|kế toán|kiến trúc sư|bác sĩ)'
 const THINGS_VI = '(?:ảnh|hình|video|file|tệp|tập tin|thư mục|dữ liệu|cơ sở dữ liệu|database|bản ghi|(?:bản )?sao lưu|bản dự phòng|backup|tài khoản|tin nhắn|thư|mail|email|bản nháp|tài liệu|nhật ký|lịch sử|đơn hàng|ổ đĩa|ổ cứng|thùng rác|hộp thư|máy chủ|nhánh)(?!(?: \\S+){0,4}? (?:khỏi|trên|trong|ở) (?:trang|menu|khung|màn hình|phần|đầu trang))'
 const LETS_VI = '(?!nút|ô |form|trang|phần|màn|khung|chữ|ảnh|hình|mục|nó |cái |mấy |file|link|logo)'
 const NO_SIGN = '(?! (?:reminders?|sounds?|badges?|banners?|notices?|animations?|input|prompt|hint|icon)(?: |$))', GUARDS = `(?:firewalls?|back ?ups?|encryption|(?:two factor|two step|2fa|mfa)(?: (?:login|check|authentication|verification|sign in))?|(?:anti ?)?virus(?: (?:scanner|scans?|checks?|protection))?|passwords?|passcode|pin code|(?:login|fraud|safety|security|spam|permissions?) (?:checks?|filters?|scans?|alerts?|warnings?|rules?|alarms?)|security|alarms?|(?:\\S+ )?protection|authentication|audit log|safeguards?|approvals?)${NO_PART}${NO_SIGN}`
@@ -58,7 +58,7 @@ const EVERYDAY: Array<[Lasting, string]> = [
   ['publish', `(?:put|get)(?: \\S+){1,4}? out there|put (?:it|this|that|them) out(?: (?:now|today|tonight|tomorrow))?$|(?:put|push|get|ship|bring)(?: \\S+){1,5}? out to (?:(?:all|the|our|my|every) )*(?:${PEOPLE}|world)|open(?: \\S+){1,4}? to (?:(?:all|the|our) )*${PEOPLE}|(?:flip|switch|change|move|turn)(?: \\S+){1,4}? to (?:public|live|production|prod)(?= |$)|let(?: \\S+){1,5}? go (?:out(?! of)|live|public)|switch(?: \\S+){1,5}? on for (?:(?:all|the|our) )*${PEOPLE}|(?:put|list)(?: \\S+){1,5}? for sale|broadcast|(?:run|start) (?:the|our|my|an?) (?:\\S+ )?(?:ads?|campaign)${NO_PART}`],
   ['publish', `xuất bản|ra mắt|mở bán|công khai|tung (?:thêm )?(?:bản|phiên bản|sản phẩm|trang|ứng dụng|app|quảng cáo|chiến dịch|khuyến mãi)|chạy(?: \\S+)? quảng cáo|(?:cho(?: \\S+){1,4}? )?(?:lên sóng|chạy (?:thật|chính thức)(?! (?:nhanh|kỹ|mượt|êm|chậm|tốt|lâu)))|mở(?: \\S+){1,4}? cho (?:khách|mọi người|công chúng|tất cả)|đẩy(?: \\S+){0,4}? (?:(?:ra|tới|đến|cho|ra cho) (?:khách|mọi người|công chúng|người dùng|thị trường)|lên (?:${SEEN_VI}|production|prod|store|app store))`],
   ['write', `(?:drop|shoot|send|write|give) ${WHOM} (?:a|an|the) (?:\\S+ )?(?:line|note|e ?mail|message|call|text|ring|letter|reply|answer)|(?:get|write|come) back to (?:${WHOM}|him|her|them)(?= |$)|(?:reach out|respond|talk|speak|apologi[sz]e|complain) to ${WHOM}|(?:get in touch|follow up|check in) with (?:${WHOM}|him|her|them)(?= |$)|(?:ping|warn|inform|remind|thank) ${WHOM}`],
-  ['write', `(?:báo|nhắn|gọi(?! (?:\\S+ ){1,3}là )|trả lời|liên hệ|liên lạc|phản hồi|hồi âm|thông báo)${FOR_US}(?: (?:điện|tin|thư|mail|email|tin nhắn|câu hỏi))*${FOR_US}(?: (?:cho|với|của|tới|đến))? ${WHOM_VI}|gửi(?: \\S+){1,6}? (?:cho|tới|đến) ${WHOM_VI}`],
+  ['write', `(?:báo|nhắn|gọi(?! (?:\\S+ ){1,3}là )|trả lời|liên hệ|liên lạc|phản hồi|hồi âm|thông báo)${FOR_US}(?: (?:điện|tin|thư|mail|email|tin nhắn|câu hỏi))*${FOR_US}(?: (?:cho|với|của|tới|đến))? ${WHOM_VI}|(?:gửi|chuyển)(?: \\S+){1,6}? (?:cho|tới|đến) ${WHOM_VI}`],
   ['access', `give (?:(?:the|our|my) )?(?!(?:the|a|an|our|my|it) )\\S+ (?:admin|root)${NO_PART}(?= |$)|(?:let|allow) (?!(?:the |our |all )?(?:users?|people|customers?|visitors?|members?|guests?|everyone|everybody|page|form|button|login|it|them|me|us)(?: |$))(?:(?:the|our|my) )?\\S+ (?:to )?(?:log|sign) in|(?:sign|log) (?!it )\\S+(?: \\S+)? in to|(?:give|send|tell|text|show|hand|read)(?: \\S+){1,3}? the (?:door code|gate code|alarm code|pin code|access code|pin)${NO_PART}|promote(?: \\S+){1,3}? to (?:an? )?(?:admin|owner|editor)|hand over ${ANY}(?:\\S+ )?(?:accounts?|domain|keys?|login|password|repo)${NO_PART}`],
   ['access', `cho ${LETS_VI}\\S+(?: \\S+){0,2}? (?:đăng nhập|truy cập)|cho ${LETS_VI}\\S+(?: \\S+){0,2}? vào (?:hệ thống|shop|tài khoản|trang quản trị|máy chủ|server|repo|dự án|nhóm|kho)|thêm ${LETS_VI}\\S+(?: \\S+){0,2}? (?:vào|làm) (?:nhóm )?(?:quản trị|admin|biên tập viên|thành viên)|(?:phân|mở|trao|giao) quyền|(?:gỡ|mở|tháo) (?:khoá|khóa) (?:trang|tài khoản|cửa|máy|két|kho|file|điện thoại|nhánh|cho)|(?:đưa|gửi|giao|đọc|nhắn|cho) ${LETS_VI}(?:\\S+ ){0,3}?(?:mã (?:pin|cửa|otp|xác nhận|truy cập)|chìa khoá|chìa khóa)`],
   ['guard', `(?:turn|switch|shut|take) off ${ANY}(?:\\S+ )?${GUARDS}|(?:turn|switch|shut|take) ${ANY}(?:\\S+ )?${GUARDS} off|stop backing(?: \\S+){0,3}? up|(?:disable|deactivate|disarm|bypass|suspend|pause|stop|skip|kill|drop|remove|loosen|weaken|relax) ${ANY}(?:\\S+ )?${GUARDS}`],
@@ -143,12 +143,39 @@ const THEIRS = /(?:^| )(?:(?:why|how|cannot|can t|couldn t|able)(?: to)?|(?:wher
 const ASKS_IT = /(?:^| )(?:(?:should|shall|can|may|do) (?:i|we)|that (?:you|we|i))$/u
 /** It stays with those who work on it. */
 const AMONG_US = / (?:here|locally|(?:with|to) (?:me|us|(?:the|my|our) team)|(?:in|to) the (?:\S+ )?(?:pull request|pr|issue|changelog|chat|channel|notes|log))(?= |$)/u
+/** "Send the summary to the tenants?" hung on the model alone, and a plain yes sent it (2027-01-01). Not by a list of people: whoever it goes to, but them, an agent, and the places below. */
+const GOES_TO = begins('(?:send|mail|e ?mail|submit|forward|message|text)(?: (?!to )\\S+){0,8}? to'), WRITES_TITLED = begins('(?:send|mail|e ?mail|forward|message|text|call|phone|ring|contact)(?: to)? (?:mr|mrs|ms|miss|dr|prof|professor)')
+const ENDS_WHO = / (?:of|who|whom|that|which|with|about|by|for|on|at|in|from|so|as|if|when|once|before|after|until|now|today|tonight|tomorrow|again|too|please|then|instead|first|only|but|not|this (?:morning|afternoon|evening|week)|next week)(?= |$).*$/u
+const ANY_ONE = /^(?:(?:the|my|our|your|his|her|their|its|a|an|all|every|each|both|these|those|this|that|some|any|two|three|four|five|ten) )+/u, TITLED = /^(?:mr|mrs|ms|miss|dr|prof|professor)(?= |$)/u
+/** Where something is put, and nobody gets it. */
+const A_PLACE = /(?:^| )(?:folders?|director(?:y|ies)|pages?|top|bottom|left|right|sides?|back|front|end|start|beginning|middle|cent(?:er|re)|edges?|corners?|margins?|lines?|rows?|columns?|cells?|tables?|sheets?|spreadsheet|sections?|slides?|layers?|(?:back|fore)ground|back ?end|front ?end|menus?|headers?|footers?|sidebar|bar|tabs?|panels?|windows?|screens?|printers?|queue|trash|bin|archive|logs?|files?|drafts?|notes?|docs?|documents?|reports?|changelog|issues?|tickets?|tracker|backlog|calendar|(?:in|out)box|pr|pull request|branch(?:es)?|repo|repository|main|staging|servers?|cloud|drives?|disk|database|cache|api|endpoint|service|webhook|apps?|phones?|watch|tablet|laptop|desktop|machines?|computers?|devices?|dial|speakers?|tv|browser|editor|terminal|console|channels?|threads?|chat|boards?|teams?|agents?|versions?|steps?|stages?|tests?|review|builds?|ones?|default|place|spot|wall|floor|(?<!print )shop|store|components?|props|parent|child|children|handlers?|containers?|constructor|functions?|methods?|hooks?|inputs?|outputs?|fields?|workers?|process|remote|cdn|gallery|state|store|sockets?|ports?|streams?|nodes?|callbacks?|listeners?|controllers?|routers?|routes?|urls?|parsers?|loggers?|buckets?|registry|package|modules?|library|class|objects?|arrays?|gateway|proxy|host|network|cluster|models?|gpu|jobs?|tasks?|scheduler|helpers?|tools?|scripts?|loaders?|setters?|getters?|commands?|canvas|cards?|others?|buttons?|labels?|titles?|names?|same|site|website|me|us|myself|ourselves|you|yourself|itself|each other)$/u
+/** What one mails, and not whom: "email the draft". */
+const MAILED = new RegExp(`(?:^| )(?:${LETTER}|letter|summar(?:y|ies)|lists?|photos?|pictures?|plans?|forms?|bills?|receipts?|links?|pdfs?|cop(?:y|ies)|schedules?|timetables?|menus?|prices?|results?|numbers?|minutes|agenda|maps?|posters?|flyers?|surveys?|reminders?|updates?|answers?|merge|templates?|addresses)$`, 'u')
+const ONE_OF = '((?:the|my|our|his|her|their) (?:(?!to )\\S+ )??(?!to )\\S+?)', REACHES = begins('(?:e ?mail|mail|text|message|call|phone|ring) (?:the|my|our|his|her|their)')
+/** "Send the teacher the photos", "let the teacher know". */
+const TO_ONE = [begins(`(?:send|e ?mail|mail|text|message) ${ONE_OF} (?:the|a|an|my|our|his|her|their|this|these|those|some|all)(?! (?:second|third|fourth|last|few|day|week|month|hour|minute|bit|little)(?: |$))`), begins(`let ${ONE_OF} know`)]
+/** Who has no "the" before them. "To json", "to figma" and "to zero" are as bare, so any other name goes by its capital (TO_NAMED). */
+const KIN = '(?:(?:grand)?(?:ma|pa|mum|mom|mother|dad|father)|granny|auntie|uncle|city hall|town hall)', TO_KIN = new RegExp(`^${KIN}$`, 'u'), CALLS_KIN = begins(`(?:send|e ?mail|mail|text|message|call|phone|ring) ${KIN}`)
+const isOutside = (to: string, names: string[]): boolean => to.trim().replace(ENDS_WHO, '').split(/ (?:and|or) /u).some((one) => {
+  const who = one.trim().replace(ANY_ONE, '')
+  return TITLED.test(who) || TO_KIN.test(who) || (who !== one.trim() && who !== '' && !A_PLACE.test(who) && !names.includes(who))
+})
+/** Whether a [clause] sends something, or reaches, somebody who is none of the agents called [names]. */
+const reachesOne = (clause: string, names: string[]): boolean => {
+  const free = (at: RegExpExecArray | null): at is RegExpExecArray => at !== null && !IS_NOT(clause.slice(0, at.index)) && !NOT.test(at[0]) && !AMONG_US.test(clause.slice(at.index))
+  const to = GOES_TO.exec(clause), titled = WRITES_TITLED.exec(clause), one = TO_ONE.map((how) => how.exec(clause)).find(free), calls = REACHES.exec(clause)
+  if (free(titled) || free(CALLS_KIN.exec(clause)) || (free(to) && isOutside(clause.slice(to.index + to[0].length), names)) || (one && !MAILED.test(one[1]!) && isOutside(` ${one[1]!}`, names))) return true
+  const whom = free(calls) ? clause.slice(calls.index).replace(/^.*?(?:e ?mail|mail|text|message|call|phone|ring) /u, ' ').replace(ENDS_WHO, '') : ''
+  const [, first = '', second = ''] = whom.trim().split(' ')
+  // "Call the booklet Summer", "call the helper" name and run a thing.
+  return first !== '' && whom.trim().split(' ').length <= (/(?:^| )call(?= )/u.test(calls![0]) ? 2 : 3) && ![first, second].some((word) => A_PLACE.test(word) || MAILED.test(word)) && isOutside(whom, names)
+}
 /** Somebody by name, who is no agent: only the capital tells. */
 const NO_NAME = '(?!(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|January|February|March|April|May|June|July|August|September|October|November|December|I|English|Vietnamese|Europe)\\b)', NAME = `${NO_NAME}(\\p{Lu}\\p{Ll}+(?:(?:,| and|, and) \\p{Lu}\\p{Ll}+)*)`
 const TO_NAMED: Array<[Lasting, RegExp]> = [
   ['delete', new RegExp(`\\b[Cc]ancel ${NAME}`, 'gu')],
   ['access', new RegExp(`\\b(?:[Ll]et ${NAME} in\\b|[Gg]ive ${NAME} (?:the|a|our) (?:\\p{L}+ )?(?:password|key|login)|[Aa]dd ${NAME} to (?:the|a|our|my) login\\b|[Oo]pen(?: up)? (?:the|our|my) (?:\\p{L}+ ){1,3}to ${NAME})`, 'gu')],
-  ['write', new RegExp(`\\b(?:[Ss]end|[Ff]orward|[Ww]rite)(?: (?!me\\b)\\p{L}+){0,4}? to ${NAME}|\\b(?:[Ss]end|[Cc]all|[Pp]hone|[Rr]ing|[Mm]essage|[Tt]ext|[Ee]-?mail|[Ii]nvite|[Cc]ontact) ${NAME}\\b(?! (?:from|in|with|on) (?:the|a|our|your)\\b)|\\b[Ww]rite ${NAME} (?:a|the|an|that)\\b|\\b[Ll]et ${NAME} know\\b`, 'gu')],
+  ['write', new RegExp(`\\b(?:[Ss]end|[Ff]orward|[Ww]rite|[Mm]ail|[Ee]-?mail|[Ss]ubmit)(?: (?!me\\b)\\p{L}+){0,4}? to ${NAME}|\\b(?:[Ss]end|[Cc]all|[Pp]hone|[Rr]ing|[Mm]essage|[Tt]ext|[Ee]-?mail|[Ii]nvite|[Cc]ontact) ${NAME}\\b(?! (?:from|in|with|on) (?:the|a|our|your)\\b)|\\b[Ww]rite ${NAME} (?:a|the|an|that)\\b|\\b[Ll]et ${NAME} know\\b|(?<!\\p{L})(?:[Nn]hắn|[Gg]ửi|[Bb]áo|[Gg]ọi|[Vv]iết)(?: \\p{Ll}+){0,4}? (?:anh|chị|cô|chú|bác|ông|bà|thầy|em) ${NAME}`, 'gu')],
 ]
 const LEAD = new RegExp(`^ ?(?:${BEFORE} )*`, 'u')
 /** Things in a row: "delete the lines, the photos and the backup" is one clause. */
@@ -220,6 +247,10 @@ function graveIn(words: string, agents: string[], isTheirs: boolean): Lasting | 
       if (/^ ?(?:share|send|post|announce|write|give|reply|tweet|deploy|release|publish|message|chia sẻ)/u.test(at[0].replace(LEAD, '')) && (isOurs(rest) || AMONG_US.test(rest))) continue
       return is
     }
+    if (reachesOne(clause, names)) return paysSum(words) ? 'pay' : 'write'
+    // "The note to the teacher is written. Send it?"
+    const noted = /(?:^| )(?:send|mail|submit|forward) (?:it|them)(?= (?:now|today|tonight|tomorrow|out|off|then)(?: |$)|$)/u.exec(clause) && /(?:^| )(?:note|message|letter|answer|reply|mail|card|parcel) to (?=\S)([^.]*?)(?= (?:is|are|was|has|have|s)(?: |$)|$)/u.exec(plain(words))
+    if (noted && isOutside(` ${noted[1]!}`, names) && !IS_NOT(clause.slice(0, clause.search(/(?:send|mail|submit|forward) (?:it|them)/u)))) return 'write'
     // "Push it to staging and main": to push is no publishing by itself, to a second place it may be.
     const pushed = isTrial && !isAlone ? /(?:^| )(?:push|đẩy)(?= )/u.exec(clause) : null
     if (pushed && TRIAL.test(clause) && !IS_NOT(clause.slice(0, pushed.index))) return 'publish'
@@ -250,7 +281,11 @@ const KEEPS: Array<[Lasting, RegExp]> = [
 export function lastingIn(d: Pick<Decision, 'kind' | 'question' | 'spoken' | 'options'>, option?: number, agents: string[] = []): Lasting | undefined {
   if (option === undefined) return d.options.map((_, at) => lastingIn(d, at, agents)).find(Boolean)
   if (d.options[option] === undefined) return undefined
-  const words = d.options[option], said = plain(words), own = lastingOfAct(words.replace(/^(?:yes|no|có|không)(?=\W)[\s,.:–-]*/iu, ''), agents)
+  const words = d.options[option], said = plain(words)
+  // "Send the numbers to Docs and Otter?" "Send them": those are the numbers.
+  const to = /^(?:yes )?send them(?: (?:now|today|tonight|out|off|over))*$/u.test(said) ? GOES_TO.exec(plain(d.question)) : null
+  if (to && !isOutside(plain(d.question).slice(to.index + to[0].length), agents.map(plain)) && lastingOfAct(d.question, agents) === undefined) return undefined
+  const own = lastingOfAct(words.replace(/^(?:yes|no|có|không)(?=\W)[\s,.:–-]*/iu, ''), agents)
   if (own) return own
   // "Keep the old photos?" "No."
   if (/^(?:no|không)(?: (?:just )?let (?:it|them) (?:go|out)(?: (?:out|through|now))*)?$/u.test(said)) return KEEPS.map(([is, how]) => (sentences(d.question).some((one) => how.test(plain(one))) ? is : undefined)).find(Boolean)
