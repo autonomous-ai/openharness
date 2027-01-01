@@ -24,14 +24,28 @@ const STAYS = shape(String.raw`(?:the|those|these|my|our)\s+(?:\S+\s+){1,4}(?:st
 const HANGS = String.raw`(?:only\s+(?:if|when)|unless|as long as|trừ khi|chỉ khi|chỉ nếu)\s+(?:(?:it|they|there|nó|chúng)\s|@)|(?:if|nếu)\s+@|if\s+\p{L}+\s+(?:says|agrees|approves|has\s+(?:read|seen|checked|approved))(?=\s|$)`, NO_CONDITION = /\b(?:you|i|me|we|possible|trouble|mind)\b|(?<!\p{L})(?:em|anh|mày|được|tiện|rảnh)(?!\p{L})/iu
 /** Things people say these words of that are no part of an order: "not the best month", "leave the door open". */
 const NO_PART = /\b(?:best|worst|ever|my day|point|problem|time|end|door|lights?|noise|kids?|cup of tea)\b|too (?:late|much)|\b(?:open|closed|on|off|up|down|quiet|running|coming|me|us)$/iu
-/** They put it right, or take it back: what stood before it holds no more. */
-const TAKES_BACK = /(?:(?:^|[.,;:!?…–-])\s*(?:(?:oh|ah|well|à|ừ|mà)[\s,]+)*(?:no|wait|hm+|sorry|à|thôi|khoan|không)|\s(?:actually|scratch|forget|never ?mind|i mean(?:t)?|on second thought|instead|as well|too|nhầm|ý (?:là|anh|em|tôi)))(?=[\s,.;:!?…]|$)/iu
-/** "Make that today.", "bỏ luôn bản đồ đi": said behind it, that is another order than the one with the limit. */
-const REDOES = /(?<![\p{L}])(?:make (?:it|that)|today|now|right away|everything|bỏ|luôn|hết|hôm nay|ngay)(?![\p{L}])/iu
+/** They put it right: "no, delete everything", "sorry, except the map". "No rush" and "Sorry, the dog barks" do not. */
+const RIGHTS = /^(?:(?:oh|ah|well|hm+|à|ừ|mà) )*(?:(?:no|wait|sorry|actually|không|thôi|khoan|nhầm) )+(?=\S)/u
 /** The model has a limit in it, in whatever words, or says no to something: it is not for code to say that theirs is another. */
 const LIMITED = /(?:^| )(?:but|except|excluding|keep|keeping|leave|leaving|spare|sparing|without|unless|only|if|not|no|don t|isn t|aren t|apart|aside|other than|skip|nhưng|trừ|giữ|chừa|đừng|không|chỉ|nếu|chưa|để lại)(?= |$)/u
 const LEADS = /^(?:(?:oh|ah|well|and|but|then|just(?=\s+not)|please|yes|à|ờ|và|nhưng|mà|riêng)[\s,]+)+/iu
 const PARTS = /,\s*|;\s*|(?<!\b(?:and|và|only|even))\s+(?=(?:but|except|unless|without|minus|apart from|aside from|other than|only if|only after|as long as|nhưng|trừ|nếu|if)\s|(?:and|và)\s+(?:keep|leave|spare|save|hold on|hang on|giữ|chừa)\s)/iu
+
+const clausesOf = (text: string): string[] => text.split(/[,.;:!?…]+|\s(?=(?:and|then|và|rồi|mà)\s)/iu).map(plain).filter(Boolean)
+const verbsOf = (goes: string): string[] => [plain(goes).split(' ')[0]!, ...(REMOVES.test(plain(goes)) ? ['delete', 'remove', 'erase', 'clear', 'drop', 'throw', 'wipe', 'trash', 'xóa', 'xoá', 'gỡ', 'bỏ', 'dọn'] : [])]
+const ARTICLES = /^(?:(?:the|those|these|my|our|his|her|their|its|cái|mấy|cả|luôn|nốt) )+/u
+/** What a limit is about: "the map" of "but keep the map" and of "the map has to stay". */
+const thingOf = (limit: string): string => plain(limit).replace(/^(?:(?:but|and|nhưng|và|mà|riêng) )*(?:(?:don t|do not|đừng) \S+(?: (?:tới|vào|đến))?|(?:hold|hang) on to|without(?: touching)?|except(?: for)?|apart from|aside from|other than|keep|leave|spare|save|not|minus|(?:ngoại )?trừ|(?:giữ|chừa|để)(?: lại)?) /u, '')
+  .replace(/ (?:stays?|remains?|(?:has|have) to stay|(?:must|should) stay|thì|phải)(?: .*)?$| (?:alone|ra|lại)$/u, '').replace(/^(?:but|nhưng) /u, '').replace(ARTICLES, '')
+/** Whether [said] takes [limit] out of the order [goes]: it names that very thing, and says that it goes as well. "Print the map too" and "Anna needs the map too" do not, and no hurry does. */
+export function goesToo(said: string, limit: string, goes: string): boolean {
+  const thing = thingOf(limit), verbs = verbsOf(goes)
+  return clausesOf(said).some((one, n, all) => {
+    const bare = one.replace(/^(?:(?:yes|yeah|ok|okay|and|then|but|no|oh|ah|well|actually|please|just|also|ừ|ờ|à|mà|và|rồi|thôi|cứ) )+/u, '').replace(/(?: (?:too|as well|also|then|please|now|today|luôn|nữa|đi|nhé|nha|nhá|ạ))+$/u, ''), [first = '', ...rest] = bare.split(' ')
+    if (verbs.includes(first) && rest.join(' ').replace(ARTICLES, '') === thing) return true
+    return bare.replace(/ (?:can go|goes)$/u, '').replace(ARTICLES, '') === thing && (/ (?:can go|goes)$/u.test(bare) || /(?:^| )(?:all of (?:it|them)|everything|hết|tất cả)$/u.test(all[n - 1] ?? ''))
+  })
+}
 
 /** What [heard], the words for just this order, limits it to, and [goes], the order as it was written, has no word of. [names]: of the agents. [isApart]: another order stands in the same breath, and
  *  whose a sentence behind both is cannot be told. Undefined: nothing, or it is not sure. */
@@ -75,8 +89,11 @@ export function lostLimit(goes: string, heard: string, names: readonly string[],
   }
   if (!lost.length) return undefined
   // What they say behind it may take it back: "no, delete everything".
-  const last = heard.slice(heard.lastIndexOf(lost.at(-1)!) + lost.at(-1)!.length), first = heard.slice(heard.indexOf(lost[0]!) + lost[0]!.length)
-  if (TAKES_BACK.test(first) || REDOES.test(last) || ` ${plain(last)} `.includes(` ${act} `)) return undefined
+  const behind = heard.slice(heard.indexOf(lost[0]!) + lost[0]!.length), isRighted = clausesOf(behind).some((one, n, all) => {
+    const bare = one.replace(RIGHTS, ''), isLed = bare !== one || (n > 0 && RIGHTS.test(`${all[n - 1]!} x`))
+    return isLed && !NO_PART.test(bare) && (verbsOf(goes).includes(bare.split(' ')[0]!) || NOT.test(bare) || KEEPS.test(bare) || (/(?:^| )no /u.test(`${all[n - 1] ?? ''} ${one}`) && /^(?:the|those|these|my) \S+(?: (?:too|as well))?$/u.test(bare)))
+  })
+  if (isRighted || lost.some((one) => goesToo(behind, one, goes))) return undefined
   return lost.map((one) => lowered(one.replace(/^and\s+|^và\s+/iu, ''))).join(', ')
 }
 const tidy = (part: string): string => part.trim().replace(/(?:[\s,]+(?:though|please|nhé|nha|nhá|ạ|đi|thôi))+$/iu, '').trim()

@@ -8,13 +8,13 @@ import { saysInstead } from './instead.js'
 import { lastingOf } from './lasting.js'
 import { ALL_OF_IT, otherThing } from './otherThing.js'
 import { namesTwoWays, startOf } from './sound.js'
-import { A_NUMBER, withoutTaken } from './withChange.js'
+import { A_NUMBER } from './withChange.js'
 import { bareOption, INSIDE, MOST_LETTERS, MOST_WHOLE, ORDERS, sayable, sentences, SAID, sendingSaid, startsDoing, partOf } from './speech.js'
 
 /** What waits for that yes. [key]: just this, to just these. */
-export interface Second { key: string; agents: string[]; /** In their words, or Chief's own order. */ words: string; decision?: string; option?: number; /** Whom they gave an idea to. */ to?: string; /** The question of another that this one does it for: it is over once this has gone. */ instead?: string; /** Those of [agents] that say themselves that they cannot see what the yes is to. [isAll]: nothing else has to be said of it. */ blind?: { who: string[]; isAll: boolean }; }
+export interface Second { key: string; agents: string[]; /** In their words, or Chief's own order. */ words: string; /** What code put into it, as the model had left it out (lostLimit.ts). */ left?: string; decision?: string; option?: number; /** Whom they gave an idea to. */ to?: string; /** The question of another that this one does it for: it is over once this has gone. */ instead?: string; /** Those of [agents] that say themselves that they cannot see what the yes is to. [isAll]: nothing else has to be said of it. */ blind?: { who: string[]; isAll: boolean }; }
 /** What was read back to them, with whom it goes to. [at]: when they had heard the question it answers. */
-export interface ReadBack { key: string; agents: string[]; at?: number; /** What comes of it, said behind the question (comes.ts): what they answer is the question. */ comes?: string; /** Of more whom it was read back for some have it, and these wait still. Chief asked nothing with that. */ isRest?: true }
+export interface ReadBack { key: string; agents: string[]; at?: number; /** What comes of it, said behind the question (comes.ts): what they answer is the question. */ comes?: string; /** Of more whom it was read back for some have it, and these wait still. Chief asked nothing with that. */ isRest?: true; /** What code put into the order: with a word of theirs it goes out again. What the model wrote never does. */ left?: string }
 export interface Whole { d?: Pick<Decision, 'question' | 'spoken' | 'options' | 'yes'>; option?: number; heard: string }
 
 const LEADS = /^(?:(?:so|and|then|now|please|vậy|thế),? )*(?:(?:shall|should|may|can|do|must) (?:i|we)|(?:do you )?want me to|(?:do|would) you (?:want|like) (?:me |us )?to|is it (?:ok|okay|all right|alright|fine) (?:if (?:i|we)|to)|(?:(?:em|mình|tôi|anh|chị|bạn) )?(?:có )?(?:nên|cần|muốn)(?: (?:em|mình|tôi))?|(?:(?:em|mình|tôi) )?có(?= (?:trả|đóng|chuyển|thanh toán|mua|đặt|xóa|xoá|gửi|đăng|xuất bản|tắt) )|(?:em|mình|tôi)(?: (?:có|nên|sẽ|muốn))*)(?= )\s*/iu
@@ -138,7 +138,7 @@ export function saysWhole(heard: string, before: string, who: string): boolean {
 /** A limit as it stands behind an order: no capital, but of a name. */
 export const lowered = (limit: string): string => limit.replace(/^(?:Not|Only|Just|Except|Keep|Leave|Skip|The|My|We|But|Everything|Giữ|Chừa|Trừ|Chỉ|Đừng|Cái|Mấy|Vợ|Anh|Em|Mình|Vẫn|Để|Nhưng)(?=\s)/u, (one) => one.toLowerCase())
 /** [was], and with it what they said beside their yes, as one. */
-export const withLimit = (was: string, limit: string): string => `${withoutTaken(was, limit).replace(/[.!…]+$/u, '')}${/^(?:and|và) /iu.test(limit) ? ' ' : ', '}${limit}`
+export const withLimit = (was: string, limit: string): string => `${was.replace(/[.!…]+$/u, '')}${/^(?:and|và) /iu.test(limit) ? ' ' : ', '}${limit}`
 /** [words] without the yes or the no before them. In "no more steps" and "không thêm nữa" that is no answer: without it they say the contrary. */
 export const behindAnswer = (words: string): string => (isLedByAnswer(words) ? afterYes(words) : words)
 /** What they say beside their yes. */
