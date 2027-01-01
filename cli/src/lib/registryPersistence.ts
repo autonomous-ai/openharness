@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { AtomicWriteUnconfirmed, RENAME_TRIES, RENAME_WAIT_MS, insideWindowsRoots, requireWindowsStateFile, syncStateDirectory, windowsStateRoots } from './secureState.js'
+import { AtomicWriteUnconfirmed, RENAME_TRIES, RENAME_WAIT_MS, insideWindowsRoots, renameHeld, requireWindowsStateFile, syncStateDirectory, windowsStateRoots } from './secureState.js'
 import { lockStartMarker, processExists, processStartMarker } from './processLiveness.js'
 import { psEnv } from './childLocale.js'
 import { ownProcessGroup } from './windows/noWindow.js'
@@ -197,34 +197,60 @@ async function harden(file: string): Promise<void> {
   } catch (error) { if (!missing(error)) throw error }
 }
 
+/** Which file is at [file] now: another one, or other contents, answers otherwise. Looked at just before a read, a change
+ *  since then, one during that read too, is told by asking again, with no second read. */
+export function registryFileNow(file: string): string {
+  const stat = lstatSync(file, { bigint: true, throwIfNoEntry: false })
+  return stat ? [stat.dev, stat.ino, stat.size, stat.mtimeNs].join(':') : 'missing'
+}
+
 export async function prepareRegistryImage(file: string, contents: string, deadline: RegistryWriteDeadline) {
   deadline.check()
   await harden(file)
-  deadline.check()
-  const started = performance.now()
-  const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`
-  let renamed = false
-  try {
-    const handle = await fs.open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600)
-    try {
-      deadline.check()
-      await handle.writeFile(contents)
-      deadline.check()
-      await handle.chmod(0o600)
-      deadline.check()
-      await handle.sync()
-      deadline.check()
-    } finally { await handle.close() }
+  let temporary = '', written = '', renamed = false, tries = 0
+  const write = async (next: string) => {
     deadline.check()
-  } catch (error) { removeQuietly(temporary); throw error }
-  finally { measure('prepare', started) }
+    const started = performance.now()
+    // A name of its own each time: Windows can still hold the one before, whose removal it then refuses.
+    temporary = `${file}.${process.pid}.${randomUUID()}.tmp`
+    try {
+      const handle = await fs.open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600)
+      try {
+        deadline.check()
+        await handle.writeFile(next)
+        deadline.check()
+        await handle.chmod(0o600)
+        deadline.check()
+        await handle.sync()
+        deadline.check()
+      } finally { await handle.close() }
+      deadline.check()
+    } catch (error) { removeQuietly(temporary); throw error }
+    finally { measure('prepare', started) }
+    written = next
+  }
+  await write(contents)
   return {
-    publish(): void {
+    /** False when Windows refused the rename for a moment and a try is left. It never waits itself: a wait leaves the
+     *  caller's authority checks stale, so the caller waits (`pause`), makes them again, then publishes again. */
+    publish(): boolean {
       deadline.check()
       const started = performance.now()
-      try { renameSync(temporary, file); renamed = true; syncStateDirectory(dirname(file)) }
-      catch (error) { if (renamed) throw new AtomicWriteUnconfirmed(error); throw error }
+      tries++
+      try { renameSync(temporary, file); renamed = true; syncStateDirectory(dirname(file)); return true }
+      catch (error) {
+        if (renamed) throw new AtomicWriteUnconfirmed(error)
+        if (renameHeld(error) && tryLeft(tries, deadline.expires)) return false
+        throw error
+      }
       finally { measure('publish', started) }
+    },
+    pause,
+    /** Puts [next] in the image's place where it differs. The tries already made still count. */
+    async rewrite(next: string): Promise<void> {
+      if (next === written) return
+      removeQuietly(temporary)
+      await write(next)
     },
     async discard(): Promise<void> { if (!renamed) removeQuietly(temporary) },
   }

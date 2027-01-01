@@ -19,8 +19,14 @@ import 'package:harness/widgets/swarm_resource_preview.dart';
 import 'support/model_manager.dart';
 
 class _Usage extends ModelsMenuController {
+  /// Once for each time the model list is built.
+  int reads = 0;
+
   @override
-  List<Map<String, Object?>> get rows => const [];
+  List<Map<String, Object?>> get rows {
+    reads++;
+    return const [];
+  }
 }
 
 class _EdgeApp extends ModelManagerTestApp {
@@ -366,6 +372,16 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('the palette on agents builds no model list', (tester) async {
+    final fixture = await mount(tester);
+    expect(fixture.search.isModelMode, isFalse);
+    expect(fixture.search.rows, isNotEmpty);
+    fixture.usage.reads = 0;
+    fixture.app.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(fixture.usage.reads, 0);
+  });
+
   for (final desktop in [true, false]) {
     testWidgets(
       'empty preview scope links keep query focus and never launch ($desktop)',
@@ -595,6 +611,7 @@ void main() {
       final reply = Completer<Map<String, dynamic>>();
       app.localReply = reply;
       final pending = app.modelManager.refresh(force: true);
+      await tester.pump();
       await tester.pump();
       expect(find.text('Finding model controls…'), findsOneWidget);
       reply.complete({

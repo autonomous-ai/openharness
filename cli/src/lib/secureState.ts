@@ -355,13 +355,18 @@ function errorCode(error: unknown): string {
   return (error as NodeJS.ErrnoException | null)?.code ?? ''
 }
 
+/** Whether Windows refused a rename only for a moment, so that it is worth another try. */
+export function renameHeld(error: unknown): boolean {
+  return process.platform === 'win32' && RENAME_BUSY.has(errorCode(error))
+}
+
 function* renameOverSteps(temporary: string, file: string): Steps<void> {
   for (let attempt = 1; ; attempt++) {
     try {
       yield* step({ call: 'rename', from: temporary, to: file })
       return
     } catch (error) {
-      if (process.platform !== 'win32' || attempt >= RENAME_TRIES || !RENAME_BUSY.has(errorCode(error))) throw error
+      if (attempt >= RENAME_TRIES || !renameHeld(error)) throw error
     }
     yield* step({ call: 'pause', ms: RENAME_WAIT_MS })
   }

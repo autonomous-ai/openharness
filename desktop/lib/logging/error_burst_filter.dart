@@ -2,7 +2,7 @@
 ///
 /// An exception thrown from `build`, `paint` or a frame callback doesn't happen
 /// once — it repeats *every frame*, and [DailyLogFile] appends each copy with an
-/// `fsync` on the UI isolate. That is how a glitch turns into a hang: on
+/// `fsync`. That is how a glitch turned into a hang when the app itself wrote: on
 /// 2026-08-06 a tooltip assertion inside the mouse tracker repeated 11,406 times
 /// in two and a half minutes, wrote 19MB of identical stack traces, and the app
 /// had to be killed. The first copy carries the diagnosis; the rest only need to
