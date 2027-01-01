@@ -400,8 +400,6 @@ const WHICH_OPEN = (heard: string): string => `"${heard}" says a place or a yes,
 const WAITS_FOR_IT = 'wait waits waiting still need needs pick answer choice call decision reply word hear tell let know want ready go ahead continue once chờ đợi cần câu trả lời chọn quyết định ý kiến cho biết'
 const wordsOfOne = (d: Decision): string => `${d.topic ?? ''} ${d.question} ${d.spoken} ${d.options.join(' ')}`
 const CHOOSES = 'it s its still your you i m we re for on just so and or which what do want would like prefer pick choice call answer decision a an the one way color colour kind type waiting wait please then vẫn đang còn chờ đợi cần em anh chị mình muốn thích chọn màu kiểu loại cái nào là hay hoặc gì vậy thì ạ nhé'.split(' ')
-/** Nothing in it but the words of its question, and those of waiting for an answer. */
-const sameWords = (d: Decision, text: string): boolean => within(text, `${wordsOfOne(d)} ${WAITS_FOR_IT} ${CHOOSES.join(' ')}`)
 const TURNS_IT = /(?:^| )(?:go(?! (?:with|for|ahead|on))|throw|toss|skip|drop|remove|delete|leave out|leave off|avoid|cut|stop|lose|reject|cancel|discard|without|not|bỏ|xóa|xoá|loại|hủy|huỷ|không|tránh)(?= |$)/u
 /** [text] has them choose between the very same as [d] does, in other words: "It's still your pick: green or white?". No way more, and nothing else that it is for. */
 const sameChoice = (d: Decision, text: string): boolean => {
@@ -410,6 +408,13 @@ const sameChoice = (d: Decision, text: string): boolean => {
   // Asked which to skip, "which do you want?" is the other way round.
   if (TURNS_IT.test(plain(d.question)) !== TURNS_IT.test(plain(text)) && !/(?:^| )(?:still (?:your|needs? your|waiting for your) (?:pick|choice|call|answer|decision)|vẫn (?:chờ|cần) (?:anh|chị|em|mình) (?:chọn|trả lời|quyết))(?= |$)/u.test(plain(text))) return false
   return ways.length > 1 && new Set(ways).size === ways.length && ways.every((way) => way !== '' && !isYesOrNo(way) && ` ${words.join(' ')} `.includes(` ${way} `)) && !/^(?:(?:so|and|ok|okay) )*(?:did|does|do|was|were|is|are|has|have|had|can|could|will) /u.test(words.join(' ')) && words.every((word) => known.has(word))
+}
+/** "Now the gate.", right before the same two ways: that is of another thing. "The hinges are on." and "A cricket is clearer, rain is softer." are none: with real models 9 of 12 picks were refused for those (2027-01-01). */
+const TURNS_TO = /^(?:(?:ok|okay|so|and|well|rồi) )*(?:now|next|then|as for|about|for|on to|another|also|one more|bây giờ|giờ|tiếp|tiếp theo|còn|về|với) |(?:^| )(?:is|are|comes?) next(?= |$)|(?:^| )(?:another|other) (?:question|thing|one|matter)(?= |$)/u
+const turnsTo = (d: Decision, text: string): boolean => {
+  const said = plain(text), ways = new Set(d.options.flatMap((one) => content(one))), known = new Set(content(wordsOfOne(d)))
+  if (!content(text).some((word) => !known.has(word))) return false
+  return TURNS_TO.test(`${said} `) || (said.split(' ').length <= 3 && !content(text).some((word) => ways.has(word)))
 }
 /** [d] took the place of [was], and asks for the very same: what they pick for the one is for the other. */
 export const asksAnew = (was: Decision, d: Decision): boolean => {
@@ -1120,10 +1125,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     const still = Date.parse(decisions.get(d.id)?.still ?? '')
     // "I wait for your pick on the tickets." asks for this very one. Any other question of its own, or a word that is not of this one, is another.
     const isOfIt = (text: string): boolean => !asks(text) || asksSame(d.question, text) || sameChoice(d, text) || (!text.includes('?') && text.split(/[,;:–—]\s+|\s+(?:and|but|so|và|nhưng)\s+/u).every((part) => !asks(part) || within(part, `${wordsOfOne(d)} ${WAITS_FOR_IT}`)))
-    // "Now the gate. Green or white?" names no door: such a choice has to say what it is for, or stand alone.
     const isStillIts = (text: string): boolean => {
-      const all = sentences(text), ways = new Set(d.options.flatMap((one) => content(one))), its = content(d.question).filter((word) => !ways.has(word)), names = (one: string): boolean => content(one).some((word) => its.includes(word))
-      return all.every((one) => isOfIt(one) && (!asks(one) || asksSame(d.question, one) || !sameChoice(d, one) || names(one) || all.every((other) => other === one || sameWords(d, other))))
+      const all = sentences(text)
+      return all.every((one) => isOfIt(one) && (!asks(one) || asksSame(d.question, one) || !sameChoice(d, one) || all.every((other) => other === one || !turnsTo(d, other))))
     }
     let until = heardAt
     for (const one of await writtenSince(reader, side.agent, side.message, true)) {

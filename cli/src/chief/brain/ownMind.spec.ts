@@ -11,16 +11,18 @@ import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 import { leavesUntold } from './untold.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, falcon: ChiefAgent, says: string, delivery: Delivery, tells: string | undefined, voices = 0
+/** The model takes its time: they have heard "Let me look that up." by then, and what it writes is said as it comes. */
+let isLate = false
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 31, 14, 0) })
   const book = new Book(folder())
-  reader = new FakeReader(); devices = new FakeDevices(); says = ''; tells = undefined
+  reader = new FakeReader(); devices = new FakeDevices(); says = ''; tells = undefined; isLate = false
   falcon = reader.add('Falcon'); reader.add('Harbor')
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices })
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {},
-    session: { ask: async (text) => { if (tells) { const message = tells; tells = undefined; await delivery.tell(talk.turn(), { agents: ['Falcon'], message, words: talk.turn()!.heard }) } return { text: says === NOTHING ? '' : written(says, text), tokens: 1 } }, close: async () => {} },
+    session: { ask: async (text, options) => { if (isLate) { await new Promise((done) => setTimeout(done, 5_500)); options?.onText?.(`<say>${says}</say>`, false); await new Promise((done) => setTimeout(done, 400)) } if (tells) { const message = tells; tells = undefined; await delivery.tell(talk.turn(), { agents: ['Falcon'], message, words: talk.turn()!.heard }) } return { text: says === NOTHING ? '' : written(says, text), tokens: 1 } }, close: async () => {} },
   })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
 })
@@ -80,6 +82,20 @@ describe('a question about their own mind', () => {
   it.each([['Which shape would work better at night?', 'Circles feel softer to me. Should I ask Falcon?'], ['Which shape would work better at night?', 'Circles feel softer to me, but nobody has said. Shall I ask Falcon which would work better?'], ['Hình nào hợp hơn vào ban đêm?', 'Em thấy hình tròn hợp hơn. Để em hỏi Falcon nhé?']])('"%s" "%s": Chief has said, and does not offer to ask there', async (words, answer) => {
     const d = BADGES(); talk.line({ touch: 'next', decision: d.id }); await pass(1_000)
     const said = await say(words, answer); expect([said, sent()]).toEqual([expect.not.stringMatching(/ask Falcon|hỏi Falcon/i), []]); expect(said).toMatch(/Circles|hình tròn/)
+  })
+  // Its question was not before them as they asked: code put its own "Shall I ask garden?" behind Chief's view, and "The cricket, then." was taken for a yes to that (2027-01-01).
+  const SOUND = async (answer: string, isLate_: boolean): Promise<string> => {
+    for (const one of ['The sound after dark is the last part of the show.', 'The menu is in.']) reader.write(falcon, 'agent', one)
+    const spoken = 'Should the after-dark sound be a cricket, or rain?'; decisions.add({ kind: 'design', agent: falcon.id, message: reader.write(falcon, 'agent', spoken).n, question: spoken, spoken, options: ['A cricket', 'Rain'], facts: [], pick: 0, why: '', topic: 'the radio show' })
+    await pass(1_000); isLate = isLate_; const first = await say('Which sound would work better after dark?', answer), from = devices.clips.length; await pass(9_000)
+    return [first, ...devices.clips.slice(from).map((one) => one.text.replace(/\[\w+\] /gu, ''))].join(' ')
+  }
+  describe.each([[false], [true]])('and it takes its time: %s', (isLate_) => {
+    it.each([
+      'Nobody has said which works better; a cricket is the more familiar night sound, though.', "Nobody has said which works better; a cricket is the more familiar night sound, but that's only my guess.", 'Nobody has said which works better; a cricket carries far on a quiet night, rain covers the gaps.',
+      'I lean to the cricket. Shall I ask Falcon?',
+    ])('behind Chief\'s own view nobody offers to ask the one that asks: "%s"', async (answer) => { const said = await SOUND(answer, isLate_); expect([said, sent()]).toEqual([expect.stringMatching(/cricket/), []]); expect(said).not.toMatch(/ask Falcon/i) })
+    it.each(['Nobody has said.', 'Nobody has said which works better.'])('and where it has no view it is offered, or asked: "%s"', async (answer) => { const said = await SOUND(answer, isLate_); expect(/ask(?:ing|ed)? Falcon/i.test(said) || sent().length > 0).toBe(true) })
   })
   it('what the agent found is no view of Chief\'s: the offer to ask it stands, or it is asked', async () => {
     const d = BADGES(); talk.line({ touch: 'next', decision: d.id }); await pass(1_000)

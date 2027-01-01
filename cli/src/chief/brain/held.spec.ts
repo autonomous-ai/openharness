@@ -10,7 +10,7 @@ import { limitsIt } from './second.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
-let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, docs: ChiefAgent, clock: number, voices: number, odds: number, isWeighty: boolean
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, docs: ChiefAgent, clock: number, voices: number, odds: number, isWeighty: boolean, isPuzzled: boolean
 /** The option that the reader of answers takes their words for. */
 let reads: number | 'over' | 'later' | 'own' | undefined
 /** What the model does with their words, and what it says. */
@@ -19,12 +19,12 @@ let model: (() => Promise<unknown>) | undefined, reply: string
 let settles: 'send' | 'hold' | 'later'
 const now = (): number => clock
 beforeEach(async () => {
-  clock = Date.now(); voices = 0; odds = 4; isWeighty = false; model = undefined; reply = 'I see.'; reads = undefined; settles = 'send'
+  clock = Date.now(); voices = 0; odds = 4; isWeighty = isPuzzled = false; model = undefined; reply = 'I see.'; reads = undefined; settles = 'send'
   const book = new Book(folder(), now)
   reader = new FakeReader(now); devices = new FakeDevices()
   ;[docs] = ['Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
-  delivery = openDelivery({ reader, decisions, devices, lasts: async ({ isNamed }) => isNamed === true || isWeighty, settles: async () => settles })
+  delivery = openDelivery({ reader, decisions, devices, lasts: async ({ isNamed }) => isNamed === true || isWeighty, settles: async ({ said }) => (isPuzzled && /quiet|im lặng/iu.test(said) ? 'unsure' : settles) })
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => { await model?.(); return { text: reply && `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now, whom: async () => odds, reads: async ({ d }) => (reads === undefined ? undefined : { options: d.options.map((_, i) => (i === reads ? 0.97 : 0.01)), ways: { own: reads === 'own' ? 0.97 : 0.005, later: reads === 'later' ? 0.97 : 0.005, over: reads === 'over' ? 0.97 : 0.005, else: 0.005 } }), bears: async () => [] })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
   for (let n = 0; n < 6; n++) await say('how is Docs')
@@ -455,9 +455,26 @@ describe('what Chief asks back is what their yes is to', () => {
   })
   it.each([['Let Shop do it, and keep quiet for an hour.', /Quiet for an hour\.$/], ['Let Shop do it, and be quiet.', /Quiet for 10 minutes\.$/], ['Let Shop do it. Quiet for an hour, please.', /Quiet for an hour\.$/]])('"%s": and then it is quiet', async (words, ends) => { await ask(...FRAME); expect(await say(words)).toMatch(ends) })
   it('"Shop, be quiet." is no order to do it', async () => { const d = await ask(...FRAME); await say('Shop, be quiet.'); expect([sent().includes('Put a frame around the cover photo.'), toldSo(), decisions.open().includes(d)]).toEqual([false, [], true]) })
-  it('what cannot be taken back does not go unheard into the quiet, and they hear that it is not done', async () => {
-    isWeighty = true; const d = await ask('Delete the 9 old photo folders?', 'Delete them'), heard = await say('Let Shop do it, and keep quiet for an hour.')
-    expect([heard, sent(), toldSo(), decisions.open().includes(d)]).toEqual(["That isn't done yet. Quiet for an hour.", [], [], true])
+  // With real models Lamp got nothing in 8 of 8: the one who reads whether an order is settled could not tell with the quiet in it, and what was asked then was lost in the quiet (2027-01-01).
+  it.each(['Let Shop do it, and keep quiet for an hour.', 'Let Shop do it. Keep quiet for an hour.', 'Let Shop do it, and be quiet.'])('"%s", and its reader is puzzled by the quiet: the act goes', async (words) => {
+    isPuzzled = true; await ask(...GREEN); expect([await say(words), sent(), toldSo()]).toEqual([expect.stringMatching(/Quiet for (?:an hour|10 minutes)\.$/), ['The branch is green. Merge it into main.'], ['Docs']])
+  })
+  it.each([['Yes.', ['Delete the 9 old photo folders.'], ['Docs']], ['No.', [], []]] as const)('what cannot be taken back is read back before the quiet, and "%s" has the quiet behind it', async (answer, goes, told) => {
+    isWeighty = true; await ask('Delete the 9 old photo folders?', 'Delete them'); expect([await say('Let Shop do it, and keep quiet for an hour.'), sent()]).toEqual([expect.stringMatching(/Shop.*9 old photo folders\?$/), []])
+    expect([await say(answer), sent(), toldSo()]).toEqual([expect.stringMatching(/Quiet for (?:an hour|\d+ minutes)\.$/), goes, told])
+  })
+  it('and where they say nothing to that, nothing goes and it is quiet', async () => {
+    isWeighty = true; const d = await ask('Delete the 9 old photo folders?', 'Delete them'); await say('Let Shop do it, and keep quiet for an hour.'); talk.line({ said: { id: devices.clips.at(-1)!.id!, ok: true } }); talk.line({ over: 'silence' })
+    const from = devices.clips.length; reader.write(docs, 'agent', 'Shall I water the plants too?'); await new Promise((done) => { setTimeout(done, 60) })
+    expect([sent(), decisions.open().includes(d), devices.clips.slice(from)]).toEqual([[], true, []]); expect(await say('What did you ask me?')).not.toBe('')
+  })
+  it('a client is there: nothing is read back aloud, and they hear that it is not done', async () => {
+    isWeighty = true; const d = await ask('Delete the 9 old photo folders?', 'Delete them'), heard = await say('Let Shop do it. I have a client here.')
+    expect([heard, sent(), decisions.open().includes(d)]).toEqual([expect.stringMatching(/^That isn't done yet\. Quiet/), [], true])
+  })
+  it.each(['Yes, and keep quiet for an hour.', 'Yes. Be quiet for an hour.'])('"%s", to a read-back: it goes, and then it is quiet', async (words) => {
+    isWeighty = true; await ask('Delete the 9 old photo folders?', 'Delete them'); await say('Let Shop do it.')
+    expect([await say(words), sent(), toldSo()]).toEqual([expect.stringMatching(/Quiet for an hour\.$/), ['Delete the 9 old photo folders.'], ['Docs']])
   })
   it('a limit read back before stays beside what they say now, and both are read back', async () => {
     isWeighty = true; await ask('Delete the 9 old photo folders?', 'Delete them'); const first = await say('Yes, but not the beach folder.'), heard = await say('Let Shop do it, and keep a list.')

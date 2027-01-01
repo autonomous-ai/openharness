@@ -576,7 +576,7 @@ export function openSays(talk: Talking): Says {
     const known = new Set(content(turn.heard)), isSame = (offer?.words ?? crowd?.words) !== undefined && content(offer?.words ?? crowd!.words).every((word) => known.has(word))
     const words = isIts || (isOwn && !isSame) ? questionsIn(turn.heard) || turn.heard : offer?.words ?? crowd?.words, agents = offer ? [offer.agent] : crowd?.agents ?? [], sentence = offers ?? sentences(said).at(-1) ?? ''
     // Asked for its own view Chief gives it, and nothing goes: what its agent then asks anew had their choice refused (2027-01-01).
-    if (words === undefined || gaveView(turn.heard, said) || !agents.length || agents.length > MOST_ASKED || (offer?.decision !== undefined && !isIts) || !ordersNothing(turn) || !(turn.heard.trimEnd().endsWith('?') || (isIts && (isQuestion(turn.heard) || asksHowMuch(turn.heard))))
+    if (words === undefined || gaveView(turn.heard, `${turn.words} ${said}`.trim()) || !agents.length || agents.length > MOST_ASKED || (offer?.decision !== undefined && !isIts) || !ordersNothing(turn) || !(turn.heard.trimEnd().endsWith('?') || (isIts && (isQuestion(turn.heard) || asksHowMuch(turn.heard))))
       || !(knows || offers !== undefined || mentioned(talk.reader.agents(), turn.heard).some(({ agent }) => agents.includes(agent.id)) || agents.includes(talk.brief.near(turn.heard, 2)?.id ?? '')) || !content(words).every((word) => known.has(word)) || (!content(words).length && !plain(turn.heard).includes(plain(words))) || !sentence.endsWith('?') || !said.endsWith(sentence)
       || turn.sent.length || turn.isWhose || turn.isOfSent || turn.vague || isOfLast(turn.heard) || isShaky(turn.heard, turn.unsure)) return undefined
     const question = `${words[0]!.toUpperCase()}${words.slice(1).replace(/[\s.!?…]+$/u, '')}?`, had = hadQuestion(agents, question), next = agents.filter((id) => !had.includes(id)), before = said.slice(0, -sentence.length).trim(), rest = isIts ? sentences(before).filter((one) => !one.endsWith('?')).join(' ') : before
@@ -723,10 +723,14 @@ export function openSays(talk: Talking): Says {
     if (isModels) said_ = withoutOthers(turn, said_, { asks: stands.asks, isOffer: mark !== undefined })
     // Asked which would be better it has said so: it does not offer to ask the one that asked them (2027-01-01).
     // What the agent found is no view of Chief's, and another one may still be asked.
-    const itsAsker = turn.asked && !isIdea(turn.asked) ? turn.asked.agent : undefined
-    const asksToo = isModels && itsAsker !== undefined && gaveView(turn.heard, said_) && !namedIn(talk.reader.agents(), sentences(untagged(said_)).filter((one) => !one.endsWith('?') && !saysUntold(one, [talk.nameOf(itsAsker)]) && !leavesUntold(one, [talk.nameOf(itsAsker)])).join(' ')).length ? questionsIn(said_) : ''
+    // Also where its question is open and not before them: "Which sound would work better after dark?" is of it all the same.
+    const open_ = turn.asked ? [turn.asked] : talk.decisions.open().filter((d) => shares(turn.heard, `${d.question} ${d.spoken} ${d.options.join(' ')}`))
+    const itsAsker = open_.length === 1 && !isIdea(open_[0]!) ? open_[0]!.agent : undefined
+    // Its first sentence may be out already, and then the offer stands here alone.
+    const all_ = `${turn.words} ${said_}`.trim()
+    const asksToo = isModels && itsAsker !== undefined && gaveView(turn.heard, all_) && !namedIn(talk.reader.agents(), sentences(untagged(all_)).filter((one) => !one.endsWith('?') && !saysUntold(one, [talk.nameOf(itsAsker)]) && !leavesUntold(one, [talk.nameOf(itsAsker)])).join(' ')).length ? questionsIn(said_) : ''
     if (asksToo && said_.endsWith(asksToo) && sentences(asksToo).every((one) => (offersToAsk(one) || /^(?:để em )?hỏi /u.test(plain(one))) && namedIn(talk.reader.agents(), one).every(({ id }) => id === itsAsker))) {
-      said_ = withoutQuestions(said_); mark = undefined; stands = { ...stands, offer: undefined, crowd: undefined }
+      said_ = said_.slice(0, -asksToo.length).trim(); mark = undefined; stands = { ...stands, offer: undefined, crowd: undefined }
     }
     // "Then put it up in the kitchen.", to a colleague, right after a question of Chief's: "What should I tell Shop?" (2026-12-31)
     if (turn.vague && !turn.sent.length && ![stands.leaves, stands.later, stands.again].some((one) => one !== undefined) && (!isQuestion(turn.heard) || (isModels && withoutQuestions(said_) === said_))
@@ -737,6 +741,10 @@ export function openSays(talk: Talking): Says {
         talk.passesOver(turn)
         return await talk.leave(turn, { as: 'room', why: `others are about, and it may well be to them (${odds === undefined ? 'no verdict' : odds.toFixed(1)}): nothing is asked back` })
       }
+    }
+    if (turn.quietFirst !== undefined && turn.hush === undefined) {
+      if (said_.trimEnd().endsWith('?') && [stands.offer, stands.crowd, stands.second, stands.asks].some((one) => one !== undefined)) talk.quietNext = turn.quietFirst
+      else { turn.hush = turn.quietFirst; talk.hushed = { until: turn.hush } }
     }
     if (turn.hush !== undefined) return await hushes(turn, [stands.offer, stands.crowd, stands.second, stands.again].some((one) => one !== undefined))
     const isQuiet = talk.isQuiet(), after = turn.quietAfter, bye = after === undefined ? '' : hushSaid(after, talk.now(), talk.tongue)

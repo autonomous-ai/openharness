@@ -1388,6 +1388,7 @@ export function openByCode(talk: Talking): ByCode {
     return undefined
   }
   const byCode = async (turn: Answering): Promise<boolean> => {
+    if (talk.quietNext !== undefined && !turn.forRoom) { turn.quietFirst ??= talk.quietNext; talk.quietNext = undefined }
     // Told that something did not arrive, and asked nothing: "okay" is no order to send it again, and "try again" is. So is a plain yes where nobody knows whether it did.
     const isYesToUnknown = isYes(turn.heard) && SAYS_YES.test(plain(turn.heard)) && !endsAsking(turn.heard) && !isShaky(turn.heard, turn.unsure) && saysUnknown(turn.before)
     if (turn.stands.again && !questionsIn(turn.before) && !isYesToUnknown && !isRetry(turn.heard) && !isNoRetry(turn.heard)) turn.stands = { ...turn.stands, again: undefined }
@@ -1640,9 +1641,10 @@ export function openByCode(talk: Talking): ByCode {
       // "I'll write it myself." and "Let Walnut open it." are for the one that asks.
       const isForAnother = other && other !== asked!.agent && !(gives!.isFirst && asked!.also?.length) && !OF_ITSELF.test(plain(order)) && !namedIn(talk.reader.agents(), order).length && !namedIn(talk.reader.agents(), `${asked!.spoken} ${asked!.question} ${asked!.options.join(' ')}`).some(({ id }) => id === other)
       if (isForAnother && hushes_) {
-        Object.assign(turn, { whole: turn.whole ?? heard, heard: all_, isLast: true, isOwed: true, hush: hushes_.until })
-        talk.hushed = { until: hushes_.until }
-        turn.code.push('they want quiet too: that begins with this')
+        Object.assign(turn, { whole: turn.whole ?? heard, heard: all_, isLast: true, isOwed: true })
+        // With somebody there nothing is asked aloud. Else what has to be asked comes first: with real models the read-back was lost in the quiet, and Lamp got nothing (2027-01-01).
+        if (quiet_?.isThere) { turn.hush = hushes_.until; talk.hushed = { until: hushes_.until } } else turn.quietFirst = hushes_.until
+        turn.code.push('they want quiet too: that begins behind this')
       }
       // "No, let Harbor pay half.": the same question had come again as if they had said nothing (2027-01-01).
       if (isForAnother && gives!.isNotClear) return did('they want another one to do something of it, and not plainly all of it: they are asked who is to do it', () => talk.finish(turn, whoDoesSaid(talk.nameOf(asked!.agent), talk.nameOf(other), talk.tongue), { asks: asked!.id }))
@@ -1654,9 +1656,15 @@ export function openByCode(talk: Talking): ByCode {
           turn.instead = { agent: other, words, of: asked!.id }
           // Once in a turn: what they say behind it is heard by itself, and where that one could not be reached it had been sent without end.
           turn.isHanded = true
+          // Whoever reads whether it is settled has the act alone, and no "keep quiet". An everyday act, handed over with nothing behind it, is settled by that.
+          const { whole: whole_, toldNow: now_ } = turn
+          if (hushes_) turn.whole = all_
+          if (gives!.more === undefined && (hushes_ || gives!.then || gives!.isLast)) turn.toldNow = 'send'
           const given = turn.signal.aborted ? undefined : await talk.delivery.tell(turn, { agents: [other], isById: true, message: words, words: all_, isSure: true })
+          turn.toldNow = now_
           if (turn.asking) { await turn.asking; return true }
           if (given?.ok) {
+            turn.whole = whole_
             await closeInstead(turn, turn.instead)
             // Where it did not plainly get there that is what they hear, and are asked: nothing comes behind it.
             const isThere = turn.sent.some(({ agent, ok, unknown }) => agent === other && ok && !unknown), then = isThere ? gives!.then : undefined
@@ -1665,6 +1673,7 @@ export function openByCode(talk: Talking): ByCode {
             return sentThen(turn, 'they want it done by another one than the one that asks: it goes to that one', turn.rest || then, did)
           }
         }
+        if (hushes_) turn.whole = all_
         return did('they want it done by another one than the one that asks: that is read back for the one they named', () => talk.askSecond(turn, { key: keyOf([other], words), agents: [other], words, instead: asked!.id }))
       }
       // "Yes, ask them.", and Chief had offered it in words of its own, or not at all: "ask them" went to Docs as the answer (2026-12-31).
@@ -1759,6 +1768,12 @@ export function openByCode(talk: Talking): ByCode {
       const { rest, until } = hush, isAsked = asked !== undefined || questionsIn(turn.before) !== ''
       const isOrder_ = isOrder(rest) || whomTold(rest, talk.reader.agents()).length > 0 || takesBack(rest), goes = rest !== '' && (isOrder_ || (!isQuestion(rest) && (isAsked || (!asksChief(rest) && !isHum(rest)))))
       turn.isOwed = goes && !asksChief(rest) && (isOrder_ || (isAsked && !turn.stands.opens))
+      // "Yes, and keep quiet for an hour.", to a read-back: a plain yes, and the quiet behind it. It had been no sure yes, for the words about the quiet.
+      if (turn.second && isYesOrNo(rest)) {
+        turn.code.push('they want quiet too: that begins behind this')
+        Object.assign(turn, { whole: undefined, heard: rest, quietFirst: until }, talk.looksLike(rest, asked, undefined), { forRoom: undefined })
+        return await byCode(turn)
+      }
       // What they asked is answered as while it is quiet, and the quiet comes behind it.
       if (rest && !isOrder_ && (isQuestion(rest) || asksChief(rest))) {
         turn.code.push('they asked something, and want quiet: that is answered, and then it is quiet')

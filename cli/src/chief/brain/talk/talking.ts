@@ -271,6 +271,8 @@ export interface Answering extends Turn {
   isHalf?: true
   /** They asked something beside a wish for quiet: that is answered, and then it is quiet until this. */
   quietAfter?: number
+  /** They want quiet until then, behind this: what has to be asked first is asked, and the quiet begins with what they say to it. */
+  quietFirst?: number
   /** They have had enough after this: what they answer goes, and nothing comes after it. */
   isLast?: true
   /** What an agent asked was handed to another one in this turn. */
@@ -486,6 +488,8 @@ export interface State {
   pro?: ProState
   /** They wanted quiet until then. It holds from their word on: the devices are set so only once that was said to them (`isTold`: it went out). `isOver`: so with
    *  its end, which holds against the devices' last word on it until they say it too. */
+  /** Quiet that begins behind their answer to what Chief has just asked. */
+  quietNext?: number
   hushed?: { until: number; isTold?: true; isOver?: true }
   isQuiet(): boolean
   isLocked: boolean
