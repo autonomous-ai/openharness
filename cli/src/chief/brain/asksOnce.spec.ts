@@ -100,7 +100,8 @@ describe('and what stays as it was', () => {
   ])('whichever comes first, and what is grave is asked by its own words: %s', async (words, grave, plain) => {
     calls({ tell: grave }, { tell: plain, to: 'Shop' })
     expect(await say(words)).toMatch(/\?/)
-    expect(sent()).toEqual([`Shop: ${plain}`])
+    // In the model's words, or in theirs where its call comes after the question: once.
+    expect(sent().map((one) => one.replace(', please', ''))).toEqual([`Shop: ${plain}`])
   })
   it('and they hear that it went, before they are asked about the other', async () => {
     isMessage = true
@@ -133,10 +134,11 @@ describe('and what stays as it was', () => {
     expect(await say(words)).toMatch(/\?$/)
     expect(sent()).toEqual([])
   })
-  it.each(['Delete the old photos.', 'Sort the list by town.'])('of two for the same agent they hear that the other did not go: %s', async (tell) => {
+  it.each(['Delete the old photos.', 'Sort the list by town.'])('of two for the same agent the other is asked right behind the answer to the first: %s', async (tell) => {
     isMessage = true
     calls({ tell: 'Delete the old drafts.' }, { tell })
-    expect(await say(`Tell Docs to delete the old drafts, and tell Docs to ${tell.toLowerCase()}`)).toMatch(/^The other thing for Docs did not go yet.*Docs.*drafts\?$/)
+    const all = [await say(`Tell Docs to delete the old drafts, and tell Docs to ${tell.toLowerCase()}`), await say('Yes.'), await say('Yes.')]
+    expect([all, sent().length]).toEqual([['Should I ask Docs to delete the old drafts?', expect.stringContaining(`Should I ask Docs to ${tell.slice(0, -1).toLowerCase()}?`), expect.any(String)], 2])
   })
   it('what they are asked about already is no other thing, however often it is ordered', async () => {
     isMessage = true

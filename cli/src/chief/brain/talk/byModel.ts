@@ -1,5 +1,5 @@
 /** What only the model can answer, held to what was done: nothing of it is said that code did not see happen. */
-import { eachAsked, eachIn, joined } from '../eachOwn.js'
+import { eachAsked, eachIn, joined, owedOf, partsLeft } from '../eachOwn.js'
 import { isUntold, heardOpenSaid } from '../speech.js'
 import { callsSomebody } from '../room.js'
 import { standsWith } from '../standsWith.js'
@@ -207,7 +207,11 @@ export function openByModel(talk: Talking): ByModel {
       return missed.filter((_, n) => are[n])
     }
     /** What is for those of several that were not told yet. */
-    const owes = (): Array<{ agents: string[]; words: string }> => (turn.owesEach && !turn.seconds ? eachAsked(talk.reader.agents(), heard, talk.nameOf)?.each ?? [] : []).filter((one) => !one.agents.some((id) => turn.sent.some(({ agent }) => agent === id)))
+    const owes = (): Array<{ agents: string[]; words: string }> => {
+      const agents = talk.reader.agents(), had = turn.sent.map(({ agent }) => agent)
+      if (turn.orderToOne || turn.seconds || turn.earlier !== undefined) return []
+      return eachAsked(agents, heard, talk.nameOf) ? owedOf(agents, heard, talk.nameOf, had) : isOrder(heard) && !isQuestion(heard) ? partsLeft(agents, heard, had) : []
+    }
     onceTheirs(() => {
       // Said as soon as it is known, when that was all they said: what the model would add is only that it was sent.
       turn.onSent = (words, missed = []) => {
@@ -866,17 +870,29 @@ export function openByModel(talk: Talking): ByModel {
       const letters = MOST_LETTERS - line.length - (turn.clip?.text.length ?? 0) - 2, said = answer && letters > 0 ? few(answer, { sentences: MORE.sentences, letters, clip: letters }) : ''
       return said && said.length <= letters ? `${said} ${line}` : line
     }
+    /** One of several has got its own, and the model lets the other lie, or asks of all in words of its own, which no yes is to: they are asked for what is left, each by its name. */
+    const asksOwed = async (isNone = false): Promise<boolean> => {
+      if (turn.spoken || turn.mayBeCall || !(isNone || did() || turn.isRefused || questionsIn(reply.text))) return false
+      // An everyday one that the model let lie needs no yes: it goes by the same door, as they said it.
+      const light = did() && !turn.isRefused ? owes().filter((one) => lastingOf(one.words) === undefined) : []
+      if (light.length) {
+        code.push('one of several has not got what is for it, and that needs no yes: it goes as they said it')
+        await Promise.all(light.map((one) => talk.delivery.tell(turn, { agents: one.agents, message: one.words, words: heard })))
+        await turn.asking
+        if (turn.spoken || signal.aborted) return true
+      }
+      const left = owes(), all = left.length > 1 ? joined(talk.reader.agents(), left, talk.nameOf) : undefined, words_ = all ?? left[0]?.words
+      if (words_ === undefined) return false
+      code.push('one of several has not got what is for it: they are asked for that')
+      // What cannot be read back as one is asked one after the other (askSecond).
+      const agents = all === undefined ? left[0]!.agents : left.flatMap((one) => one.agents)
+      await talk.askSecond(turn, { key: keyOf(agents, words_), agents, words: words_ })
+      return true
+    }
     /** Nothing carried it, or it was refused: they hear so, and are asked for just that order. False: whom it is for is not plain, or they were asked for it already.
      *  [answer]: to what they asked in the same breath. */
     const asksOrder = async (answer = ''): Promise<boolean> => {
-      // One of several has got its own, and the model lets the other lie.
-      const left = turn.spoken || turn.mayBeCall ? [] : owes(), words_ = left.length > 1 ? joined(talk.reader.agents(), left, talk.nameOf) : left[0]?.words
-      if (did() && words_ !== undefined && !turn.orderToOne) {
-        code.push('one of several has not got what is for it: they are asked for that')
-        const agents = left.flatMap((one) => one.agents)
-        await talk.askSecond(turn, { key: keyOf(agents, words_), agents, words: words_ })
-        return true
-      }
+      if (await asksOwed()) return true
       if (carried() || turn.spoken || turn.mayBeCall) return false
       if (turn.lacks) {
         code.push('what they mean by "it" was of another agent, and it was given no name: they are asked what')
@@ -884,13 +900,8 @@ export function openByModel(talk: Talking): ByModel {
         return true
       }
       // Each has its own: all of it had been offered for the first alone.
-      const some = eachIn(talk.reader.agents(), heard), each = eachAsked(talk.reader.agents(), heard, talk.nameOf)
-      if (each) {
-        code.push('each was told something of its own, and nothing went: they are asked for all of it')
-        await talk.askSecond(turn, { key: keyOf(each.agents, each.words), agents: each.agents, words: each.words })
-        return true
-      }
-      if (some || (!told_.length && !isToAsk)) return false
+      if (await asksOwed(true)) return true
+      if (eachIn(talk.reader.agents(), heard) || (!told_.length && !isToAsk)) return false
       // A question that was answered is no part of it.
       const said = answer ? ordered() : heard, from = clauses(said).find((one) => said.includes(one) && whomTold(one, talk.reader.agents()).length), whole = from === undefined ? said : said.slice(said.indexOf(from))
       // "Tell Shop to send the sign to Docs" is for Shop, though it names both.
@@ -918,7 +929,9 @@ export function openByModel(talk: Talking): ByModel {
       await talk.finish(turn, said, { ...(agents.length === 1 ? { offer: { agent: agents[0]!, words: message, isLeft: true as const } } : { crowd: { agents, message, words: heard } }), heardBySession: true })
       return true
     }
-    if (await asksLeft()) return
+    // A question that code is making comes first: what the model wrote had gone out in its place, where an order of the same breath was sent on the way.
+    await turn.asking
+    if (await asksOwed() || await asksLeft()) return
     // It hands over what it would have an agent told: code asks that. To an answer or an order of theirs that nothing was done with nothing else is said.
     // Beside an order that is found in their words it is of their question: it is asked for the order once more first, below.
     if (reply.mark && !did() && !turn.spoken && !isBeside() && (turn.isRefused || acting || maybe || !reply.text)) {

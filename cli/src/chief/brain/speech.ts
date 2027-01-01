@@ -679,8 +679,6 @@ export function stillSaid(who: string, words: string, tongue: Tongue): string {
   if (tongue === 'vi') return `[sorry] Lời '${what}' chưa tới ${who}. Vẫn gửi chứ?`
   return `[sorry] '${what}' never reached ${who}. Still send it?`
 }
-/** Of two orders in one breath that both need their yes, one is asked about, and the other is not dropped without a word. */
-export const laterSaid = (who: string, tongue: Tongue, isSame = false): string => (tongue === 'vi' ? `Việc ${isSame ? 'kia ' : ''}của ${who} chưa gửi, lát nói lại giúp nhé.` : isSame ? `The other thing for ${who} did not go yet, so tell me that one again after this.` : `Nothing went to ${who} yet, so tell me that one again after this.`)
 /** "Docs in iTerm", as one of two is called, where the app is said beside it. */
 const bareOf = (name: string, app?: string): string => (app !== undefined && name.endsWith(` in ${app}`) ? name.slice(0, -` in ${app}`.length) : name)
 /** Leave to run a command, which nothing said can give: who asks for it and on which computer (as said after "On your", names.ts `yourComputer`; none for

@@ -1,0 +1,148 @@
+/** Several orders in one breath, each for another agent: each is sent, or asked, or said not to have gone, whatever the model calls and whichever judge is late. Made-up sentences. */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Book } from '../shared/book.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery, type Delivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import type { AskOptions, Calls } from './session.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+
+type Tell = [to: string, message: string]
+/** How a judge does: in time, late, failed, or not sure; that it is open, for later or not to be told now; or in time for itself, and long after the other. */
+type Judge = 'so' | 'late' | 'failed' | 'unsure' | 'open' | 'later' | 'hold' | 'slow'
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, voices: number, clock: number, tells: Tell[], writes: string, isApart: boolean, judge: (message: string) => Judge
+beforeEach(async () => {
+  clock = Date.now(); voices = 0; tells = []; writes = ''; isApart = false; judge = () => 'so'
+  const now = (): number => clock, book = new Book(folder(), now)
+  reader = new FakeReader(now); devices = new FakeDevices()
+  for (const name of ['garden', 'bakery', 'harbor', 'docs']) reader.add(name)
+  // Others of those names ran once, as on any computer: a new one takes the name of one that was closed.
+  for (const name of ['garden', 'bakery', 'harbor', 'docs', 'garden']) reader.add(name, { id: `${name}-closed-${voices++}`, state: 'gone' })
+  voices = 0
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
+  delivery = openDelivery({
+    reader, decisions, devices, lasts: async ({ chosen }) => /publish|delete|đăng|xóa/iu.test(chosen), settles: async ({ message = '' }) => { const how = judge(message); return how === 'unsure' || how === 'open' || how === 'later' || how === 'hold' ? how : 'send' },
+    fits: async ({ message }) => { const how = judge(message); if (how === 'failed') throw new Error('down'); if (how === 'slow') await new Promise((done) => setTimeout(done, 150)); return how === 'late' ? undefined : 'so' },
+  })
+  const ask = async (_: string, options?: AskOptions): Promise<{ text: string; tokens: number }> => {
+    const all = tells, text = writes
+    tells = []; writes = ''
+    for (const some of isApart ? all.map((one) => [one]) : all.length ? [all] : []) {
+      const calls: Calls = { all: some.map(() => ({ name: 'tell', input: {} })), whole: Promise.resolve(), begun: 0 }
+      options?.onCalls?.(calls)
+      for (const [to, message] of some) { calls.begun++; await delivery.tell(talk.turn(), { agents: to.split(','), message, words: talk.turn()!.heard }); calls.over = (calls.over ?? 0) + 1; calls.onOver?.() }
+    }
+    return { text: `<say>${text}</say>`, tokens: 1 }
+  }
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, limits: { word: 4_000, known: 10_000, looks: 8_000, answer: 25_000, judged: 5_000, quick: 60, still: 6_000 }, log: () => {}, now, whom: async () => 4, session: { ask, close: async () => {} }, reads: async () => undefined })
+  talk.line({ touch: 'talk' })
+})
+afterEach(async () => { await talk.close(); decisions.stop() })
+const say = async (text: string): Promise<string> => {
+  const from = devices.clips.length, ends = devices.ends + devices.missed, last = devices.clips.at(-1)
+  if (last) talk.line({ said: { id: last.id!, ok: true } })
+  clock += 2_000
+  talk.line({ heard: { id: `v${++voices}`, text } })
+  await devices.until(() => devices.clips.length > from || devices.ends + devices.missed > ends)
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  return devices.clips.slice(from).map((clip) => clip.text.replace(/\[\w+\] ?/g, '')).join(' ')
+}
+const went = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]!}`).sort()
+
+const MAP: Tell = ['garden', 'Publish the trail map.'], MENU: Tell = ['bakery', 'Publish the muffin menu.'], PRINT: Tell = ['garden', 'Print the trail map.'], BAKE: Tell = ['bakery', 'Bake the muffins.'], HOURS: Tell = ['harbor', 'Publish the opening hours.'], SWEEP: Tell = ['harbor', 'Sweep the pier.']
+const SAID: Array<[heard: string, orders: Tell[], yes: string]> = [
+  ['Ask garden to publish the trail map and bakery to publish the muffin menu.', [MAP, MENU], 'Yes.'], ['Ask garden to print the trail map and bakery to bake the muffins.', [PRINT, BAKE], 'Yes.'],
+  ['Ask garden to publish the trail map and bakery to bake the muffins.', [MAP, BAKE], 'Yes.'], ['Ask garden to print the trail map and bakery to publish the muffin menu.', [PRINT, MENU], 'Yes.'],
+  ['Ask garden to publish the trail map, bakery to publish the muffin menu and harbor to publish the opening hours.', [MAP, MENU, HOURS], 'Yes.'],
+  ['Ask garden to print the trail map, bakery to bake the muffins and harbor to sweep the pier.', [PRINT, BAKE, SWEEP], 'Yes.'],
+  ['Ask garden to print the trail map, bakery to publish the muffin menu and harbor to sweep the pier.', [PRINT, MENU, SWEEP], 'Yes.'],
+  ['Ask docs to publish the program and harbor to publish the opening hours.', [['docs', 'Publish the program.'], HOURS], 'Yes.'],
+  ['Bảo garden đăng bản đồ và bakery đăng thực đơn.', [['garden', 'Đăng bản đồ.'], ['bakery', 'Đăng thực đơn.']], 'Ừ.'], ['Bảo garden in bản đồ và bakery nướng bánh.', [['garden', 'In bản đồ.'], ['bakery', 'Nướng bánh.']], 'Ừ.'],
+  ['Bảo garden in bản đồ và bakery đăng thực đơn.', [['garden', 'In bản đồ.'], ['bakery', 'Đăng thực đơn.']], 'Ừ.'],
+]
+/** What the model does with them: a tell for each, in their order or not, one for all, for one alone, or for none, and a question of its own. */
+const MODEL: Record<string, (orders: Tell[]) => Tell[]> = {
+  each: (orders) => orders, 'each, the last first': (orders) => [...orders].reverse(), 'one for all': (orders) => [[orders.map(([to]) => to).join(','), orders.map(([, words]) => words).join(' ')]],
+  'the first alone': (orders) => orders.slice(0, 1), 'the last alone': (orders) => orders.slice(-1), none: () => [],
+}
+const LATE: Record<string, (orders: Tell[], message: string) => boolean> = { first: (orders, message) => message === orders[0]![1], last: (orders, message) => message === orders.at(-1)![1], all: () => true }
+const words = (text: string): string => text.toLowerCase().replace(/[.?!]/gu, '')
+/** What became of each: it went, it is in the question with its agent, or it is said that it did not go. */
+const lost = (orders: Tell[], said: string): string[] => orders.filter(([to, what]) => !went().some((one) => words(one) === words(`${to}: ${what}`)) && !(words(said).includes(words(what)) && words(said).includes(to))).map(([to, what]) => `${to}: ${what}`)
+const strange = (orders: Tell[]): string[] => went().filter((one) => !orders.some(([to, what]) => words(one) === words(`${to}: ${what}`)))
+
+const all = async (heard: string, orders: Tell[], yes: string): Promise<void> => {
+  let said = await say(heard)
+  expect({ said, lost: lost(orders, said), strange: strange(orders), unasked: went().filter((one) => /publish|đăng/iu.test(one)) }).toEqual({ said, lost: [], strange: [], unasked: [] })
+  // One yes is enough where all of it stands in one question; where more is asked, each is answered.
+  for (let n = 0; n < orders.length && said.endsWith('?'); n++) said = await say(yes)
+  expect(went()).toEqual(orders.map(([to, what]) => `${to}: ${what}`).sort())
+}
+describe.each(SAID)('"%s"', (heard, orders, yes) => {
+  it.each(Object.keys(MODEL).flatMap((how) => ['', yes === 'Ừ.' ? 'Cả hai luôn nhé?' : 'Is that a yes to both?'].map((asks) => [how, asks] as const)))('the model tells %s, and writes "%s": none is lost', async (how, asks) => {
+    tells = MODEL[how]!(orders); writes = asks
+    await all(heard, orders, yes)
+  })
+  it.each((['late', 'failed', 'unsure', 'open', 'later', 'hold', 'slow'] as const).flatMap((is) => Object.keys(LATE).flatMap((which) => ['each', 'each, the last first', 'the first alone', 'the last alone'].map((how) => [is, which, how] as const))))('a judge is %s of %s, and the model tells %s: none is lost', async (is, which, how) => {
+    tells = MODEL[how]!(orders); judge = (message) => (LATE[which]!(orders, message) ? is : 'so'); writes = 'Is that a yes to both?'
+    await all(heard, orders, yes)
+  })
+})
+
+describe('what else may be lost', () => {
+  it.each(SAID)('the model calls one after the other, each in a message of its own: "%s"', async (heard, orders, yes) => { tells = orders; isApart = true; await all(heard, orders, yes) })
+  const GIVES = Object.keys(MODEL)
+  // A question for one of them, or something told, is no less an order of theirs.
+  it.each(GIVES.flatMap((how) => ([
+    ['Ask garden what the map costs and bakery to publish the muffin menu.', [['garden', 'What does the map cost?'], MENU]], ['Ask garden to publish the trail map and ask bakery how the menu is going.', [MAP, ['bakery', 'How is the menu going?']]],
+    ['Tell garden the trail map is wrong and bakery to publish the muffin menu.', [['garden', 'The trail map is wrong.'], MENU]],
+  ] as Array<[string, Tell[]]>).map((row) => [how, ...row] as const)))('the model tells %s of "%s"', async (how, heard, orders) => {
+    tells = MODEL[how]!(orders)
+    const all = [await say(heard)], grave = went().filter((one) => /publish/iu.test(one))
+    for (let n = 0; n < 3 && all.at(-1)!.endsWith('?'); n++) all.push(await say('Yes.'))
+    expect([all, grave, new Set(went().map((one) => one.split(':')[0])), went().length]).toEqual([all, [], new Set(['garden', 'bakery']), 2])
+  })
+  // Of a no and of a limit to one of them: that one gets nothing, and the other its own, as it was read back.
+  const TWO = 'Ask garden to publish the trail map and bakery to publish the muffin menu.', HAI = 'Bảo garden đăng bản đồ và bakery đăng thực đơn.', G = 'garden: Publish the trail map.', B = 'bakery: Publish the muffin menu.'
+  it.each<[string, string, string[], boolean?]>([
+    ...['Yes, but not bakery.', 'Yes, but only garden.', 'Only the map.', 'Only garden.', 'Just the map, please.', 'Yes, garden. Not bakery.', 'The map yes, the menu no.', 'Yes to the map, no to the menu.', 'Garden yes, bakery no.', 'Yes, the map only.', 'All but bakery.', 'Yes, all but the menu.', 'No, only garden.'].map((answer): [string, string, string[]] => [TWO, answer, [G]]),
+    ...['Yes, bakery.', 'No to the map and yes to the menu.', 'Yes, only the menu.'].map((answer): [string, string, string[]] => [TWO, answer, [B]]), ...['Yes, both.', 'Do both.', 'Yes, garden and bakery.'].map((answer): [string, string, string[]] => [TWO, answer, [B, G]]),
+    // No yes is in these: what is left is asked by itself.
+    ...['Not bakery.', 'Wait with bakery.', 'Do not publish the menu.', 'No, not bakery.'].map((answer): [string, string, string[], boolean] => [TWO, answer, [G], true]),
+    ...['No.', 'No, neither of them.', 'Not garden and not bakery.', 'Yes, but not both.', 'Not the map, the menu.', 'Yes, but wait.'].map((answer): [string, string, string[]] => [TWO, answer, []]),
+    [HAI, 'Ừ, nhưng bakery thì khỏi.', ['garden: Đăng bản đồ.'], true], [HAI, 'Chỉ cái bản đồ thôi.', ['garden: Đăng bản đồ.']], [HAI, 'Cả hai luôn đi.', ['bakery: Đăng thực đơn.', 'garden: Đăng bản đồ.']], [HAI, 'Không.', []],
+  ])('"%s", and to that "%s": %j', async (heard, answer, goes, asks) => {
+    const isVi = heard === HAI
+    tells = isVi ? [['garden', 'Đăng bản đồ.'], ['bakery', 'Đăng thực đơn.']] : [MAP, MENU]
+    await say(heard); let said = await say(answer)
+    expect([said, went()]).toEqual([said, asks ? [] : goes])
+    if (asks) { expect(said).toBe(isVi ? 'Bảo garden đăng bản đồ, đúng không?' : 'Should I ask garden to publish the trail map?'); said = await say(isVi ? 'Ừ.' : 'Yes.'); expect([said, went()]).toEqual([said, goes]) }
+  })
+  it.each(GIVES.flatMap((how) => [
+    ['Ask garden to publish the trail map, and bakery nothing yet.', 'garden: Publish the trail map.'], ['Ask garden to publish the trail map, but leave bakery out of it.', 'garden: Publish the trail map.'], ["Ask garden to publish the trail map, and don't tell bakery yet.", 'garden: Publish the trail map.'],
+  ].map(([heard, goes]) => [how, heard!, goes!] as const)))('a no to one of them in that breath, and the model tells %s: "%s"', async (how, heard, goes) => {
+    tells = MODEL[how]!([MAP, MENU])
+    let said = await say(heard)
+    for (let n = 0; n < 2 && said.endsWith('?'); n++) said = await say('Yes.')
+    expect(went().filter((one) => one.startsWith('bakery'))).toEqual([])
+  })
+  it.each(['each', 'the first alone', 'the last alone', 'none'])('a limit to one of them stands with that one alone, where the model tells %s', async (how) => {
+    tells = MODEL[how]!([MAP, MENU])
+    const said = await say('Ask garden to publish the trail map, but without the old paths, and bakery to publish the muffin menu.')
+    expect([said, went()]).toEqual([expect.stringMatching(/garden to publish the trail map, (?:but )?without the old paths, and bakery to publish the muffin menu\?$/), []])
+    await say('Yes.')
+    expect(went()).toEqual(['bakery: Publish the muffin menu.', expect.stringMatching(/^garden: Publish the trail map, (?:but )?without the old paths\.$/)])
+  })
+  it.each(['each', 'each, the last first', 'the first alone', 'the last alone', 'none'].flatMap((how) => ['Yes.', 'No.'].map((first) => [how, first] as const)))('too long for one question, where the model tells %s: the first is asked, and behind its "%s" the next', async (how, first) => {
+    const long = (what: string): string => `publish the ${what} with all of the pictures from the summer fair, the names of everybody who helped there and the prices for next year`, upper = (one: string): string => `P${one.slice(1)}.`
+    const orders: Tell[] = [['garden', upper(long('trail map'))], ['bakery', upper(long('muffin menu'))]]
+    tells = MODEL[how]!(orders)
+    const one = await say(`Ask garden to ${long('trail map')}, and bakery to ${long('muffin menu')}.`), isGarden = one.includes('garden')
+    expect([one, /^Should I ask (?:garden|bakery) to publish/.test(one), went()]).toEqual([one, true, []])
+    const two = await say(first), had = first === 'Yes.' ? [isGarden ? 'garden' : 'bakery'] : []
+    expect([two, two.includes(`Should I ask ${isGarden ? 'bakery' : 'garden'} to publish`), went().map((its) => its.split(':')[0])]).toEqual([two, true, had])
+    const three = await say('Yes.')
+    expect([three, went().map((its) => its.split(':')[0]).sort()]).toEqual([three, [...had, isGarden ? 'bakery' : 'garden'].sort()])
+  })
+})

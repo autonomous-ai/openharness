@@ -72,14 +72,22 @@ describe('orders for two in one breath', () => {
     expect(read.at(-1)).toEqual({ agents: ['Shop'], heard: asked, isBeside: true })
   })
   // "Well," was taken for somebody's name, and what stood behind it for words to them (2026-12-31).
-  it.each([...['Well,', 'Oh,', 'Hey,', 'Right,', 'Okay,', 'Also,', 'Then,', 'Now,', 'Next,', 'Plus,', 'Alright,', 'Yes,', 'Good,', 'Great,', 'Please,', 'Second,', 'Finally,', 'Meanwhile,', 'Besides,', 'So', 'And', 'On second thought,'].map((word) => `${word} tell Shop to shorten theirs too.`), 'Oh, and tell Shop to shorten theirs too.', 'À, bảo Shop rút ngắn luôn.', 'Rồi, bảo Shop rút ngắn luôn.', 'Xong, bảo Shop rút ngắn luôn.'])('however the second one begins: "%s"', async (second) => {
+  it.each([...['Well,', 'Oh,', 'Hey,', 'Right,', 'Okay,', 'Also,', 'Then,', 'Now,', 'Next,', 'Plus,', 'Alright,', 'Yes,', 'Good,', 'Great,', 'Please,', 'Second,', 'Finally,', 'Meanwhile,', 'Besides,', 'So', 'And', 'On second thought,'].map((word) => `${word} tell Shop to shorten theirs too.`), 'Oh, and tell Shop to shorten theirs too.', 'Rồi, bảo Shop rút ngắn luôn.', 'Xong, bảo Shop rút ngắn luôn.'])('however the second one begins: "%s"', async (second) => {
     calls = [['Docs', 'Shorten the title.', 'Tell Docs to shorten the title']]
-    expect(await say(`Tell Docs to shorten the title. ${second}`)).toMatch(/What should I tell Shop\?|Nhắn gì cho Shop\?/)
+    // The model let Shop's lie: it is everyday, and goes as they said it. They had been asked what it was once more.
+    const said = await say(`Tell Docs to shorten the title. ${second}`)
+    expect([said, /^(?:Sent to|Told) Docs and Shop|Docs và Shop/u.test(said), said.includes('?')]).toEqual([said, true, false])
+    expect(sent().map((one) => one.toLowerCase())).toEqual(['docs: shorten the title.', expect.stringMatching(/^shop: (?:shorten theirs too|rút ngắn luôn)\.?$/)])
+  })
+  it('"À," may put the one before right: they are asked', async () => {
+    calls = [['Docs', 'Shorten the title.', 'Tell Docs to shorten the title']]
+    expect(await say('Tell Docs to shorten the title. À, bảo Shop rút ngắn luôn.')).toContain('Nhắn gì cho Shop?')
     expect(sent()).toEqual(['Docs: Shorten the title.'])
   })
   it('the first of two that is left out is as well', async () => {
     calls = [['Shop', 'Số của tuần trước là bao nhiêu?', 'Nhớ hỏi Shop số của tuần trước.']]
-    expect(await say('Bảo Docs kiểm tra tổng tiền. Nhớ hỏi Shop số của tuần trước.')).toContain('Nhắn gì cho Docs?')
+    await say('Bảo Docs kiểm tra tổng tiền. Nhớ hỏi Shop số của tuần trước.')
+    expect(sent().map((one) => one.split(':')[0]).sort()).toEqual(['Docs', 'Shop'])
   })
   it.each([
     ['Docs is done, so tell Shop to go on.', 'Go on.', false],

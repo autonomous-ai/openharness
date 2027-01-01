@@ -720,7 +720,7 @@ export function openSays(talk: Talking): Says {
     }
     // Not into the quiet that they want, nor over a question of code's own, which is of another order, or one that is all the answer: then it is asked later (talk.ts).
     const tells = sentences(said_).filter((one) => !one.endsWith('?')), isOwnAsk = stands.second !== undefined && stands !== turn.also?.stands && !(turn.also?.stands?.second?.agents ?? []).some((id) => stands.second!.agents.includes(id)), toOther = (isOwnAsk || !tells.length) && namedIn(talk.reader.agents(), said_).some(({ id }) => !(turn.also?.stands?.second?.agents ?? []).includes(id))
-    let also = after !== undefined ? undefined : turn.also?.stands ? (mark || toOther || turn.sent.some(({ ok, agent }) => ok && agent === itsAgent) ? undefined : turn.also) : !questionsIn(said_) || (isModels && tells.length > 0) ? turn.also : undefined
+    let also = after !== undefined ? undefined : turn.also?.isNext ? turn.also : turn.also?.stands ? (mark || toOther || turn.sent.some(({ ok, agent }) => ok && agent === itsAgent) ? undefined : turn.also) : !questionsIn(said_) || (isModels && tells.length > 0) ? turn.also : undefined
     const beside = turn.also?.besides, isUnsent = beside !== undefined && !turn.sent.some(({ ok, agent }) => ok && agent === itsAgent)
     if (also && beside) {
       const went = new Set(turn.sent.flatMap(({ ok, text }) => (ok ? content((text ?? '').split('\n\n')[0]!) : [])))

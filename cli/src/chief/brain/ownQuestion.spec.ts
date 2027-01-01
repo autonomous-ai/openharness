@@ -475,7 +475,7 @@ describe('an order that only points goes with what Chief had just told them', ()
   })
   it.each<[string, Array<[string, string]>, string]>([
     ['Tell Falcon and Harbor to add that.', [['Falcon,Harbor', 'Add that.']], 'Told Falcon and Harbor: add that, with “Thursday has the most, with 41 orders”.'],
-    ['Tell Falcon to add that, and Harbor to put it on the page.', [['Falcon', 'Add that.'], ['Harbor', 'Put it on the page.']], 'Told Falcon: add that, with “Thursday has the most, with 41 orders”. Told Harbor: put it on the page, with “Thursday has the most, with 41 orders”.'],
+    ['Tell Falcon to add that, and Harbor to put it on the page.', [['Falcon', 'Add that.'], ['Harbor', 'Put it on the page.']], 'Sent to Falcon and Harbor! With “Thursday has the most, with 41 orders”.'],
   ])('"%s": of each they hear what went along, once', async (words, tells, hears) => {
     says = 'Thursday has the most, with 41 orders.'; await say('Which day has the most orders?'); says = 'Okay.'; order = 'x'
     const was = delivery.tell; delivery.tell = async (turn) => { let last: Awaited<ReturnType<typeof was>> | undefined; for (const [to, message] of tells) last = await was(turn, { agents: to.split(','), message, words }); return last! }

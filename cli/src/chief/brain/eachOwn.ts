@@ -208,7 +208,7 @@ export function eachAsked(agents: ChiefAgent[], heard: string, nameOf: (id: stri
   if (is === undefined || is === 'unsure') return undefined
   const all: Array<{ agents: string[]; words: string }> = []
   // "Garden the map, Bakery the menu, publish it please."
-  const act = is.lead === '' && !is.each.some((one) => isWhole(one.words)) ? DOES_IT.exec(is.all)?.[1] : undefined
+  const act = is.lead === '' && !is.each.some((one) => does_(one.words)) ? DOES_IT.exec(is.all)?.[1] : undefined
   // "Print now: Garden the map, …": print the map now.
   const [, lead = '', when = ''] = /^(.*?)((?: (?:right |ngay )?(?:now|away|today|please|ngay|luôn|giờ))*)[\s:,–-]*$/iu.exec(is.lead) ?? []
   let does = act ?? ''
@@ -222,9 +222,25 @@ export function eachAsked(agents: ChiefAgent[], heard: string, nameOf: (id: stri
   return words === undefined ? undefined : { agents: all.flatMap((one) => one.agents), words, each: all }
 }
 
+/** What [heard] has for some that got nothing, and that nobody has asked about: no order of several is lost in silence (2027-01-01). [done]: who was sent its own, or is asked about it. */
+export function owedOf(agents: ChiefAgent[], heard: string, nameOf: (id: string) => string, done: ReadonlyArray<string>): Array<{ agents: string[]; words: string }> {
+  const out = [...done, ...notFor(agents, heard)]
+  return (eachAsked(agents, heard, nameOf)?.each ?? []).flatMap((one) => { const left = one.agents.filter((id) => !out.includes(id)); return left.length ? [{ agents: left, words: one.words }] : [] })
+}
+/** The same, of a breath that cannot be read back as one: "Tell Garden the map is wrong, and Bakery to …". Each part in the words for that one. */
+export function partsLeft(agents: ChiefAgent[], heard: string, done: ReadonlyArray<string>): Array<{ agents: string[]; words: string }> {
+  const is = eachIn(agents, heard), out = [...done, ...notFor(agents, heard)]
+  return is === undefined || is === 'unsure' || is.lead || is.all ? [] : is.each.flatMap((one) => { const left = one.agents.filter((id) => !out.includes(id)); return left.length ? [{ agents: left, words: order(one.words) }] : [] })
+}
+
 /** What is for every one of [to], and what is for others. */
 const partsOf = ({ each }: Each, to: readonly string[]): { own: Own[]; others: Own[] } => ({ own: each.filter(({ agents }) => to.every((id) => agents.includes(id))), others: each.filter(({ agents }) => !to.every((id) => agents.includes(id))) })
-const isWhole = (words: string): boolean => startsDoing(words.replace(/^not (?:to )?/iu, ''), tongueOf(words))
+const does_ = (words: string): boolean => startsDoing(words.replace(/^not (?:to )?/iu, ''), tongueOf(words))
+/** "Ask Garden what the map costs": it is asked that, and not "to what the map costs". */
+const ASKS_IT = /^(?:what|how|why|when|where|who|whom|whose|which|whether|if)(?= )/iu
+/** "Bakery nướng bánh": a verb that no list has is one all the same, unless it begins as a thing does, "cái thực đơn". Put behind that of the one before, it had been "in nướng bánh" (2027-01-01). */
+const IS_THING = /^(?:cái|mấy|tấm|bản|chiếc|cuốn|quyển|tờ|danh|những|các|con|một|hai|ba|bài|trang|phần|của|cả|bảng|thực đơn)(?= |$)/iu
+const isWhole = (words: string): boolean => does_(words) || (tongueOf(words) === 'vi' && / /u.test(words.trim()) && !IS_THING.test(words))
 /** The part of [words] that [to] may read. Null: whose a part is cannot be told. Undefined: it is one for all of them. [isJudged]: what they are to do is looked for in it, and "delete the drafts,
  *  and tell Shop the old photos" has that in the part of the other: undefined as well. */
 export function partOfEach(agents: ChiefAgent[], words: string, to: readonly string[], isJudged = false): string | null | undefined {
@@ -287,14 +303,57 @@ export function limitEach(agents: ChiefAgent[], message: string, to: readonly st
   if (of.length > 1 && of.length < each.length) return undefined
   return joined(agents, each.map((one) => ({ agents: one.agents, words: !of.length || of.includes(one) ? withLimit(one.message, limit) : one.message })), nameOf)
 }
+const TAKES = /(?:^| )(?:yes|yeah|yep|ok|okay|sure|only|just|do|send|go|both|all|ừ|ừm|có|được|ok|chỉ|mỗi|gửi|làm|cả hai|hết)(?= |$)/u
+const LEAVES = /(?:^| )(?:no|nope|not|don t|nothing|without|except|skip|leave|wait|hold|neither|none|nor|không|đừng|khỏi|trừ|chưa|khoan|để sau)(?= |$)/u
+const ALL = /(?:^| )(?:both|all|cả hai|hết|tất cả)(?= |$)/u
+/** Said beside them, and of neither: "only the map for now, please". */
+const BESIDE = new Set('yes yeah yep ok okay sure no nope not don only just do send go ahead both all of them it that one with to for leave out without except skip wait hold on nothing neither none nor please thanks now and but then ừ ừm có được không đừng khỏi trừ chưa khoan chỉ mỗi thôi gửi làm cả hai hết tất luôn đi nhé nha nhưng mà còn thì là cái con bên phần việc cho để sau đã the a an is are'.split(' '))
+/** "Yes, but not Bakery.", "Only the map.", "The map yes, the menu no.", to [message], which has something of its own for each: which of it goes. [isSaid]: in so many words, and as it was read back to
+ *  them; "Not Bakery." alone is no yes to the rest. Undefined: there is more in it than that, or it cannot be told. "Yes to the map, no to the menu." had sent both (2027-01-01). */
+export function someOf(all_: ChiefAgent[], message: string, to: readonly string[], said: string): { each: Array<{ agents: string[]; message: string }>; isSaid: boolean } | undefined {
+  // A name that was just read back is of that one, and not of another that has or had it too.
+  const its = new Set(all_.filter(({ id }) => to.includes(id)).map(({ name }) => plain(name))), agents = all_.filter(({ id, name }) => to.includes(id) || !its.has(plain(name)))
+  // "All but Bakery."
+  const each = splitFor(agents, message, to), heard = said.replace(/(?<![\p{L}\p{N}])(all|both|everything|everybody|everyone) (?:but|except(?: for)?)(?= )/giu, 'yes, not')
+  if (!each || each.length < 2 || /[?]/u.test(heard)) return undefined
+  const words = each.map((one) => plain(one.message).split(' ').slice(1)), own = words.map((its, n) => new Set(its.filter((word) => !BESIDE.has(word) && !words.some((other, at) => at !== n && other.includes(word))))), shared = new Set(each.flatMap((one) => plain(one.message).split(' ')))
+  const goes = new Map<number, boolean>()
+  let isAll = false, isYes = false, was: boolean | undefined
+  const parts = heard.split(/[,.;:!…]+|(?<![\p{L}\p{N}])(?=(?:but|nhưng|còn)(?![\p{L}\p{N}]))|(?<![\p{L}\p{N}])(?:and|và)(?=\s+(?:yes|no|not|không|đừng|khỏi)(?![\p{L}\p{N}]))/iu).map((one) => one.trim()).filter(Boolean)
+  for (const part of parts) {
+    const text = plain(part), named = namedIn(agents, part)
+    if (named.some(({ id }) => !each.some((one) => one.agents.includes(id)))) return undefined
+    const names = new Set(named.flatMap((one) => one.heard.split(' '))), all = text.split(' ')
+    const of = each.flatMap((one, n) => (named.some(({ id }) => one.agents.includes(id)) || all.some((word) => own[n]!.has(word)) ? [n] : []))
+    // A word that neither names one of them nor takes or leaves it says more: "the menu not before six".
+    if (!all.every((word) => BESIDE.has(word) || names.has(word) || shared.has(word))) return undefined
+    const isOut = LEAVES.test(text), isIn = !isOut && TAKES.test(text)
+    if (isOut && /(?:^| )(?:only|just|chỉ|mỗi)(?= |$)/u.test(text)) return undefined
+    if (!of.length) {
+      // "No, only the map.": the no is to all of it, and what stands behind it is what goes.
+      if (isOut && ALL.test(text)) return undefined
+      if (ALL.test(text)) isAll = true
+      if (isOut) { was = false; isYes = false } else if (isIn) { was = true; isYes = true }
+      continue
+    }
+    // "Not the map, the menu.": nobody can tell whether that is two that are left out, or one of them and the other.
+    if (!isOut && !isIn && was === false && !/^(?:but|nhưng|còn) /u.test(text)) return undefined
+    for (const n of of) { if (goes.has(n) && goes.get(n) !== !isOut) return undefined; goes.set(n, !isOut) }
+    if (isIn) isYes = true
+    was = !isOut
+  }
+  if (!goes.size) return isAll && isYes ? { each, isSaid: true } : undefined
+  const isNamed = [...goes.values()].some(Boolean), some = each.filter((_, n) => (isNamed && !isAll ? goes.get(n) === true : goes.get(n) !== false))
+  return some.length ? { each: some, isSaid: isYes } : undefined
+}
 /** Only a part of it is wanted, and which of them goes at all is open. */
 const NARROWS = /(?:^| )(?:only|just|except|chỉ|trừ|mỗi)(?= |$)/u
 const POINTS = /(?:^| )(?:it|its|them|that|this|those|these|one|the same|nó|đó|đấy|này|chúng|cái ấy)(?= |$)/u
 /** Said so that each part stands with its name, "Garden to publish the map, and Bakery to publish the menu", and can be told apart again. Undefined: it cannot. */
 export function joined(agents: ChiefAgent[], all: ReadonlyArray<{ agents: string[]; words: string }>, nameOf: (id: string) => string): string | undefined {
   const isVi = all.some(({ words }) => tongueOf(words) === 'vi'), inner = (words: string): string => words.trim().replace(/[.!…]+$/u, '').replace(/^\p{Lu}(?!\p{Lu})/u, (first) => first.toLowerCase())
-  if (all.length < 2 || !all.every(({ words }) => startsDoing(words, isVi ? 'vi' : 'en') && !/[.!?…]\s/u.test(words.trim()))) return undefined
-  const parts = all.map((one) => `${namesSaid(one.agents.map(nameOf), isVi ? 'vi' : 'en')} ${isVi ? '' : 'to '}${inner(one.words)}`), said = `${parts.slice(0, -1).join(', ')}, ${isVi ? 'còn' : 'and'} ${parts.at(-1)}`
+  if (all.length < 2 || !all.every(({ words }) => isWhole(words) && !/[.!?…]\s/u.test(words.trim()))) return undefined
+  const parts = all.map((one) => `${namesSaid(one.agents.map(nameOf), isVi ? 'vi' : 'en')} ${isVi || ASKS_IT.test(one.words) ? '' : 'to '}${inner(one.words)}`), said = `${parts.slice(0, -1).join(', ')}, ${isVi ? 'còn' : 'and'} ${parts.at(-1)}`
   const again = splitFor(agents, said, all.flatMap((one) => one.agents))
   return again?.length === all.length && again.every((one, n) => one.agents.join() === all[n]!.agents.join() && plain(one.message) === plain(all[n]!.words)) ? said : undefined
 }

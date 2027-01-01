@@ -2,7 +2,7 @@
  * What needs no model: a choice, their own words for it, an order, whether it was done, why, and what they decided. In the time speech
  * takes.
  */
-import { limitEach, partOfEach, splitFor } from '../eachOwn.js'
+import { joined, limitEach, partOfEach, someOf, splitFor } from '../eachOwn.js'
 import { orderAskedWhy, theirReasonSaid, type TheirOrder } from '../whyTheirs.js'
 import { takesOne, answerAskedWhy } from '../thatOne.js'
 import { asksOfOne, isAllNamed, otherWay, asksWhatOther, askedForSaid, otherSaid, isAllTold, isOfLast, meantOf, pickedSaid, picksOf, pointedAt, pointsAt, whichOneSaid, twoIn } from '../thatOne.js'
@@ -1387,9 +1387,32 @@ export function openByCode(talk: Talking): ByCode {
     // Told that something did not arrive, and asked nothing: "okay" is no order to send it again, and "try again" is. So is a plain yes where nobody knows whether it did.
     const isYesToUnknown = isYes(turn.heard) && SAYS_YES.test(plain(turn.heard)) && !endsAsking(turn.heard) && !isShaky(turn.heard, turn.unsure) && saysUnknown(turn.before)
     if (turn.stands.again && !questionsIn(turn.before) && !isYesToUnknown && !isRetry(turn.heard) && !isNoRetry(turn.heard)) turn.stands = { ...turn.stands, again: undefined }
+    // The next order of that breath comes right behind what they say to the first, a yes or a no.
+    const [nextOne, ...afterIt] = turn.second?.next ?? []
+    if (nextOne && !turn.also && (isYesOrNo(turn.heard) || agrees_(turn.heard))) {
+      const { text, stands } = talk.secondOf({ ...turn, second: undefined, put: undefined, asked: undefined, stands: {} }, { key: keyOf(nextOne.agents, nextOne.words), ...nextOne })
+      if (stands.second && afterIt.length) stands.second.next = afterIt
+      turn.also = { text, stands, again: [], isNext: true }
+    }
     // "Yes, but not before six.", "Only the map.", to what two are asked for, each its own: which of the two it changes the model tells, and that is read back anew. It had been put to the last of them.
     const { crowd: own_ } = turn.stands
     if (own_ && !wantsItReadBack(turn.whole ?? turn.heard) && !isYesOrNo(turn.heard) && !agrees_(turn.heard) && !turn.only && !isQuestion(turn.heard) && splitFor(talk.reader.agents(), own_.message, own_.agents)) {
+      const some = isShaky(turn.heard, turn.unsure) ? undefined : someOf(talk.reader.agents(), own_.message, own_.agents, turn.whole ?? turn.heard)
+      if (some) {
+        turn.early?.drop()
+        const all = some.each.map((one) => ({ agents: one.agents, words: one.message })), agents = all.flatMap((one) => one.agents), words = all.length > 1 ? joined(talk.reader.agents(), all, talk.nameOf)! : all[0]!.words, second = { key: keyOf(agents, words), agents, words }
+        // It was read back to them with its name, and their yes is to that part of it alone.
+        if (!some.isSaid) {
+          Object.assign(turn, { second: undefined, stands: { ...turn.stands, crowd: undefined } })
+          turn.code.push('one of them is left out, and no yes is said to the rest: that is asked by itself')
+          await talk.askSecond(turn, second)
+          return true
+        }
+        turn.code.push('a yes to a part of what was read back: that goes, and nothing of the rest')
+        const { crowd: _, ...stands } = turn.stands, yes = talk.tongue === 'vi' ? 'Ừ.' : 'Yes.'
+        Object.assign(turn, { whole: undefined, heard: yes, second: { ...turn.second, key: second.key, agents }, stands: { ...stands, ...(agents.length > 1 ? { crowd: { agents, message: words, words } } : { offer: { agent: agents[0]!, words } }) } }, talk.looksLike(yes, turn.asked, undefined))
+        return await byCode(turn)
+      }
       const { agents, message } = own_, limit = isShaky(turn.heard, turn.unsure) || afterYes(turn.heard) === turn.heard ? undefined : limitOf(turn.heard), words = limit === undefined ? undefined : limitEach(talk.reader.agents(), message, agents, limit, talk.nameOf)
       Object.assign(turn, { second: undefined, stands: { ...turn.stands, crowd: undefined } })
       if (words !== undefined) {
