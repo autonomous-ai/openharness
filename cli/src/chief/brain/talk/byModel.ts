@@ -11,7 +11,7 @@ import { EVERYDAY, EXCHANGES, LAST_WORDS, LATELY_MS, oneLine, took, type Since, 
 import { alike, isBreach, isIdea } from '../check.js'
 import { clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, promisesEach, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, saysStop, asksHowOneIs, asksWhether, asksNicely } from '../heard.js'
 import { callsChief, asSaid, withJoin } from '../lead.js'
-import { hasLeftOut, saysKept, veiled } from '../notAloud.js'
+import { hasLeftOut, saysKept, veiled, VEILED_BY } from '../notAloud.js'
 import { mentioned, NAMED } from '../names.js'
 import { nearAsked } from '../nearName.js'
 import { asksPast, dated, followsPast, missingTime, tellsOfNone, namesPast } from '../back.js'
@@ -121,7 +121,6 @@ export interface ByModel {
 /** Of each agent with news since the page, its newest messages: they ask how it stands, not for its whole day. */
 const SINCE_MESSAGES = 3
 /** How far back it is read what an answer is of: with the order cut off, a code that is never said aloud stood there bare (2027-01-01). */
-const VEILED_BY = 20
 /** "How many are red? Also, tell Site …": what joins the two is none of the question. "How many are red? Since when?" is. */
 const JOINS = /\?[\s\p{P}]+(?:(?:oh|ok|okay|and|also|then|but|plus|so|well|one more thing|another thing|với lại|và|rồi|còn|à|ờ|mà|thêm nữa|ngoài ra|tiện thể|sẵn)[\s\p{P}]*)+$/iu
 
