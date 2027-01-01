@@ -612,6 +612,23 @@ describe('a no and an order for another in one breath: the no is the answer, and
     for (let i = 0; i < 3; i++) heard.push(await say(yes))
     for (const one of devices.sends.map(({ text }) => text)) expect([heard, one]).toEqual([heard, expect.not.stringMatching(/ổ đĩa|disk|Docs/)])
   })
+  // "No, let Lamp do the deleting." went to Lamp at once, as "do the deleting": it is that very act, and is read back whole for Lamp, whoever judges those words.
+  it.each([
+    ...['No, let Docs do the deleting.', 'No, Docs can do the deletion.', 'No, let Docs handle the deletion.', 'No, let Docs take care of it.', 'No, let Docs take care of the folders.', 'No, let Docs do the cleaning up.', 'Not now, let Docs do the deleting.', 'No, let Docs delete them.', 'No, let Docs do it.', 'No I want Docs to do the deleting.'].map((words) => [words, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Delete the 9 old photo folders.'] as const),
+    ...['No, let Docs do the paying.', 'No, let Docs handle the payment.', 'No, let Docs take care of the payment.', 'No, let Docs settle the bill.'].map((words) => [words, 'Pay the 120 euro bill of the florist?', ['Pay it', 'Leave it'], 'Pay the 120 euro bill of the florist.'] as const),
+    ...['No, let Docs do the publishing.', 'No, let Docs handle the publishing.', 'No, let Docs take care of the release.'].map((words) => [words, 'Publish the new price page?', ['Publish it', 'Keep it back'], 'Publish the new price page.'] as const),
+    ...['Không, để Docs xóa.', 'Không, để Docs lo việc xóa.', 'Không, để Docs lo.', 'Để sau, để Docs xóa.', 'Không, bảo Docs dọn đi.'].map((words) => [words, 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại'], 'Xóa 9 thư mục ảnh cũ.'] as const),
+  ].flatMap((row) => [true, false].flatMap((isBack) => ['no', 'else', 'later', 'nobody'].map((how) => [...row, isBack, how] as const))))('the very act by another is read back whole: "%s" %s %s %s, behind the read-back %s, read as %s', async (words, question, options, act, isBack, how) => {
+    const yes = /ó/.test(question) ? 'Ừ.' : 'Yes.', lower = act.replace(/\.$/, '').toLowerCase()
+    await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); isWeighty = true; takes = 0; sure = 0.97
+    if (isBack) await say(yes)
+    takes = how === 'no' ? 1 : undefined; ways = how === 'else' ? { own: 0, else: 0.95 } : how === 'later' ? { own: 0, later: 0.95 } : undefined; isWeighty = false
+    model = acts(async (turn) => { await delivery.tell(turn, { agents: ['Docs'], message: 'Do that.', words: turn.heard }) })
+    const heard = [await say(words)]
+    expect([heard, went()]).toEqual([heard, []]); expect(heard[0]!.toLowerCase()).toContain(`docs ${/ó/.test(question) ? '' : 'to '}${lower}`)
+    isWeighty = true; model = undefined; takes = 0; ways = undefined; heard.push(await say(yes)); heard.push(await say(yes))
+    expect([heard, went()]).toEqual([heard, [`Docs: ${act}`]])
+  })
   // Behind the read-back as well: "Not now. Docs, draw the map." got "Nothing sent.", and nobody heard of the order.
   it.each([
     ...['No, let Docs draw the map.', 'Not now. Docs, draw the map.', 'Later. Let Docs draw the map.', 'Maybe later, let Docs draw the map.', 'Leave them. Docs, draw the map.', 'No, let Docs draw the map, but keep it small.'].map((words) => [words, 'Draw the map.', 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Yes.'] as const),

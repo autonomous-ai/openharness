@@ -20,7 +20,7 @@ export function ordersOther(words: string, agents: ChiefAgent[], id: string): bo
 }
 /** What may stand around a name where somebody is to do what was asked, and says nothing more of it. */
 const FILLS = /(?:^| )(?:please|just|to|do|doing|handle|take care of|it|that|this|one|them|for me|instead|then|làm|lo|đi|nhé|nha|ạ|luôn|giúp|hộ|việc|đó|này|nó|em|anh|chị)(?= |$)/gu
-const LEAD = /^(?:(?:actually|well|hmm|oh|wait|sorry|à|thật ra|yes|yeah|yep|yup|ok|okay|sure|go ahead|no|nope|nah|but|please|just|ừ+|ừa|vâng|dạ|không|thôi|nhưng|mà) )+/u, YES_LEAD = /(?:^| )(?:yes|yeah|yep|yup|ok|okay|sure|go ahead|ừ+|ừa|vâng|dạ) /u, NO_LEAD = /(?:^| )(?:no|nope|nah|không|thôi) /u
+const LEAD = /^(?:(?:actually|well|hmm|oh|wait|sorry|à|thật ra|yes|yeah|yep|yup|ok|okay|sure|go ahead|no|nope|nah|but|please|just|not (?:now|yet|today)|maybe later|later|ừ+|ừa|vâng|dạ|không|thôi|để sau|chưa|nhưng|mà) )+/u, YES_LEAD = /(?:^| )(?:yes|yeah|yep|yup|ok|okay|sure|go ahead|ừ+|ừa|vâng|dạ) /u, NO_LEAD = /(?:^| )(?:no|nope|nah|not (?:now|yet|today)|later|không|thôi|để sau|chưa) /u
 const GIVES_TO = /^(?:ask|tell|have|let|get|bảo|nhắn|nhờ|kêu|để) @(?= |$)/u
 const BESIDES = /(?:^| )(?:and|also|as well|too|both|about|cả|cũng|nữa|và|ask|tell|have|let|get|give|bảo|nhắn|nhờ|hỏi|kêu|để|giao|cho)(?= |$)/gu
 /** Whom they name, and what they say with @ for that name. */
@@ -36,7 +36,11 @@ export const onlyNames = (words: string, agents: ChiefAgent[]): boolean => {
   return one !== undefined && YES_LEAD.test(lead) && !NO_LEAD.test(lead) && one.said.slice(lead.length).replace(BESIDES, '').replace(FILLS, '').replace('@', '').trim() === ''
 }
 /** Said of the same: "let Harbor settle it", to "Pay it?". */
-const SAME_VERBS = [/^(?:pay|settle|trả|đóng|thanh)$/u, /^(?:delete|remove|erase|drop|clear|xóa|bỏ)$/u, /^(?:post|publish|send|share|release|đăng|gửi)$/u, /^(?:open|share|mở)$/u]
+const SAME_VERBS = [/^(?:pay|settle|trả|đóng|thanh)$/u, /^(?:delete|remove|erase|drop|clear|clean|xóa|bỏ|dọn)$/u, /^(?:post|publish|send|share|release|đăng|gửi)$/u, /^(?:open|share|mở)$/u]
+/** "Do the deleting", "handle the payment", "lo việc xóa": what is done stands in it as a thing. */
+const DOES_A = /^(?:do|does|handles?|makes?|manages?|làm|lo|xử lý) (?:(?:the|all|of|this|that|việc|vụ|chuyện|cái) )*/u
+const AS_THING: Array<[RegExp, string]> = [[/^(?:delet(?:ing|ion)|remov(?:ing|al)|erasing|clearing(?: (?:up|out))?|clean(?:ing)? ?(?:up|out)?)(?= |$)/u, 'delete'], [/^(?:pay(?:ing|ments?)|settling)(?= |$)/u, 'pay'], [/^(?:publish(?:ing)?|publication|posting|releas(?:e|ing)|sending|sharing)(?= |$)/u, 'publish'], [/^(?=(?:xóa|dọn|trả|thanh toán|thanh tóan|đăng|gửi)(?: |$))/u, '']]
+const asVerb = (act: string): string => { const thing = act.replace(DOES_A, ''), way = thing === act ? undefined : AS_THING.find(([how]) => how.test(thing)); return way ? thing.replace(way[0], way[1]).trim() : act }
 /** One spelling for both places of the tone. */
 const spelt = (words: string): string => plain(words).replace(/oá(?= |$)/gu, 'óa').replace(/oà(?= |$)/gu, 'òa').replaceAll('uỷ', 'ủy')
 /** "I want Harbor to pay it.", "That's for Harbor.", "Việc đó của Sóng." And "give it to Harbor", which may be the thing itself: only behind a no, and not where it is to be sent. */
@@ -58,7 +62,7 @@ export function givenTo(words_: string, order: string, its: string, agents: Chie
   const has = new Set(spelt(`${order} ${its}`).split(' ')), isSent = SAME_VERBS[2]!.test(spelt(order).split(' ')[0]!), isFor = FOR_IT.test(rest_) || (isNo_ && !isSent && HANDS_IT.test(rest_))
   const rest = isFor ? rest_.replace(FOR_IT, '').replace(HANDS_IT, '') : rest_, gives = rest.replace(GIVES_TO, ''), isGiven = isFor || gives !== rest, isFirst = !isGiven
   if (IS_DONE.test(rest) || !(isGiven || /^@(?= |$)/u.test(rest))) return undefined
-  const said = spelt(gives !== rest ? gives : rest.replace(/^@ ?/u, '')).trim().replace(/^(?:should|can|could|will|would|may|must|shall|has to|needs to|ought to|is to|nên|sẽ|cứ|có thể|phải)(?= |$) ?/u, '').replace(/(?:^|(?<= ))takes? care of(?= |$)/u, 'do'), all = said.replace(/^(?:(?:to|just|please|then) )+/u, '').replace(/^thanh (?:toán|tóan)(?= |$)/u, 'trả').split(' ').filter(Boolean)
+  const said = spelt(gives !== rest ? gives : rest.replace(/^@ ?/u, '')).trim().replace(/^(?:should|can|could|will|would|may|must|shall|has to|needs to|ought to|is to|nên|sẽ|cứ|có thể|phải)(?= |$) ?/u, '').replace(/(?:^|(?<= ))(?:takes? care of|sees? to|looks? after|deals? with)(?= |$)/u, 'do'), all = asVerb(said.replace(/^(?:(?:to|just|please|then) )+/u, '')).replace(/^thanh (?:toán|tóan)(?= |$)/u, 'trả').split(' ').filter(Boolean)
   const isIts = (verb: string): boolean => has.has(verb) || SAME_VERBS.some((same) => same.test(verb) && [...has].some((word) => same.test(word)))
   const first = all[0] ?? '', verb = [first, first.replace(/s$/u, ''), first.replace(/es$/u, '')].find((form) => form !== '' && (/^(?:do|handle|làm|lo)$/u.test(form) || (isFor && form === 'did') || isIts(form)))
   // With no yes or no before it, "ask Harbor" may be for anything: that Harbor is to do it stands there. Behind a no "ask Harbor" is a question for it.

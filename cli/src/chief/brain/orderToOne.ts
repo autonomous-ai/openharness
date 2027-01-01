@@ -6,6 +6,7 @@ import type { ChiefAgent, Decision } from '../types.js'
 import { isQuestion, isYesOrNo, plain, shares, tongueOf } from './heard.js'
 import { lastingOf } from './lasting.js'
 import { mentioned, NAMED } from './names.js'
+import { givenTo } from './other.js'
 import { REMOVES } from './second.js'
 import { sentences } from './speech.js'
 
@@ -57,6 +58,9 @@ export const isNoWithAnother = (words: string, others: ChiefAgent[], matter: str
 /** "No, let Lamp print the map.", to what Otter asks: the no is the answer, and behind it is an order for Lamp. Where that is the same thing, "No, let Lamp do it.", "No, Lamp should delete half.", it is no second one. */
 export function noAhead(words: string, others: ChiefAgent[], matter: string): { first: string; then: string; order: { agent: string; words: string } } | undefined {
   const [, first, then] = NO_FIRST.exec(words.normalize('NFC').trim()) ?? [], order = then === undefined ? undefined : orderToOne(then, others, matter)
+  // "No, let Lamp do the deleting." hands over what was asked: that is read back whole for Lamp (byCode.ts).
+  const given = order && givenTo(words, '', matter, others)
+  if (given && !given.isNotClear) return undefined
   // "Không, để Lamp xóa đi.", "No, let Lamp pay now." name nothing of their own: it is what was asked.
   const does = plain(order?.words ?? '').replace(/(?: (?:đi|nhé|nha|ạ|em|luôn|giúp|hộ|please|now|today|then|instead|too|for me|up|out|off|away|down))+$/u, '').split(' ')
   // The same is done with it, or something as weighty: "sort the photos" is another thing than "delete the photos".
