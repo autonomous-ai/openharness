@@ -330,14 +330,16 @@ export const asksOpenly = (spoken: string): boolean => {
   const asks = spoken.normalize('NFC').split(/(?<=[.!?…])\s+/).findLast((sentence) => sentence.endsWith('?')) ?? '', own = asks.replace(/\bAI\b/g, 'it').replace(NONE_ASKED_VI, ' ')
   return OPEN.test(asks) || (OPEN_VI.test(own) && (!ENDS_VI.test(own) || STILL_OPEN.test(own)))
 }
-/** The question [spoken] ends in: what it offers first, and second. "Do this, or not?" offers one thing. [one]: it has no "or", and does not ask openly. */
+/** The question [spoken] ends in: what it offers first, and second. "Do this, or not?" offers one thing. [one]: it has no "or" but that, and does not ask openly. */
 export function offers(spoken: string): { first: string; second?: string; orNot: boolean; one: boolean } {
   const asks = spoken.split(/(?<=[.!?…])\s+/).findLast((sentence) => sentence.endsWith('?')) ?? spoken
   const [first, ...more] = asks.replace(/\?+$/, '').split(/,?\s+(?:or|hay(?: là)?|hoặc)\s+/iu)
   const second = more.length === 1 ? more[0] : undefined
-  const one = more.length === 0 && !asksOpenly(spoken)
+  const one = (more.length === 0 && !asksOpenly(spoken)) || (second !== undefined && ONLY_NOT.test(plain(second)))
   return { first, one, ...(second !== undefined && { second }), orNot: one || (second !== undefined && OR_NOT.test(plain(second))) }
 }
+/** "Fix it or not?", "Sửa hay không anh?": nothing else is offered. */
+const ONLY_NOT = /^(?:not|no|không|chưa|hông)(?: (?:anh|chị|em|bạn|ạ|nhỉ|vậy|thế|hả|nhé|please))*$/u
 const OR_NOT = /^(?:not|no|skip|leave|wait|hold|keep|drop|stop|don t|later|never|cancel|không|chưa|thôi|bỏ|để|khoan|đợi|chờ|giữ)(?= |$)/u
 /** The one option that says most of what [clause] says, [but] one that is something else. */
 function fitting(options: string[], clause: string, but?: number): number | undefined {
@@ -363,7 +365,7 @@ export function isHalf(option: string, words: string): boolean {
   return CUT.test(said) || (OPENS_ONE.test(said) && /^(?:the|a|an|my|our|your)$/u.test(next)) || (THE_LAST.test(said) && !COMMON.has(next) && !TIME.test(next))
 }
 /** "Do it", where a yes says only that. */
-const DOES = whole(`(?:(?:${YES}|alright|all right|fine|great|right|then|rồi|thì) )*(?:(?:please |let s )?do (?:it|that|so)|go ahead|go for it|(?:cứ )?làm (?:đi|luôn|vậy|thế|như vậy|như thế|cái đó))(?: (?:then|please|now|đi|nhé|luôn|nha))*`)
+const DOES = whole(`(?:(?:${YES}|alright|all right|fine|great|right|then|rồi|thì) )*(?:(?:please |let s )?do (?:it|that|so)|please do|go ahead|go for it|(?:cứ )?làm (?:đi|luôn|vậy|thế|như vậy|như thế|cái đó))(?: (?:then|please|now|đi|nhé|luôn|nha))*`)
 /** "Do it", "yes, go ahead": more than a yes to whatever was asked last. */
 export const saysDo = (words: string): boolean => forms(words).some((form) => DOES.test(form))
 

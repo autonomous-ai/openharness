@@ -1889,7 +1889,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         await Promise.race([judging, new Promise((done) => { setTimeout(done, DONE_HOLDS_MS).unref() })])
         if (talk.talking || talk.speaking || talk.current) return undefined
         for (const row of talk.finished) row.isDone ??= false
-        const isSame = (agent: ChiefAgent): ChiefAgent | undefined => { const now = talk.reader.agent(agent.id); return isFresh && now?.person === agent.person && now.answered === agent.person && now.last === agent.last ? now : undefined }
+        const isSame = (agent: ChiefAgent): ChiefAgent | undefined => { const now = talk.reader.agent(agent.id); return (isFresh || isThen) && now?.person === agent.person && now.answered === agent.person && now.last === agent.last ? now : undefined }
         // Who asks them something is not done, and what it has to ask says why it stopped.
         const asking = new Set(talk.decisions.open().filter((d) => !isIdea(d)).map(({ agent }) => agent))
         talk.finished = talk.finished.filter(({ agent }) => { const now = isSame(agent); return (now?.state === 'idle' || now?.state === 'stopped') && !asking.has(agent.id) })

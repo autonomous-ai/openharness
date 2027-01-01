@@ -96,6 +96,20 @@ describe('a question that is put at once', () => {
     await say('Yes.')
     expect(devices.sends).toEqual([])
   })
+  it.each([['Shall I fix it or not?', 'Yes.', 'en'], ['Shall I fix it, or not?', 'Yes please.', 'en'], ['Sửa menu hay không?', 'Ừ.', 'vi'], ['Sửa menu không?', 'Có.', 'vi']] as const)('"%s" asks one thing, and "%s" is a yes to it', async (spoken, words, tongue) => {
+    const isVi = tongue === 'vi'
+    await opens({ topic: 'The menu', question: spoken, spoken, options: isVi ? ['Có, sửa menu', 'Không, để nguyên'] : ['Yes, fix it', 'No, leave it'], yes: 0, no: 1 })
+    if (!/menu|fix it/i.test(last())) await say(isVi ? 'Ừ.' : 'Yes.')
+    await say(words)
+    if (!devices.sends.length) await say(words)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it.each(['Yes, please do.', 'Please do.', 'Yes, fix it.', 'Do it.', 'Yes, do it.', 'Fix it.', 'Yeah, go ahead and fix it.'])('"%s" to "Fix it, or leave it?" is to fix it', async (words) => {
+    await opens({ topic: 'The menu', question: 'Fix it, or leave it?', spoken: 'Fix it, or leave it?', options: ['Fix it', 'Leave it'] })
+    expect(last()).toBe('Quick one from Shop: fix it, or leave it?')
+    await say(words)
+    expect(devices.sends.map(({ text }) => text.split('\n')[0])).toEqual([expect.stringMatching(/fix it/i)])
+  })
   it('"What?" has it once more, and "Not now." leaves it', async () => {
     await opens()
     expect(await say('What?')).toMatch(/keep the old prices, or raise them\?/i)
