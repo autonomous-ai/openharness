@@ -47,6 +47,8 @@ export function openAnswers(talk: Talking): Answers {
       return { q: { id: `own ${plain(question)}`, question: turn.before, options: isVi ? ['Có, gửi đi', 'Không, đừng gửi'] : ['Yes, send it', "No, don't"], spoken: turn.before }, own: { agents } }
     }
     const d = turn.asked
+    // "Correct." behind "Told Docs" is to that: a yes or a no alone is none to what was asked before it, whoever reads it (2027-01-01).
+    if (isYesOrNo(turn.heard) && !turn.before.includes('?') && talk.past.at(-1)?.sent?.some(({ ok, decision }) => ok && decision !== d?.id)) return undefined
     return d && turn.table === d.id && isOpen(d) && !isUntold(d) ? { q: d } : undefined
   }
   const since: Answers['since'] = (turn, q) => {

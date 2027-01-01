@@ -227,6 +227,12 @@ export function insteadOf(d: Pick<Decision, 'question' | 'spoken' | 'options' | 
   // To the other one "I" is the person.
   return `${/(?<!\p{L})(?:I|my|mine|we|our|em|mình|tôi|tụi em)(?!\p{L})/iu.test(told) ? `${who} ${tongue === 'vi' ? 'nói' : 'says'}: ` : ''}${told} ${order(does)}`
 }
+/** That order with another sum ("No, Harbor pays 60."), or with the limit they had said to it. */
+export function insteadWith(words: string, more: string | undefined, tongue: Tongue): string {
+  if (more === undefined) return words
+  const all = sentences(words), order = all.pop()!.trim(), has = order.match(/\d[\d.,]*(?<![.,])/gu) ?? [], isSum = /^\d[\d.,]*$/u.test(more)
+  return [...all.map((one) => one.trim()), isSum && has.length === 1 ? order.replace(has[0]!, more) : `${withLimit(order, isSum ? (tongue === 'vi' ? `nhưng chỉ ${more} thôi` : `but only ${more}`) : more)}.`].join(' ')
+}
 /** All of it, as they are asked once more. A payment has its sum in that: "Bảo Mực đóng cọc, đúng không?" said nothing of the 200 euro (2027-01-01). */
 export function wholeSaid(who: string, whole: Whole, tongue: Tongue): string {
   const back = allSaid(who, whole, tongue), { d, option } = whole, pays = d && option !== undefined ? paymentOf(d, option) : undefined

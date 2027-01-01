@@ -51,12 +51,12 @@ import { besideYes } from '../room.js'
 import { limitNow } from '../limitNow.js'
 import { refused } from '../refused.js'
 import { noStandsSaid } from '../speech.js'
-import { askedSaid, askingSaid, areThereSaid, leaveSaid, askWhatSaid, hoursSaid, isThereSaid, toldThen, notToldSaid, asksRest, backSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, stoppedSaid, toldSaid, neverWentSaid, saysUnsent, type Went, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer, saysUnknown } from '../speech.js'
+import { whoDoesSaid, askedSaid, askingSaid, areThereSaid, leaveSaid, askWhatSaid, hoursSaid, isThereSaid, toldThen, notToldSaid, asksRest, backSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, stoppedSaid, toldSaid, neverWentSaid, saysUnsent, type Went, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer, saysUnknown } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { otherThing, thingChosen, twoSaid } from '../otherThing.js'
 import { withChange } from '../withChange.js'
 import { yesWords } from '../ownOffer.js'
-import { insteadOf, goesOf, hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitsIt, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst, yesInItsWords, yesWithMore, sendsIt } from '../second.js'
+import { insteadOf, insteadWith, goesOf, hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, NO_LIMIT, keyOf, limitOf, limitsIt, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst, yesInItsWords, yesWithMore, sendsIt } from '../second.js'
 import { dueSaid, asksDeadline, asksOnly, asksWho, deadlineSaid, namesDue, saidTimeOf, spokeOfTime, tooLateSaid } from '../deadline.js'
 import { againAt, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
@@ -1197,11 +1197,18 @@ export function openByCode(talk: Talking): ByCode {
         return did('they were asked for the rest of what they said, and say yes alone: the question that waits is put again', () => talk.askWhether(turn, asked, true))
       }
       // "Pay them?" of Walnut's, "Yes, ask Harbor.": that went round in circles (2027-01-01). Harbor is to do it, and they hear just that. Where the question speaks of Harbor itself it is the answer.
-      const wants = asked && !isIdea(asked) && !turn.second && !turn.put && !putsOwn(turn.stands) && !turn.forRoom && !turn.isWhose && !isShaky(heard, turn.unsure) && asked.yes !== undefined && isAt(turn, asked) === 'said' ? bareOption(asked.options[asked.yes]!) : ''
-      const words = wants && insteadOf(asked!, asked!.yes!, talk.nameOf(asked!.agent), tongueOf(asked!.spoken)), order = sentences(words).at(-1) ?? '', other = wants && givenTo(turn.whole ?? heard, order, talk.reader.agents())
+      // So it is behind what was read back for the one that asks: "No, Harbor should pay that.".
+      const ofIts = asked && turn.second?.agents.every((id) => id === asked.agent) && (turn.stands.offer === undefined || turn.stands.offer.decision === asked.id) && !turn.stands.crowd
+      const asksWho = /^(?:who should do it|ai làm việc đó) /u.test(plain(turn.before))
+      const canGive = asked && !isIdea(asked) && (ofIts || (!turn.second && !turn.put && !putsOwn(turn.stands) && (asksWho || isAt(turn, asked) === 'said'))) && !turn.forRoom && !turn.isWhose && !isShaky(heard, turn.unsure) && asked.yes !== undefined
+      const whole_s = canGive ? insteadOf(asked, asked.yes!, talk.nameOf(asked.agent), tongueOf(asked.spoken)) : '', order = sentences(whole_s).at(-1) ?? '', named_s = asksWho && !isQuestion(heard) ? [...new Set(namedIn(talk.reader.agents(), heard).map(({ id }) => id))] : [], gives = canGive ? givenTo(named_s.length === 1 && !isNo(heard) ? `No, ${turn.whole ?? heard}` : turn.whole ?? heard, order, `${asked.question} ${asked.spoken} ${asked.options[asked.yes!]}`, talk.reader.agents(), talk.nameOf(asked.agent)) : undefined, other = gives?.id
+      if (named_s.length === 1 && named_s[0] === asked!.agent && !isNo(heard)) return did('asked who is to do it, they name the one that asks: it is read back for that one', () => talk.askSecond(turn, { key: keyOf([asked!.agent], asked!.options[asked!.yes!]!, asked!.id), agents: [asked!.agent], words: asked!.options[asked!.yes!]!, decision: asked!.id, option: asked!.yes! }))
       // "I'll write it myself." and "Let Walnut open it." are for the one that asks.
       const isForAnother = other && other !== asked!.agent && !OF_ITSELF.test(plain(order)) && !namedIn(talk.reader.agents(), order).length && !namedIn(talk.reader.agents(), `${asked!.spoken} ${asked!.question} ${asked!.options.join(' ')}`).some(({ id }) => id === other)
-      if (isForAnother && content(words).length > 1) {
+      // "No, let Harbor pay half.": the same question had come again as if they had said nothing (2027-01-01).
+      if (isForAnother && gives!.isNotClear) return did('they want another one to do something of it, and not plainly all of it: they are asked who is to do it', () => talk.finish(turn, whoDoesSaid(talk.nameOf(asked!.agent), talk.nameOf(other), talk.tongue), { asks: asked!.id }))
+      if (isForAnother && content(whole_s).length > 1) {
+        const words = insteadWith(whole_s, gives!.more ?? (ofIts && turn.stands.offer ? limitOf(turn.stands.offer.words) : undefined), talk.tongue)
         return did('they want it done by another one than the one that asks: that is read back for the one they named', () => talk.askSecond(turn, { key: keyOf([other], words), agents: [other], words, instead: asked!.id }))
       }
       // "Yes, ask them.", and Chief had offered it in words of its own, or not at all: "ask them" went to Docs as the answer (2026-12-31).

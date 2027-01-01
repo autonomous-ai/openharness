@@ -580,6 +580,8 @@ export function promisedAsk(text: string, names: readonly string[]): { rest: str
   }).join(' ')
   return has ? { rest, ...(name !== undefined && { name }) } : undefined
 }
+/** Behind "No, let Harbor pay half.", to what Walnut asks. */
+export const whoDoesSaid = (asker: string, other: string, tongue: Tongue): string => (tongue === 'vi' ? `Ai làm việc đó, ${asker} hay ${other}?` : `Who should do it, ${asker} or ${other}?`)
 /** "Ask them.", and nobody knows what. */
 export const askWhatSaid = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `[curious] Hỏi ${who} chuyện gì?` : `[curious] What should I ask ${who}?`)
 /** A bare yes behind a no of theirs, with something else in between: nothing is open there, and silence had said nothing of it (2027-01-01). [isNo]: they had said it in so many words. */
