@@ -14,16 +14,17 @@ import { openTalk, type Talk } from './talk.js'
 import type { Answering } from './talk/talking.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 let model: (() => Promise<unknown>) | undefined, reply: string, isWritten: boolean, takes: number | undefined, ways: { own: number; else?: number; later?: number } | undefined, reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, shop: ChiefAgent, voices: number, isWeighty = false, isBroken = false, clock: number, sure = 0.4
+let settles: (said: string) => 'send' | 'unsure' = () => 'send', readsIt: ((heard: string, options: string[]) => { options: number[]; ways: { own: number; later: number; over: number; else: number } } | undefined) | undefined
 let rewritten: string | undefined, wrote: Array<{ order: string; said: string }> = []
 beforeEach(async () => {
-  rewritten = undefined; wrote = []
+  rewritten = undefined; wrote = []; settles = () => 'send'; readsIt = undefined
   clock = Date.now(); voices = 0; isWeighty = false; model = undefined; reply = 'I see.'; isWritten = false; takes = undefined; ways = undefined; sure = 0.4
   const now = (): number => clock, book = new Book(folder(), now); reader = new FakeReader(now); devices = new FakeDevices()
   ;[shop] = ['Shop', 'Docs', 'Garden'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
-  delivery = openDelivery({ reader, decisions, devices, lasts: async (...of: unknown[]) => isWeighty && !/\b(?:stop|wait|handle|take care|on it|do (?:it|that))\b|nghỉ/i.test(JSON.stringify(of.slice(0, 1))), picks: async () => undefined })
+  delivery = openDelivery({ reader, decisions, devices, lasts: async (...of: unknown[]) => isWeighty && !/\b(?:stop|wait|handle|take care|on it|do (?:it|that))\b|nghỉ/i.test(JSON.stringify(of.slice(0, 1))), picks: async () => undefined, settles: async (of) => settles(of.said) })
   const modes = openMode(book); modes.set('advice')
-  talk = openTalk({ through: async () => (isBroken ? { through: 0.05, telling: 0 } : undefined), book, modes, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, oneOrder: async (of) => { wrote.push(of); return rewritten }, reads: async ({ d }) => (takes === undefined && !ways ? undefined : { options: d.options.map((_, at) => (at === takes ? sure : 0)), ways: { own: ways?.own ?? 0, later: 0, over: 0, else: ways?.else ?? 0 } }), session: { ask: async (_: string, how: { signal?: AbortSignal; onCalls?: (calls: Calls) => void; onText?: (soFar: string, besideTool: boolean) => void } = {}) => { await asked(how); if (isWritten) for (let at = 9; at < reply.length + 20; at += 9) { how.onText?.(`<say>${reply}</say>`.slice(0, at), false); for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) } return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now })
+  talk = openTalk({ through: async () => (isBroken ? { through: 0.05, telling: 0 } : undefined), book, modes, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, oneOrder: async (of) => { wrote.push(of); return rewritten }, reads: async ({ d, heard }) => (readsIt ? readsIt(heard, d.options) : takes === undefined && !ways ? undefined : { options: d.options.map((_, at) => (at === takes ? sure : 0)), ways: { own: ways?.own ?? 0, later: 0, over: 0, else: ways?.else ?? 0 } }), session: { ask: async (_: string, how: { signal?: AbortSignal; onCalls?: (calls: Calls) => void; onText?: (soFar: string, besideTool: boolean) => void } = {}) => { await asked(how); if (isWritten) for (let at = 9; at < reply.length + 20; at += 9) { how.onText?.(`<say>${reply}</say>`.slice(0, at), false); for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) } return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now })
   talk.line({ touch: 'talk' })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
@@ -571,6 +572,45 @@ describe('a no and an order for another in one breath: the no is the answer, and
     expect([heard, went()]).toEqual([heard, [`Docs: ${message}`]])
     for (let i = 0; i < 3; i++) heard.push(await say(yes))
     expect([heard, went().filter((one) => one.startsWith('Shop') && one !== `Shop: ${options[0]}`)]).toEqual([heard, []])
+  })
+  // "No. I want Garden to print the trail map." went to Lamp whole: "No." alone was surely the no, and the whole was weighed all the same, by what stays and by whether it is to be sent now.
+  const ODDS: Array<[number, number] | undefined> = [[0.76, 0.23], [0.5, 0.5], [0.9, 0.07], [0.2, 0.75], undefined], NO_FIRST = [
+    ...['No. I want Docs to print the trail map.', 'No, I want Docs to print the trail map.', 'No I want Docs to print the trail map.', 'No. I need Docs to print the trail map.', 'Leave them. I want Docs to sort the photos.', 'Keep them. I need Docs to fix the title.', 'Not now. I want Docs to print the trail map.', 'Not now. Docs, print the trail map.'].map((words) => [words, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Yes.'] as const),
+    ...['Không. Chị muốn Docs in bản đồ.', 'Để lại. Anh cần Docs sửa tiêu đề.', 'Để sau. Chị muốn Docs in bản đồ.'].map((words) => [words, 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại'], 'Ừ.'] as const)]
+  it.each(NO_FIRST.flatMap((row) => ODDS.flatMap((odds) => [true, false].flatMap((isSure) => ['both', 'the answer', 'nothing'].map((does) => [...row, odds, isSure, does] as const)))))('each part is heard alone: "%s" %s %s %s, the whole %j, the no by itself %s, the model does %s', async (words, question, options, yes, odds, isSure, does) => {
+    const d = await reads(asks(shop, question, [...options], { yes: 0, no: 1 })).then(() => decisions.open()[0]!), none = { own: 0, later: 0, over: 0, else: 0 }, isLater = /^(?:Not now|Để sau)/.test(words)
+    settles = (said) => (/Docs/.test(said) && !/^(?:I|Docs|Chị|Anh)/.test(said) ? 'unsure' : 'send')
+    readsIt = (heard) => (/^(?:yes|ừ)/i.test(heard) ? { options: [1, 0], ways: none } : !/Docs/.test(heard) ? (!isSure ? undefined : isLater ? { options: [0, 0], ways: { ...none, later: 1 } } : { options: [0, 1], ways: none }) : odds && { options: [0, odds[1]], ways: { ...none, else: odds[0] } })
+    model = acts(async (turn) => {
+      if (does !== 'nothing') await delivery.decide(turn, { decision: d.id, option: 1, words, clear: true } as Parameters<Delivery['decide']>[1])
+      if (does === 'both') await delivery.tell(turn, { agents: ['Docs'], message: 'Do that.', words: turn.heard })
+    })
+    const heard = [await say(words)]
+    expect([heard, went().filter((one) => one.startsWith('Shop') && one !== `Shop: ${options[1]}`)]).toEqual([heard, []])
+    if (does === 'both') expect([heard, went().filter((one) => one.startsWith('Docs'))]).toEqual([heard, ['Docs: Do that.']])
+    // The order is said back at least, where nothing carried it: never lost without a word.
+    else expect(heard[0]).toContain('Docs')
+    if (does === 'both' && isSure && !isLater) expect(went()).toContain(`Shop: ${options[1]}`)
+    model = undefined; heard.push(await say(yes))
+    for (const one of devices.sends.filter(({ agentId }) => agentId === shop.id)) expect([heard, one.text]).toEqual([heard, expect.not.stringMatching(/Docs|trail map|bản đồ|title|tiêu đề|sort/)])
+  })
+  // Another thing to do with what was asked about is an order of its own all the same.
+  it.each([
+    ...['Leave them. I want Docs to sort the photos.', 'No, let Docs sort the photo folders.', 'No, ask Docs to copy the photos.', 'No. I want Docs to rename the folders.'].flatMap((words) => [[words, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Yes.'] as const]),
+    ...['Không, để Docs xếp lại mấy tấm ảnh.', 'Thôi, bảo Docs chép thư mục ảnh.'].map((words) => [words, 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại'], 'Ừ.'] as const),
+  ])('"%s"', async (words, question, options) => {
+    await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); isWeighty = false; takes = 1; sure = 0.95; tells(words, 'Do that with the photos.')
+    const heard = [await say(words)]
+    expect([heard, went().sort()]).toEqual([heard, ['Docs: Do that with the photos.', `Shop: ${options[1]}`]])
+    // Nor is it in the quote beneath what goes to the one that asked.
+    expect(devices.sends.find(({ agentId }) => agentId === shop.id)!.text).not.toMatch(/Docs/)
+  })
+  // The same thing by another is asked about; and no yes behind that sends it to the one that asked with that in it.
+  it.each([['Không, để Docs dọn ổ đĩa.', 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại'], 'Ừ.'], ['No, let Docs clean up the disk.', 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Yes.']] as const)('"%s", and then yes, yes', async (words, question, options, yes) => {
+    await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); isWeighty = true; takes = 1; sure = 0.95
+    const heard = [await say(words)]; takes = 0
+    for (let i = 0; i < 3; i++) heard.push(await say(yes))
+    for (const one of devices.sends.map(({ text }) => text)) expect([heard, one]).toEqual([heard, expect.not.stringMatching(/ổ đĩa|disk|Docs/)])
   })
   // Behind the read-back as well: "Not now. Docs, draw the map." got "Nothing sent.", and nobody heard of the order.
   it.each([
