@@ -31,7 +31,7 @@ describe.skipIf(!REAL_CLAUDE)('The model of the talk is not ours', () => {
     world.pro.setQuiet(true)
   }, 200_000)
   // Each begins with the other model there, and none that has just failed.
-  beforeEach(async () => { world.relay.elsewhere = undefined; world.pro.hangUp(); await aMinute() })
+  beforeEach(async () => { world.relay.elsewhere = undefined; world.relay.hasNoRoom = false; world.pro.hangUp(); await aMinute() })
   afterAll(async () => { await world?.close() })
   /** A minute goes by. A clock that moves on so far is one of a computer that slept: it opens its cable anew, and what is said meanwhile it never hears. */
   const aMinute = async (): Promise<void> => { world.later(61_000); await sleep(4_000); await until('Chief to be there', () => world.pro.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' || null, 30_000, 50) }
@@ -80,6 +80,24 @@ describe.skipIf(!REAL_CLAUDE)('The model of the talk is not ours', () => {
     const later = await ask()
     expect(later.heard).toBe(`Theirs says ${later.n}.`)
   }, 180_000)
+
+  // Where ours named a room that no model has, its words were taken for a talk too long: nothing was said for 12 s and more, and the talk began anew at each question (2027-01-01).
+  it.each([['refuses', { status: 529 }], ['never answers', 'hangs']] as Array<[string, NonNullable<ChiefRelay['elsewhere']>]>)('it %s and ours refuses whatever it is asked: they hear once, soon, that Chief cannot think, at each question, and the first answers as soon as it is back', async (_, how) => {
+    failure()
+    world.relay.elsewhere = how
+    world.relay.hasNoRoom = true
+    world.relay.roomAsked = 0
+    for (const which of ['first', 'second']) {
+      const { heard, ms } = await ask()
+      console.log(`DOOR neither, ${JSON.stringify(how)}, ${which}: “${heard}” after ${(ms / 1_000).toFixed(1)} s, ours asked ${world.relay.roomAsked} times by then`)
+      // Where it takes a moment they hear so first, and behind one such answer the next is short.
+      expect(heard).toMatch(/^(?:[A-Z][^.|]*\. )?(?:I can't think right now\. Ask me again in a minute\.|I still can't think\.)$/)
+      expect(ms).toBeLessThan(7_000 + ELSE_MS)
+    }
+    world.relay.elsewhere = undefined
+    const { heard, n } = await ask()
+    expect(heard).toBe(`Theirs says ${n}.`)
+  }, 120_000)
 
   // Ours has heard the turn beside it since its beginning, and is as slow here: whichever is first.
   it('both are slow, and are writing by the fourth second: they hear one answer, once, and nothing before it', async () => {
