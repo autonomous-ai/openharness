@@ -1721,7 +1721,7 @@ export class ChiefPro {
     return true
   }
 
-  private takes({ answers, to }: ChiefClip, own: Clip['own']): boolean {
+  private takes({ answers, to, news }: ChiefClip, own: Clip['own']): boolean {
     if (this.asleep || this.isMute || this.clip || (this.isUpdating && !this.talk)) return false
     // An agent never speaks by itself: they pressed its green key, and wait for it.
     if (to !== undefined) return this.wants?.to === to
@@ -1729,6 +1729,8 @@ export class ChiefPro {
     // Words of its own while the person waits for an answer to theirs would come out of nowhere: only a touch asks for any.
     if (this.thinking) return this.thinking.note === undefined
     const talking = this.port.talking()
+    // What they have begun to ask is answered first: held until the Pro knows whose voice that is, news lay before the answer.
+    if (news && talking !== undefined && (this.port.hasSpeech() || this.port.words()?.text)) return false
     // In a talk it goes on before the person has begun: the Pro knows whether they have, and refuses it then. While they record
     // a note to an agent it takes it, for after the note. It begins none while quiet.
     return this.talk ? talking !== 'chief' || performance.now() < this.listens : (!this.desk.deps.quiet.isQuiet() || own?.isAside === true) && (!talking || own?.isOver === true)

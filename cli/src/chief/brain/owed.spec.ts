@@ -86,17 +86,47 @@ describe('the answer to what Chief asked for them', () => {
     await say(all); await heardAll(); await pass(3_100)
     expect(clips(from)).toContain(said)
   })
-  // The Pro holds a clip that comes as they begin, and drops it at their words: no sound of it was made.
-  it('one that they began to speak over is told behind the answer to that, and their words are to what they had heard before', async () => {
+  // The Pro holds a clip that comes as they begin, and drops it at their words.
+  it.each([['before a sound of it was made', 0], ['as it had just begun', 200]])('once: one that they spoke over, %s, waits until they ask for it, and their words are to what they had heard before', async (_, heard) => {
     await asks(ROWS[0].question, ROWS[0].first); await heardAll()
     talk.line({ speaking: true }); answers(ROWS[0].answer); await pass(4_000)
     const { id, text } = devices.clips.at(-1)!, from = devices.clips.length
     expect(text).toContain('It has 40 pages.')
+    if (heard) { talk.line({ speaks: { id, voice: 1, began: 1 } }); await pass(heard) }
     talk.line({ said: { id, ok: false } }); says = 'All right.'
-    await say('The roses are nice this year.')
-    expect(clips(from)).toBe('All right.')
-    await heardAll(); await pass(3_100)
+    for (const words of ['The roses are nice this year.', 'The tulips are late.']) { await say(words); await heardAll(); talk.line({ speaking: true }); await pass(3_100) }
+    expect(clips(from)).toBe('All right. | All right.')
+    // Nor does a talk begin with it.
+    await over(); await pass(10 * 60_000)
+    expect(clips(from)).toBe('All right. | All right.')
+    talk.line({ touch: 'talk' }); says = 'I do not know.'
+    expect(await say('What did Falcon say?')).toContain('40 pages')
+  })
+  it.each([['and they say nothing', 'over'], ['and the microphone opens again', 'open']])('one that no voice was there for, %s, is said still', async (_, then) => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    talk.line({ speaking: true }); answers(ROWS[0].answer); await pass(4_000)
+    const { id } = devices.clips.at(-1)!, from = devices.clips.length
+    talk.line({ said: { id, ok: false } }); await pass(5_000)
+    if (then === 'over') { await over(); await pass(60_000) } else { talk.line({ speaking: false }); talk.line({ speaking: true }); await pass(3_100) }
+    expect(clips(from)).toContain('40 pages')
+  })
+  it('only into a silence: one that the Pro does not take as somebody speaks is not told yet, and comes behind the answer', async () => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    const from = devices.clips.length
+    talk.line({ speaking: true }); answers(ROWS[0].answer); let isNews: boolean | undefined
+    devices.takes = ({ news }) => { isNews = news; return false }; await pass(4_000)
+    expect(isNews).toBe(true)
+    devices.takes = () => true; says = 'All right.'
+    await say('The roses are nice this year.'); await heardAll(); await pass(3_100)
     expect(clips(from)).toBe(`All right. | ${ROWS[0].said}`)
+  })
+  it('one that the answer has told by then is not told again', async () => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    const from = devices.clips.length
+    talk.line({ speaking: true }); answers(ROWS[0].answer); devices.takes = () => false; await pass(4_000)
+    devices.takes = () => true; says = 'Falcon says it has 40 pages.'
+    await say('How many pages has Falcon now?'); await heardAll(); talk.line({ speaking: true }); await pass(20_000)
+    expect(clips(from)).toBe('Falcon says it has 40 pages.')
   })
   it('one of which no sound was made is said again at the next pause and not before, until they have heard it', async () => {
     await asks(ROWS[0].question, ROWS[0].first); await heardAll()

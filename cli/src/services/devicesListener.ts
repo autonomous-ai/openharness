@@ -1299,13 +1299,13 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews
       maxBytes: CHIEF_TEXT_MAX_BYTES,
       perSecond,
       answerMs: CHIEF_SAY_MS,
-      handle: ({ id, text, answers, about, to, voice, ends, more, quiet }) => {
+      handle: ({ id, text, answers, about, to, voice, ends, more, quiet, news }) => {
         // The last piece of a clip may have no text.
         if (typeof id !== 'number' || !Number.isInteger(id) || id < 1 || id > CHIEF_CLIP_ID_MAX || (text !== '' && !isChiefText(text))
           || (answers !== undefined && (typeof answers !== 'string' || answers === '')) || (about !== undefined && !isDecisionId(about))
           || (to !== undefined && !isAgentId(to, PRO_AGENT_ID_BYTES - 1)) || (voice !== undefined && !(typeof voice === 'string' && /^[A-Za-z0-9]{1,64}$/.test(voice)))
-          || (ends !== undefined && ends !== true) || (more !== undefined && more !== true) || (quiet !== undefined && (typeof quiet !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(quiet)))) return REFUSED
-        const taken = chief.say({ id, text, ...(answers !== undefined && { answers }), ...(about !== undefined && { about }), ...(to !== undefined && { to }), ...(voice !== undefined && { voice }), ...(ends && { ends }), ...(more && { more }), ...(quiet !== undefined && { quiet }) })
+          || (ends !== undefined && ends !== true) || (news !== undefined && news !== true) || (more !== undefined && more !== true) || (quiet !== undefined && (typeof quiet !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(quiet)))) return REFUSED
+        const taken = chief.say({ id, text, ...(answers !== undefined && { answers }), ...(about !== undefined && { about }), ...(to !== undefined && { to }), ...(voice !== undefined && { voice }), ...(ends && { ends }), ...(more && { more }), ...(quiet !== undefined && { quiet }), ...(news && { news }) })
         const answer = (is: boolean) => is ? { ok: true } : NOT_NOW
         return typeof taken === 'boolean' ? answer(taken) : taken.then(answer)
       },

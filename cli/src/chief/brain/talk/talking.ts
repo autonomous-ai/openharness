@@ -293,7 +293,7 @@ export interface Answering extends Turn {
 /** What Chief said last. [was]: what it had said before that, while nobody knows yet whether the Pro takes this. */
 export interface Before extends Stands { text: string; /** With what Chief would do behind it, where that was said ([advice]). */ full?: string; at: number; step: string; was?: Before; /** The line to them broke since. */ broke?: true }
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
-export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; quiet?: string; keeps?: Before }
+export interface Words extends Stands { text: string; answers?: string; from: string[]; decision?: string; code?: string[]; ends?: true; quiet?: string; keeps?: Before; /** Nobody waits for it now: said only into a silence. */ isNews?: true }
 /** It put something of its own to them: a yes is to that, and not to the question before it. */
 export const putsOwn = ({ offer, crowd, things, again, leaves }: Stands = {}): boolean => [offer, crowd, things, again, leaves].some((one) => one !== undefined)
 /** What of a line stands for their next words. */

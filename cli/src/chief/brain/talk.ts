@@ -2126,7 +2126,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           if (!talk.talking) talk.opening.changed()
         }
       }
-      else if ('failed' in line) talk.failed(line.failed)
+      else if ('failed' in line) { talk.voiceless(line.failed.id); talk.failed(line.failed) }
       else if ('pro' in line) {
         if (line.pro !== talk.pro?.pro) talk.trace({ kind: 'touch', title: line.pro ? 'A Pro is there' : line.isMute ? 'The Pro has no voice: its port gives too little' : 'No Pro is there', ...(line.quiet && { code: ['it is set quiet'] }) })
         else if (line.quiet !== talk.pro?.quiet) talk.trace({ kind: 'touch', title: line.quiet ? 'Set the Pro quiet' : 'Took quiet off' })
@@ -2200,6 +2200,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         const isTheirs = isTouched || talk.talking?.isStopped || talk.talking?.isSent || yesOrNoIn(heard) !== undefined || isMeant_(heard, whole) || (isSaidAgain(heard) && isWordForWord(heard, passed?.heard ?? ''))
         if (line.perhaps.speechless && isFromRoom(line.perhaps.loud) && !isTheirs) return void (line.perhaps.late && talk.devices.room(line.perhaps.id))
         talk.hasBegun = true
+        talk.spokenOver()
         talk.guessAt(line.perhaps.id, whole, { ...(all !== whole && { whole: all }), ...(line.perhaps.loud !== undefined && { loud: line.perhaps.loud }), ...(line.perhaps.late && { isLate: true }) })
       } else if ('aside' in line) {
         if (!talk.isOut()) pause.aside(line.aside)
@@ -2218,7 +2219,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           return go(talk.listenOn(undefined, line.heard.id))
         }
         if (left) room.heardChief()
-        if (heard) readOf(heard)
+        if (heard) { readOf(heard); talk.spokenOver() }
         // What they say now may be that again, or its opposite.
         if (heard) talk.owes()
         const { cutOff, whole, all } = joined(heard, said, isAnother), stops = isHalf && !isPickAlone(heard)

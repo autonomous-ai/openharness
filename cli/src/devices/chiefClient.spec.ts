@@ -223,7 +223,7 @@ describe('what Chief sends', () => {
     const { client, told } = byHand()
     await client.list([ROW])
     await client.say({ id: 7, text: 'Open it?', answers: 'v1', about: 'd1', ends: true })
-    await client.say({ id: 8, text: 'The beta is ready.' })
+    await client.say({ id: 8, text: 'The beta is ready.', news: true })
     await client.say({ id: 9, text: 'It is blue now.', to: 'a1', voice: 'v1' })
     await client.makes('The beta is ready.')
     await client.makes()
@@ -239,7 +239,7 @@ describe('what Chief sends', () => {
     expect(told).toEqual([
       { type: 'chiefList', rows: [ROW] },
       { type: 'chiefSay', id: 7, text: 'Open it?', answers: 'v1', about: 'd1', ends: true },
-      { type: 'chiefSay', id: 8, text: 'The beta is ready.' },
+      { type: 'chiefSay', id: 8, text: 'The beta is ready.', news: true },
       { type: 'chiefSay', id: 9, text: 'It is blue now.', to: 'a1', voice: 'v1' },
       { type: 'chiefMakes', text: 'The beta is ready.' }, { type: 'chiefMakes' },
       { type: 'chiefEnd' },

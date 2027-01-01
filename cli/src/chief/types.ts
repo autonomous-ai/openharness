@@ -299,6 +299,8 @@ export interface ChiefClip {
   more?: true
   /** They told Chief to be quiet, and so it is until then at every computer of theirs, once this is said. */
   quiet?: string
+  /** It came by itself in the middle of a talk. Not taken while somebody speaks: what they say is answered first. */
+  news?: true
 }
 
 /** An idea of Chief's own; something that goes out to others; something to be careful with. */

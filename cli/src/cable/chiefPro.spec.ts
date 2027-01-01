@@ -1309,6 +1309,20 @@ describe('which clips are taken', () => {
     expect(desk.say(clip({ id: 8, text: 'Four came in this morning.', answers: second }))).toBe(!goOn)
   })
 
+  it('news in a talk comes only into a silence: while somebody speaks there it is not taken, and stands before no answer', async () => {
+    const { desk, lines, plug } = deskOf(), pro = plug()
+    expect(desk.say(clip({ id: 7 }))).toBe(true)
+    await settled()
+    pro.talks = 'chief'
+    expect(desk.say(clip({ id: 8, news: true }))).toBe(false)
+    pro.hasSpeech = false; pro.words = { text: 'How long', behindMs: 0, listenedMs: 900, isFinal: false, unsure: [] }
+    expect(desk.say(clip({ id: 9, news: true }))).toBe(false)
+    pro.words = { text: '', behindMs: 0, listenedMs: 900, isFinal: false, unsure: [] }; pro.unheard = true
+    expect(desk.say(clip({ id: 10, news: true }))).toBe(true)
+    await settled()
+    expect(said(lines).map(({ said: { id } }) => id)).toEqual([7, 10])
+  })
+
   it('goes on in a talk while the open microphone has heard nothing, and never speaks over the person', async () => {
     const { desk, lines, plug } = deskOf()
     const pro = plug()

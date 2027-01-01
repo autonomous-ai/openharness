@@ -38,6 +38,8 @@ export interface Piece {
   more?: boolean
   /** They told Chief to be quiet until then: at every computer of theirs once this is said. */
   quiet?: string
+  /** Said only where nobody speaks. */
+  isNews?: true
 }
 export interface Voice {
   /** What Chief is saying now, or was about to. */
@@ -73,7 +75,7 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
       ahead = { text: its, isAsked: devices.makes(its) }
     },
     under: () => [...going.values()].findLast(({ clip }) => !clip.isOver)?.clip,
-    say({ text, front, answers, from, decision, code = [], ends, more, quiet }, on) {
+    say({ text, front, answers, from, decision, code = [], ends, more, quiet, isNews }, on) {
       const lines = [...code, ...(ends ? ['the talk is over with it'] : [])]
       let one = on && going.get(on.id)
       if (on && !one) return { clip: on, taken: Promise.resolve(false) }
@@ -98,7 +100,7 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
         // They are two requests: a clip that came first would have its voice made twice.
         if (ahead?.text && `${felt.text} `.startsWith(`${ahead.text} `)) await ahead.isAsked
         if (clip.isOver) return false
-        const took = await devices.say({ id: clip.id, text: felt.text, ...(its.answers !== undefined && { answers: its.answers }), ...(decision && { about: decision }), ...(ends && { ends }), ...(more && { more }), ...(quiet !== undefined && { quiet }) })
+        const took = await devices.say({ id: clip.id, text: felt.text, ...(its.answers !== undefined && { answers: its.answers }), ...(decision && { about: decision }), ...(ends && { ends }), ...(more && { more }), ...(quiet !== undefined && { quiet }), ...(isNews && { news: true }) })
         if (took) return true
         clip.isOver = true
         its.end()

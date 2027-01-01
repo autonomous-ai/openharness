@@ -234,6 +234,8 @@ describe('Chief\'s messages', () => {
     // An agent on its own line, in the voice it has.
     expect(handle(handlers.chiefSay, { ...CLIP, to: 'a1', voice: 'AEW6JTgnyoPaoB9zlK3S' })).toEqual({ ok: true })
     expect(did.say).toHaveBeenLastCalledWith({ id: 7, text: 'Open it?', to: 'a1', voice: 'AEW6JTgnyoPaoB9zlK3S' })
+    expect(handle(handlers.chiefSay, { ...CLIP, news: true })).toEqual({ ok: true })
+    expect(did.say).toHaveBeenLastCalledWith({ id: 7, text: 'Open it?', news: true })
     did.say.mockReturnValue(false)
     expect(handle(handlers.chiefSay, CLIP)).toBe(NOT_NOW)
   })
@@ -251,7 +253,7 @@ describe('Chief\'s messages', () => {
     ['an id past what a Pro reads', { id: CHIEF_CLIP_ID_MAX + 1 }], ['no text', { text: undefined }], ['an empty text', { text: ' \n' }],
     ['a text too long', { text: 'a'.repeat(CHIEF_TEXT_MAX + 1) }], ['an empty answer', { answers: '' }], ['an answer that is no id', { answers: 7 }],
     ['what it is about no id', { about: 'd 1' }], ['nobody whose line it is', { to: '' }], ['a line no Pro can name', { to: 'a'.repeat(48) }],
-    ['a voice that is none', { voice: 'Sophie?' }], ['a voice that is no word', { voice: 7 }], ['a word on its end that is no yes', { ends: false }], ['a word on more that is no yes', { more: false }],
+    ['a voice that is none', { voice: 'Sophie?' }], ['a voice that is no word', { voice: 7 }], ['a word on its end that is no yes', { ends: false }], ['a word on more that is no yes', { more: false }], ['a word on news that is no yes', { news: 1 }],
   ])('a clip with %s is refused', (_name, over) => {
     const { did, handlers } = acts()
     expect(handle(handlers.chiefSay, { ...CLIP, ...over })).toBe(REFUSED)
