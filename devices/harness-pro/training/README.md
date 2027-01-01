@@ -212,8 +212,12 @@ That is how it was chosen. On the 230 above it had two more right, and was far l
 
 ### What Auto takes
 
-Small things that an agent waits for, where the pick is what it proposes itself (`decide/auto.ts`). Of the 303 calls 17 were small and waited for, and they had gone along with 12. Auto would have taken 9 of
-them, 7 rightly: too few to say how often it is right, or from how sure on. What had been measured of it on calls that single words had read is gone with them.
+Small things that an agent waits for, where the pick is what it proposes itself (`decide/auto.ts`). Of the 592 calls that had a proposal 58 were small and waited
+for, and they had gone along with 31. By its pick alone Auto would have taken 43 of these, 25 rightly. But it also leaves them ten minutes with an agent that they are talking with themselves, and that is what
+counts: 29 of the 43 they had answered in such a talk, half of them within 79 seconds, and there they went along 14 times. Who talks with an agent about its design wants to talk. Of the other 14, 13 of them
+of sessions whose times are not known any more, it has 11 right.
+
+Nothing else found those that were wrong: not its share for what the agent proposes (0.51 on the small ones, where 0.5 is chance), nor how often they had gone along with that kind so far (0.47).
 
 ## What they ask for with it
 

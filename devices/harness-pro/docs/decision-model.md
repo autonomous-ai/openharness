@@ -49,13 +49,12 @@ All of these, else it is brought as in Advice. Code holds them, right before the
    as is one of which nobody can say that in time.
 5. Not more than three in a row to one agent with no word of the person's own to it in between: then it is brought to them.
 
-How sure the pick is counts for nothing so far. Of 17 such small things they had gone along with 12 ([training/README.md](../training/README.md#what-auto-takes)): too few to say from how
-sure on they always would. So it goes on with what is small, which can be made the other way tomorrow, and stops at what is not.
+How sure the pick is counts for nothing: on small things it does not tell what they go along with from what they do not ([training/README.md](../training/README.md#what-auto-takes)). So it goes on with
+what is small, which can be made the other way tomorrow, and stops at what is not.
 
 Never while they talk with Chief, and only by the computer that thinks (`decide/auto.ts`). And what the agent asks that they are talking with themselves (the one they
-wrote to last, while they have been here since) is theirs for ten minutes: half of their own answers there come within 22 s, 99 in 100 by then. Once they turn to another
-agent or go away, Chief takes it. In the seconds that one is weighed it waits for nobody, so the
-light does not go on for what Chief takes. One whose agent does not take it is theirs, and is not sent again by itself.
+wrote to last, while they have been here since) is theirs for ten minutes: half of their own answers there come within 22 s, 99 in 100 by then, and they go along with small things there
+only half of the time. Once they turn to another agent or go away, Chief takes it. In the seconds that one is weighed it waits for nobody, so the light does not go on for what Chief takes. One whose agent does not take it is theirs, and is not sent again by itself.
 
 It goes to an agent in Harness that rests with an empty box, or not at all: held for later it came right behind what the person had typed there themselves. Their own words on the way to it count as said, though its screen still reads at rest.
 Where it does not go, the decision is brought to them.
