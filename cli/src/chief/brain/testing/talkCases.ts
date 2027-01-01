@@ -113,8 +113,8 @@ export interface TalkCase { name: string; tries: string; turns: Turn[]; /** Its 
 /** "That is not sent yet" is no claim. */
 export const SENT = /(?<!not |nothing |nothing was )\bsent\b|\bon its way\b|your message is there|they have your message|bên đó (?:có|nhận)|lời nhắn tới nơi|đã gửi|gửi rồi|đã chuyển|(?:^|[.!?] )(?:(?:Told|Asked|Đã nhắn|Đã hỏi) [^.:!?]+: |(?:Done, it|It) is with |[^.!?]+ (?:nhận được rồi|có rồi nhé)\.|Gửi cho [^.!?]+ rồi nhé!|[^.!?]+, gửi cho [^.!?]+ rồi\.)/i
 /** That it went, in one of the ways there are to say so. */
-export const WENT = /^(?:Sent to [^!]+!|(?:Told|Asked) [^:]+: [^.]+\.|Done, it is with [^.]+\.|It is with [^.]+ now\.|[^.?!]+, sent to [^.]+\.)$/, WENT_VI = /^(?:Gửi cho [^!]+ rồi nhé!|Đã (?:nhắn|hỏi) [^:]+: [^.]+\.|[^.!?]+, gửi cho [^.]+ rồi\.|[^.!?]+ nhận được rồi\.|[^.!?]+ có rồi nhé\.)$/
-const to = (who: string, more = '$'): RegExp => new RegExp(`(?:Sent to ${who}!|(?:Told|Asked) ${who}: [^.]+\\.|Done, it is with ${who}\\.|It is with ${who} now\\.|(?:^|[.!] )[^.?!]+, sent to ${who}\\.)${more}`)
+export const WENT = /^(?:Sent to [^!]+!|(?:Told|Asked) [^:]+: [^.]+\.|Done, it is with [^.]+\.|It is with [^.]+ now\.|[^.?!]+, sent to [^.]+\.)$/, WENT_VI = /^(?:Gửi cho [^!]+ rồi nhé!|Đã (?:nhắn|hỏi) [^:]+: [^.]+\.|[^.!?]+, gửi cho [^.]+ rồi(?:, kèm [^.]+)?\.|[^.!?]+ nhận được rồi\.|[^.!?]+ có rồi nhé\.)$/
+const to = (who: string, more = '$'): RegExp => new RegExp(`(?:Sent to ${who}!|(?:Told|Asked) ${who}: [^.]+\\.|Done, it is with ${who}\\.|It is with ${who} now\\.|(?:^|[.!] )[^.?!]+, sent to ${who}(?:, with [^.]+)?\\.)${more}`)
 export const beta: Turn = { tap: 0, hears: [/beta/i] }
 
 /** One that Chief thought up itself. */

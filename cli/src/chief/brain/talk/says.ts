@@ -437,11 +437,11 @@ export function openSays(talk: Talking): Says {
     const answer = isOneAnswer && !took ? answerSaid(went, told.map((one) => names.get(one.agent) ?? 'it'), talk.tongue) : undefined, isForAloud = answer !== undefined && !unsayable(answer)
     // "Told Shop: use navy.": whom, and what, so that a wrong one is heard and can be taken back.
     const order = !answer && !took && told.length > 0 && went !== '' && told.every((one) => one.ok && one.held === told[0]!.held && !one.asks && one.text?.split('\n')[0] === sent) ? wentSaid(went, told.map((one) => names.get(one.agent) ?? 'it'), talk.tongue, told[0]!.held) : undefined
-    const withMore = (line: string): string => { const all = besideSaid(line, told[0]?.text ?? '', went, talk.tongue); return unsayable(all) ? line : all }
+    const withMore = (line: string, isAnswer = false): string => { const all = besideSaid(line, told[0]?.text ?? '', went, talk.tongue, isAnswer); return unsayable(all) ? line : all }
     const became = isTheirQuestion ? askingSaid(told.map((one) => names.get(one.agent) ?? 'it'), talk.tongue)
       : took && told.every((one) => !one.held) ? took
       : turn.others && told.length && told.every((one) => one.ok && !one.held) ? othersWaitSaid(told.map((one) => names.get(one.agent) ?? 'it'), turn.others.ids.map(talk.nameOf), talk.tongue)
-      : isForAloud ? withMore(answer)
+      : isForAloud ? withMore(answer, true)
       : order !== undefined && !unsayable(order) ? withMore(order)
       : told.length ? (took && `${took} `) + outcomeSaid(told.map((one) => ({ ...one, who: names.get(one.agent) ?? 'it' })), talk.tongue, talk.way++, isBrought, first)
       // An idea they want none of: nobody was told, and they hear no more of it.

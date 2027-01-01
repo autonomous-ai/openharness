@@ -29,7 +29,7 @@ import { callsOff, placeIn } from './callsOff.js'
 import { bringsNothing, halts, mayLeave, needless, STOP_MS, maybeStops, stopsThat, onlyStops, wantsNone } from './change.js'
 import { limitsIt, turnsRound } from './behindIt.js'
 import { isBreach, isIdea, isOpen } from './check.js'
-import { ideaOpening } from './initiative.js'
+import { ideaOpening, asksForIdea, wantsNew } from './initiative.js'
 import { hasAsked, takeByName } from './byName.js'
 import { isToChief, maySaySoLittle } from './silence.js'
 import { isPlainYes, isYesPastNod, isYesTo, leavesIt, onlyNotes } from './anew.js'
@@ -1063,9 +1063,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       asked = lapsed.asks === undefined ? undefined : stillOpen
     }
     // "The other one?" is of what is being talked of: another question that Chief had put in behind its answer lies there no more (matter.ts).
-    const words_ = whole ?? heard, points = pointsAt(words_) !== undefined, mayBe = points || (!last?.second && (asksView(words_) || !isQuestion(words_))), its_ = !isSince && mayBe ? talk.matterOf({ heard, whole })?.decision : undefined
+    const words_ = whole ?? heard, points = pointsAt(words_) !== undefined, asksPick = (asksView(words_) || asksForIdea(words_)) && !wantsNew(words_), mayBe = points || (!last?.second && (asksPick || !isQuestion(words_))), its_ = !isSince && mayBe ? talk.matterOf({ heard, whole })?.decision : undefined
     // So is what they pick of it, or would have Chief pick: told only in Chief's own words it was never the one asked, and "The dice then." went nowhere (2027-01-01). By its name: of what was told beside it "the second one" and "the other one" may be as well.
-    const open_ = its_ === undefined || points || asksView(words_) ? undefined : talk.decisions.get(its_), ofIts = open_ && (!picksOne(open_, words_) || (asked !== undefined && picksOne(asked, words_))) ? undefined : its_
+    const open_ = its_ === undefined || points || asksPick ? undefined : talk.decisions.get(its_), ofIts = open_ && (!picksOne(open_, words_) || (asked !== undefined && picksOne(asked, words_))) ? undefined : its_
     if (ofIts !== undefined && ofIts !== asked?.id && !putsOwn(last)) {
       talk.table = { id: ofIts, at: talk.now() }
       asked = talk.onTable()

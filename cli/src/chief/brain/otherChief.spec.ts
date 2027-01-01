@@ -247,6 +247,9 @@ describe('what another Chief says beside this one', () => {
         expect([said, withoutChiefs(said)]).toEqual([said, ''])
       }
     })
+    it.each(['Ten, sent to Cards, with “let people ask for more”.', 'Ten, sent to Cards, with let people ask for more.', 'Ten, sent to Cards, with all that you said behind it.', 'Mười hộp, gửi cho Cards rồi, kèm cho khách xin thêm.'])('and so is an answer with what went beside it: "%s"', (words) => {
+      expect([isChiefs(words, true), withoutChiefs(`${GOT.en[0]!.replace(/\[\w+\] ?/g, '')} ${words}`)]).toEqual([true, ''])
+    })
     it.each(['Noted. Sent to Anna.', 'Noted. It is with my boss now.', 'My pleasure. Sent to the printer.'])('behind a word that anybody says it is a person\'s: "%s"', (words) => { expect(withoutChiefs(words)).toBeUndefined() })
     it.each(['Sent to Docs!', 'Done, it is with Docs.', 'Gửi cho Docs rồi nhé!'])('"%s" is a Chief\'s only where one was heard there', (words) => { expect([withoutChiefs(words), isChiefs(words, true)]).toEqual([undefined, true]) })
     it.each(['Shop có rồi.', 'Cái đó có rồi nhé.', 'Anh nhận được rồi.', 'Sent to the printer.', 'It is with the lawyers.', 'It is with my boss now.', 'Sent to me.', 'Sent to Docs, yes.'])('"%s" is a person\'s there too', (words) => { expect(withoutChiefs(words, true)).toBeUndefined() })

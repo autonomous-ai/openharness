@@ -6,7 +6,7 @@ import type { ChiefState, Decision, Over, Reader } from '../types.js'
 import { FEELINGS } from './feeling.js'
 import { blockedSaid, inApp } from '../blocked.js'
 import { AWAY, SHORT } from '../standby.js'
-import { isNo, afterYes, NO_LIMIT, buildersWords, content, isYesOrNo, plain, tongueOf, onlyWhen, wrongTongue, type Tongue, isQuestion, shares } from './heard.js'
+import { isNo, isGladYes, afterYes, NO_LIMIT, buildersWords, content, isYesOrNo, plain, tongueOf, onlyWhen, wrongTongue, type Tongue, isQuestion, shares } from './heard.js'
 import { MASK, redact } from '../listen/redact.js'
 import { DOES_VI } from './words.js'
 import { thenSaid, wasSaid } from './when.js'
@@ -253,10 +253,19 @@ export function wentSaid(went: string, to: string[], tongue: Tongue, isHeld = fa
 }
 /** So many words of what stood beside a yes are said, and of more only that they went. */
 const BESIDE_WORDS: Record<Tongue, number> = { en: 12, vi: 20 }
-/** What they said behind their yes went as well, beside the order or the answer, and [line] says nothing of it: "Told Cleaner: keep the pictures from 2022, with “the ones from 2021 too”." [text]: all that went, [went]: what [line] says of it. */
-export function besideSaid(line: string, text: string, went: string, tongue: Tongue): string {
+/** So is "the second one": by its place. */
+const PLACE = /(?<!\p{L})(?:(?:the )?(?:first|second|third|last|other)(?: (?:one|option|choice))?|option (?:one|two|three|\d)|(?:cái |phương án |câu )?(?:đầu(?: tiên)?|thứ (?:nhất|hai|ba)|cuối(?: cùng)?|kia))(?!\p{L})/iu
+/** "Make it ten then" is the ten, and nothing beside it. */
+const TAKES_IT = /(?<!\p{L})(?:make|take|go with|going with|pick|choose|use|prefer|lấy|chọn|dùng)(?!\p{L})/giu
+/** What they said behind their yes went as well, beside the order or the answer, and [line] says nothing of it: "Told Cleaner: keep the pictures from 2022, with “the ones from 2021 too”." [text]: all that went, [went]: what [line] says of it. [isAnswer]: that is their answer, and so is told what they said behind the answer itself: "Fine, ten. But let people ask for more.", and they had heard of the ten alone (2027-01-01). */
+export function besideSaid(line: string, text: string, went: string, tongue: Tongue, isAnswer = false): string {
   const theirs = (/What I said aloud to Chief: "([^]*)"\s*$/u.exec(text)?.[1]?.split(' … ').at(-1) ?? '').replace(NO_LIMIT, ''), behind = afterYes(theirs), known = new Set(content(`${went} ${line}`))
-  const more = behind === theirs || isNo(theirs.slice(0, theirs.length - behind.length)) ? '' : behind.replace(/^[\s,;–-]*(?:(?:and|then|also|và|rồi|xong)[\s,]+)*/iu, '').replace(/["“”]/gu, '').replace(/[\s.!…]+$/u, '')
+  // "The fair gate." says which of two questions theirs is to, and the agent's own question names that. "Not for the gate" is a limit.
+  const ofAsked = new Set(content(/That is my answer to "([^]*?)"(?= What I said| Chief had| It stands|\s*$)/u.exec(text)?.[1] ?? '')), LIMITS = /(?:^| )(?:but|only|except|not|no|never|without|don t|nhưng|mà|chỉ|trừ|không|đừng)(?= |$)/u
+  const isOfIt = (one: string): boolean => content(one.replace(TAKES_IT, ' ').replace(PLACE, ' ')).every((word) => known.has(word) || (ofAsked.has(word) && !LIMITS.test(plain(one)))) || isYesOrNo(one) || isGladYes(one), parts = behind.split(/(?<=[,;.!?…])\s+/u), from = parts.findIndex((one) => !isOfIt(one)), rest = from < 0 ? '' : parts.slice(from).join(' ')
+  // What they chose by, its own words or its place, stands before that: "the bluish one" is the navy in other words, and nothing beside it.
+  const before = theirs.slice(0, theirs.length - rest.length), isAfter = isAnswer && !rest.endsWith('?') && (shares(before, went) || PLACE.test(before))
+  const more = (behind === theirs && !isAfter) || isNo(theirs.slice(0, theirs.length - behind.length)) ? '' : (isAfter ? rest : behind).replace(/^[\s,;–-]*(?:(?:and|then|also|but|và|rồi|xong|nhưng)[\s,]+)*/iu, '').replace(/["“”]/gu, '').replace(/[\s.!…]+$/u, '')
   if (!content(more).some((word) => !known.has(word)) || redact(more) !== more) return line
   const isShort = more.split(/\s+/u).length <= BESIDE_WORDS[tongue] && tongueOf(more, tongue) === tongue
   return `${line.replace(/\.$/u, '')}, ${isShort ? `${tongue === 'vi' ? 'kèm' : 'with'} “${more}”` : tongue === 'vi' ? 'kèm cả phần nói thêm' : 'with all that you said behind it'}.`

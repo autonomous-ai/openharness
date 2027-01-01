@@ -208,3 +208,16 @@ describe('the model takes it upon itself', () => {
     expect(sent()).toEqual(['Move the second paragraph up.'])
   })
 })
+describe('what they say behind their answer goes with it, and they hear that it did', () => {
+  it.each([
+    [GATE, 1, 'Fine, paper stars. But let people take one home.', 'Paper stars, sent to Mill, with “let people take one home”.'],
+    [GATE, 1, 'Paper stars. Hang them low.', 'Paper stars, sent to Mill, with “Hang them low”.'],
+    [CONG, 1, 'Sao giấy. Nhưng treo thấp thôi.', 'Sao giấy, gửi cho Mill rồi, kèm “treo thấp thôi”.'],
+    [GATE, 1, 'Paper stars.', 'Paper stars, sent to Mill.'],
+  ])('%#: "%s"', async (of, is, heard, told) => {
+    await read(add(of)); takes = is
+    expect(await say(heard)).toBe(told)
+    expect([devices.sends.length, sent()[0]]).toEqual([1, of.options[is]])
+    if (told.includes('“')) expect(devices.sends[0]!.text).toContain(heard)
+  })
+})

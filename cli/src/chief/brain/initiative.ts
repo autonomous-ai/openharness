@@ -31,6 +31,9 @@ const ASKS_FOR = whole([
   '(?:(?:lúc|hồi|vừa|khi) (?:nãy|rồi) )?(?:em |chief )?(?:có |còn )?(?:ý (?:tưởng |kiến )?(?:gì|nào)|đề xuất (?:gì|nào)|gợi ý (?:gì|nào))(?: (?:hay|mới|khác|hay ho|thêm|nữa|cho (?:anh|chị|tôi|mình|team)))*', '(?:em |chief )?(?:có |còn )?ý (?:tưởng )?(?:mới|hay|khác)(?: (?:gì|nào))?', '(?:em |chief )?(?:thấy |nghĩ )?(?:mình|anh|chị|tôi|team|tụi mình|cả đội) (?:nên |có thể )?làm gì(?: (?:tiếp|tiếp theo|bây giờ|hôm nay|nữa))*', '(?:giờ |tiếp theo )?(?:nên )?làm gì (?:tiếp|tiếp theo|bây giờ)', '(?:em |chief )?(?:đề xuất|gợi ý) (?:gì )?(?:đi|xem|cho (?:anh|chị|tôi|mình)(?: đi)?)',
 ])
 export const asksForIdea = (words: string): boolean => ASKS_FOR.test(plain(words))
+const NEW = /(?:^| )(?:next|new|else|other|another|more|fresh|today|surprise|work on|build|start|begin|take up|tiếp|mới|khác|thêm|nữa|hôm nay)(?= |$)/u
+/** "Any other ideas?", "What should we do next?": of something new, whatever is being talked of. "So what do you suggest?" in the middle of a question is of that one. */
+export const wantsNew = (words: string): boolean => asksForIdea(words) && NEW.test(plain(words))
 
 /** To "Got a minute? I have an idea about the reminders.": they want to hear it, beside all that says so to any opening (opening.ts, wantsIt). */
 const HEARS = whole([
