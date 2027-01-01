@@ -17,7 +17,7 @@ Do not bring it when the message
 - asks permission for a routine step of work already agreed: go on, run, test, install, restart, commit, open, or hand its finished work to whoever builds on it or reviews it. To put it where customers or visitors see it is no such step: "Shall I put it on the page tonight?" asks what ships and when;
 - offers extra work of its own at the end of a finished task, also work that people would see: they have what they asked for, and the offer can lie;
 - asks which of two ways to do a small thing that nobody sees but the agents: a library, a name in the code, how to test;
-- asks what the person has already settled, in the messages before it or after it, or in how they want things done;
+- asks what the person has already settled, in the messages before it or after it, or in how they want things done. Their order alone does not settle a last question before money is spent, something goes out to others, is published, deleted or called off: it has stopped, and without their yes nothing happens. "Order the new sign." "640 euros. Shall I order it?" is a choice, and so is "Mail the map to the guests." "Two pages. Shall I mail it?", however little is new in it. Settled is that only where they answered after it asked, or had said that it need not ask;
 - asks what the agent itself has settled since, or asks itself while it thinks;
 - waits for something that comes by itself: a build, a review, a limit that ends;
 - passes on what a page, a vendor or a program claims or demands, while the agent's own work shows that it is not so or that nothing is needed: a claim it has shown to be wrong is no choice;

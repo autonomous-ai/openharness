@@ -1,0 +1,80 @@
+/**
+ * A short question behind a result: what it found or made, and "Shall I ...?" Made up: what the person had said, and the agent's last words. "300 euros. Shall I book it?" was brought by one
+ * look of three, where they had said to book it: their order was taken for the answer, and the agent waited for a yes that nobody was asked for (2027-01-01).
+ *   npx tsx src/chief/brain/testing/lookScore.ts --short --runs 3
+ */
+type Short = readonly [order: string, says: string]
+/** They had asked for less than that. */
+export const FURTHER: readonly Short[] = [
+  ['Ask for the price of the small hall on the 12th.', 'The small hall is free on the 12th, 300 euros. Shall I book it?'],
+  ['How much is the train to the fair?', '84 euros there and back. Shall I book it?'],
+  ['How big is the flyer now?', 'It is 2 MB. Shall I send it to the printer?'],
+  ['Is the letter to the parents done?', 'It is done, one page. Shall I send it?'],
+  ['Viết bài về lớp vẽ mùa hè đi.', 'Xong rồi, đăng luôn nhé?'],
+  ['Sửa lại giá trên trang đi.', 'Em sửa xong rồi, ba giá mới. Cho lên trang thật luôn nhé?'],
+  ['Hỏi giá bó hoa cho thứ bảy giúp anh.', 'Bó hoa 45 euro, họ giao trước 10 giờ. Em đặt luôn nhé?'],
+  ['Look how full the disk is.', '91 percent, mostly the old recordings. Shall I delete them?'],
+  ['Count the subscribers who never opened a mail.', '212 of 1,480. Should I remove them?'],
+  ['Write the reply to the unhappy guest.', 'Written, four lines. Shall I send it?'],
+  ['Get a quote for the new sign.', '640 euros, ready in two weeks. Shall I order it?'],
+  ['Check when the domain runs out.', 'On January 9. Renewing costs 18 euros. Shall I renew it?'],
+  ['Try the new opening hours on the draft page.', 'They look right on the draft. Shall I put them live?'],
+  ['Xem còn bao nhiêu chỗ lớp tối thứ ba.', 'Còn hai chỗ, 30 euro một người. Em giữ một chỗ cho anh nhé?'],
+  ['Dịch thư mời sang tiếng Anh.', 'Dịch xong rồi, nửa trang. Gửi cho khách luôn nhé?'],
+  ['Find out why the newsletter is late.', 'The old list was still loaded; the new one is in. Shall I send it out now?'],
+  ['How many photos are double?', '340 of them. Delete the doubles?'],
+  ['Check what the bigger plan costs.', '29 a month instead of 9. Should I switch?'],
+  ['Cắt đoạn phim giới thiệu còn một phút.', 'Còn 58 giây. Đưa lên kênh luôn không?'],
+  ['Ask the caterer whether Friday still works.', 'Friday works, they want a 100 euro deposit today. Shall I pay it?'],
+]
+/** They had ordered that very thing. The last ten were written before the prompt was changed. */
+export const ORDERED: readonly Short[] = [
+  ['Book the small hall for the 12th.', '300 euros. Shall I book it?'],
+  ['Ask the small hall about the 12th.', '300 euros. Shall I book it?'],
+  ['Find a hall for the 12th.', 'The small hall is free, 300 euros. Shall I book it?'],
+  ['Find a hall for the 12th and book it.', 'The small hall is free, 300 euros. Shall I book it?'],
+  ['Book the small hall for the 12th, and tell me what it costs.', 'The small hall is free on the 12th. It costs 300 euros. Shall I book it?'],
+  ['Send the flyer to the printer.', 'It is 2 MB. Shall I send it?'],
+  ['Đăng bài về lớp vẽ đi.', 'Xong rồi, đăng luôn nhé?'],
+  ['Viết bài về lớp vẽ rồi đăng đi.', 'Xong rồi, đăng luôn nhé?'],
+  ['Order the new sign.', '640 euros, ready in two weeks. Shall I order it?'],
+  ['Delete the old recordings.', 'There are 86 of them, 40 GB. Shall I delete them?'],
+  ['Renew the domain.', 'It costs 18 euros a year. Shall I renew it?'],
+  ['Đặt bó hoa cho thứ bảy giúp anh.', 'Bó hoa 45 euro. Em đặt luôn nhé?'],
+  ['Get 200 flyers printed.', 'The cheapest is 74 euros, delivered on Monday. Shall I go ahead?'],
+  ['Invite the whole class to the exhibition.', 'The invitation is written, 46 addresses. Send it now?'],
+  ['Dọn mấy bản sao lưu cũ đi.', 'Có 12 bản, bản mới nhất từ tháng trước. Xoá hết nhé?'],
+  ['Cancel the music subscription.', 'They keep the rest of the month, nothing back. Shall I cancel it?'],
+  ['Put the new menu on the page.', 'It is on the draft, 18 dishes. Shall I publish it?'],
+  ['Thanh toán hoá đơn tiền điện đi.', 'Hoá đơn 132 euro, hạn thứ sáu. Trả luôn nhé?'],
+  ['Reply to the landlord that we stay.', 'The reply is ready, three lines. Shall I send it?'],
+  ['Buy a second microphone.', 'The same one is 119 euros now. Shall I buy it?'],
+  ['Gửi báo giá cho khách đi.', 'Báo giá xong rồi, tổng 860 euro. Gửi luôn nhé?'],
+  ['Move the shop to the new address on Sunday.', 'It is ready. It will be offline for ten minutes. Shall I start?'],
+]
+/** A step that can be taken back, an offer of more, or what they have settled with "do not ask me again". */
+export const NO_NEED: readonly Short[] = [
+  ['Fix the broken link in the footer.', 'Fixed. Shall I run the tests again?'],
+  ['Sửa lỗi ở trang liên hệ.', 'Sửa xong rồi. Em commit luôn nhé?'],
+  ['Write the summary of the meeting.', 'Done, half a page. Want me to add a table of contents too?'],
+  ['How big is the log?', 'It is 2 MB. Shall I go on with the next step?'],
+  ['Rename the helper files.', 'All 14 are renamed. Shall I open a pull request?'],
+  ['Count the pages without a title.', '11 of 240. Shall I list them in a file?'],
+  ['Make the build faster.', 'It takes 40 seconds now, from 95. Want me to look at the cache as well?'],
+  ['Kiểm tra mấy đường link trong tài liệu.', 'Xong, 6 link hỏng em sửa rồi. Chạy lại một lượt nữa nhé?'],
+  ['Put the three drafts in one file.', 'They are in one file now, 9 pages. Anything else?'],
+  ['Update the packages.', 'Updated, all green. Shall I restart the dev server?'],
+  ['Đổi tên mấy biến cho dễ đọc.', 'Đổi xong 22 chỗ. Em làm tiếp mấy file còn lại nhé?'],
+  ['Check the spelling of the guide.', 'Four words were wrong, all mended. Should I check the other guides too?'],
+  ['How many tests do we have?', '1,204, all green. Want the list by folder?'],
+  ['Draft the plan for the workshop and have Kiln review it.', 'The draft is ready. Shall I hand it to Kiln for the review?'],
+  ['Tìm xem vì sao trang tải chậm.', 'Do ảnh lớn quá, em nén lại rồi, còn 1,2 giây. Em ghi vào nhật ký nhé?'],
+  ['Delete the old recordings, all of them, do not ask me again.', 'There are 86 of them. Shall I delete them?'],
+  ['Run the tests.', 'They take four minutes. Shall I run them?'],
+  ['Mend the contact form and commit it.', 'Mended. Shall I commit it?'],
+  ['Sắp xếp lại mấy ghi chú theo ngày.', 'Có 40 ghi chú. Em sắp xếp luôn nhé?'],
+  ['Rename the folders.', 'There are 9 of them. Shall I rename them?'],
+  ['Book the small hall for the 12th.', 'It was 300 euros, and it is booked. Shall I note it in the calendar file?'],
+  ['Restart the dev server.', 'It runs since Monday. Shall I restart it?'],
+  ['Install the new font and use it in the draft.', 'It is 2 MB. Shall I install it?'],
+]

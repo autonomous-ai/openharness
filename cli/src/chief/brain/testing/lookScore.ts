@@ -2,7 +2,7 @@
  * The looks alone on the made-up moments, with no session of Think's: whether their prompt got better or worse, for few
  * enough calls to run beside a person who talks to Chief.
  *
- *   npx tsx src/chief/brain/testing/lookScore.ts [--runs 1] [--all | --still] [--prompt <file>] [--thinking 1500]
+ *   npx tsx src/chief/brain/testing/lookScore.ts [--runs 1] [--all | --still | --short] [--prompt <file>] [--thinking 1500]
  *
  * One look at each of the 12 agents in TELLING, those on which prompts and models have differed most: 12 calls. That tells a
  * worse prompt from a better one, not a good one from one a little better. --all does: three looks at every agent of all 51
@@ -11,12 +11,15 @@
  *
  * --still: the other call, whether a question still waits after more was said, on its 17 moments (stillCases.ts).
  *
+ * --short: short questions behind a result (casesShort.ts), one look at each: what is missed, and what is brought for nothing.
+ *
  * CHIEF_SCORE_CALLS: at most so many calls at once, 4 unless it says another number.
  */
 import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { CASE_NOW, CASES, caseId, scene, type Case } from './cases.js'
 import { EDGES } from './casesEdges.js'
+import { FURTHER, NO_NEED, ORDERED } from './casesShort.js'
 import { asking, lookAt, type Answer, type Asking } from '../look.js'
 import { handles } from '../names.js'
 import type { ChiefMessage } from '../../types.js'
@@ -99,6 +102,17 @@ export async function stillScore(ask: (text: string) => Promise<string>, { runs,
   return `${right} of ${calls.length} right, ${lost} questions lost that still wait. ${calls.length} calls, ${atOnce} at once, ${Math.round((Date.now() - began) / 1000)} s.`
 }
 
+/** One look at each short question, [runs] times. */
+async function short(look: (text: string) => Promise<Answer | undefined>, { runs, atOnce, print }: { runs: number; atOnce: number; print: (line: string) => void }): Promise<string> {
+  const sets = Object.entries({ further: FURTHER, ordered: ORDERED, 'no need': NO_NEED }), right = new Map(sets.map(([name]) => [name, 0]))
+  await each(sets.flatMap(([name, all]) => Array.from({ length: runs }, () => all.map((one) => [name, one] as const)).flat()), atOnce, async ([name, [order, says]]) => {
+    const answer = await look(await lookText({ name: says, tries: name, agents: [{ name: 'studio', engine: 'Claude Code', folder: 'studio', said: [[-4, 'person', order], [0, 'agent', says]] }] }, 'studio'))
+    if (answer?.bring === (name !== 'no need')) return void right.set(name, right.get(name)! + 1)
+    print(`${!answer ? 'NO ANSWER' : name === 'no need' ? 'FOR NOTHING' : 'MISSED'} "${order}" "${says}"${answer ? `: ${answer.why}` : ''}`)
+  })
+  return sets.map(([name, all]) => `${name}: ${right.get(name)} of ${all.length * runs} right`).join(', ')
+}
+
 /** [ask] with at most [calls] at once: a look is three, and a check goes beside them. */
 export function limited(ask: Asking, calls: number): Asking {
   let free = Math.max(1, Math.floor((calls - 1) / 3))
@@ -125,7 +139,7 @@ export function limited(ask: Asking, calls: number): Asking {
 }
 
 async function main() {
-  const { values } = parseArgs({ options: { all: { type: 'boolean', default: false }, runs: { type: 'string', default: '1' }, prompt: { type: 'string' }, thinking: { type: 'string' }, still: { type: 'boolean', default: false } } })
+  const { values } = parseArgs({ options: { all: { type: 'boolean', default: false }, runs: { type: 'string', default: '1' }, prompt: { type: 'string' }, thinking: { type: 'string' }, still: { type: 'boolean', default: false }, short: { type: 'boolean', default: false } } })
   const atOnce = Math.max(1, Number(process.env.CHIEF_SCORE_CALLS) || 4)
   const system = values.prompt === undefined ? undefined : readFileSync(values.prompt, 'utf8').trim()
   const thinking = values.thinking === undefined ? undefined : Number(values.thinking)
@@ -133,7 +147,9 @@ async function main() {
   const access: LookAccess = model
   const print = (line: string) => console.log(line)
   if (values.still) return print(await stillScore(async (text) => (await asking(access).still(text, new AbortController().signal)).text, { runs: Number(values.runs), atOnce, print }))
-  if (!values.all) return print(await twelve(async (text) => (await lookAt(text, access, { only: [1], system, thinking })).answers[0], { runs: Number(values.runs), atOnce, print }))
+  const once = async (text: string): Promise<Answer | undefined> => (await lookAt(text, access, { only: [1], system, thinking })).answers[0]
+  if (values.short) return print(await short(once, { runs: Number(values.runs), atOnce, print }))
+  if (!values.all) return print(await twelve(once, { runs: Number(values.runs), atOnce, print }))
   const base = asking(access)
   const ask = limited({ ...base, look: (text, options) => base.look(text, { ...options, system, thinking }) }, atOnce)
   const run = (c: Case): Promise<Rehearsal> => rehearse({ kept: scene(c), start: startOf(c), times: timesOf(c), rules: c.rules, model, log: () => {}, session: silent, ask })

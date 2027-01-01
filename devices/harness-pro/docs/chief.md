@@ -847,6 +847,9 @@ Chief to devices:
 - **Whom a request is put to** (`brain/think.ts` othersAbout, `brain/describe.ts`). A look sees one agent, and took "Harbor, please run it as well" for the person's to do. It is told the names of the
   other agents that run, 40 at most and names alone, behind what is known of its own, and says first to whom the request is put. Where only other agents wrote to it for two hours or more, that stands
   behind its words too: what it asks to be run or checked is theirs, and a choice in what the person gave it stays the person's. `testing/casesFor.ts` holds the scenes, fifteen that ask the person nothing and sixteen that do.
+- **Their order is no answer to the last question.** "Book the hall." "300 euros. Shall I book it?": the looks took the order for the answer, and the agent waited for a yes that nobody was asked for
+  (2027-01-01). Before money is spent, or something goes out, is published, deleted or called off, what it asks is theirs, unless they answered since or had said that it need not ask. A step that can be
+  taken back stays its own. `testing/casesShort.ts` holds the sentences.
 - **The looks decide, and one call finds the words.** A look says whether a message needs the person, what for, and which ways it leaves open (`prompts/think-look.md`). As soon as the first would bring it,
   one call finds what is said and offered (`prompts/think-words.md`), without thinking first: for each need once, for all looks of that need. It is told the language the person writes to that agent in (the message's own
   where they never wrote to it) and every way found, and is asked once more where one is left out. Where it fails twice the question opens with what the looks found. One card is one matter (`brokenCard` in
