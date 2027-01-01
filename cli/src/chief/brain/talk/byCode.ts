@@ -3,7 +3,7 @@
  * takes.
  */
 import { orderAskedWhy, theirReasonSaid, type TheirOrder } from '../whyTheirs.js'
-import { answerAskedWhy } from '../thatOne.js'
+import { answerAskedWhy, choosesIt } from '../thatOne.js'
 import { asksOfOne, askedForSaid, isAllTold, isOfLast, meantOf, pointedAt, pointsAt, whichOneSaid, twoIn } from '../thatOne.js'
 import type { Decision, Mode } from '../../types.js'
 import { asHeard, takes } from '../../decide/advice.js'
@@ -12,7 +12,7 @@ import { isGrave } from '../../decide/final.js'
 import { yesTo } from '../../decide/yesTo.js'
 import { asksMode, MODE_SAID } from '../../decide/mode.js'
 import { REST } from './self.js'
-import { bareWords, callsChief, withJoin } from '../lead.js'
+import { asSaid, bareWords, callsChief, withJoin } from '../lead.js'
 import { SURELY } from '../toWhom.js'
 import { type Exchange, LATELY_MS, type Stands, took } from '../brief.js'
 import { callsSaid, changeOf, meantSaid, isChange, isDismay, isForNext, isNoAfterAll, lastOf, mayLeave, needless, neverMinds, notForIt, onlyNo, saysWait, startles, STOP_MS, stopping, stopsThat, wantsNone } from '../change.js'
@@ -1054,8 +1054,7 @@ export function openByCode(talk: Talking): ByCode {
     if (typeof turn.points === 'object') return turn.points
     const chain = pointed && pointed.talking === talk.talking && pointed.heard === last?.heard ? pointed : undefined
     const asked = turn.asked && (chain?.of === turn.asked.id || isAt(turn, turn.asked) !== undefined || talk.matterOf(turn)?.decision === turn.asked.id) ? turn.asked : undefined
-    // "So steel.", to "Do you mean the oak, or the steel?": that chooses, where "steel" alone says which they mean.
-    const isThat = stands.means && asked && !(/^(?:so|then|vậy|thế)(?= )/u.test(plain(heard)) && !/\?\s*$/u.test(heard)) ? meantOf(asked, turn.heard, talk.nameOf(asked.agent)) : undefined
+    const isThat = stands.means && asked && !choosesIt(asSaid(turn), asked.options) ? meantOf(asked, turn.heard, talk.nameOf(asked.agent)) : undefined
     if (isThat !== undefined) return [isThat]
     // The reader took "And the flat one?" for a choice, and the model asked back "so is that your pick?" (2026-12-31).
     const of = turn.asked && !isIdea(turn.asked) && !isUntold(turn.asked) && turn.asked.options.length > 1 && !turn.second && !stands.picks && !stands.took ? asksOfOne(turn.asked, turn.whole ?? heard, talk.nameOf(turn.asked.agent)) : undefined
