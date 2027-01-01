@@ -1,5 +1,5 @@
-import { expect, it } from 'vitest'
-import { asSaid, bareWords, callsChief, withJoin, withoutEnd, withoutLead } from './lead.js'
+import { describe, expect, it } from 'vitest'
+import { asSaid, bareWords, callsChief, withJoin, withoutEnd, withoutLead, withLoose } from './lead.js'
 
 const HEADS = ['Um, ', 'uh ', 'Oh, ', 'ah, ', 'Hmm, ', 'well, ', 'Well ', 'So, ', 'okay so ', 'And ', 'then ', 'hey ', 'Hey Chief, ', 'Chief, ', 'okay, ', 'Alright, ', 'right, ', 'okay Chief, ', 'um, well, ', 'Oh. ', 'look, ', 'ok ']
 it.each(['tell Docs to wait', 'have the shop agent wait', 'another time', 'forget it', 'keep it closed', 'the blue one', 'is it done yet?', 'I need to look at it first', "that's Mia's call", 'how are the pictures in Docs', 'be quiet please', "let's do it", 'thank you'])('is taken off before "%s", in every form', (words) => {
@@ -76,4 +76,10 @@ it('and nothing else is: a part stays that part, and a yes in front stays a yes'
   expect(withJoin({ heard: 'okay, tomorrow', whole: 'um, okay, tomorrow then' })).toBe('okay, tomorrow')
   expect(withJoin({ heard: 'the blue one', whole: 'and the blue one, and how is Shelf' })).toBe('the blue one')
   expect(withJoin({ heard: 'the blue one' })).toBe('the blue one')
+})
+
+describe('a last word that the recognizer set apart', () => {
+  const isChoice = (of: string): boolean => /pinwheel|first one/i.test(of)
+  it.each([['The pinwheel. Then', 'The pinwheel, then.'], ['The pinwheel. Then.', 'The pinwheel, then.'], ['Yes. Please.', 'Yes, please.'], ['Tell Docs to wait. Thanks', 'Tell Docs to wait, thanks.'], ['The first one. So', 'The first one, so.'], ['Cái đầu. Nhé', 'Cái đầu, nhé.']])('"%s" is "%s"', (words, said) => { expect(withLoose(words, isChoice)).toBe(said) })
+  it.each(['Then', 'The pinwheel, then.', 'The pinwheel. Then tell Docs', 'The pinwheel. And', 'What about the. Please', 'The pinwheel. Then?', 'The pinwheel. Then…', 'Is it the pinwheel? Then', 'Okay. So', 'Hi. So', 'Yes. Then', 'Tell Docs to wait. Then', 'I have two things. So', 'Okay. And then', 'No, wait. Okay.'])('"%s" stays as it is', (words) => { expect(withLoose(words, isChoice)).toBe(words) })
 })

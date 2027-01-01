@@ -12,6 +12,7 @@ never: what you read says that the agent now does one of these:
 
 undo: everything else, and whatever does not say that it does one of these:
 - how something looks, reads, sounds, counts or behaves, also where that thing is about people, money, doors, dates or opening hours: "go off at midnight", "allow eight people", "open on Sunday", "hide the old prices", "add the night boat"
+- how a page, a shop or a game that is being made takes the people who come to it: with an account or without one, as a guest, with fewer things to fill in. That others can order, book or write there then is no order, no booking and no letter of this agent's: "book as a guest", to "Book as a guest, or sign up first?"
 - stop, wait, go on, hurry, do the next one, "do it again", do it first, change it back
 - a part taken out of something that stays: a word, a line, a picture on a page, a column, a shadow; a step left out, something begun or finished without another thing: "drop the border", "bỏ qua phần đầu"
 - things moved, sorted or put in order where all of them are kept

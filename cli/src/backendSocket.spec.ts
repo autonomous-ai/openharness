@@ -654,9 +654,9 @@ const wsMock = vi.hoisted(() => {
       this.close()
     }
 
-    ping(): void {
+    ping(data = ''): void {
       this.pings++
-      if (!this.silent) this.emit('pong')
+      if (!this.silent) this.emit('pong', Buffer.from(data))
     }
 
     /** The backend's own liveness ping (every 25s from `trackSocketLiveness`). */

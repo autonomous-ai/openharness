@@ -23,6 +23,7 @@ const YET = '(?: (?:yet|already|now|then|right|by now|so far|back))*', CHƯA = '
 /** They ask whether it has their words, or what it wrote. */
 const HAS_IT = whole([
   `(?:does|do|did|has|have) ${IT} (?:have|get|got|gotten|receive|received|hear|heard|know|see|seen|read|understand|understood)(?: (?:it|that|this|them|me|about it|(?:the|my) (?:message|order|words|note)))?${YET}`, `did (?:it|that|this|(?:the|my) (?:message|order|note)) (?:get|go|come|make it)(?: (?:through|there|over))*(?: to ${IT})?${YET}`, `${IT} (?:has|got) it right`,
+  `(?:is|was) (?:it|that|this|(?:the|my) (?:message|order|answer|note)) (?:with|at|there with) ${IT}${YET}`, `(?:(?:cái|tin|lời|chuyện|câu) (?:đó|này|nhắn) )?(?:đã |có )?(?:tới|đến|qua) ${NÓ} ${CHƯA}`,
   `(?:was|were|has|have|is) ${IT} (?:been )?told(?: (?:it|that|about it))?${YET}`, `(?:has|have|did|does) ${IT} (?:answer|answered|reply|replied|respond|responded|react|reacted|write|written|say|said|come|got|get)(?: (?:anything|something|back|to (?:me|it|that)|about it))*${YET}`,
   `(?:(?:is|was) there |do we have |(?:(?:did|have) you )?(?:get|got|hear|heard) )?(?:(?:(?:any|an|a|no) (?:answer|reply|response|word|news|reaction)|anything|something|nothing|back)${YET} )?from ${IT}${YET}`, `what (?:did|does|has|is) ${IT} (?:say|said|saying|answer|answered|reply|replied|write|written)(?: (?:to (?:me|it|that)|about it))?${YET}`,
   `${NÓ} (?:đã |có )?(?:nhận|nhận được|biết|nghe|nghe được|hiểu|thấy|đọc)(?: (?:tin|được|nó|tin nhắn|cái đó|chuyện đó))* ${CHƯA}`, `(?:${NÓ} (?:đã |có )?(?:nhắn|viết|nói|báo)|(?:${NÓ} )?(?:đã |có )?(?:trả lời|phản hồi))(?: (?:gì|lại|được|cho anh|anh))* ${CHƯA}`, `${NÓ} (?:vẫn )?(?:chưa|không) (?:nhận|nhận được|trả lời|phản hồi|nghe)(?: (?:gì|lại|được))* (?:hả|à|sao)`, `${NÓ} (?:trả lời|viết|nói|nhắn)(?: lại)? (?:gì|sao|thế nào)`,
@@ -32,6 +33,8 @@ const WROTE_IT = whole([
   `what (?:did|does|has|is) ${IT} (?:say|said|saying|write|written)(?: (?:to (?:me|it|that)|about it))?${YET}`, `(?:has|have|did|does) ${IT} (?:write|written|say|said)(?: (?:anything|something|back|to (?:me|it|that)|about it))*${YET}`,
   `(?:(?:is|was) there |do we have |(?:(?:did|have) you )?(?:get|got|hear|heard) )?(?:(?:any|a|no) (?:word|news)|anything|something|nothing)${YET} from ${IT}${YET}`, `${NÓ} (?:viết|nói|nhắn)(?: lại)? (?:gì|sao|thế nào)`,
 ].join('|'))
+/** What it has, and not what it wrote: "does Shop know that?", beside "did Shop answer?". */
+const ANSWERS = /(?: |^)(?:answer(?:ed)?|repl(?:y|ied)|respon(?:d|ded|se)|react(?:ed|ion)?|writ(?:e|ten)|wrote|says?|said|saying|come|from|word|news|nhắn|viết|nói|báo|trả lời|phản hồi)(?= |$)/u
 /** They ask whether it was told, and the last of it is what. */
 const TOLD_IT = new RegExp(`^(?:(?:did|have) you (?:tell|told|ask|asked|message|messaged|write|written)(?: to)? ${IT}(?: (?:not )?(?:to|that) (?<en>.+?))?${YET}|(?:em |đã |em đã )?(?:bảo|nhắn|nói|báo|kêu|dặn)(?: cho| với)? ${NÓ}(?: (?:là )?(?<vi>.+?))? ${CHƯA})$`, 'u')
 /** "Kêu Docs dùng hình nhỏ, còn Site có gì mới không?" and "... được không?" tell it now, though they end as "Bảo Docs dừng chưa?" does. */
@@ -88,7 +91,7 @@ export function asksOwn(agents: ChiefAgent[], heard: string, ofAgents: boolean):
  *  last of [sent] went to. Nothing: they ask something else, or of something else than what was sent. */
 export const asksDone = (heard: string, agents: ChiefAgent[], sent: readonly SentTo[]): string[] | undefined => whetherDone(heard, agents, sent)?.whom
 /** The same, and whether they ask if it was done, and not only if it has their word. */
-export function whetherDone(heard: string, agents: ChiefAgent[], sent: readonly SentTo[]): { whom: string[]; isDid: boolean } | undefined {
+export function whetherDone(heard: string, agents: ChiefAgent[], sent: readonly SentTo[]): { whom: string[]; isDid: boolean; /** They ask only whether it has that. [of]: whom they named. */ isHaving?: { of?: string } } | undefined {
   let said = unshort(heard)
   // Where a name stands nothing else could: what is around it has to be the question.
   const names = mentioned(agents, said).filter((one) => one.score >= NAMED), ids: string[] = []
@@ -107,12 +110,13 @@ export function whetherDone(heard: string, agents: ChiefAgent[], sent: readonly 
   // "It" beside a name is what was said to it.
   const whom = ids.length ? ids : last ? sent.filter(({ at }) => at === last.at).map(({ agent }) => agent) : []
   if (!whom.length) return undefined
+  const having = ids.length === 1 ? { of: ids[0]! } : {}
   // What it wrote is no answer of an order that it never had: "what did Docs say?" "Docs wasn't told."
-  if (HAS_IT.test(one)) return WROTE_IT.test(one) && whom.some((id) => !sent.some(({ agent }) => agent === id)) ? undefined : { whom, isDid: false }
+  if (HAS_IT.test(one)) return WROTE_IT.test(one) && whom.some((id) => !sent.some(({ agent }) => agent === id)) ? undefined : { whom, isDid: false, ...(!ANSWERS.test(one) && { isHaving: having }) }
   const told = TOLD_IT.exec(one)?.groups, did = told ? undefined : DID_IT.exec(one)?.groups
   if ((!told && !did) || (told?.vi && tellsNow(heard))) return undefined
   const what = told ? told.en ?? told.vi ?? '' : did!.en ?? did!.vi ?? did!.no ?? 'done'
-  if (told && !what) return { whom, isDid: false }
+  if (told && !what) return { whom, isDid: false, isHaving: having }
   // One that was never told anything has only that for an answer, and it is none to "is Site done".
   return whom.every((id) => {
     const its = sent.findLast(({ agent }) => agent === id)?.words

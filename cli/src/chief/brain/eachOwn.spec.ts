@@ -1,0 +1,133 @@
+/** Several agents in one breath: whose words are whose (eachOwn.ts). Made-up sentences. */
+import { describe, expect, it } from 'vitest'
+import type { ChiefAgent } from '../types.js'
+import { eachAsked, eachIn, isAnothersToo, joined, partOfEach, splitFor, toThem } from './eachOwn.js'
+import { FakeReader } from './testing/fakes.js'
+
+const its = new FakeReader(), [garden, bakery, harbor] = ['Garden', 'Bakery', 'Harbor'].map((name) => its.add(name)) as [ChiefAgent, ChiefAgent, ChiefAgent], agents = its.agents()
+const nameOf = (id: string): string => agents.find((one) => one.id === id)!.name
+const read = (heard: string): string => { const is = eachIn(agents, heard); return is === undefined ? 'one' : is === 'unsure' ? is : [...is.each.map((one) => `${one.agents.map(nameOf).join('+')}: ${one.words}`), ...(is.all ? [`all: ${is.all}`] : []), ...(is.lead ? [`lead: ${is.lead}`] : [])].join(' | ') }
+
+describe('each has its own', () => {
+  it.each([
+    ['Ask Garden to publish the trail map and Bakery to publish the muffin menu.', 'Garden: publish the trail map | Bakery: publish the muffin menu'],
+    ['Tell Garden to draw the map, and tell Bakery to write the menu.', 'Garden: draw the map | Bakery: write the menu'],
+    ['Tell Garden to draw the map. Tell Bakery to write the menu.', 'Garden: draw the map | Bakery: write the menu'],
+    ['Tell Garden to draw the map, Bakery to write the menu, and Harbor to run the tests.', 'Garden: draw the map | Bakery: write the menu | Harbor: run the tests'],
+    ['Garden should draw the map, and Bakery write the menu.', 'Garden: draw the map | Bakery: write the menu'],
+    ['Tell Garden to stop and Bakery to go on.', 'Garden: stop | Bakery: go on'],
+    ['Garden the map, Bakery the menu.', 'Garden: the map | Bakery: the menu'],
+    ['Garden draws the map, Bakery writes the menu.', 'Garden: draw the map | Bakery: write the menu'],
+    ['Tell the Garden to draw the map and the Bakery to write the menu.', 'Garden: draw the map | Bakery: write the menu'],
+    ['Ask Garden how long it takes and Bakery when it opens.', 'Garden: how long it takes | Bakery: when it opens'],
+    ['Tell Garden and Harbor to rest, and Bakery to write the menu.', 'Garden+Harbor: rest | Bakery: write the menu'],
+    ['Tell Garden to draw the map, Bakery to write the menu, and both to finish by six.', 'Garden: draw the map | Bakery: write the menu | all: finish by six'],
+    ['Bảo Garden vẽ bản đồ còn Bakery viết thực đơn.', 'Garden: vẽ bản đồ | Bakery: viết thực đơn'],
+    ['Bảo Garden vẽ bản đồ, nhờ Bakery viết thực đơn.', 'Garden: vẽ bản đồ | Bakery: viết thực đơn'],
+    ['Garden vẽ bản đồ, Bakery viết thực đơn, Harbor chạy test.', 'Garden: vẽ bản đồ | Bakery: viết thực đơn | Harbor: chạy test'],
+    ['Publish now: Garden the map, Bakery the menu.', 'Garden: the map | Bakery: the menu | lead: Publish now:'],
+    ['Garden the map, Bakery the menu, publish it please.', 'Garden: the map | Bakery: the menu | all: publish it please'],
+    ['Garden and Bakery should each publish their own, Garden the map, Bakery the menu.', 'Garden: publish their own, the map | Bakery: publish their own, the menu'],
+    ['Tell Garden to draw the map, Bakery to write the menu and Harbor to run the tests, and all three to finish by six.', 'Garden: draw the map | Bakery: write the menu | Harbor: run the tests | all: finish by six'],
+    ['In đi: Garden bản đồ, Bakery thực đơn.', 'Garden: bản đồ | Bakery: thực đơn | lead: In đi:'],
+    ['Nói với Garden vẽ bản đồ và nói với Bakery viết thực đơn.', 'Garden: vẽ bản đồ | Bakery: viết thực đơn'],
+  ])('%s', (heard, is) => { expect(read(heard)).toBe(is) })
+})
+describe('one thing for all of them', () => {
+  it.each([
+    'Ask Garden and Bakery to publish the menu.', 'Tell Garden, Bakery and Harbor to rest.', 'Tell both Garden and Bakery to write a summary.', 'Tell Garden and Bakery to each write one title.', 'Garden and Bakery should draw the map and write the menu.',
+    'Tell Garden to rest and Bakery too.', 'Tell Garden to rest, and Bakery as well.', 'Tell Garden to rest and Bakery to do the same.', 'Tell Garden to rest and Bakery to rest.', 'Tell Garden and tell Bakery to rest.',
+    'Tell Garden to send the map to Bakery.', 'Tell Garden to ask Bakery for the menu.', 'Tell Garden that Bakery is closed.', 'Tell Garden to wait for Bakery.', 'Tell Garden, no, Bakery to write the menu.', 'Tell Garden to draw the map.', 'Ask Garden for the map of Bakery.',
+    'Bảo Garden với Bakery nghỉ.', 'Bảo cả Garden và Bakery viết tóm tắt.', 'Bảo Garden nghỉ, Bakery cũng vậy.', 'Bảo Garden gửi bản đồ cho Bakery.',
+  ])('%s', (heard) => { expect(read(heard)).toBe('one') })
+})
+it.each(['Tell Garden to draw the map, and Bakery.', 'Tell Garden to draw the map, no, Bakery to write the menu.', 'Tell Garden and Bakery to draw the map and write the menu respectively.'])('whose it is cannot be told: %s', (heard) => { expect(read(heard)).toBe('unsure') })
+
+describe('a message that has what stands with the name of another', () => {
+  const HEARD = 'Ask Garden to publish the trail map and Bakery to publish the muffin menu.', is = (to: ChiefAgent[], message: string, heard = HEARD, asked?: string): string => { const one = isAnothersToo(agents, { heard, asked }, to.map(({ id }) => id), message); return one === undefined ? 'goes' : one === 'unsure' ? one : 'not' }
+  it.each<[string, ChiefAgent[], string, string, string?]>([
+    ['both, for both', [garden, bakery], 'Publish the trail map. Publish the muffin menu.', 'not'], ['one of them, for both', [garden, bakery], 'Publish the trail map.', 'not'], ['both, for one', [garden], 'Publish the trail map and the muffin menu.', 'not'], ["the other's", [bakery], 'Publish the trail map.', 'not'],
+    ['its own', [garden], 'Publish the trail map.', 'goes'], ['its own', [bakery], 'Publish the muffin menu.', 'goes'], ['one thing for both', [garden, bakery], 'Publish the menu.', 'goes', 'Ask Garden and Bakery to publish the menu.'],
+    ['what is for all', [garden], 'Draw the map, and finish by six.', 'goes', 'Tell Garden to draw the map, Bakery to write the menu, and both to finish by six.'], ['whose it is cannot be told', [garden, bakery], 'Draw the map.', 'unsure', 'Tell Garden to draw the map, and Bakery.'],
+    ['it is to ask the other', [garden], 'Draw the map, then ask Bakery for the menu.', 'goes', 'Tell Garden to draw the map, then ask Bakery for the menu.'],
+  ])('%s', (_, to, message, goes, heard) => { expect(is(to, message, heard)).toBe(goes) })
+  it.each<[string, ChiefAgent[], string, string, string]>([
+    ['one of them, as they want it published', [garden], 'Publish the map.', 'goes', 'Garden the map, Bakery the menu, publish it please.'], ['its own, and what both are to do', [garden], 'Publish the map.', 'goes', 'Garden and Bakery should each publish their own, Garden the map, Bakery the menu.'],
+    ['as the first is told to', [bakery], 'Publish the menu.', 'goes', 'Tell Garden to publish the map, and Bakery the menu.'], ["the other's, told so", [bakery], 'Publish the map.', 'not', 'Tell Garden to publish the map, and Bakery the menu.'],
+    ['both, behind what both are to do', [garden, bakery], 'Publish the map and the menu.', 'not', 'Garden and Bakery should each publish their own, Garden the map, Bakery the menu.'],
+  ])('%s', (_, to, message, goes, heard) => { expect(is(to, message, heard)).toBe(goes) })
+  it.each<[string, string, string]>([['Yes, but after six.', 'Publish the map and the menu after six.', 'not'], ['Tell both to stop.', 'Stop.', 'goes'], ['Both of them, the map and the menu.', 'Publish the map and the menu.', 'goes']])('behind what Chief had asked of both: "%s"', (heard, message, goes) => {
+    expect(is([garden, bakery], message, heard, 'Should I ask Garden to publish the map, and Bakery to publish the menu?')).toBe(goes)
+  })
+  it('names nobody of theirs', () => { expect(is([harbor], 'Publish the trail map.')).toBe('goes') })
+})
+
+describe('what each of them reads', () => {
+  const of = (heard: string, to: ChiefAgent[]): string | null | undefined => partOfEach(agents, heard, to.map(({ id }) => id))
+  it('of their words, its own part', () => {
+    const heard = 'Ask Garden to publish the map and Bakery to publish the menu.'
+    expect([of(heard, [garden]), of(heard, [bakery]), of(heard, [garden, bakery])]).toEqual(['Garden to publish the map.', 'Bakery to publish the menu.', null])
+  })
+  it('with what stands before all of them', () => { expect(of('Publish now: Garden the map, Bakery the menu.', [bakery])).toBe('Publish now: Bakery the menu.') })
+  it('nothing where the cut is not sure', () => { expect(of('Tell Garden to draw the map, and Bakery.', [garden])).toBeNull() })
+  it('all of it where it is one order', () => { expect(of('Tell Garden and Bakery to rest.', [garden])).toBeUndefined() })
+  const parts = (message: string, to: ChiefAgent[] = [garden, bakery]): string => { const is = splitFor(agents, message, to.map(({ id }) => id)); return is === undefined ? 'one' : is === null ? 'not sure' : is.map((one) => `${one.agents.map(nameOf).join('+')}: ${one.message}`).join(' | ') }
+  it.each([
+    ['Garden: draw the map. Bakery: write the menu.', 'Garden: Draw the map. | Bakery: Write the menu.'], ['Ask Garden to publish the map and Bakery to publish the menu.', 'Garden: Publish the map. | Bakery: Publish the menu.'], ['Publish now: Garden the map, Bakery the menu.', 'Garden: Publish now: the map. | Bakery: Publish now: the menu.'],
+    ['Tell Garden not to print the map, and Bakery to print the menu.', 'Garden: Do not print the map. | Bakery: Print the menu.'], ['Tell Garden to publish the map, and Bakery the menu.', 'not sure'], ['Publish the map.', 'one'], ['Garden đăng bản đồ, còn Bakery in thực đơn.', 'Garden: Đăng bản đồ. | Bakery: In thực đơn.'], ['Garden should not print the map, and Bakery should print the menu.', 'Garden: Do not print the map. | Bakery: Print the menu.'],
+  ])('a message that says who gets what: "%s"', (message, is) => { expect(parts(message)).toBe(is) })
+  it('for one of them alone', () => { expect(parts('Garden to publish the map, and Bakery to publish the menu', [bakery])).toBe('Bakery: Publish the menu.') })
+  it.each<[string[], string | undefined]>([
+    [['Publish the map.', 'Publish the menu.'], 'Garden to publish the map, and Bakery to publish the menu'], [['Draw the map.', 'Write the menu.', 'Run the tests.'], 'Garden to draw the map, Bakery to write the menu, and Harbor to run the tests'], [['Đăng bản đồ.', 'Đăng thực đơn.'], 'Garden đăng bản đồ, còn Bakery đăng thực đơn'],
+    [['Publish the map. It is late.', 'Publish the menu.'], undefined], [['Publish the map, and Harbor to rest.', 'Publish the menu.'], undefined], [['Yes, 40.', 'Publish the menu.'], undefined],
+  ])('said together, %j', (all, said) => { expect(joined(agents, all.map((words, n) => ({ agents: [agents[n]!.id], words })), nameOf)).toBe(said) })
+  it.each([
+    ['Ask both Garden and Bakery to publish the hours.', 'Publish the hours.'], ['Garden and Bakery should each publish the hours.', 'Publish the hours.'], ['Bảo Garden với Bakery đăng giờ mở cửa.', 'Đăng giờ mở cửa.'], ['Garden và Bakery mỗi bên đăng giờ mở cửa nhé.', 'Đăng giờ mở cửa nhé.'], ['Tell Garden and Bakery not to print.', 'Do not print.'],
+    ['Publish the hours.', 'Publish the hours.'], ['Tell Garden and Bakery that lunch is ready.', 'Tell Garden and Bakery that lunch is ready.'], ['Ask Garden and Bakery for the hours.', 'Ask Garden and Bakery for the hours.'], ['Ask Garden to publish the hours.', 'Ask Garden to publish the hours.'], ['Tell Garden and Bakery we are closing.', 'Tell Garden and Bakery we are closing.'],
+  ])('one order for both, without their names: "%s"', (message, is) => { expect(toThem(agents, message, [garden.id, bakery.id])).toBe(is) })
+  it('of three', () => { expect(['Ask all three, Garden, Bakery and Harbor, to publish the hours.', 'Bảo Garden, Bakery với Harbor đăng giờ mở cửa.'].map((message) => toThem(agents, message, agents.map(({ id }) => id)))).toEqual(['Publish the hours.', 'Đăng giờ mở cửa.']) })
+})
+describe('another is only spoken of: it is one order, and goes as it is', () => {
+  it.each<[string, string]>([
+    ['Tell Garden I talked to Harbor, Bakery is late.', 'I talked to Harbor, Bakery is late.'], ['Tell Garden to start, Bakery finished the menu.', 'Start, Bakery finished the menu.'], ['Tell Garden to start now, Bakery has the menu.', 'Start now, Bakery has the menu.'], ['Tell Garden the Bakery menu is ready.', 'The Bakery menu is ready.'],
+    ["Ask Garden to check Bakery's page.", "Check Bakery's page."], ['Tell Garden that Harbor should wait.', 'Harbor should wait.'], ['Tell Garden to start when Bakery is done.', 'Start when Bakery is done.'], ['Tell Garden to draw the map like Bakery did.', 'Draw the map like Bakery did.'], ['Tell Garden to work with Bakery on the menu.', 'Work with Bakery on the menu.'],
+    ['Tell Garden to take over the menu, Bakery was too slow.', 'Take over the menu, Bakery was too slow.'], ['Is Bakery done? Then tell Garden to start.', 'Start.'], ['Bakery is done, so tell Garden to print the menu.', 'Print the menu.'], ['Bakery finished the menu. Tell Garden to print the menu.', 'Print the menu.'],
+    ['Bảo Garden bắt đầu đi, Bakery xong thực đơn rồi.', 'Bắt đầu đi, Bakery xong thực đơn rồi.'], ['Bảo Garden in thực đơn, Bakery đang bận.', 'In thực đơn, Bakery đang bận.'],
+  ])('"%s"', (heard, message) => { expect([isAnothersToo(agents, { heard }, [garden.id], message), splitFor(agents, message, [garden.id])]).toEqual([undefined, undefined]) })
+})
+describe('one of them has a part of its own beside what is for both', () => {
+  it.each<[string, string[]]>([
+    ['Ask Garden and Bakery to delete their drafts, but Garden should keep the trail map.', ['Delete their drafts, but keep the trail map.', 'Delete their drafts.']],
+    ['Ask Garden and Bakery to delete the old files, and Bakery keeps the plum cake.', ['Delete the old files.', 'Delete the old files, but keep the plum cake.']],
+    ['Ask both Garden and Bakery to delete their photos, only Garden keeps the roses.', ['Delete their photos, but keep the roses.', 'Delete their photos.']],
+    ['Ask Garden and Bakery to publish their pages, but Bakery without the prices.', ['Publish their pages.', 'Publish their pages, but without the prices.']],
+    ['Garden and Bakery can delete their lists. Garden should spare the seed list.', ['Delete their lists, but spare the seed list.', 'Delete their lists.']],
+    ['Ask Garden and Bakery to print their lists, but Garden only the seed list.', ['Print their lists, but only the seed list.', 'Print their lists.']],
+    ['Ask Garden and Bakery to sort their lists, and Garden to print the map.', ['Sort their lists, and print the map.', 'Sort their lists.']],
+    ['Bảo Garden với Bakery xóa bản nháp, nhưng Garden giữ lại bản đồ.', ['Xóa bản nháp, nhưng giữ lại bản đồ.', 'Xóa bản nháp.']],
+    ['Garden và Bakery đăng trang đi, riêng Bakery bỏ phần giá ra.', ['Đăng trang đi.', 'Đăng trang đi, nhưng bỏ phần giá ra.']],
+  ])('"%s"', (heard, parts) => {
+    const both = [garden.id, bakery.id], each = splitFor(agents, heard, both)!
+    expect(both.map((id) => each.filter((one) => one.agents.includes(id)).map(({ message }) => message))).toEqual(parts.map((one) => [one]))
+    // What is read back is split to the same again: one yes sends just that.
+    const asked = eachAsked(agents, heard, nameOf)!
+    expect(splitFor(agents, asked.words, asked.agents)).toEqual(each)
+    expect(isAnothersToo(agents, { heard }, both, parts.find((one) => !/but|nhưng/u.test(one))!)).toBeDefined()
+  })
+})
+describe('asked back with what there is', () => {
+  it.each([
+    ['Tell Garden to print the trail map, and Bakery the muffin menu.', 'Garden to print the trail map, and Bakery to print the muffin menu'],
+    ['Ask Garden to publish the map and Bakery the menu, only the summer ones.', 'Garden to publish the map, and Bakery to publish the menu, only the summer ones'],
+    ['Ask Garden to put up the map, Bakery the menu.', 'Garden to put up the map, and Bakery to put up the menu'],
+    ['Bakery bakes the rolls, Garden waters the roses, and Harbor publishes the page.', 'Bakery to bake the rolls, Garden to water the roses, and Harbor to publish the page'],
+    ['Bảo Garden in bản đồ, còn Bakery thực đơn.', 'Garden in bản đồ, còn Bakery in thực đơn'],
+  ])('"%s"', (heard, words) => { expect(eachAsked(agents, heard, nameOf)?.words).toBe(words) })
+  it.each(['Tell Garden to rest.', 'Ask Garden and Bakery to rest.', 'Ask Garden to print the map, and Bakery nothing.'])('not "%s"', (heard) => { expect(eachAsked(agents, heard, nameOf)).toBeUndefined() })
+})
+describe('what "it" is may stand in the part for another', () => {
+  const TO_BOTH = 'Tell Harbor to draft a lunch invitation. Tell Garden to hang it up.'
+  it.each([['Hang the lunch invitation up.', undefined], ['Draft a lunch invitation and hang it up.', 'not']])('"%s"', (message, is) => {
+    expect(isAnothersToo(agents, { heard: TO_BOTH }, [garden.id], message) && 'not').toBe(is)
+  })
+})

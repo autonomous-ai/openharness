@@ -11,7 +11,7 @@ beforeEach(() => {
 })
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 const access = { baseUrl: 'http://127.0.0.1:1/words', model: 'm', key: async () => 'k' }
-const ask = (said: string, before?: Paused['talk']['before']) => through({ said, silentMs: 500, talk: { past: [], ...(before && { before }) } }, access, new AbortController().signal)
+const ask = (said: string, before?: Paused['talk']['before'], isTheirs?: true) => through({ said, silentMs: 500, talk: { past: [], ...(before && { before }) } }, { ...access, ...(isTheirs && { isTheirs }) }, new AbortController().signal)
 
 it('is told what Chief said last and what they have said until now, and answers with one word', async () => {
   expect((await ask('Tell Site that the', { text: '[calm] Site is live. Anything else?', ago: 4_000 })).through).toBeCloseTo(0.9)
@@ -48,4 +48,18 @@ it('is told what still waits for their answer, where Chief has gone on to someth
 it('is told how long they have been silent', async () => {
   for (const silentMs of [1_500, 12_000]) await through({ said: 'Paint the', silentMs, talk: { past: [] } }, access, new AbortController().signal)
   expect(sent.map(({ body }) => body.messages[1]!.content.split('\n').at(-1))).toEqual(['They have been silent for 1.5 seconds.', 'They have been silent for 12 seconds.'])
+})
+// A friend answers such a remark at once, and waits for what comes behind "I talked to my sister about the summer." (2027-01-01).
+it('asks only when it is asked whether what they tell is small talk, and keeps no key in that either', async () => {
+  const { small } = await ask('It is raining again outside.', { text: '[calm] Site is live.', ago: 4_000 })
+  expect(sent.length).toBe(1)
+  says.push({ token: 'answer', logprob: Math.log(0.6) }, { token: 'wait', logprob: Math.log(0.2) })
+  expect(await small!()).toBeCloseTo(0.75)
+  expect(sent[1]!.body.messages[1]!.content).toBe('Chief said last: "Site is live."\n\nThe person: "It is raining again outside."')
+  await (await ask(`I lost sk-ant-api03-${'Zq7'.repeat(20)}`)).small!()
+  expect(sent.at(-1)!.body.messages[1]!.content).not.toContain('Zq7Zq7')
+})
+it('and never on a model of theirs, which says one word and not how sure it is of it', async () => {
+  vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ content: [{ type: 'text', text: 'telling' }] })))
+  expect(await ask('It is raining again outside.', undefined, true)).toEqual({ through: 0, telling: 1 })
 })

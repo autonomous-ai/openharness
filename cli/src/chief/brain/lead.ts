@@ -81,6 +81,14 @@ export function withoutEnd(words: string): string {
 /** What they said, with nothing around it that says nothing. */
 export const bareWords = (words: string, after?: After): string => withoutEnd(withoutLead(words, after))
 
+const LOOSE = /^([^]*[^\s.!?…])\s*[.!]\s+(then|so|please|thanks|thank you|ok(?:ay)?|all right|nhé|nha)\s*[.!]?\s*$/iu
+/** "The pinwheel. Then": a last word that the recognizer set apart from its sentence, back in it. It read as a beginning, the microphone stayed 15 seconds for more, and a choice was lost (2027-01-01).
+ *  "Then" and "so" begin something as often ("Okay. So"), and "No, wait. Okay." is a yes: they are back only behind a choice, [isChoice]. Nor behind what is no whole sentence itself. */
+export function withLoose(words: string, isChoice: (of: string) => boolean): string {
+  const [, of, last] = LOOSE.exec(words) ?? []
+  return of === undefined || stopsShort(of) || (/^(?:then|so|ok(?:ay)?|all right)$/iu.test(last!) && !isChoice(of)) ? words : `${of}, ${last!.toLowerCase()}.`
+}
+
 /** [heard] as they said it, where only its lead and its end are missing: a part of what they said stays that part. */
 export const asSaid = ({ heard, whole }: { heard: string; whole?: string }): string => whole !== undefined && bareWords(whole) === bareWords(heard) ? whole : heard
 

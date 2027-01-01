@@ -25,15 +25,18 @@ export interface Ending {
   isBegun: boolean
   /** They were said to Chief ([isToChief]), or somebody made sure that they are. */
   isTheirs: boolean
+  /** They were told that the answer takes a moment, and have heard none. */
+  isPromised: boolean
 }
 
 /** Why it may end without a word. Undefined: they are owed one. */
-export function maySaySoLittle({ isAnswered, silent, isCut, isOver, isUnderway, isNobody, isBegun, isTheirs }: Ending): string | undefined {
+export function maySaySoLittle({ isAnswered, silent, isCut, isOver, isUnderway, isNobody, isBegun, isTheirs, isPromised }: Ending): string | undefined {
   if (isAnswered) return 'they were answered'
   if (isCut) return 'they went on'
   if (isOver) return 'the talk is over, or it is quiet'
   if (isUnderway) return 'what comes of it is told'
   if (isNobody) return 'nobody spoke to Chief'
+  if (isPromised && silent?.as !== 'room') return undefined
   if (isBegun) return 'they stopped in the middle, and are listened to'
   if (silent?.as === 'heard') return 'they want no word'
   return silent?.as === 'room' && !isTheirs ? 'it was for somebody else in the room' : undefined

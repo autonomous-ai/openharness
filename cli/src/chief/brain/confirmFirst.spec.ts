@@ -150,13 +150,13 @@ describe('as the model tells it', () => {
     await say('Ask Bakery to draft a cake card.')
     expect(judged.length).toBeGreaterThan(0)
   })
-  it('of two in one breath neither goes: one is read back, and they hear that the other waits', async () => {
+  it('of two in one breath neither goes: both are read back, and one yes sends each its own', async () => {
     const first = 'Read it all back before you send it.'
     calls = [{ agents: ['Bakery'], message: 'Draft a cake card.', words: 'Ask Bakery to draft a cake card', read_back: first }, { agents: ['Shop'], message: 'Count the bags.', words: 'Shop to count the bags', read_back: first }]
-    expect(await say(`Ask Bakery to draft a cake card and Shop to count the bags. ${first}`)).toMatch(/Shop.*Bakery.*draft a cake card\?$/)
+    expect(await say(`Ask Bakery to draft a cake card and Shop to count the bags. ${first}`)).toBe('Should I ask Bakery to draft a cake card, and Shop to count the bags?')
     expect(sent()).toEqual([])
     await say('Yes.')
-    expect(sent()).toEqual([expect.stringMatching(/^draft a cake card/i)])
+    expect(sent()).toEqual([expect.stringMatching(/^draft a cake card/i), expect.stringMatching(/^count the bags/i)])
   })
 })
 

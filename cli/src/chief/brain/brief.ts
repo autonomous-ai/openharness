@@ -153,7 +153,7 @@ export interface Stands {
   quote?: Quote
   /** It asked the decision's options back. */
   isBack?: boolean
-  /** It asked which option they had pointed at (thatOne.ts): the one they name now is that, and not chosen by it. */
+  /** It asked which option they had pointed at (thatOne.ts): the one they name now is their pick. */
   means?: true
   /** The same question a second time, as they had answered it in words that only the second reader knew (talk/standing.ts). */
   isAgain?: true
@@ -481,6 +481,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       // Of an answer that Chief gave to what they asked of an open question: the reason is its own, and what its agent wrote is there for it.
       if (turn.points === 'last' && asked && answerAskedWhy(turn.heard, past) !== undefined) text += `Open before them is ${asked.id}: "${asked.spoken}"\n${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}They asked you something about it, and you answered: "${turn.before}" With this they ask why that is so. In one short sentence give the reason that you had for your answer, and say it in other words where you gave it already: from what is known, or from plain sense. Where it was your own view, the reason is yours as well: never say then that nobody has said why. Where you told how something stands or what an agent did, give only a reason that stands in what is known, and with none say that no reason was given. Where you answered that something is not known, say what is missing. Never why it is theirs to decide. Do not put the question to them again, and offer nothing. No tool.\n`
       else if (turn.points === 'last') text += `With this they point at what you said last, and at nothing else: "${turn.before}" Answer of that alone, in one short sentence, and not in the words that they have heard. It is about no other question that waits, and about nothing that they chose before. Where nothing more is known of it, say that, and do not ask what they mean. No tool.\n`
+      else if (turn.ofPick) text += `They were asked "${turn.ofPick.asked}" and have just picked "${turn.ofPick.took}". "The other one" is "${turn.ofPick.other}", and "it", "that" and "which" are of this question too, before any older one.\n`
       // It sang of the beta, with the question of the beta right in front of what they said: 5 songs of 9 (2027-01-01).
       else if (asked && isAside) text += 'They want a moment off from work. Sing or joke of anything else in the world: the sea, a cat, the coffee. No word of their work, of their agents, or of what waits.\n'
       else if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${asked.advice ? `Behind it you said what you would do: "${asked.advice.said}" A bare yes is to that, and takes "${asked.options[asked.advice.option]}".\n` : ''}${isIdea(asked) ? 'That is your own idea: nobody asked for it, and nobody waits for it.\n' : ''}${asked.about ? `What it is: ${asked.about}\n` : ''}${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`

@@ -44,7 +44,8 @@ const paused = (heard: string, all: Array<ReturnType<typeof order>>): ((isAll: b
 }
 const until = (is: () => boolean): Promise<void> => expect.poll(is, { timeout: 2_000, interval: 5 }).toBe(true).then(() => {})
 const went = (): string[] => devices.sends.map(({ agentId, text }) => `${reader.agent(agentId)!.name}: ${text}`)
-const HEARD = 'Tell Site to use euros. Nina, could you pass that cup?', EUROS = order('Site', 'Use euros.', 'Tell Site to use euros.'), WHOLE = `Use euros. ("${HEARD}")`
+const HEARD = 'Tell Site to use euros. Nina, could you pass that cup?', EUROS = order('Site', 'Use euros.', 'Tell Site to use euros.'), // Without "Tell Site to": the judge took an agent called Bakery for a shop outside (2027-01-01).
+  WHOLE = 'Use euros. ("Use euros. Nina, could you pass that cup?")'
 
 it('asks both as the model calls the order, sends nothing by them, and asks neither again once that was all', async () => {
   const over = paused(HEARD, [EUROS]), going = call(EUROS)

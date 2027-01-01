@@ -19,10 +19,13 @@ const begin = async (): Promise<void> => {
   const session = { ask: async (text: string) => { asks++; put = text; const turn = talk.turn(); if (asksIt && turn) { const { words, to } = asksIt; asksIt = undefined; await delivery.ask(turn, { agents: [to], words, isWanted: true }) } if (found) Object.assign(talk.turn()!, { looks: ['read_agent'], hasFound: true }); return { text: written(`${says.length > 1 ? says.shift()! : says[0]!}`, text), tokens: 1 } }, close: async () => {} }
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {},
-    reads: async ({ d }) => (reading === undefined ? undefined : { options: d.options.map(() => 0.01), ways: { own: 0.01, later: 0.01, over: 0.01, else: 0.95 } }), orders: async () => isOrder, whom: async () => odds, claims: async ({ sentences }) => [...sentences], wroteSo: async ({ sentence, who, wrote }) => { read = { who, wrote }; return !made.includes(sentence) }, bears: async ({ sentences }) => sentences.filter(borne),
+    reads: async ({ d }) => (reading === undefined ? undefined : { options: d.options.map(() => 0.01), ways: { own: 0.01, later: 0.01, over: 0.01, else: 0.95 } }), orders: async () => isOrder, whom: async () => odds, claims: async ({ sentences }) => sentences.filter((one) => !struck.test(one)), wroteSo: async ({ sentence, who, wrote }) => { read = { who, wrote }; return !made.includes(sentence) }, bears: async ({ sentences }) => sentences.filter(borne),
   })
 }
 let reading: 'else' | undefined
+/** What the reader of claims takes for untrue. */
+let struck = /^(?!)/u
+beforeEach(() => { struck = /^(?!)/u })
 /** What the model has an agent asked with its next answer. */
 let asksIt: { to: string; words: string } | undefined
 beforeEach(() => { asksIt = undefined })
@@ -568,6 +571,34 @@ describe('a yes or a no alone behind something small they had asked is never met
       expect([await then('Okay.'), wentNow()]).toEqual(['', []])
     })
   })
+  // "Print the poster tonight?" "How long would that take?" "Three hours." "Okay, yes.": they were asked it again, two times of three (2027-01-01).
+  describe.each([['else'], [undefined], [0]] as const)('a yes right behind the answer to what they asked about it, whatever a reader makes of that (%s)', (reads) => {
+    beforeEach(() => { reading = reads as typeof reading })
+    it.each((['Okay, yes.', 'Yes.', 'Oh, yeah.', 'Alright, yes please.'] as const).flatMap((yes) => [[yes, 'How long would that take?', 'About an hour.'], [yes, 'How big would they be?', 'As big as the icons.'], [yes, 'When would it be done?', 'By noon.'], [yes, 'How long will it take?', 'It would take about an hour.'], [yes, 'And how long is that?', 'Not long, maybe an hour.'], [yes, 'Who uses them?', 'Everybody who buys a ticket.']] as const))('"%s" behind "%s" is to the question that stands, and goes', async (yes, asks, answer) => {
+      await asked()
+      says = [answer]
+      expect(await say(asks)).toBe(answer)
+      await then(yes)
+      expect(wentNow()).toEqual([expect.stringMatching(/^Make the buttons round/)])
+    })
+  })
+  it.each([['Okay.', 'How long would that take?', 'About an hour.'], ['Okay, yes.', 'Is that a good idea?', 'I would wait for the new icons.'], ['Yes, in a minute.', 'How long would that take?', 'About an hour.'],
+    ['Okay, yes.', 'Is it ready?', 'Not yet, the icons are missing.'], ['Okay, yes.', 'Is it needed?', 'No, the old ones still do.'], ['Okay, yes.', 'Is it worth it?', 'Not really, it costs more.'], ['Okay, yes.', 'How long would that take?', 'Three hours. Tomorrow would do as well.'], ['Okay, yes.', 'How long would that take?', 'An hour, but it is safer to wait.'],
+    ['Okay, yes.', 'When would it be done?', 'It is done already.'], ['Okay, yes.', 'When should it be done?', 'In the morning, when the icons are there.'], ['Okay, yes.', 'How long would that take?', 'Longer than the square ones.'], ['Okay, yes.', 'How many are there?', 'You mean the ones on the front page.'], ['Okay, yes.', 'What is Lamp doing?', 'Lamp is working on the guide.']])('"%s" behind "%s" "%s" is none to it, and nothing goes', async (words, asks, answer) => {
+    reading = 'else'
+    await asked()
+    says = [answer]
+    await say(asks)
+    await then(words)
+    expect(wentNow()).toEqual([])
+  })
+  it('nor does it choose one of two, or delete without being read back', async () => {
+    reading = 'else'
+    await asked({ question: 'Delete the 40 old drafts?', spoken: 'There are 40 old drafts, and no copy of them. Delete them?', options: ['Delete the 40 old drafts.', 'Keep them.'], topic: 'Old drafts' })
+    says = ['From last spring.']
+    await say('How old are they?')
+    expect([await then('Okay, yes.'), wentNow()]).toEqual([expect.stringMatching(/delete/i), []])
+  })
   it.each([['That is too expensive.', 'I hear you.'], ['What if we skip it?', 'Then they stay square.'], ['Is it raining?', 'No, it is dry.']])('"%s" and "No.": that may be to anything, and it is put again', async (words, answer) => {
     await asked()
     says = [answer]
@@ -1031,5 +1062,19 @@ describe('a yes or a no alone behind something small they had asked is never met
     says = ['The buttons are square on every page now.']
     await say('How are the buttons now?')
     expect([await then('Ừ.'), wentNow()]).toEqual(['', []])
+  })
+})
+describe('said again word for word, because they asked for it', () => {
+  it.each(['What did Otter write, word for word?', 'Could you repeat it word for word?', 'Otter viết nguyên văn là gì vậy?'])('"%s": what the agent wrote passes, and nothing else does', async (heard) => {
+    reader.write(agent('Otter'), 'agent', 'Lift your colors, ride the wind!')
+    says = ['Otter wrote: Lift your colors, ride the wind!']
+    expect(await say('What did Otter write?')).toContain('ride the wind')
+    struck = /colors|crates|told/u
+    says = ['"Lift your colors, ride the wind!"']
+    expect(await say(heard)).toContain('Lift your colors, ride the wind!')
+    says = ['I told Ribbon: Lift your colors, ride the wind!', 'I told Ribbon: Lift your colors, ride the wind!']
+    expect(await say(heard)).not.toContain('I told')
+    says = ['I have just sent the crates.', 'I have just sent the crates.']
+    expect(await say(heard)).not.toContain('sent the crates')
   })
 })

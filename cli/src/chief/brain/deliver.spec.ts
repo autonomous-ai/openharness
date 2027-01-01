@@ -4,6 +4,7 @@ import { askedDigest, digest, sawOf } from '../shared/saw.js'
 import type { ChiefAgent, ChiefMessage, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery, type Turn } from './deliver.js'
+import { righted } from './withChange.js'
 import { isHeardWhole, type Second, wholeSaid } from './second.js'
 import type { Fit, Written } from './fits.js'
 import { outcomeSaid } from './speech.js'
@@ -406,15 +407,17 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
   // Code put their whole sentence in its place where it had doubts: Docs got "Tell Newsletter to stop and Docs to go on.", and Kite "And tell Kite the
   // same." (the lead's twelve orders on the real model, 2026-12-30).
   it.each([
-    ['tell docs to use the blue picture', 'Use the blue picture.', ''], ['tell it to use that one', 'Use the white logo.', 'Docs asks: the blue or the white logo?'], ['Tell Site to stop and Docs to go on.', 'Go on.', ''],
+    ['tell docs to use the blue picture', 'Use the blue picture.', ''], ['tell it to use that one', 'Use the white logo.', 'Docs asks: the blue or the white logo?'],
+    // Each reads its own part of it, and nothing that is for another (2027-01-01).
+    ['Tell Site to stop and Docs to go on.', 'Go on.', '', undefined, 'Docs to go on.'],
     ['Ask Docs how long the fence takes.', 'How long does the fence take?', ''], ['Tell the second one thanks.', 'Thanks.', ''],
     ['tell Docs to wait twenty minutes', 'Wait 20 minutes.', ''], ['bảo Docs đợi 20 phút', 'Đợi hai mươi phút.', ''], ["Tell Docs to go on, and don't stop Site.", 'Go on.', '', 'Tell Docs to go on'], ["don't let Docs deploy tonight", 'Do not deploy tonight.', ''],
     // A yes, in the model's words for theirs.
     ['Tell Docs it may start.', 'Go ahead.', ''], ['Give Docs the green light.', 'Yes, go ahead.', ''], ['Docs can go on with it.', 'Go ahead.', ''], ['Let Docs do it.', 'Do it.', ''], ['Tell Docs that I agree.', 'Yes.', ''], ['And tell Docs the same.', 'Yes, go ahead.', 'Yes, go ahead. Sent to Site!'],
     ['bảo Docs cứ làm đi', 'Ừ, làm đi.', ''], ['Docs được làm rồi', 'Làm đi.', ''],
-  ] as const)('of "%s" the agent gets the order as the model wrote it, and what they said beneath: "%s"', async (heard, message, talk, words?: string) => {
+  ] as const)('of "%s" the agent gets the order as the model wrote it, and what they said beneath: "%s"', async (heard, message, talk, words?: string, reads?: string) => {
     expect(await delivery.tell(turn(heard, { talk: [{ heard: '', said: talk }] }), { agents: ['Docs'], message, words: words ?? heard })).toMatchObject({ ok: true })
-    expect(devices.sends.map(({ text }) => text)).toEqual([`${message}\n\nWhat I said aloud to Chief: "${heard}"`])
+    expect(devices.sends.map(({ text }) => text)).toEqual([`${message}\n\nWhat I said aloud to Chief: "${reads ?? heard}"`])
   })
   it('"the same" is what they had said to another, and stands beneath', async () => {
     const talk = [{ heard: 'Tell Site to stop the cleaning.', said: 'Sent to Site!', sent: [{ agent: site.id, ok: true }] }]
@@ -998,5 +1001,34 @@ describe('every message is read before it goes', () => {
     const talk = [{ heard: 'Tell Docs to wait until Friday.', said: 'Sent to Docs!' }]
     expect(await tell('OK.', 'Wait until Friday.', { talk, before: 'Sent to Docs!' })).toMatchObject({ ok: false })
     expect(went()).toEqual([])
+  })
+})
+
+describe('a number or a day that they put right in the same breath', () => {
+  it.each([
+    ['Make twelve, actually, eighteen plum muffins.', 'Make eighteen plum muffins.'], ['Open at seven, no, eight on Saturday.', 'Open at eight on Saturday.'], ['Move it to two. Actually, make it four.', 'Move it to four.'], ['Order 1,200, no, 1,300 cards.', 'Order 1,300 cards.'],
+    ['Move the tasting to Thursday, sorry, Friday.', 'Move the tasting to Friday.'], ['Order twenty five, no, wait, thirty chairs.', 'Order thirty chairs.'], ['Cut it to two, no, three, no, four meters.', 'Cut it to four meters.'], ['Làm mười hai, à nhầm, mười tám cái bánh.', 'Làm mười tám cái bánh.'],
+  ])('"%s" is "%s"', (words, now) => { expect(righted(words)).toBe(now) })
+  it.each(['Take one, no two are alike.', 'Do one, wait two minutes, then do the next.', 'Open at seven, no, Friday.', 'Call one oh two.', 'Use the red one, no, two of them.', 'Take seven, not eight.', 'Make two or three.', 'Pick two, and make it blue.', 'The font is twelve, make it fourteen.', 'Where it says Friday, make it Saturday.', 'Not on Monday, sorry, Tuesday.', 'Order twenty five, no, six chairs.', 'Send it today, no, tomorrow is a holiday.', 'Gọi chín không, ba bốn.', 'Delete three. Wait, one of them is mine.', 'Close it on Monday. Actually, on Tuesday we are open.'])('"%s" stays', (words) => { expect(righted(words)).toBe(words) })
+  it('is judged and goes as they want it now, and what they said goes with it', async () => {
+    const judged: string[] = []
+    delivery = openDelivery({ reader, decisions, devices, lasts: async ({ chosen }) => { judged.push(chosen); return false } })
+    const said = turn('Tell Docs to make twelve, actually, eighteen plum muffins.')
+    expect(await delivery.tell(said, { agents: [docs.id], words: said.heard, message: 'Make twelve, actually, eighteen plum muffins.' })).toMatchObject({ ok: true })
+    expect([judged, devices.sends.map(({ text }) => text)]).toEqual([['Make eighteen plum muffins.'], [expect.stringMatching(/^Make eighteen plum muffins\.\n\n.*twelve, actually, eighteen/s)]])
+  })
+  it.each([['Ask Docs for a three word title for the kite festival.', 'Give me a three-word title for the kite festival.'], ['Ask Docs to think of a name for the kite festival.', 'Think of a name for the kite festival.']])('"%s" leaves nothing out', async (heard, message) => {
+    const judged: string[] = []
+    delivery = openDelivery({ reader, decisions, devices, lasts: async ({ chosen }) => { judged.push(chosen); return false } })
+    const said = turn(heard)
+    expect(await delivery.tell(said, { agents: [docs.id], words: said.heard, message })).toMatchObject({ ok: true })
+    expect(judged).toEqual([message])
+  })
+  it('what the message leaves out is judged without the name of the agent that it is for', async () => {
+    const judged: string[] = []
+    delivery = openDelivery({ reader, decisions, devices, lasts: async ({ chosen }) => { judged.push(chosen); return false } })
+    const said = turn('Tell Docs to use the green, I mean the blue cover.')
+    expect(await delivery.tell(said, { agents: [docs.id], words: said.heard, message: 'Use the blue cover.' })).toMatchObject({ ok: true })
+    expect(judged).toEqual(['Use the blue cover. ("Use the green, I mean the blue cover.")'])
   })
 })

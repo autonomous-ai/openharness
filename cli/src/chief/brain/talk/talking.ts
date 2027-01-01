@@ -156,6 +156,8 @@ export interface Answering extends Turn {
   /** They are being asked what a second reader was not sure of. */
   asking?: Promise<void>
   /** What waits of all that the model ordered in one message: the first is asked about. */
+  /** How they want otherwise what was read back for several, each its own: what the model makes of it has that in it. */
+  mustHave?: string
   seconds?: { of: Turn['calls']; all: Array<Pick<Second, 'agents' | 'words'>> }
   /** These words are for Chief, as far as code can tell: an answer, an order, or about what it follows. */
   isOurs: boolean
@@ -185,6 +187,8 @@ export interface Answering extends Turn {
   isAfterTouch?: true
   /** Nobody can be sure that it was theirs at all: what it would send is asked first. */
   isWhose?: true
+  /** They asked whether something got there, and it did not: what is offered with that goes at their yes alone. */
+  isOfSent?: true
   /** It cut Chief short while the order before it was still going: it is to that one. */
   isToSending?: true
   /** What was before them has had its answer (Talking.given): these words are to what goes, or went, by that. */
@@ -438,6 +442,8 @@ export interface State {
   queue: string[]
   /** What else Chief named as it began, where they said yes to that: the next comes once the one before it is through, as long as they stayed with it, [of], since [at]. */
   after?: { ids: string[]; of: string; at: number }
+  /** As they came back something waited, [ids]: what they had asked for and was done by then, [at], comes once that is through (owed.ts). */
+  then?: { ids: string[]; at: number }
   /** Of more they were asked a minute for so many: that these are done with is said after the last. */
   some?: number
   /** Those the session has not been told of: a new one, what code answered by itself, or what was said at another computer. */
@@ -491,8 +497,10 @@ export interface State {
   /** How often in a row every word of theirs was doubted, and the turn that was counted last. */
   garbled: { in: string; times: number }
   closed: boolean
-  /** The microphone is open for them, and looks give way. [isStill]: nobody has spoken into it for STILL_MS, as far as is known here: that is a pause. */
+  /** The microphone is open for them, and looks give way. [isStill]: nobody has spoken into it for PAUSE_MS, as far as is known here: that is a pause. */
   speaking?: { release: () => void; late: NodeJS.Timeout; still: NodeJS.Timeout; isStill?: true }
+  /** When a clip of Chief's last came to its end. */
+  saidAt?: number
   /** Told as they are through, or had said nothing: what came of an order waits for that (says.ts). */
   isThrough?: (() => void) | undefined
   /** They paused in what they say, and it was no lamp, no other Chief and nobody far off. */
@@ -540,6 +548,10 @@ export interface Turns {
   askWhichOpen(turn: Answering, its: Decision[]): Promise<void>
   /** Whom an order has gone to since that was asked, where nothing in their words is of the question: it may change the order. */
   ofOrder(turn: Answering, d: Decision): string[] | undefined
+  /** Whom Chief has just told something, where nothing was asked since and these words name nobody: they are of that first, and not of what waits. */
+  justTold(turn: Answering): string[] | undefined
+  /** They are asked whether it is for those. */
+  askBehind(turn: Answering, agents: string[]): Promise<void>
   stayOn(): void
   iso(at: number): string
   /** What came of this order they were not told, or not when it was said to an empty room: that once more (opening.ts). */

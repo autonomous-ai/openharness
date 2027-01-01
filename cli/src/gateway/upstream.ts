@@ -9,7 +9,8 @@
  *   - `down` { t:'down', connId, frame }  → web chat/control + data-plane RPC requests
  *
  * Mirrors the hosted runtime’s managerSocket: idempotent connect, jittered exponential backoff (1s→30s),
- * WS liveness (`lib/wsLiveness.ts`: ping every 20s, 60s deadline on silence) + a 15s app-level
+ * WS liveness (`lib/wsLiveness.ts`: ping every 20s, 60s deadline on silence; `lib/linkWatch.ts`: a ping nobody answers
+ * ends the link after 18 to 24s) + a 15s app-level
  * `{t:'ping'}` that refreshes the backend presence key, and a bounded FIFO queue for client-facing
  * outbound frames.
  *
@@ -22,7 +23,8 @@ import { tuiPresence, WINDOW_SURFACES, type LocalWindows, type WindowSurface } f
 import { AuthSessionError } from '../lib/authSession.js'
 import { AuthSessionManager, renewalReason } from '../lib/authRefresh.js'
 import { backendHttpBase } from '../lib/backendHttpBase.js'
-import { BACKEND_IDLE_DEADLINE_MS, watchSocketLiveness, type LivenessWatch } from '../lib/wsLiveness.js'
+import { DialTime, watchAnswers } from '../lib/linkWatch.js'
+import { BACKEND_IDLE_DEADLINE_MS, watchSocketLiveness, WS_HEARTBEAT_MS, type LivenessWatch } from '../lib/wsLiveness.js'
 import { decodeTerminalHop, TerminalHopDirection } from '../lib/terminalBinary.js'
 import { errorKind } from '../lib/log.js'
 import { VERSION } from '../version.js'
@@ -33,12 +35,9 @@ const APP_PING_MS = 15_000
 // at five). `open` is never held back — it is the one that counts as a session in
 // `user_daily_presence`.
 const APP_PRESENCE_UP_MS = 60_000
-// How long the opening handshake may take before the attempt is abandoned and retried. `ws` waits
-// forever by default, and the heartbeat below only starts on 'open' — so a TCP connection that came
-// up while the network was flapping but never got its upgrade answered sat in CONNECTING for hours,
-// `this.ws` set, every later connect() returning early, and the daemon reporting "cloud
-// reconnecting…" until someone restarted it.
-const HANDSHAKE_TIMEOUT_MS = 15_000
+/** Every running daemon holds this link, so one that answers nothing is given this long: a server that stalls for a while is
+ *  not dialled by all of them. */
+const PING_OVERDUE_MS = 15_000
 const BASE_DELAY_MS = 1_000
 const MAX_DELAY_MS = 30_000
 // How long a link must stay up before its backoff starts over. Resetting on 'open' alone let a pod that
@@ -129,6 +128,7 @@ export class UpstreamLink {
   private readonly testToken?: string
   private readonly url: string
   private attempts = 0
+  private readonly dialTime = new DialTime()
   /** When the current socket opened (0 while none is open): how the backoff knows the link was stable. */
   private openedAt = 0
   /** The pending redial, kept so a stop cancels it rather than leaving the process waiting up to 30 s. */
@@ -207,9 +207,16 @@ export class UpstreamLink {
     }
     if (token !== this.refusedToken) this.notRenewed = null
     if (this.closed) { this.connecting = false; return }
+    // `ws` waits forever by default, and the heartbeat below only starts on 'open' — so a TCP connection that came
+    // up while the network was flapping but never got its upgrade answered sat in CONNECTING for hours,
+    // `this.ws` set, every later connect() returning early, and the daemon reporting "cloud
+    // reconnecting…" until someone restarted it.
     // On timeout `ws` emits 'error' ("Opening handshake has timed out") then 'close', which lands in
     // onGone below and re-enters the ordinary backoff — the same path a refused connection takes.
-    const ws = new WebSocket(this.url, [token], { handshakeTimeout: HANDSHAKE_TIMEOUT_MS })
+    const ws = new WebSocket(this.url, [token], { handshakeTimeout: this.dialTime.next() })
+    const answers = watchAnswers(ws, PING_OVERDUE_MS, (lastHeardAt) => {
+      if (this.ws === ws) console.log(`[backend] no answer for ${Math.round((Date.now() - lastHeardAt) / 1000)}s — terminating the link`)
+    })
     this.ws = ws
     this.connecting = false
 
@@ -231,6 +238,7 @@ export class UpstreamLink {
         // alone decides which fired.
         onWake: (sleptMs, givingUp) => console.log(`[backend] woke after ${Math.round(sleptMs / 1000)}s asleep — ${!givingUp ? 're-probing the link' : sleptMs >= BACKEND_IDLE_DEADLINE_MS ? 'the backend has hung up, redialing' : 'no answer since the last wake, redialing'}`),
         peerGivesUpAfterMs: BACKEND_IDLE_DEADLINE_MS,
+        onTick: () => answers.ticked(WS_HEARTBEAT_MS),
       })
 
       // App-level ping refreshes the backend's presence key (TTL 30s). The window's presence rides
@@ -266,7 +274,7 @@ export class UpstreamLink {
       if (this.ws !== ws) return
       this.ws = null
       this.awaySince ??= Date.now()
-      if (this.openedAt && Date.now() - this.openedAt >= STABLE_MS) this.attempts = 0
+      if (this.openedAt && Date.now() - this.openedAt >= STABLE_MS) { this.attempts = 0; this.dialTime.lost() }
       this.openedAt = 0
       if (this.heartbeat) { this.heartbeat.stop(); this.heartbeat = null }
       if (this.appPing) { clearInterval(this.appPing); this.appPing = null }

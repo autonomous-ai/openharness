@@ -1,6 +1,6 @@
-import { expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { Decision } from '../types.js'
-import { changeOf, isForNext, lastOf, onlyNo, saysWait, takesBack } from './change.js'
+import { changeOf, isForNext, isOnlyHowMany, lastOf, onlyNo, saysWait, takesBack } from './change.js'
 import { plain } from './heard.js'
 import { holdsBack } from './words.js'
 
@@ -56,4 +56,8 @@ it('what only holds back takes nothing back', () => {
   for (const words of ['not yet', 'wait with that', 'hold it for now', "I'd wait", "I'd rather wait until Monday", "don't order it yet", "no, don't", 'chưa vội', 'khoan làm đã']) expect(holdsBack(plain(words)), words).toBe(true)
   // It names something, says when to do it, goes ahead, or takes it back: that may be to the one before.
   for (const words of ['hold the green one', 'wait for the paint', 'after lunch', 'actually, hold that', 'not the front', "don't paint the door yet", 'hold', 'wait', 'no wait', 'oh no', 'yes', 'why not', 'yes, not yet', "don't stop", "don't wait"]) expect(holdsBack(plain(words)), words).toBe(false)
+})
+describe('only how many', () => {
+  it.each(['Actually, all of them.', 'Yes, all of them.', 'Actually, just the two.', 'Just the two.', 'Both.', 'No, only three.', 'Half of them, please.', 'All ten.', 'À, tất cả luôn.', 'Hai đi.', 'Thôi, một cái thôi.', 'Cả hai nhé.'])('"%s"', (words) => { expect(isOnlyHowMany(words)).toBe(true) })
+  it.each(['Make it two.', 'All done.', 'Delete all of them.', 'Two loaves.', 'Yes.', 'No.', 'The first one.', 'All good.', 'One moment.', 'Both by six.', 'Hai ổ bánh.', 'Hết rồi.', 'Actually, no.'])('not "%s"', (words) => { expect(isOnlyHowMany(words)).toBe(false) })
 })

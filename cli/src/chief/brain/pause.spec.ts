@@ -12,7 +12,9 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk
 /** What was asked, and how each is answered: when the spec says so. */
-let asked: Array<Paused & { signal: AbortSignal; is: (through: number | undefined, telling?: number) => void; fails: () => void }>
+let asked: Array<Paused & { signal: AbortSignal; is: (through: number | undefined, telling?: number, small?: number) => void; fails: () => void }>
+/** How often it was asked whether that is small talk. */
+let smalls: number
 let isOut: boolean, answers: number
 /** What the model says. */
 let reply: string
@@ -32,6 +34,7 @@ beforeEach(async () => {
   devices = new FakeDevices()
   reader.add('Site')
   asked = []
+  smalls = 0
   asides = []
   odds = undefined
   isOut = false
@@ -46,7 +49,7 @@ beforeEach(async () => {
     aside: async (one) => { asides.push(one); return odds },
     orders: async () => isOrder,
     reads: async ({ d }) => (takes === undefined ? undefined : { options: d.options.map((_, at) => (at === takes ? 0.9 : 0)), ways: { own: 0, later: 0, over: 0, else: 0, ...(typeof takes === 'string' && { [takes]: 0.9 }) } }),
-    through: ({ said, silentMs, talk: before }, signal) => new Promise((is, failed) => { asked.push({ said, silentMs, talk: before, signal, is: (through, telling = 0) => is(through === undefined ? undefined : { through, telling }), fails: () => failed(new Error('no answer')) }) }),
+    through: ({ said, silentMs, talk: before }, signal) => new Promise((is, failed) => { asked.push({ said, silentMs, talk: before, signal, is: (through, telling = 0, small) => is(through === undefined ? undefined : { through, telling, ...(small !== undefined && { small: async () => { smalls++; return small } }) }), fails: () => failed(new Error('no answer')) }) }),
   })
 })
 afterEach(async () => { vi.useRealTimers(); await talk.close(); decisions.stop() })
@@ -301,6 +304,26 @@ describe('what is over in the middle of a sentence', () => {
       isOrder = false
       await says(words, 0.1)
       await vi.waitFor(() => { expect(devices.clips.length).toBeGreaterThan(0) })
+    })
+    // "Tell Almanac to write the morning texts." "And for the evening texts as well." met silence, and never went (2027-01-01).
+    describe('behind an order that has just gone', () => {
+      const order = async (): Promise<number> => {
+        talk.line({ touch: 'next', decision: beta().id }); await devices.says()
+        takes = 0; await says('Yes, open it.', 0.97)
+        await vi.waitFor(() => { expect(devices.sends).toHaveLength(1) })
+        isOrder = false; takes = undefined
+        return answers
+      }
+      it.each(['And for the evening texts as well.', 'And the evening texts too.', 'Also the small ones.', 'The evening texts too.', 'Và cả buổi tối nữa.', 'Thêm buổi tối nữa.'])('what adds to it is answered: "%s"', async (words) => {
+        const before = await order()
+        await says(words, 0.1)
+        expect(answers).toBeGreaterThan(before)
+      })
+      it.each(['And for the', 'And then, hmm, let me think.', 'And let me think.', 'And hang on.', 'So the thing with the kitchen is that'])('a half, or a thought, is still left to them: "%s"', async (words) => {
+        await order(); const clips = devices.clips.length
+        await says(words, 0.03)
+        expect([devices.clips.length, devices.sends.length]).toEqual([clips, 1])
+      })
     })
     it.each([['Keep it closed, right?', 'else'], ['How many tests are there?', 'else'], ['Let me look at them first.', 'later']] as const)('and what they say behind it is of its own: "%s"', async (words, way) => {
       talk.line({ touch: 'next', decision: beta().id })
@@ -612,6 +635,57 @@ describe('who only tells something, and is silent for three seconds', () => {
     talk.line({ heard: { id: 'v1', text: SAID } })
     expect((await devices.says()).text).toBe('It is live.')
     expect(answers).toBe(1)
+  })
+
+  // "I did not sleep much last night." had met five seconds of silence as well (2027-01-01).
+  const small = async (...looks: Array<[number, number, number]>): Promise<void> => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    talk.line({ touch: 'talk' })
+    talk.line({ perhaps: { id: 'v1', text: SAID, silentMs: 500 } })
+    for (const [i, [through, telling, is]] of looks.entries()) {
+      if (i) await vi.advanceTimersByTimeAsync(1_000)
+      asked.at(-1)!.is(through, telling, is)
+      for (let n = 0; n < 20; n++) await vi.advanceTimersByTimeAsync(0)
+    }
+  }
+  const letGo = (): boolean => devices.read.at(-1)![1] >= 0.5
+  it('small talk is thought about at once, and is over after two seconds and a half, without one more look', async () => {
+    await small([0.01, 0.98, 0.99], [0.01, 0.98, 0.99])
+    expect([answers, smalls, letGo()]).toEqual([1, 1, false])
+    await vi.advanceTimersByTimeAsync(950)
+    expect(letGo()).toBe(false)
+    await vi.advanceTimersByTimeAsync(50)
+    expect(letGo()).toBe(true)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect([asked.length, letGo()]).toEqual([2, true])
+    vi.useRealTimers()
+    talk.line({ heard: { id: 'v1', text: SAID } })
+    expect((await devices.says()).text).toBe('It is live.')
+    expect(answers).toBe(1)
+  })
+  it.each<[string, Array<[number, number, number]>, number]>([
+    ['it may lead up to something', [[0.01, 0.98, 0.4], [0.01, 0.98, 0.4]], 1], ['it is not that sure that they only tell something', [[0.01, 0.7, 0.99], [0.01, 0.7, 0.99]], 0],
+    ['the next look says that they stopped in the middle', [[0.01, 0.98, 0.99], [0.01, 0.02, 0.99]], 1],
+  ])('and keeps its time where %s', async (_, looks, times) => {
+    await small(...looks)
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect([asked.length, letGo(), smalls]).toEqual([3, false, times])
+  })
+  it('nor where a question of Chief\'s is open: the answer may come behind it', async () => {
+    talk.line({ touch: 'next', decision: beta().id })
+    await devices.says()
+    await settle()
+    await small([0.01, 0.98, 0.99], [0.01, 0.98, 0.99])
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect([asked.length, letGo(), smalls]).toEqual([3, false, 0])
+  })
+  it('and where they go on nothing is over', async () => {
+    await small([0.01, 0.98, 0.99])
+    talk.line({ speaking: true })
+    talk.line({ perhaps: { id: 'v1', text: `${SAID} So`, silentMs: 500 } })
+    const { length } = devices.read
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(devices.read.length).toBe(length)
   })
 
   it('and where they go on nothing of that is said: all of it is one turn', async () => {

@@ -65,6 +65,7 @@ export const HELPERS: readonly Helper[] = [
   { name: 'order-for', given: 'the name of one agent and what was just heard, masked, whether an order for that one is in it, where another got one (one word)', where: 'talk' },
   { name: 'called', given: 'the names of the agents and what was just heard, masked, whether somebody in the room is called by name in it (one word)', where: 'talk' },
   { name: 'through', given: 'what they have said since they began and what Chief said last, masked, whether they are through (one word)', where: 'talk' },
+  { name: 'small-talk', given: 'what they only tell and what Chief said last, masked, whether it is small talk, with nothing to come (one word)', where: 'talk' },
   { name: 'quiet-over', given: 'while Chief is quiet, how they asked for that and what they say now, masked, whether it is over with that (one word)', where: 'talk' },
   { name: 'line-whom', given: 'a note for an agent on LIVE that nobody ended, or a softer word in their pause on the light, what they said before and what was said to them last, masked, whether it was theirs (one word)', where: 'talk' },
   { name: 'line-says', given: 'on LIVE, what the person said last to an agent and what it wrote, masked, to say it aloud as that agent', where: 'talk' },

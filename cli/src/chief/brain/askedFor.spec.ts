@@ -126,7 +126,25 @@ describe('"Is the demo ready?"', () => {
     decisions.add({ kind: 'other', agent: docs.id, message: n, question: 'Euros or dollars?', options: ['Euros', 'Dollars'], facts: [], spoken: 'Euros or dollars?', pick: 0, why: '' } as unknown as Decision)
     await taps(); await pass(5 * MINUTE)
     talk.line({ touch: 'talk' }); await pass(50)
-    expect(await say('Is the demo ready?')).toContain('Docs waits for your answer.')
+    expect(await say('Is the demo ready?')).toBe('Docs needs to know: euros or dollars?')
+  })
+  // "Hey, what is going on with the rain map?" was "Radar waits for your answer.", and not what for (2027-01-01).
+  const TILES = { topic: 'Rain map', question: 'Shrink the tiles, or load them later?', spoken: 'The rain map is slow. Shrink the tiles, or load them later?', options: ['Shrink the tiles', 'Load them later'] }
+  const rain = async (more: object = {}): Promise<void> => {
+    await asks(docs, 'draw the rain map'); const { n } = reader.write(docs, 'agent', 'Shrink the tiles, or load them later?', { state: 'asking' })
+    decisions.add({ kind: 'design', agent: docs.id, message: n, facts: [], pick: 0, why: '', ...TILES, ...more } as unknown as Decision)
+    await taps(); await pass(5 * MINUTE); talk.line({ touch: 'talk' }); await pass(50)
+  }
+  it.each(['Hey, what is going on with the rain map?', 'Is the rain map ready?'])('and with what it asks: "%s", and their answer goes to it', async (words) => {
+    await rain()
+    expect(await say(words)).toBe('Docs needs to know: shrink the tiles, or load them later?')
+    await say('Yes.'); expect(devices.sends).toEqual([])
+    await say('Load them later.')
+    expect(devices.sends.map(({ agentId, text }) => [agentId, text.split('\n')[0]])).toEqual([[docs.id, expect.stringMatching(/load them later/i)]])
+  })
+  it.each([['a password', { question: 'Keep the wifi password, or a new one?', spoken: 'Keep the wifi password, or a new one?', topic: 'Guest network', about: 'the guest network' }], ['one that is longer than a sentence holds', { spoken: `Shrink the tiles ${'and the roads and the rivers '.repeat(6)}, or load them later?`, topic: 'Map tiles', about: 'map tiles' }]])('of %s only what it is about', async (_, { about, ...more }) => {
+    await rain(more)
+    expect(await say('Is the rain map ready?')).toBe(`Docs waits for your answer about ${about}.`)
   })
   it('with our model away it says who was asked for what, and when', async () => {
     await three(); came = [[/./, 'never']]; await taps()

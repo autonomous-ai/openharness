@@ -7,12 +7,12 @@ import type { ChiefAgent, ChiefMessage, Decision, Log, Reader, Trace } from '../
 import { withoutOrders } from './describe.js'
 import { content, isBare, isQuestion, isYesOrNo, plain, shares, tongueOf, type Tongue } from './heard.js'
 import { handles, mentioned, NAMED } from './names.js'
-import { wantsKey, wordsAsked } from './notAloud.js'
-import { countSaid } from './picking.js'
+import { isNotAloud, wantsKey, wordsAsked } from './notAloud.js'
+import { countSaid, inWords } from './picking.js'
 import { HALTS, HOW, keptSaid, type News, type OpensNothing, writeReport } from './report.js'
 import type { Reason } from './reason.js'
 import { namesSaid } from './second.js'
-import { MOST_LETTERS } from './speech.js'
+import { INSIDE, isUntold, MOST_LETTERS, questionsIn, TOLD as WHO_ASKS } from './speech.js'
 import { wasSaid } from './when.js'
 
 /** What they asked for longer ago is not what "is the demo ready?" is about. */
@@ -74,7 +74,15 @@ const asksFor = (text: string, what: string): boolean => {
 /** How it stands with one of them. `silent`: not a word since. `nothing`: it wrote, and none of it is of that. `unclear`: it may be done, and no words
  *  of its bear that out. `unread`: nobody could read what it wrote. */
 export type How = News['how'] | 'waits' | 'not yet' | 'at it' | 'unclear' | 'unread' | 'silent' | 'nothing'
-export interface Part { agent: string; ask: string; at: number; how: How; what?: string; /** Of what is never said aloud (notAloud.ts). */ isKept?: News['isKept'] }
+export interface Part { agent: string; ask: string; at: number; how: How; what?: string; /** Of what is never said aloud (notAloud.ts). */ isKept?: News['isKept']; /** What it waits for an answer to. */ waits?: Decision }
+
+/** So many letters of a question are heard with whose it is. */
+const ASKS_LETTERS = 110
+/** Its question as it is told in the same breath: undefined where that is more than a sentence, in another language, or not for the ear. */
+const asksOne = (d: Decision | undefined, tongue: Tongue): string | undefined => {
+  const text = d && !isUntold(d) && !d.isAtKeyboard && !isNotAloud(d.question, d.spoken, ...d.options) ? questionsIn(d.spoken).replace(WHO_ASKS, '').replace(INSIDE, (first) => first.toLowerCase()) : ''
+  return text && text.length <= ASKS_LETTERS && tongueOf(text, tongue) === tongue ? text : undefined
+}
 
 /** What they ask the state of, where it is no agent of theirs: whoever is called that is asked for by name (plain.ts). */
 export function asksOfWork(heard: string, agents: ChiefAgent[]): string | undefined {
@@ -104,9 +112,9 @@ export function openAskedFor({ reader, waits, reason, opensNothing, log, trace, 
     return [...newest.values()].sort((a, b) => b.message.at.localeCompare(a.message.at)).slice(0, AGENTS)
   }
 
-  const stands = async ({ agent, message }: { agent: ChiefAgent; message: ChiefMessage }, what: string, { signal, tongue }: { signal: AbortSignal; tongue: Tongue }): Promise<Pick<Part, 'how' | 'what' | 'isKept'>> => {
-    const is = reader.agent(agent.id) ?? agent
-    if (is.state === 'asking' || waits().some((d) => d.agent === agent.id && d.message > message.n)) return { how: 'waits' }
+  const stands = async ({ agent, message }: { agent: ChiefAgent; message: ChiefMessage }, what: string, { signal, tongue }: { signal: AbortSignal; tongue: Tongue }): Promise<Pick<Part, 'how' | 'what' | 'isKept' | 'waits'>> => {
+    const is = reader.agent(agent.id) ?? agent, d = waits().findLast((one) => one.agent === agent.id && one.message > message.n)
+    if (is.state === 'asking' || d) return { how: 'waits', ...(d && { waits: d }) }
     const later = (await reader.read(agent.id, { limit: READ })).filter(({ n }) => n > message.n), since = later.filter(({ from }) => from === 'agent'), last = since.at(-1)
     // "Go on" is of the same.
     if (is.state === 'working' && !later.some(({ from, text }) => from === 'person' && !isYesOrNo(firstLine(text)) && !isBare(firstLine(text)))) return { how: 'at it' }
@@ -147,7 +155,7 @@ const short = (text: string): string => {
 }
 
 /** The answer in [most] letters, and the agents that it offers to ask: only those that said nothing of it. */
-export function standsSaid(all: Part[], names: ReadonlyMap<string, string>, tongue: Tongue, now: number, most = MOST_LETTERS): { text: string; ask: string[] } {
+export function standsSaid(all: Part[], names: ReadonlyMap<string, string>, tongue: Tongue, now: number, most = MOST_LETTERS): { text: string; ask: string[]; /** The question that is before them with it. */ asks?: string } {
   const isVi = tongue === 'vi', nameOf = (id: string): string => names.get(id) ?? (isVi ? 'Một agent' : 'An agent'), one = all.length === 1
   const parts = [...all].sort((a, b) => RANK.indexOf(a.how) - RANK.indexOf(b.how) || b.at - a.at), done = parts.filter(({ how }) => how === 'done'), open = parts.filter(isOpen)
   const quiet = (how: How): string[] => parts.filter((part) => part.how === how).map(({ agent }) => nameOf(agent)), ask = parts.filter(isSilent).map(({ agent }) => agent)
@@ -156,10 +164,16 @@ export function standsSaid(all: Part[], names: ReadonlyMap<string, string>, tong
   const head = done.length === all.length ? (one ? '' : isVi ? 'Xong hết rồi.' : 'All of it is done.')
     : isAway ? (isVi ? 'Giờ chưa đọc được họ viết gì.' : "I can't read their answers now.")
       : one ? '' : open.length ? (isVi ? 'Chưa hết.' : 'Not all of it.') : isVi ? 'Chưa nói chắc được.' : "I can't say so yet."
+  const asks = one ? asksOne(all[0]!.waits, tongue) : undefined
   const said = (part: Part): string => {
     const who = nameOf(part.agent)
     switch (part.how) {
-      case 'waits': return isVi ? `${who} đang chờ câu trả lời.` : `${who} waits for your answer.`
+      case 'waits': {
+        // Of one alone it is told whole, and what they say next answers it. Beside others, or where it is no sentence to hear: what it is about.
+        if (asks !== undefined) return isVi ? `${who} cần biết: ${asks}` : `${who} needs to know: ${asks}`
+        const about = part.waits?.topic && !isNotAloud(part.waits.topic) ? inWords(part.waits.topic, tongue) : ''
+        return isVi ? `${who} đang chờ câu trả lời${about && ` về ${about}`}.` : `${who} waits for your answer${about && ` about ${about}`}.`
+      }
       case 'not yet': return isVi ? `${who} báo là chưa xong.` : `${who} says it is not done.`
       case 'at it': return isVi ? `${who} vẫn đang làm.` : `${who} is still at it.`
       case 'unclear': case 'unread': return isAway ? (isVi ? `Đã nhờ ${who} ${wasSaid(part.at, now, 'vi')}: ${short(part.ask)}.` : `You asked ${who} ${wasSaid(part.at, now, 'en')}: ${short(part.ask)}.`)
@@ -180,5 +194,5 @@ export function standsSaid(all: Part[], names: ReadonlyMap<string, string>, tong
     return [head, ...shown.map(said), rest, offer].filter(Boolean).join(' ')
   }
   const text = [TOLD, 2].map(say).find((all_) => all_.length <= most) ?? say(1)
-  return { text, ask }
+  return { text, ask, ...(asks !== undefined && { asks: all[0]!.waits!.id }) }
 }

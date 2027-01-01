@@ -36,6 +36,12 @@ export const isYesPastNod = (open: Open, words: string, told: Told): boolean => 
 const POINTS = new Set(['it', 'them', 'that', 'those', 'please', 'go', 'ahead', 'and', 'do', 'now', 'the', 'đi', 'nhé', 'luôn', 'nó', 'chúng'])
 /** "I would go with blue.", behind what they asked: a yes is to that. */
 const SUGGESTS = /(?: |^)(?:i d|i would|could|should|maybe|better|suggest|recommend|let s|let me know|if you|waits for your|your (?:okay|ok|word|go ahead)|wants to know|asks|nên|có thể|muốn biết)(?= |$)/u
+/** An answer that a yes may be to by itself, or that speaks against what they were asked: "Not yet.", "It is done already.", "Tomorrow would do as well." */
+const AGAINST = /(?: |^)(?:no|not|\p{L}+n t|nobody|nothing|never|none|without|yet|needs?|needed|first|safer|already|would|might|may|but|however|though|only|unless|until|instead|wait|too|than|cheaper|as much as|risk\p{L}*|you mean|right|chưa|không|nên|đã|rồi|cần|nhưng|mà|chờ|đợi)(?= |$)/u
+/** "It would take about three hours", "not long", "maybe an hour": how long, and nothing against it. */
+const SO_LONG = '(?:about |around |only |just )?(?:an?|half an|one|two|three|four|five|six|seven|eight|nine|ten|\\p{L}+ty|\\d+) (?:seconds?|minutes?|hours?|days?|weeks?|euros?|dollars?|cents?)(?= |$)'
+const ONLY_SAYS = new RegExp(`(?<= |^)(?:(?:would|might|may)(?= (?:take|cost|be done) )|(?:would|might|may)(?= be ${SO_LONG})|(?:needs?|maybe|no (?:more|longer) than)(?= ${SO_LONG})|not (?:long|much|many)(?= (?:about |maybe |only )|$))`, 'gu')
+export const argues = (answer: string): boolean => { const said = plain(answer).replace(ONLY_SAYS, ''); return answer.includes('?') || AGAINST.test(said) || SUGGESTS.test(said) }
 /** What was read back or offered, in its own words: "should I ask Shop to" is Chief's. */
 const wordsOf = ({ text, offer, crowd }: Waits): string => offer?.words ?? crowd?.message ?? text
 export interface Waits { text: string; offer?: { words: string }; crowd?: { message: string }; isBehind?: true }

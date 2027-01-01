@@ -330,14 +330,16 @@ export const asksOpenly = (spoken: string): boolean => {
   const asks = spoken.normalize('NFC').split(/(?<=[.!?…])\s+/).findLast((sentence) => sentence.endsWith('?')) ?? '', own = asks.replace(/\bAI\b/g, 'it').replace(NONE_ASKED_VI, ' ')
   return OPEN.test(asks) || (OPEN_VI.test(own) && (!ENDS_VI.test(own) || STILL_OPEN.test(own)))
 }
-/** The question [spoken] ends in: what it offers first, and second. "Do this, or not?" offers one thing. [one]: it has no "or", and does not ask openly. */
+/** The question [spoken] ends in: what it offers first, and second. "Do this, or not?" offers one thing. [one]: it has no "or" but that, and does not ask openly. */
 export function offers(spoken: string): { first: string; second?: string; orNot: boolean; one: boolean } {
   const asks = spoken.split(/(?<=[.!?…])\s+/).findLast((sentence) => sentence.endsWith('?')) ?? spoken
   const [first, ...more] = asks.replace(/\?+$/, '').split(/,?\s+(?:or|hay(?: là)?|hoặc)\s+/iu)
   const second = more.length === 1 ? more[0] : undefined
-  const one = more.length === 0 && !asksOpenly(spoken)
+  const one = (more.length === 0 && !asksOpenly(spoken)) || (second !== undefined && ONLY_NOT.test(plain(second)))
   return { first, one, ...(second !== undefined && { second }), orNot: one || (second !== undefined && OR_NOT.test(plain(second))) }
 }
+/** "Fix it or not?", "Sửa hay không anh?": nothing else is offered. */
+const ONLY_NOT = /^(?:not|no|không|chưa|hông)(?: (?:anh|chị|em|bạn|ạ|nhỉ|vậy|thế|hả|nhé|please))*$/u
 const OR_NOT = /^(?:not|no|skip|leave|wait|hold|keep|drop|stop|don t|later|never|cancel|không|chưa|thôi|bỏ|để|khoan|đợi|chờ|giữ)(?= |$)/u
 /** The one option that says most of what [clause] says, [but] one that is something else. */
 function fitting(options: string[], clause: string, but?: number): number | undefined {
@@ -363,7 +365,7 @@ export function isHalf(option: string, words: string): boolean {
   return CUT.test(said) || (OPENS_ONE.test(said) && /^(?:the|a|an|my|our|your)$/u.test(next)) || (THE_LAST.test(said) && !COMMON.has(next) && !TIME.test(next))
 }
 /** "Do it", where a yes says only that. */
-const DOES = whole(`(?:(?:${YES}|alright|all right|fine|great|right|then|rồi|thì) )*(?:(?:please |let s )?do (?:it|that|so)|go ahead|go for it|(?:cứ )?làm (?:đi|luôn|vậy|thế|như vậy|như thế|cái đó))(?: (?:then|please|now|đi|nhé|luôn|nha))*`)
+const DOES = whole(`(?:(?:${YES}|alright|all right|fine|great|right|then|rồi|thì) )*(?:(?:please |let s )?do (?:it|that|so)|please do|go ahead|go for it|(?:cứ )?làm (?:đi|luôn|vậy|thế|như vậy|như thế|cái đó))(?: (?:then|please|now|đi|nhé|luôn|nha))*`)
 /** "Do it", "yes, go ahead": more than a yes to whatever was asked last. */
 export const saysDo = (words: string): boolean => forms(words).some((form) => DOES.test(form))
 
@@ -466,9 +468,9 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     if (doing !== undefined && offered.orNot && !isBack && isDoing) return { option: doing, sure: true }
     const takes = offered.one && !isBack ? d.yes ?? yes ?? other(no) : undefined
     if (takes !== undefined) return { option: takes, sure: true }
-    // "Fix it, or leave it?": a yes is to fixing it. "Dark green, or light green?": it is to neither, and the first of them had been put
-    // forward for it, which nobody had said (2026-12-29).
-    return doing !== undefined && offered.orNot && !isBack ? { option: doing, sure: false } : 'either'
+    // "Dark green, or light green?", and "Fix it, or leave it?" as well: a yes is to neither, and the first of them had been put forward for it, which nobody had said (the product
+    // owner, 2027-01-01). "Do it." is to fixing it.
+    return doing !== undefined && offered.one && !isBack ? { option: doing, sure: false } : 'either'
   }
   if (isNo(words)) {
     // A no to what was put forward leaves the other one where the question is whether to do it. Of two colours it may be neither.
@@ -600,7 +602,7 @@ export const asksWhy = (words: string): boolean => WHY.test(plain(words))
 const WHY_NOT = /^(?:(?:but|and|so|then|ok|okay|hm+|well|oh|chief|mà|nhưng|vậy|thế|ủa|ơ) )*(?:why not|why (?:don t|do not|shouldn t|can t|won t|not) (?:we|i|you|they|it)|(?:(?:tại|vì) )?sao (?:(?:lại|mình|anh|em|ta|chúng ta) )*(?:không|chưa)) (?!(?:then|chief|please|really|indeed|em|anh|chị|nhỉ|ta|chứ|ha|nhé|nha) ?$)/u
 export const asksWhyNot = (words: string): boolean => { const all = words.split(/[,.;!?…]+\s+/u), last = plain(all.at(-1)!); return WHY_NOT.test(`${last} `) && !/^(?:.* )?(?:why not|sao không|sao chưa)$/u.test(last) && !all.slice(0, -1).some(isYes) }
 /** They ask for Chief's own view, and of nothing but [about], which is before them. "I don't know" before it says why they ask. */
-export const asksViewOf = (words: string, about: string): boolean => asksView(words) && within(words, `${about} don know clue think recommend suggest prefer advise pick choose choice opinion view advice take yourself idea better best gut`)
+export const asksViewOf = (words: string, about: string): boolean => asksView(words) && within(words, `${about} don know clue think recommend suggest prefer advise pick choose choice opinion view advice take yourself idea better best gut theo`)
 /** So they do of [d], which is before them, whose agent is [name]: code has that. "Which one did you recommend earlier?" asks of more. */
 export const asksViewOn = (words: string, d: Pick<Decision, 'question' | 'spoken' | 'options' | 'topic'>, name: string): boolean => asksViewOf(words, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${name}`)
 const RETRY = has('again|retry|resend|once more|gửi lại|thử lại|lần nữa')
@@ -1198,9 +1200,11 @@ const AS_WRITTEN = new RegExp(`^(?:(?:ok|okay|so|and|yes|please|now|can you|coul
 ].join('|')})(?: (?:please|now|again|đi|nhé|nha|giúp|với|xem|nào))*$`, 'u')
 /** They ask for the question as its agent wrote it, and not as Chief says it. */
 export const asksAsWritten = (text: string): boolean => AS_WRITTEN.test(plain(text))
+const BOTH = /(?<=^| )(?:they (?:both|all)|(?:both|all)(?: (?:of them|agents))?|cả hai(?: (?:bên|đứa|nó))?|hai (?:bên|đứa|nó))(?= |$)/u
 /** They ask whether their own last word arrived. [names]: how agents were named in it, as it was heard ("did sight get it"). */
 export function asksSent(text: string, names: string[]): { of?: string } | undefined {
-  const said = plain(text)
+  // "Did both of them get that?" went to the model, and "both are at work on it" came of it, where neither had said a word (2027-01-01).
+  const said = plain(text).replace(BOTH, (one) => (/^(?:cả|hai)/u.test(one) ? 'nó' : 'they')).replace(/^do (?=they )/u, 'did ')
   if (SENT.test(said)) return {}
   for (const name of names) {
     const its = ` ${plain(name)} `
@@ -1501,11 +1505,30 @@ const LET_BE = /(?:^| )(?:(?:let s |let us |can we |we can |could we |just |i d 
 /** They want what is before them left as it is, whatever they say before that: "Hm, hard to say. Skip that one for now." */
 export const letsItBe = (words: string): boolean => !isQuestion(words) && LET_BE.test(plain(words)) && !/^(?:please |chief )?(?:tell|ask|have|get|make|bảo|nhắn)(?= )/u.test(plain(words))
 /** They want the last thing said again, in as many ways as they ask for it: "Come again? What was that?" */
+const JUST_SO = /(?<![\p{L}])(?:exactly as (?:it|they|he|she) (?:said|wrote|put)|word for word|nguyên văn|từng chữ)(?![\p{L}])/iu
+/** "What did Docs write, word for word?", "Could you repeat it word for word?": what its agent wrote, and not how Chief told it. */
+export const asksJustSo = (words: string): boolean => JUST_SO.test(words) || /(?:^| )(?:exact words?|verbatim|nguyên câu)(?= |$)/u.test(plain(words))
 export const asksAgain = (words: string): boolean => { const all = parted(words); return ONE_SOUND.test(words) || (all.length > 0 && all.every((one) => shortOf(one) === 'again' || AGAIN.test(plain(one))) && all.some((one) => shortOf(one) === 'again' || !/^(?:sorry|what|huh|excuse me)$/.test(plain(one)))) }
 /** "Huh?" was a sound to code, and got nothing for good. */
 const ONE_SOUND = /^\W*(?:huh|hm+|eh|what|sorry|pardon|hả|hở|hử|gì)\s*\?+\s*$/iu
 // No sounds before it: "uh, huh?" would be every "uh-huh".
-const AGAIN = new RegExp(`^${led(['joins', 'calls', 'okays', 'stops'], 'excuse me|oh|well')}(?:what (?:was|did) (?:said|that|it|the question|you (?:just )?(?:say|ask|said)|chief say)(?: (?:again|just now|to me|before))*|what(?: s| is) the question(?: again)?|(?:can|could) you (?:say|repeat) (?:it|that)(?: again)?(?: please)?|say (?:it |that )?(?:again|once more)|i (?:didn t|did not|couldn t) (?:hear|catch|get|understand)(?: (?:you|that|it|what you said))?|(?:one|once) more(?: time)?|sorry|what|huh|excuse me|(?:em )?(?:vừa )?nói (?:gì|cái gì)(?: (?:vậy|thế|đó))?|nghe không (?:rõ|kịp)|không nghe (?:rõ|kịp|thấy))$`, 'u')
+const AGAIN = new RegExp(`^${led(['joins', 'calls', 'okays', 'stops'], 'excuse me|oh|well')}(?:what (?:was|did) (?:said|that|it|the question|you (?:just )?(?:say|ask|said)|chief say)(?: (?:again|just now|to me|me|before))*|what(?: s| is) the question(?: again)?|(?:can|could) you (?:say|repeat) (?:it|that)(?: again)?(?: please)?|say (?:it |that )?(?:again|once more)|i (?:didn t|did not|couldn t) (?:hear|catch|get|understand)(?: (?:you|that|it|what you said))?|(?:one|once) more(?: time)?|sorry|what|huh|excuse me|(?:em )?(?:vừa )?nói (?:gì|cái gì)(?: (?:vậy|thế|đó))?|nghe không (?:rõ|kịp)|không nghe (?:rõ|kịp|thấy))$`, 'u')
+
+const WHAT_WAS_ASKED = new RegExp(`^${led(['joins', 'calls', 'okays', 'stops'], 'excuse me|oh|well')}(?:what did you (?:just )?want(?: (?:to know|to ask|from me|me to (?:say|answer)))?|(?:tell|ask|told|to) (?:who|whom|which one)(?: (?:what|again|exactly))?|(?:who|which one|which|whom)(?: (?:was|is) (?:it|that|this)(?: (?:for|to|again|about))?)?|tell (?:them|it|him|her) what|(?:em |chief )?(?:vừa |mới )?(?:nãy )?(?:hỏi|nói|nhắn|bảo) (?:gì|cái gì|ai|cho ai|đứa nào|cái nào)(?: (?:vậy|thế|đó|cơ|nhỉ|ạ))*|(?:cái|đứa|ai|con) nào(?: (?:vậy|thế|đó|cơ|nhỉ|ạ))*|ai (?:vậy|thế|cơ))$`, 'u')
+/** They ask what Chief has just asked them, or of whom that was: "Tell who?" It is for where Chief had offered something, and tells nothing anywhere else. */
+export const asksWhatAsked = (words: string): boolean => asksAgain(words) || WHAT_WAS_ASKED.test(plain(words))
+/** The asking, and nothing that is asked: these, the name of who asks, and the words that every question has. */
+const OF_ASKING = new Set(content('ask asks asked asking question want wants tell decide answer again agent thing exactly hỏi câu muốn biết ai thế vậy cơ nhỉ'))
+const NAMES_ASKING = has('asks?|asked|asking|questions?|wants?|wanted|decide|hỏi|muốn'), WHAT_OR_WHO = has('what|who|whom|which|gì|ai|nào'), ASKS_MORE = has('why|how|when|where|sao|khi nào|bao giờ|lúc nào|thế nào')
+/** "What did it ask?", "Who wants to know?", of whoever [name] is: of the question itself, and that is its answer. There is nothing of the matter in it that an agent could be asked. */
+export function asksTheQuestion(words: string, name = ''): boolean {
+  const said = plain(words), its = new Set(content(name))
+  return NAMES_ASKING.test(said) && WHAT_OR_WHO.test(said) && !ASKS_MORE.test(said) && content(words).every((word) => OF_ASKING.has(word) || its.has(word))
+}
+
+const ADDS_TO = /^(?:(?:oh|ok|okay|yes|à|ừ) )*(?:and|also|plus|và|cả|thêm)(?= )| (?:too|as well|also|nữa)$/u
+/** "And for the evening texts as well." Behind an order, it adds to that. */
+export const addsToIt = (words: string): boolean => ADDS_TO.test(plain(words))
 
 const WHAT_IT_WAS = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays'])}(?:what (?:was|is|s) (?:it|that|the question|the thing)(?: (?:about|again|then|you (?:asked|wanted)))*|what did you (?:just )?(?:ask|want)(?: me)?(?: again)?|(?:câu hỏi|chuyện đó|việc đó|cái đó|hồi nãy|nãy) (?:là )?(?:hỏi )?gì(?: (?:vậy|thế|nhỉ|đó))*)$`, 'u')
 /** "So, what was it?": the question that they had put off, and not what Chief said to that. */

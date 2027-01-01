@@ -51,6 +51,25 @@ const TWO_OF = new RegExp(`(?<![\\p{L}\\p{N}])${ONE_OF} (?:(?:oh|no|wait|uh|um|�
 /** "Ten. Sorry. Eleven in the morning.": what they said first stands in it beside what they put in its place. */
 export const holdsBoth = (message: string): boolean => PUT_RIGHT.test(message) || TWO_OF.test(message)
 
+const COUNT = "(?:\\d(?:[\\d:.,]*\\d)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand|half|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|mươi|trăm|nghìn)", COUNTS = `${COUNT}(?:[ -]${COUNT})*`
+const DAY_NAME = '(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|today|tomorrow|thứ (?:hai|ba|tư|năm|sáu|bảy)|chủ nhật|hôm nay|ngày mai)'
+/** "No" and "wait" put it right only where they stop behind it: "take one, no two are alike", "do one, wait two minutes". "Không" is a number too. */
+const NOW = '(?:(?:oh|uh|um|à|ơ|no|wait|khoan|sorry|xin lỗi)[\\s,.;–—-]+)*(?:(?:no|wait|(?:à|ơ) không|khoan)\\s*[,.;–—-]|(?:sorry|actually|rather|i meant?|scratch that|nhầm)(?=[\\s,.;–—-]))(?:[\\s,.;–—-]+(?:sorry|actually|rather|wait|i meant?|make (?:it|that)|nhầm|ý (?:anh|chị|em|tôi|mình) là))*[\\s,.;–—-]+'
+const RIGHTED = [COUNTS, DAY_NAME].map((one) => new RegExp(`(?<![\\p{L}\\p{N}]|(?:the|this|that|other|first|last|next)(?: \\p{L}+)? )(${one})[\\s,.;–—-]+${NOW}(?:(?:at|for|on|lúc) )?(?=(${one})(?![\\p{L}\\p{N}]))`, 'giu'))
+/** "Not on Monday, sorry, Tuesday.": which of the two they do not want nobody can tell. */
+const RULES_OUT = /(?:^|[\s,])(?:not|never|don['’]?t|đừng|không)(?=\s)[^.;!?]*$/iu
+/** "Send it today, no, tomorrow is a holiday.": that says something of its own. */
+const OWN_WORD = /^\s+(?:is|are|was|were|isn['’]?t|aren['’]?t|will|would|has|have|too|as well|là|cũng|thì)(?![\p{L}])/iu
+const UNIT = /^(?:\d|one|two|three|four|five|six|seven|eight|nine|một|hai|ba|bốn|năm|sáu|bảy|tám|chín)$/iu
+/** "Make twelve, actually, eighteen muffins" as they want it now: "make eighteen muffins". A number in place of a number, or a day of a day, and nothing else: it was asked back, as if a word of theirs were left out. */
+export const righted = (words: string): string => RIGHTED.reduce((all, one) => all.replace(one, (found: string, first: string, then: string, at: number) => {
+  // "Twenty five, no, six": twenty-six, or six.
+  const isPart = /[ -]/u.test(first) && UNIT.test(then)
+  // "Delete three. Wait, one of them is mine." goes on; "Actually, make it four." does not.
+  const isNext = /[.;]\s/u.test(found.slice(first.length)) && !/ make (?:it|that) $/iu.test(found)
+  return isPart || isNext || RULES_OUT.test(all.slice(0, at)) || OWN_WORD.test(all.slice(at + found.length + then.length)) ? found : ''
+}), words)
+
 const CHANGES = /^(?:(?:change|turn|switch|set) (?:it|that|them)|đổi|chuyển|thay) /iu
 /** It says the same thing to do once more: what stands behind that. "To Jo", of "send it to Jo". */
 function behindAct(was: string, own: string): string | undefined {
