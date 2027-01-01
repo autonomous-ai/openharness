@@ -6,7 +6,7 @@ import type { ChiefState, Decision, Over, Reader } from '../types.js'
 import { FEELINGS } from './feeling.js'
 import { blockedSaid, inApp } from '../blocked.js'
 import { AWAY, SHORT } from '../standby.js'
-import { afterYes, buildersWords, content, isYesOrNo, plain, tongueOf, onlyWhen, wrongTongue, type Tongue, isQuestion, shares } from './heard.js'
+import { isNo, afterYes, buildersWords, content, isYesOrNo, plain, tongueOf, onlyWhen, wrongTongue, type Tongue, isQuestion, shares } from './heard.js'
 import { MASK, redact } from '../listen/redact.js'
 import { DOES_VI } from './words.js'
 import { thenSaid, wasSaid } from './when.js'
@@ -250,6 +250,16 @@ export function wentSaid(went: string, to: string[], tongue: Tongue, isHeld = fa
   const what = kept.join(' ').replace(INSIDE, (first) => first.toLowerCase()).replace(/[\s.,;:!?…]+$/u, '').replace(/[.!?…]+(?=\s)/gu, ',')
   const isAsked = isQuestion(went), led = isHeld ? sendingSaid('busy', to, tongue).replace(/\.$/u, '') : `${isVi ? (isAsked ? 'Đã hỏi' : 'Đã nhắn') : isAsked ? 'Asked' : 'Told'} ${who}`
   return `${led}${isAll ? '' : isVi ? ' hết rồi, mở đầu là' : ' all of it, and it begins'}: ${what}.`
+}
+/** So many words of what stood beside a yes are said, and of more only that they went. */
+const BESIDE_WORDS: Record<Tongue, number> = { en: 12, vi: 20 }
+/** What they said behind their yes went as well, beside the order or the answer, and [line] says nothing of it: "Told Cleaner: keep the pictures from 2022, with “the ones from 2021 too”." [text]: all that went, [went]: what [line] says of it. */
+export function besideSaid(line: string, text: string, went: string, tongue: Tongue): string {
+  const theirs = /What I said aloud to Chief: "([^]*)"\s*$/u.exec(text)?.[1]?.split(' … ').at(-1) ?? '', behind = afterYes(theirs), known = new Set(content(`${went} ${line}`))
+  const more = behind === theirs || isNo(theirs.slice(0, theirs.length - behind.length)) ? '' : behind.replace(/^[\s,;–-]*(?:(?:and|then|also|và|rồi|xong)[\s,]+)*/iu, '').replace(/["“”]/gu, '').replace(/[\s.!…]+$/u, '')
+  if (!content(more).some((word) => !known.has(word)) || redact(more) !== more) return line
+  const isShort = more.split(/\s+/u).length <= BESIDE_WORDS[tongue] && tongueOf(more, tongue) === tongue
+  return `${line.replace(/\.$/u, '')}, ${isShort ? `${tongue === 'vi' ? 'kèm' : 'with'} “${more}”` : tongue === 'vi' ? 'kèm cả phần nói thêm' : 'with all that you said behind it'}.`
 }
 /** What was asked for in [words] did not go, and nobody knows what else to do with it. It says whose words it means: "That is not sent yet", behind an order
  *  that had just gone, was heard of that one, and who says it again sends it twice. */
