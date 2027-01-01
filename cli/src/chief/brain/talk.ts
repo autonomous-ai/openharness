@@ -658,8 +658,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** How loud they were known to be at this desk: another Pro of theirs hears them from elsewhere. */
   const louds = (): number[] => talk.past.flatMap(({ loud, on }) => (loud === undefined || (on !== undefined && on !== talk.book.me) ? [] : [loud]))
   /** Somebody else has asked something since, and theirs begins with a yes or a no to it: "Yes, I am coming." has nothing of what Chief had asked. */
-  const answersOther = (turn: Answering): boolean => askedAfter !== undefined && askedAfter === talk.before && yesOrNoIn(turn.heard) !== undefined && !isYesOrNo(turn.heard) && !isQuestion(turn.heard)
+  const answersOther = (turn: Answering): boolean => askedAfter !== undefined && askedAfter === talk.before && isOfElse(turn)
+  /** Behind its yes or no it says something, and nothing of what Chief had asked. */
+  const isOfElse = (turn: Answering): boolean => yesOrNoIn(turn.heard) !== undefined && !isYesOrNo(turn.heard) && !isQuestion(turn.heard)
     && ![turn.before, turn.asked?.question, ...turn.asked?.options ?? []].some((words) => words && shares(turn.heard, words))
+  /** From further away than the person, after others have spoken: one of them to another, whatever the judge makes of it. "Yes, and the key is on the hook." was for Chief to it, 3 times of 3 (2027-01-01).
+   *  A bare one only where one of them has asked. What names Chief or an agent of theirs, or stops what has just gone, is not. */
+  const answersFromAfar = (turn: Answering): boolean => nearer(turn.loud, louds()) <= FAR && room.saidSince(Math.max(talk.before?.at ?? 0, touchedAt)) && turn.isNamed !== true && !turn.isAfterTouch && !callsChief(turn.heard, turn.whole) && (isYesOrNo(turn.heard) || !isMeant_(turn.heard))
+    && !((saidHere().at(-1)?.sent?.length ?? 0) > 0 && STOPS.test(plain(turn.heard))) && !isSaidAgain(turn.heard) && (isOfElse(turn) || (isYesOrNo(turn.heard) && askedAfter !== undefined && askedAfter === talk.before))
   /** "I deleted it, Mum, the photo's gone" was put into Chief's question, and a yes to that sent it (2026-12-30). */
   const callsAnother = (turn: Answering): boolean => !(turn.isNamed === true || callsChief(turn.heard, turn.whole)) && (turn.before.endsWith('?') || (room.isOfMany() && hasAsked(turn.before, turn.stands))) && callsSomebody(turn.heard, talk.reader.agents())
   /** What speaks for Chief beside the judge's word: they say again what had got silence, or it is the first after a touch that was to talk, with nobody else heard since; the
@@ -831,6 +837,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       turn.code.push('nobody speaks in it by its sound, and it is much softer than they are: somebody else in the room')
       // Somebody else is here: a "Sure." from as far is read back before anything goes. Once: each more had taken what they say themselves for the room's.
       if (!room.hasOthers()) room.heard(-Infinity)
+      passed = { heard: turn.heard, at: talk.now(), isMaybe: true, isAgainst: false }
+      return false
+    }
+    if (answersFromAfar(turn)) {
+      turn.code.push('from further away than they are, and it answers what somebody else has said: somebody else in the room')
+      room.heard(-Infinity); notesOther(turn)
       passed = { heard: turn.heard, at: talk.now(), isMaybe: true, isAgainst: false }
       return false
     }
