@@ -6,7 +6,7 @@ import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery, type Turn } from './deliver.js'
 import { openNotes } from './notes.js'
-import { yesInItsWords, yesWithMore, isHalfLimit, wholeSaid, type Second } from './second.js'
+import { yesInItsWords, yesWithMore, isHalfLimit, insteadOf, wholeSaid, type Second } from './second.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
 
@@ -902,6 +902,24 @@ describe('a payment is read back with its sum, and to whom it goes where that wa
   it.each([['Trả tiệm hoa 120 euro nhé?', 'Trả 120 euro', 'vi', 'Bảo Lamp trả tiệm hoa 120 euro, đúng không?'], ['Chuyển cho cô Lan 300 euro nhé?', 'Chuyển 300 euro', 'vi', 'Bảo Lamp chuyển cho cô Lan 300 euro, đúng không?'], ['Pay the flower shop 120 euros?', 'Pay 120 euros', 'en', 'Should I ask Lamp to pay the flower shop 120 euros?']] as const)('"%s" and "%s": to whom it goes is in it', (spoken, option, tongue, said) => {
     const d = { question: spoken, spoken, options: [option, 'No'], yes: 0, no: 1 } as never
     expect(wholeSaid('Lamp', { heard: option, d, option: 0 } as never, tongue)).toBe(said)
+  })
+  it.each([['Có nên trả tiệm hoa 120 euro không?', 'Trả đi'], ['Có nên trả tiệm hoa 120 euro không?', 'Có'], ['Anh có muốn trả tiệm hoa 120 euro không?', 'Có'], ['Anh có muốn em trả tiệm hoa 120 euro không?', 'Trả 120 euro'], ['Mình có nên trả tiệm hoa 120 euro không?', 'Trả đi'], ['Có cần trả tiệm hoa 120 euro không?', 'Trả đi'], ['Em có trả tiệm hoa 120 euro không?', 'Có']])('"%s" [%s]: the words that only ask are no part of the order', (spoken, option) => {
+    const d = { question: spoken, spoken, options: [option, 'Không'], yes: 0, no: 1 } as never
+    expect([insteadOf(d, 0, 'Docs', 'vi'), wholeSaid('Lamp', { heard: 'Ừ', d, option: 0 } as never, 'vi')]).toEqual(['Trả tiệm hoa 120 euro.', 'Bảo Lamp trả tiệm hoa 120 euro, đúng không?'])
+  })
+  // The sum or the receiver stood in other words of the question, and the payment went without it.
+  it.each([
+    ['Should the flower shop payment go out?', 'The flower shop payment is ready. Send the 120 euros?', 'Yes, pay it', 'en', 'The flower shop payment is ready. Should I ask Lamp to pay the 120 euros?', 'The flower shop payment is ready. Pay the 120 euros.'],
+    ["Whether the flower shop's 120 euros gets paid", 'Flower shop — pay the 120 euros?', 'Pay the 120 euros', 'en', 'Flower shop. Should I ask Lamp to pay the 120 euros?', 'Flower shop. Pay the 120 euros.'],
+    ['Tiệm hoa hỏi trả 120 euro, có nên trả không?', 'Tiệm hoa hỏi 120 euro. Có nên trả không?', 'Có, trả 120 euro', 'vi', 'Tiệm hoa hỏi 120 euro. Bảo Lamp trả 120 euro, đúng không?', 'Tiệm hoa hỏi 120 euro. Trả 120 euro.'],
+    ['Tiệm hoa 120 euro, trả nhé?', 'Tiệm hoa 120 euro, trả nhé?', 'Trả 120 euro', 'vi', 'Tiệm hoa 120 euro. Bảo Lamp trả 120 euro, đúng không?', 'Tiệm hoa 120 euro. Trả 120 euro.'],
+    ['Có trả tiệm hoa 120 euro không?', 'Có trả tiệm hoa 120 euro không?', 'Có', 'vi', 'Bảo Lamp trả tiệm hoa 120 euro, đúng không?', 'Trả tiệm hoa 120 euro.'],
+  ] as const)('"%s" / "%s" [%s]: how much and to whom are in what is read back, and in what another one is given', (question, spoken, option, tongue, back, goes) => {
+    const d = { question, spoken, options: [option, 'No'], yes: 0, no: 1 } as never
+    expect([wholeSaid('Lamp', { heard: tongue === 'vi' ? 'Ừ.' : 'Yes.', d, option: 0 } as never, tongue), insteadOf(d, 0, 'Docs', tongue)]).toEqual([back, goes])
+  })
+  it('"Có ba bản nháp cũ. Xoá không?": what there is stays', () => {
+    expect(insteadOf({ question: 'Có ba bản nháp cũ. Xoá không?', spoken: 'Có ba bản nháp cũ. Xoá không?', options: ['Xoá đi', 'Không'], yes: 0, no: 1 } as never, 0, 'Docs', 'vi')).toMatch(/ba bản nháp cũ/)
   })
   // 260 letters are 17 seconds of voice.
   const LONG = 'The account at the bank by the station has 2,400 dollars in it today, after the wages, the power, the water and the phone went out of it this morning.'
