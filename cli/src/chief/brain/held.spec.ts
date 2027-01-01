@@ -669,9 +669,9 @@ describe('"it" behind the question of one, once others came up', () => {
     reads = 0; expect(await say('Yes.')).toBe(back)
     expect(devices.sends.slice(from)).toEqual([])
     expect(decisions.get(d.id)!.how).toBeUndefined()
-    let told = ''; reads = undefined; model = async () => { told = talk.turn()?.heard ?? '' }
+    let told: unknown; reads = undefined; model = async () => { const turn = talk.turn(); told = [turn?.earlier, turn?.heard] }
     await say('Shop.')
-    expect(told).toBe(order.replace(/ (?:it|them|nó) /u, ' Shop '))
+    expect(told).toEqual([`${order} … Yes.`, 'Shop.'])
   })
   // The model's own question as well: "Yes." to it had sent the stop to both of them, or an answer to what was open before.
   it.each(['Which one, Shop or Garden?', 'Do you mean Shop or Garden?', 'Which one should stop, Shop or Garden?', 'Which one do you want to stop?'].flatMap((own) => [true, false].map((isOpen) => [own, isOpen] as const)))('and a yes to "%s" is to nothing, with a question open: %s', async (own, isOpen) => {
@@ -691,6 +691,20 @@ describe('"it" behind the question of one, once others came up', () => {
     expect(await say('Tell it to stop.')).toBe('Who should I tell to stop?')
     reads = 1; await say('No.')
     expect(devices.sends.slice(from)).toEqual([])
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+  })
+  // "Tell them ..." of the two that were just named was asked about, as "it" is (2027-01-01).
+  it.each((['own', 0, undefined] as const).flatMap((read) => [
+    ['How are Shop and Garden?', 'Shop is at the front page, and Garden at the guide.', 'Tell them to write down what is left.'], ['Are Shop and Garden still working?', 'Both are at their work.', 'Tell them to write down what is left.'],
+    ['Are Shop and Garden still working?', 'Both are at their work.', 'Tell both to write down what is left.'], ['How are Shop and Garden?', 'Shop is at the front page, and Garden at the guide.', 'Tell both of them to write down what is left.'],
+    ['How are Shop and Garden?', 'Shop is at the front page, and Garden at the guide.', 'Tell the two of them to write down what is left.'],
+    ['Shop với Garden sao rồi?', 'Shop đang làm trang đầu, Garden viết bài.', 'Bảo cả hai ghi lại việc còn dở.'], ['Shop với Garden sao rồi?', 'Shop đang làm trang đầu, Garden viết bài.', 'Bảo tụi nó ghi lại việc còn dở.'],
+  ].map(([first, last, order]) => [read, first!, last!, order!] as const)))('and "them" are the two that were just named, read as %s: "%s" "%s" "%s"', async (read, first, last, order) => {
+    const garden = reader.add('Garden'), d = await ask('The lamps are drawn. Should they be round?', 'Round', 'Square'), from = devices.sends.length
+    reply = last; await say(first); reads = read; reply = 'I see.'
+    model = async () => { const turn = talk.turn(); if (turn) await delivery.tell(turn, { agents: ['Shop', 'Garden'], message: order.startsWith('Bảo') ? 'Ghi lại việc còn dở.' : 'Write down what is left.', words: turn.heard }) }
+    expect(await say(order)).not.toMatch(/\?$/u)
+    expect(devices.sends.slice(from).map(({ agentId }) => agentId).sort()).toEqual([garden.id, reader.agents().find(({ name }) => name === 'Shop')!.id].sort())
     expect(decisions.get(d.id)!.how).toBeUndefined()
   })
   it.each(['own', 0] as const)('is for the one that came up alone, and no answer, be it read as %s', async (read) => {

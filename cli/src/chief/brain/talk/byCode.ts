@@ -423,7 +423,7 @@ export function openByCode(talk: Talking): ByCode {
   }
   /** Chief ended in a question that code knows nothing of: none of a decision, no offer, nothing read back, and not "Once more?". What an agent wrote that is like it
    *  (`quote`) takes a yes, and nothing else they say to it. */
-  const isOwnQuestion = ({ before, stands }: Answering): boolean => /\?\s*$/u.test(before) && !asksThemAgain(before) && Object.keys(stands).every((key) => key === 'queue' || key === 'tells' || key === 'quote')
+  const isOwnQuestion = ({ before, stands }: Answering): boolean => /\?\s*$/u.test(before) && !asksThemAgain(before) && Object.keys(stands).every((key) => key === 'queue' || key === 'tells' || key === 'quote' || key === 'which')
   /** What they asked since was not all about [d], or Chief had no answer to it: a bare word may be to that. "What time is it?" "I have no
    *  answer to that." "Forget it." had told the agent that its question is not needed any more. */
   const isAside = (turn: Answering, d: Decision): boolean => isAt(turn, d) === 'near' && !sinceAsked(turn).every((one) => one.said === '' || (asksOfIt(one.heard, d) && !sharesByChance(one.heard, asHeard(one.said, one.stands?.advice).text, d, talk.nameOf(d.agent)) && !saysItself(one.said) && !hadNoAnswer(one.said)))
@@ -916,8 +916,8 @@ export function openByCode(talk: Talking): ByCode {
     // "Are Site and Docs still working?" "Both are." "Tell it to stop.", read as an answer, had gone to Shop, whose question was open still, and closed that (2027-01-01).
     const over = !it.own && asked && turn.passed === asked.agent && !/^(?:it|nó|this one|that one) /u.test(plain(turn.heard)) ? notItsAsker(talk.reader.agents(), { heard: turn.heard, passed: turn.passed, ...talkOfWhom(turn) }) : undefined
     if (over && !turn.signal.aborted) {
-      if (over.just === undefined) return did('others came up since that question, and no name says who "it" is: nothing is sent, and they are asked which', () => talk.askWhich(turn, turn.heard, over.came.length > 1 ? { agents: over.came, n: 1 } : undefined))
-      turn.code.push('others came up since that question, and "it" is one of those: that is no answer')
+      if (!over.areAll && over.just === undefined) return did('others came up since that question, and no name says who "it" is: nothing is sent, and they are asked which', () => talk.askWhich(turn, turn.heard, over.came.length > 1 ? { agents: over.came, n: 1 } : undefined))
+      turn.code.push('others came up since that question, and it is for those: that is no answer')
       return undefined
     }
     if (telling && !turn.signal.aborted && said !== 'back') {
@@ -1130,8 +1130,7 @@ export function openByCode(talk: Talking): ByCode {
       return true
     }
     // "Which one, Garden or Shop?" "Yes." had answered what Docs had asked before that, or went to both.
-    const which = turn.stands.near
-    if (which?.isIt && isYesOrNo(heard)) return isNo(heard) ? did('a no to which one that is: none, and nothing is sent', () => talk.finish(turn, SAID.okay[talk.tongue], asked && { asks: asked.id })) : did('a yes says not which one that is: they are asked once more', () => talk.finish(turn, turn.before, { near: which }))
+    if (turn.stands.which && isYesOrNo(heard)) return isNo(heard) ? did('a no to which one that is: none, and nothing is sent', () => talk.finish(turn, SAID.okay[talk.tongue], asked && { asks: asked.id })) : did('a yes says not which one that is: they are asked once more', () => talk.finish(turn, turn.before, { which: true }))
     // "Tell them the second one.", with Shop just spoken of and a question of Docs' before them: that had been taken for the answer to Docs. Shop's is put, and an answer to that goes.
     const them = answersThem(heard) && !turn.second ? justOf(talk.reader.agents(), { heard: 'ask them', before: turn.before, talk: turn.talk ?? [] }) : undefined
     const theirs_ = them !== undefined && (asked?.agent !== them || !talk.put.has(asked.id)) ? talk.decisions.open().find((d) => !isIdea(d) && d.agent === them) : undefined

@@ -124,6 +124,8 @@ export interface Exchange {
 export interface Stands {
   /** Chief asked for whom a name stands that nobody has (nearName.ts), and this is what they had said with it. */
   near?: Near
+  /** Chief asked which agent they mean: a yes or a no to that is to nothing else. */
+  which?: true
   /** The option of the decision on the table that Chief put forward. */
   put?: PutOf
   /** The decision its question is about. */

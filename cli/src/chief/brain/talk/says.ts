@@ -865,7 +865,7 @@ export function openSays(talk: Talking): Says {
     const isHeard = !brought && kept.asks !== undefined && text.includes(talk.feelings.words(kept.asks).replace(/^\[\w+\] /, ''))
     if (kept.quote) turn.code.push(`that is what ${talk.nameOf(kept.quote.agent)} asks, and no offer of Chief's: a yes is read back as the answer to it`)
     const offer = withAdvice(turn, stands.offer) ?? (isHeard ? kept.offer : undefined), quote = stands.quote ?? (isHeard ? kept.quote : undefined), doubt = isDoubted(turn) && { isDoubted: true as const }
-    const its: Stands = standsOf(heardOf({ ...stands, put, asks, ...(!brought && kept.near && text.trimEnd().endsWith('?') && { near: kept.near }), ...(again.length && { again }), ...(turn.asked && !brought && !put && !offer && !quote && !stands.crowd && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: offer && { ...offer, ...doubt }, ...(quote && { quote }), ...(talk.queue.length && { queue: talk.queue }) }))
+    const its: Stands = standsOf(heardOf({ ...stands, put, asks, ...(!brought && kept.which && text.trimEnd().endsWith('?') && { which: kept.which }), ...(again.length && { again }), ...(turn.asked && !brought && !put && !offer && !quote && !stands.crowd && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: offer && { ...offer, ...doubt }, ...(quote && { quote }), ...(talk.queue.length && { queue: talk.queue }) }))
     // It is put to them in its own words, and nothing else is asked: what Chief would do comes behind it. That stands as long as the question does: put
     // again without it, a yes is to the question alone.
     // What Chief took for them comes behind the first thing they asked or ordered in a talk, where nothing is asked back.

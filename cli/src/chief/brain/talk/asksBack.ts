@@ -22,8 +22,7 @@ import { STANDS } from '../refused.js'
 import { narrows, wantsAll } from '../narrows.js'
 import { askedIn, asksNow, asTold, isRemark, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingOf } from '../lasting.js'
-import { actOf, itAs } from '../nearName.js'
-import { justOf, talkOfWhom } from '../saidWhom.js'
+import { justOf, saysIt, saysThem, talkOfWhom } from '../saidWhom.js'
 import { isUnnamed, whichThingSaid } from '../thatOne.js'
 import { behindAnswer, blindSaid, goesOf, goesSaid, hasAll, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, yesInItsWords, type Second } from '../second.js'
 import { SessionFailed } from '../session.js'
@@ -44,7 +43,7 @@ export interface AsksBack {
   isItsQuestion(d: Decision, question: string): boolean
   /** What the model says and hands over ([mark]), as they hear it: the question is code's, with the name and all that goes, and just that is kept for their yes. What
    *  it asks itself whether to tell an agent is not said. [mayAsk]: something else is asked already, or nothing may be. */
-  offerOf(turn: Answering, text: string, mark: Marked | undefined, mayAsk: boolean): Promise<Pick<Stands, 'offer' | 'quote' | 'near'> & { text: string; asks?: string }>
+  offerOf(turn: Answering, text: string, mark: Marked | undefined, mayAsk: boolean): Promise<Pick<Stands, 'offer' | 'quote' | 'which'> & { text: string; asks?: string }>
   /** That nobody has said it, and an offer to ask the agent that may know, when there is one. */
   unseen(heard: string, words?: string, turn?: Answering): { text: string; offer?: Stands['offer'] }
   /** Says one option back, short and in their language, as a question that their next yes answers. [isHeard]: as what they most
@@ -146,18 +145,17 @@ export function openAsksBack(talk: Talking): AsksBack {
     const of = new Set([...(d ? [d, ...d.also ?? []].map((one) => one.agent) : []), ...namedIn(agents, `${last.heard} ${last.said}`).map(({ id }) => id)])
     return of.size > 0 && !of.has(agent.id)
   }
-  const whoToTell = (message: string, near: ReturnType<typeof itAs>): string => SAID[saysStop(message) || saysStop((near && actOf(near)) ?? '') ? 'whichStops' : 'whichOne'][talk.tongue]
+  const whoToTell = (message: string): string => SAID[saysStop(message) || saysStop(plain(message).replace(/^.*? (?=(?:stop|dừng|ngừng)(?: |$))/u, '')) ? 'whichStops' : 'whichOne'][talk.tongue]
   const offerOf: AsksBack['offerOf'] = async (turn, text, mark, mayAsk) => {
     const agents = talk.reader.agents().filter(({ state }) => state !== 'gone' && state !== 'stopped'), names = agents.map(({ id }) => talk.nameOf(id)), { asked } = turn
     // "Garden or Shop?" of the model's own, to "Tell it to stop.": "Yes." had sent it to both, or had answered what was open before.
-    const whichOf = mark === undefined && !turn.sent.length ? sentences(text).at(-1) : undefined, among = whichOf !== undefined && asksWhichOf(whichOf, names) ? itAs(turn.heard, namedIn(agents, whichOf).map(({ id }) => id)) : undefined
-    if (among) return { text, near: among }
+    const whichOf = mark === undefined && !turn.sent.length ? sentences(text).at(-1) : undefined
+    if (whichOf !== undefined && (saysIt(turn.heard) || saysThem(turn.heard)) && asksWhichOf(whichOf, names)) return { text, which: true }
     // "Should I tell it to stop?" names nobody, and the "Yes." to it went to the one whose question was open (2027-01-01): it is asked with the name, or whom they mean is.
     const bare = mark === undefined && !turn.sent.length && !namedIn(agents, text).length ? sentences(text).findLast((one) => itTold(one) !== undefined && !(asked && isItsQuestion(asked, one))) : undefined
     if (bare !== undefined) {
       const just = justOf(agents, { heard: 'ask it', ...talkOfWhom(turn) })
-      const near = just === undefined ? itAs(turn.heard, []) : undefined
-      if (just === undefined) return { ...(near && { near }), text: [text.replace(bare, ' ').replace(/\s+/gu, ' ').trim(), whoToTell(turn.heard, near)].filter(Boolean).join(' ') }
+      if (just === undefined) return { which: true, text: [text.replace(bare, ' ').replace(/\s+/gu, ' ').trim(), whoToTell(turn.heard)].filter(Boolean).join(' ') }
       text = text.replace(bare, itTold(bare)!(talk.nameOf(just)))
     }
     const isLoose = (one: string): boolean => names.some((name) => passesOn(one, name)) || (offersToAsk(one) && !hasThemDo(one) && tellAsked(one, names) === undefined)
@@ -574,8 +572,7 @@ export function openAsksBack(talk: Talking): AsksBack {
    *  option that nobody had said (2026-12-29). */
   const askWhich: AsksBack['askWhich'] = (turn, message, some) => {
     // A "Yes." to that is to none of them, nor to what was open before: that had sent an older answer.
-    const near = some?.n === 2 ? undefined : itAs(turn.heard, some?.agents ?? [])
-    return talk.finish(turn, some ? whichSaid(some.agents.map(talk.nameOf), talk.tongue, some.n) : whoToTell(message, near), { heardBySession: true, ...(near && { near }) })
+    return talk.finish(turn, some ? whichSaid(some.agents.map(talk.nameOf), talk.tongue, some.n) : whoToTell(message), { heardBySession: true, which: true })
   }
   const askWhether = async (turn: Answering, d: Decision, isBare = isYesOrNo(turn.heard) || agrees_(turn.heard)): Promise<void> => {
     if (!isBare) return await talk.finish(turn, tellSaid(talk.whoHas(d.id), turn.heard, talk.tongue), { offer: { agent: d.agent, words: turn.heard, decision: d.id } })
