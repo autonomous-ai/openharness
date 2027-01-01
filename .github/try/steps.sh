@@ -3,12 +3,14 @@ no() { ! has "$1"; say $? "$2"; }
 signed() { see "$1"; no "Continue with" "$1: no sign-in asked"; want Machines "$1: the computers are there"; no "Setting up" "$1: nothing set up again"; }
 snap() { screencapture -x -R 0,0,1024,768 "$work/now.png"; "$L" words "$work/now.png" 2>/dev/null >"$work/words"; }
 # The words in the bar of tabs, from left to right.
-tabs() { snap; awk '$2>34 && $2<60 && $1>90 && $1<930' "$work/words" | sort -n | cut -d' ' -f3- | tr '\n' '|'; }
+tabs() { snap; awk '$2>34 && $2<60 && $1>90 && $1<930' "$work/words" | sort -n | cut -d' ' -f3- | sed -E 's/ [^ ]*[A-Z0-9%][^ a-z]*$//; s/^New$/New Tab/' | tr '\n' '|'; }
 plus() { "$L" key 17 cmd; sleep 2; }
 pill() {
   snap; local y; y="$(grep -F 'Claude Code' "$work/words" | head -1 | cut -d' ' -f2)"; [ -n "$y" ] || { echo "note  no form"; return 1; }
   read -r x y _ <<<"$(awk -v y="$y" '$2>y-12 && $2<y+12' "$work/words" | sort -n | sed -n "$1p")"; "$L" click "$x" "$y"; sleep 1.5
 }
+# The list of engines may come a moment later the first time.
+codex() { local i; for i in 1 2 3 4; do pill 1; sleep "$i"; snap; grep -qiF Codex "$work/words" && { tap Codex; sleep 1; return 0; }; "$L" key 53; sleep 1; done; see no-codex; return 1; }
 now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
 # A click, then the screen again and again: when do these words stand on it?
 quick() { # name, words, x, y
@@ -44,20 +46,20 @@ end_by() { # version, quit|close
 again() { begin; signed "$1"; t="$(tabs)"; [ "$t" = "$tabs" ]; say $? "$1: the tabs are as they were ($t)"; }
 echo "=== the version before, signed in"; begin; signed "start-$before"
 tap "What would you like to work on?"; "$L" type "hello there"; sleep 1; tap "New Harness"; sleep 10; see "$before-claude"; want "hello there" "a Claude Code agent works"
-plus; pill 1; tap Codex; sleep 1; tap "What would you like to work on?"; "$L" type "good day"; sleep 1; tap "New Harness"; sleep 10; see "$before-codex"; want "good day" "a Codex agent works"
-lists "$before" Codex gpt; "$L" key 18 cmd; sleep 1.5; lists "$before" Claude Opus
+plus; codex; tap "What would you like to work on?"; "$L" type "good day"; sleep 1; tap "New Harness"; sleep 10; see "$before-codex"; want "good day" "a Codex agent works"
+lists "$before" Codex GPT; "$L" key 18 cmd; sleep 1.5; lists "$before" Claude Opus
 plus; see "$before-three"; tabs="$(tabs)"; echo "note  the tabs: $tabs"
 end_by "$before" quit
 echo "=== updated"; install "$address" "$version"; again "start-$version"
 "$L" key 18 cmd; sleep 2; see "$version-claude"; want "hello there" "the Claude Code agent is there"; lists "$version" Claude Opus
-"$L" key 19 cmd; sleep 2; see "$version-codex"; want "good day" "the Codex agent is there"; lists "$version" Codex gpt
+"$L" key 19 cmd; sleep 2; see "$version-codex"; want "good day" "the Codex agent is there"; lists "$version" Codex GPT
 # Typed fast while the log is written: 20 sentences, and the log grows meanwhile.
 typed="$(for i in $(seq 101 120); do printf 'w%s the quick brown fox ' $i; done)end"; log="$(ls -t "$app_home"/.harness/logs/app-*.log | head -1)"; was="$(wc -l <"$log")"
 "$L" click 400 400; "$L" type "$typed"; sleep 3; see "$version-typed"; echo "log   lines while typing: $was to $(wc -l <"$log")"
 said="$(curl -s 127.0.0.1:19564/screens | tr -d ' \n│')"; grep -qF "$(tr -d ' ' <<<"$typed")" <<<"$said"; say $? "$version: ${#typed} letters typed into the agent, whole and in order"
 "$L" key 36; sleep 4; see "$version-sent"
 echo "=== new agents on $version"; plus; tap "What would you like to work on?"; "$L" type "a new one"; sleep 1; tap "New Harness"; sleep 10; see "$version-new-claude"; want "a new one" "a new Claude Code agent works"
-plus; pill 1; tap Codex; sleep 1; tap "What would you like to work on?"; "$L" type "one more"; sleep 1; tap "New Harness"; sleep 10; see "$version-new-codex"; want "one more" "a new Codex agent works"
+plus; codex; tap "What would you like to work on?"; "$L" type "one more"; sleep 1; tap "New Harness"; sleep 10; see "$version-new-codex"; want "one more" "a new Codex agent works"; lists "$version" NewCodex GPT
 tabs="$(tabs)"; echo "note  the tabs: $tabs"
 for how in close quit close quit; do end_by "$version" "$how"; again "after-$how"; done
 echo "log   lines of its own faults:"; grep -hE ' (WARN|ERROR) ' "$app_home"/.harness/logs/app-*.log | cut -d' ' -f3- | cut -c1-150 | sort | uniq -c | sort -rn | head -12
