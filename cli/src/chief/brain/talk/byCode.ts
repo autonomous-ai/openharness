@@ -61,7 +61,7 @@ import { otherThing, thingChosen, twoSaid } from '../otherThing.js'
 import { withChange } from '../withChange.js'
 import { yesWords } from '../ownOffer.js'
 import { tellsOfThemselves } from '../settled.js'
-import { keepsPart, insteadOf, insteadWith, goesOf, hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, keyOf, limitOf, limitsIt, limitsNot, saysWhatStays, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst, yesInItsWords, yesWithMore, sendsIt } from '../second.js'
+import { sparesPart, keepsPart, insteadOf, insteadWith, goesOf, hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, keyOf, limitOf, limitsIt, limitsNot, saysWhatStays, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst, yesInItsWords, yesWithMore, sendsIt } from '../second.js'
 import { dueSaid, asksDeadline, asksOnly, asksWho, deadlineSaid, namesDue, saidTimeOf, spokeOfTime, tooLateSaid } from '../deadline.js'
 import { againAt, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
@@ -916,7 +916,10 @@ export function openByCode(talk: Talking): ByCode {
     const word = optionSaid(turn, it)
     const plainly: Said | undefined = added ?? (word !== undefined ? { is: word } : undefined) ?? (isBare && isYes(turn.heard) ? { is: 0 } : isBare ? { is: 1 } : undefined)
     const telling = turn.toldNow === undefined && !plainly ? talk.delivery.settled(turn, it.own?.agents ?? [asked!.agent], it.q) : undefined
-    const read = plainly ?? await talk.said(turn, it), said = plainly ?? (read && await stated(turn, it.q, read))
+    const read = plainly ?? await talk.said(turn, it)
+    let said = plainly ?? (read && await stated(turn, it.q, read))
+    // "The soups should stay.", read as no answer: the model asked in its own words what they meant, and their yes to that was asked about once more (2027-01-01).
+    if (!it.own && asked && !isIdea(asked) && said !== 'back' && (!said || said.is === 'else') && sparesPart(turn.whole ?? turn.heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`)) { said = { is: 'own' }; turn.code.push('they want a part of it kept: that is their answer, in their own words') }
     // "Correct." behind "Told Docs" had answered what Docs had asked two orders before: a yes or a no alone is none to that, whoever reads it (2027-01-01). A nod is for what they
     // heard and gets no word, as the older question had come again at each of those; a yes or a no has it put again.
     if (!it.own && asked && !turn.signal.aborted && !turn.before.includes('?') && talk.past.at(-1)?.sent?.some(({ ok, decision }) => ok && decision !== asked!.id)) {

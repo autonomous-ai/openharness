@@ -484,6 +484,8 @@ const REMOVES = /(?:^| )(?:delete|remove|erase|clear|drop|throw|wipe|trash|clean
 export const saysWhatStays = (words: string, question: string): boolean => (limitOf(words) ?? words).split(/[,.;!?…]+/u).some((one) => { const said = plain(one); return STAYS.test(said) || (WANTS_KEPT.test(said) && !NO_NEED.test(said)) || (REMOVES.test(plain(question)) && NEEDS.test(said) && !NO_NEED.test(said)) })
 /** And what stays is a part of it, or something that [of], all that they were asked, has no word for: "I want to keep the soups.", to "Delete the old dishes, or keep them?", is none of the two. */
 export const keepsPart = (words: string, of: string): boolean => saysWhatStays(words, of) && !within(words, `${of} yes no want wants like need needs have has should must keep leave spare stay stays remain muốn cần phải nên giữ chừa`)
+/** A part of what the question takes away is to stay: that answers it, whatever else is read into it. Only the words that say so count: "Sure, delete it. Actually, keep it." keeps all. */
+export const sparesPart = (words: string, of: string): boolean => REMOVES.test(plain(of)) && !isQuestion(words) && (limitOf(words) ?? words).split(/[,.;!?…]+/u).some((one) => { const said = plain(one); return (STAYS.test(said) || (WANTS_KEPT.test(said) && !NO_NEED.test(said))) && keepsPart(one, of) })
 /** They said a yes, and a limit beside it that no option says: it has to stand in what they are asked back. "They only take up space" is none. */
 const someOf = (all: string, leads: RegExp): boolean => all.split(/[,.;!?…]+|\s(?=(?:but|nhưng)\s)/iu).some((one) => leads.test(plain(one)))
 export const limitsNot = (words: string): boolean => someOf(limitOf(words) ?? '', LEADS_NOT)
