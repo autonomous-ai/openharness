@@ -2,11 +2,14 @@
 import { errorKind } from '../../../lib/log.js'
 import { finishOf } from '../../listen/presence.js'
 import { isOpen } from '../check.js'
-import { content } from '../heard.js'
+import { stopsThat } from '../change.js'
+import { content, isNo, plain, wantsQuiet } from '../heard.js'
 import { mentioned, NAMED, namedIn, tellable } from '../names.js'
 import { isCame, NOT, ownReport, reportSaid, type Report } from '../report.js'
 import type { Exchange } from '../brief.js'
 import type { Clip } from '../voice.js'
+import { asksLater } from '../when.js'
+import { drops, holdsBack, saysEnough } from '../words.js'
 import { standsOf, type Talking } from './talking.js'
 
 export interface OwedAnswers {
@@ -29,10 +32,16 @@ export interface OwedAnswers {
   /** Whether [clip], which is over, told one and no sound of it was made: they answer what they had heard before it. It is said at the next pause, unless they spoke over it. */
   dropped(clip: Clip): boolean
   /** Words of theirs came. One that was dropped for them is begun once more behind them, as one "Mm." had lost them the answer, and not a third time: five in a row had met their next question
-   *  (both 2027-01-01). It is owed still as they ask. */
-  spokenOver(): void
+   *  (both 2027-01-01). It is owed still as they ask. [all]: what they said in full. "Not now." is a no to it. */
+  spokenOver(all?: string): void
   /** It was the voice that went under clip [id]. */
   voiceless(id: number): void
+}
+
+/** "Not now.", "Later.", "Stop.": they want none of what has just begun. "Hold on." and "Wait." are only to have the word. */
+const isNotNow = (words: string): boolean => {
+  const said = plain(words)
+  return !words.includes('?') && (isNo(words) || stopsThat(words) || wantsQuiet(words) || asksLater(words) || holdsBack(said) || drops(said) || saysEnough(said) || /^(?:please )?(?:tell me|say (?:it|that)) (?:later|another time)(?: please)?$/u.test(said))
 }
 
 /** So long after it was done it is no news that they wait for. */
@@ -109,6 +118,8 @@ export function openOwed(talk: Talking): OwedAnswers {
   /** What they spoke over once, and when that last was: they may say more, and it had begun anew on top of that. */
   const spoken = new Set<string>()
   let overAt = 0
+  /** What they are speaking over: a guess at their words is not all of them. */
+  let cut: string[] = []
   /** What was so as one was dropped: until something of it is new they are at their words, or there is no voice. */
   let since: Pick<Talking, 'speaking' | 'newest'> | undefined
   const tells = async (rows: Report[]): Promise<void> => {
@@ -144,11 +155,14 @@ export function openOwed(talk: Talking): OwedAnswers {
     since = { speaking: talk.speaking, newest: talk.newest }
     return true
   }
-  const spokenOver = (): void => {
+  const spokenOver = (all?: string): void => {
     // A microphone that opened since is another silence.
     if (over && over.speaking === talk.speaking) for (const id of over.rows) { if (!spoken.has(id)) spoken.add(id); else if (!talk.begun.raised.has(id)) talk.raise(id, talk.now(), true) }
-    if (over) overAt = talk.now()
+    if (over) { overAt = talk.now(); cut = over.rows }
     over = undefined
+    if (all === undefined) return
+    if (isNotNow(all)) for (const id of cut) if (!talk.begun.raised.has(id)) talk.raise(id, talk.now(), true)
+    cut = []
   }
   const voiceless = (id: number): void => { if (over?.id === id) over = undefined }
   return { owedNow, toldIn, heardAlready, stillDone, owedSaid, isOldNews, tellsOwed, dropped, spokenOver, voiceless }

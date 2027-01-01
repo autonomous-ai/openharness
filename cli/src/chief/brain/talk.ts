@@ -2251,7 +2251,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           return go(talk.listenOn(undefined, line.heard.id))
         }
         if (left) room.heardChief()
-        if (heard) { readOf(heard); talk.spokenOver() }
+        if (heard) { readOf(heard); talk.spokenOver(heard) }
         // What they say now may be that again, or its opposite.
         if (heard) talk.owes()
         const { cutOff, whole, all } = joined(heard, said, isAnother), stops = isHalf && !isPickAlone(heard)

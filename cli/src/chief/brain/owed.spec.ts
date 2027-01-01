@@ -119,6 +119,26 @@ describe('the answer to what Chief asked for them', () => {
     await say(words); await heardAll(); talk.line({ speaking: true }); await pass(10_000); await heardAll(); await pass(10_000)
     expect(clips(from).split('40 pages').length - 1).toBe(1)
   })
+  it.each(['Not now.', 'Not now, please.', 'Later.', 'Maybe later.', 'Tell me later.', 'Stop.', 'Stop it.', 'No.', 'Never mind.', 'Enough.', 'Để sau.', 'Dừng.'])('"%s" over its beginning is a no: it does not come again by itself, and is there as they ask', async (words) => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    talk.line({ speaking: true }); answers(ROWS[0].answer); await pass(4_000)
+    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: false } }); says = ''
+    const from = devices.clips.length, first = words.split(' ')[0]!
+    talk.line({ perhaps: { id: 'no', text: first } } as Parameters<Talk['line']>[0]); await pass(300)
+    talk.line({ perhaps: { id: 'no', text: words } } as Parameters<Talk['line']>[0]); talk.line({ heard: { id: 'no', text: words } }); await pass(300)
+    talk.line({ speaking: true }); await pass(20_000); await over(); await pass(10 * 60_000)
+    expect(clips(from)).not.toContain('40 pages')
+    talk.line({ touch: 'talk' })
+    expect(await say('What did Falcon say?')).toContain('40 pages')
+  })
+  it.each(['No, what did it say?', 'Not now? What did it say?', 'It opens at five.', 'Wait.'])('but "%s" is none', async (words) => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    talk.line({ speaking: true }); answers(ROWS[0].answer); await pass(4_000)
+    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: false } }); says = ''
+    const from = devices.clips.length
+    talk.line({ heard: { id: 'small', text: words } }); await pass(300); if (devices.clips.length > from) await heardAll(); talk.line({ speaking: true }); await pass(10_000)
+    expect(clips(from)).toContain('40 pages')
+  })
   it.each(['Mm.', 'And then', 'Hold on.'])('and never on top of what they say next: "%s"', async (words) => {
     await asks(ROWS[0].question, ROWS[0].first); await heardAll()
     talk.line({ speaking: true }); answers(ROWS[0].answer); await pass(4_000)
