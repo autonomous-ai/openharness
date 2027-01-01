@@ -176,6 +176,8 @@ const VOICES = 10
 const LATE_MS = 5_000
 /** "The pinwheel. Or": they are not sure of it, and are asked for the rest. */
 const DOUBTS_IT = /^(?:or|if|unless|hay|hoặc|nếu)(?![\p{L}\p{N}])/iu
+/** Who tells Chief something goes on within this, and had told it something among so many of their last. */
+const TELLS_ON_MS = 20_000, TELLS_IN = 3
 /** The judge is clearly against it: of nineteen that they said again themselves in 18 made-up days, none was to send anything. */
 const AGAINST = -2
 const WENT_ON = 'they went on, so this is not answered any more'
@@ -687,6 +689,24 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     && !((saidHere().at(-1)?.sent?.length ?? 0) > 0 && STOPS.test(plain(turn.heard))) && !isSaidAgain(turn.heard) && (isOfElse(turn) || (isYesOrNo(turn.heard) && askedAfter !== undefined && askedAfter === talk.before))
   /** "I deleted it, Mum, the photo's gone" was put into Chief's question, and a yes to that sent it (2026-12-30). */
   const callsAnother = (turn: Answering): boolean => !(turn.isNamed === true || callsChief(turn.heard, turn.whole)) && (turn.before.endsWith('?') || (room.isOfMany() && hasAsked(turn.before, turn.stands))) && callsSomebody(turn.heard, talk.reader.agents())
+  /** The first behind their touch of the light, with nobody else heard: there is nobody but Chief to tell something. "I talked to my sister about the summer." was for the room to the
+   *  judge, at -5, 3 times of 3 (2027-01-01). What asks or orders ("Are we going for lunch?") is left to the judge. Somebody called by name, a voice from further away and a call are somebody else all the same. */
+  const isOnlyVoice = (turn: Answering): boolean => turn.isFresh === true && (isStory(turn.heard) || namesIn(turn.heard).length > 0) && nearer(turn.loud, louds()) > FAR && !room.isOfMany() && !room.hasOthers() && !room.saidSince(touchedAt)
+    && !turn.isCall && !turn.mayBeCall && !callsSomebody(turn.whole ?? turn.heard, talk.reader.agents()) && namesSomebody(turn.whole ?? turn.heard, talk.reader.agents()) === undefined
+  /** They tell something, and ask or order nothing: "She wants to rent a house by the lake.", "I might go with them.". */
+  const isStory = (heard: string): boolean => plain(heard).split(' ').length > 2 && !asksSomething(heard) && !isOrder(heard) && !isForChief(heard) && !isYesOrNo(heard) && !isHum(heard) && !saysBye(heard)
+  /** "Two weeks.", to "How long will she stay?". */
+  const isShort = (heard: string): boolean => plain(heard).split(' ').length <= 2 && !asksSomething(heard) && !isOrder(heard) && !isForChief(heard) && !isHum(heard) && !isNoise(heard) && !saysBye(heard)
+  /** "Hi Chief.": what they tell behind it is for Chief as well. */
+  const isGreeting = (heard: string): boolean => /^(?:hi|hey|hello|good (?:morning|afternoon|evening)|(?:xin )?chào)(?: (?:there|chief|em))?$/u.test(plain(heard))
+  /** And go on with what they told Chief, in the same voice, right behind its answer, with nobody else heard in this talk: the judge had each next sentence for the room (2027-01-01). */
+  const goesOnTelling = (turn: Answering): boolean => {
+    const { before, talking } = talk, last = saidHere().at(-1), words = turn.whole ?? turn.heard
+    // With something of an agent's before them, or read back, the judge says whose it is.
+    return !isChiefsTalk && turn.asked === undefined && turn.second === undefined && before?.second === undefined && talking !== undefined && before !== undefined && before.at >= talking.at && turn.from - before.at < TELLS_ON_MS && last !== undefined && !last.sent?.length && (isStory(last.heard) || (!isOrder(last.heard) && namesIn(last.heard).length === 0))
+      && saidHere().slice(-TELLS_IN).some((one) => one.said !== '' && (isStory(one.heard) || isGreeting(one.heard))) && (isStory(turn.heard) || (isShort(turn.heard) && before.text.trim().endsWith('?'))) && nearer(turn.loud, louds()) >= 0 && !room.isOfMany() && !room.hasOthers() && !room.saidSince(talking.at) && (talking.passedAt ?? 0) < talking.at
+      && !turn.isCall && !turn.mayBeCall && !callsSomebody(words, talk.reader.agents()) && namesSomebody(words, talk.reader.agents()) === undefined
+  }
   /** What speaks for Chief beside the judge's word: they say again what had got silence, or it is the first after a touch that was to talk, with nobody else heard since; the
    *  voice; and what else was heard here. */
   const weighed = (turn: Answering, wasPassed: boolean): { voice: number; seen: number; near: number; lean: number; isSofter?: true } => {
@@ -928,6 +948,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (sure < 0 && voice > FAR && !isMany && !room.hasOthers() && saidHere().length > 0 && !isToAnother && !isToThem && !callsSomebody(turn.heard, talk.reader.agents()) && namesTheirs(turn)) {
       turn.code.push(`its words alone speak against it (${odds.toFixed(1)}), and in a talk with nobody else heard it names an agent of theirs or steers Chief: it is for Chief, and what it would send is asked first`)
       turn.isToChief = turn.isNamedHere = true
+      turn.vague = turn.forRoom = turn.isDoubt = undefined
+      doubtsWhose(true)
+      return true
+    }
+    const isOn = sure < 0 && !turn.isToChief && !isToAnother && !isToThem && goesOnTelling(turn)
+    if (isOn || (sure < 0 && !turn.isToChief && !isToAnother && !isToThem && isOnlyVoice(turn))) {
+      turn.code.push(`its words alone speak against it (${odds.toFixed(1)}), and ${isOn ? 'they go on with what they told Chief' : 'it is the first behind their touch'}, with nobody else heard: it is for Chief, and what it would send is asked first`)
+      turn.isToChief = true
       turn.vague = turn.forRoom = turn.isDoubt = undefined
       doubtsWhose(true)
       return true

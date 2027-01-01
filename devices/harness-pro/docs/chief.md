@@ -116,6 +116,9 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    it. What is for the room gets silence.
    An order behind a word to somebody who wants them just now ("Greta, one second. Tell Pixel to make the button round.") is read without that word (`orderBehind` in `brain/room.ts`).
    In a talk with nobody else heard, words that name an agent of theirs or steer Chief are never met with silence for the words alone: they are for Chief, and what they would send is asked first.
+   So is the first that somebody says behind their touch, with nobody else heard: they may just tell something ("I talked to my sister about the summer.", `isOnlyVoice`). Not so where it
+   calls somebody by name, comes from further away, or is a call; and in a talk that goes on two people may turn to each other, so there the judge is heard where it is sure.
+   What they tell on behind Chief's answer to that is for Chief too ("She wants to rent a house by the lake.", `goesOnTelling`): in the same voice, within 20 s, with nothing of an agent's before them and nobody else heard in the talk. So is a word or two to what Chief asked them back. What asks, orders or calls somebody by name is left to the judge.
    A voice 9 dB or more under the one Chief had talked with in the last 30 seconds, since the last touch, is the room's whatever its words are taken for, but where it names Chief or an
    agent, steers Chief, begins with a yes or a no, or says the same once more. Behind another Chief's words an order to an agent of theirs that stands whole is as sure as the
    recognizer is of it; anything else that is left there is doubted, and the step says why (`doubtedBeside` in `brain/room.ts`). What stands whole goes six

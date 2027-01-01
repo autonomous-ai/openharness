@@ -158,6 +158,67 @@ describe.each(Object.keys(STANDS))('right behind %s, nothing they say meets sile
   })
 })
 
+// "I talked to my sister about the summer." behind their touch, alone at home: the judge had it for the room at -5, and it met silence 3 times of 3 (2027-01-01).
+describe('who opened the talk themselves, and is the only voice', () => {
+  const taps = async (): Promise<void> => { talk.line({ touch: 'talk' }); await pass(100); odds = -5; isSo = true; gives = '<say>That sounds nice.</say>' }
+  const TELLS = ['I talked to my sister about the summer.', 'My sister is coming on Friday.', 'I had a long day.', 'The weekend was lovely.', 'Hôm qua tôi nói chuyện với chị tôi về mùa hè.', 'Hôm nay mệt quá.']
+  it.each(TELLS)('is heard, whatever the judge says: "%s"', async (words) => {
+    await taps(); expect(await say(words)).toBe('That sounds nice.'); expect(devices.sends).toEqual([])
+  })
+  it('and so behind a second touch in the same talk', async () => {
+    await taps(); await say(TELLS[0]!); await taps(); expect(await say(TELLS[1]!)).toBe('That sounds nice.')
+  })
+  it('and so is what they tell on, sentence after sentence, and behind a question of theirs', async () => {
+    await taps(); await say(TELLS[0]!)
+    for (const words of ['She wants to rent a house by the lake.', 'What do you think?', 'She has saved up for it.']) { odds = words.endsWith('?') ? 3 : -5; expect(await say(words)).toBe('That sounds nice.') }
+    expect(devices.sends).toEqual([])
+  })
+  it.each([
+    'I might go with them.', 'I want to go there too.', 'Maybe I should go with them.', 'I think she is right.', 'You would like her.', 'You know how she is.', 'No, she is older than me.', 'Well, yes, it is far.', 'Yes, she told me about the lake.',
+    'She planted roses in the garden.', 'Tôi cũng muốn đi.',
+  ])('and so is "%s", and what comes behind it', async (words) => {
+    await taps(); await say(TELLS[0]!); expect(await say(words)).toBe('That sounds nice.'); expect(await say('She wants to rent a house by the lake.')).toBe('That sounds nice.'); expect(devices.sends).toEqual([])
+  })
+  it.each(['Two weeks.', 'In June.', 'Really lovely.', 'Hai tuần.'])('and so is a word or two to what Chief asked them back: "%s"', async (words) => {
+    await taps(); gives = '<say>How long will she stay?</say>'; await say(TELLS[0]!); gives = '<say>That sounds nice.</say>'
+    expect(await say(words)).toBe('That sounds nice.'); expect(await say('She wants to rent a house by the lake.')).toBe('That sounds nice.'); expect(devices.sends).toEqual([])
+  })
+  it.each(['Hi Chief.', 'Hello.', 'Good morning, Chief.', 'Chào Chief.'])('and so is what they tell behind "%s"', async (words) => {
+    await taps(); odds = 4; await say(words); odds = -5; expect(await say(TELLS[0]!)).toBe('That sounds nice.')
+  })
+  it.each(['Are we going for lunch?', 'Could you open the window please?', 'Who took my mug?', 'Send me that file when you have it.', 'Okay, see you tomorrow.'])('what asks or orders there is left to the judge: "%s"', async (words) => {
+    await taps(); expect(await say(words)).toBe(''); expect(devices.sends).toEqual([])
+  })
+  it.each([['Did she like the house?', 'a question'], ['Greta, the kettle is on.', 'a name']])('"%s" behind it is left to the judge: %s', async (words) => {
+    await taps(); await say(TELLS[0]!); expect(await say(words)).toBe('')
+  })
+  it('and so is what is told behind a question about an agent', async () => {
+    await taps(); odds = 4; await say('How is Site?'); odds = -5; expect(await say('They moved the desk over there.')).toBe('')
+  })
+  it('a model that has nothing to say to it owes them a word', async () => {
+    await taps(); gives = '<say></say>'; expect(await say(TELLS[0]!)).not.toBe('')
+  })
+  it('an order is asked first, as the judge speaks against it', async () => {
+    await taps(); gives = '<say></say>'
+    expect(await say('Tell Site to sweep the yard.')).toMatch(/\?$/); expect(devices.sends).toEqual([])
+  })
+  it.each(['Greta, did you call the dentist?', 'I deleted it, Mum, the photo is gone.', 'Minh ơi, người ta đợi kìa.'])('not where they call somebody by name: "%s"', async (words) => {
+    await taps(); expect(await say(words)).toBe('')
+  })
+  it('not from further away than they are', async () => {
+    const at = async (text: string, loud: number): Promise<string> => { const from = devices.clips.length; talk.line({ heard: { id: randomUUID(), text, ms: 2_000, loud } }); await pass(8_000); return devices.clips.slice(from).map((one) => one.text).join(' ') }
+    await taps(); odds = 4; await at('How is Site?', -20); await at('And how is Garden?', -20)
+    await taps(); expect(await at(TELLS[0]!, -40)).toBe('')
+  })
+  it('not with others in the room', async () => {
+    await wasMany(); await taps(); expect(await say(TELLS[0]!)).toBe('')
+  })
+  it('not in a talk that Chief began, which the room may go on beside', async () => {
+    await opens(); odds = -5; gives = '<say>That sounds nice.</say>'
+    expect(await say(TELLS[0]!)).toBe('')
+  })
+})
+
 describe('they ask for quiet', () => {
   it.each(['Quiet for an hour.', 'Be quiet for an hour, please.', 'Im lặng một tiếng nhé.'])('"%s": it is at once, and nothing new comes until then', async (words) => {
     talk.line({ touch: 'talk' }); await pass(100); gives = '<say>[calm] Garden is still at work on the map.</say>'; await say('How is Garden doing?')
