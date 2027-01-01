@@ -1,0 +1,41 @@
+/**
+ * What they said of a part, to a question that is still open: it stands with that question until it is settled. "The girl still needs the beach folder." "So keep that one, and delete the rest?" "Yes."
+ * had read back "delete the nine folders?", made of the option alone, and the yes to that deleted them all (2027-01-01).
+ */
+import type { Decision } from '../types.js'
+import { content, isOrder, isQuestion, isYesOrNo, plain, shares, within, type Tongue } from './heard.js'
+import { wantsAll } from './narrows.js'
+import { sentences } from './speech.js'
+import { behindAnswer, isMore, limitsIt, REMOVES, staysOf } from './second.js'
+
+type Asked = Pick<Decision, 'question' | 'spoken' | 'options'>
+const LEAVES = /(?:^| )(?:nothing (?:is|gets|goes)|hold|for now|not yet|wait|để sau|khoan|đợi|chờ|hoãn)(?= |$)/u
+/** "The beach folder can go.", to "Delete the nine folders?": what goes, and no part that stays. */
+const GOES = [/^(?:(?:only|just) )?(.+?) (?:can|may|could|should) go$/iu, /^(?:I am|I['’]m|we are|we['’]re) done with (.+)$/iu, /^(?:I|we) (?:don['’]t|do not|no longer) need (.+?)(?: any ?more| any longer)?$/iu, /^(?:chỉ |mỗi )?(.+?)(?: thì)? (?:bỏ|xóa|xoá) (?:được|đi)(?: rồi)?$/iu, /^(?:anh |em |mình |tôi )?không cần (.+?)(?: nữa)?$/iu]
+const ofIt = ({ question, spoken, options }: Asked): string => `${question} ${spoken} ${options.join(' ')}`
+/** What a yes is to: the last sentence, behind its dash. "So I'll hold it — should the page go online without that?" holds nothing off. */
+const lastOf = (before: string): string => sentences(before).at(-1)?.split(/\s[–—-]\s/u).at(-1) ?? ''
+const newIn = (part: string, d: Asked): string => { const of = new Set(content(ofIt(d))); return content(part).filter((word) => !of.has(word)).join(' ') }
+
+/** Chief's sentence speaks of that part. */
+export const speaksOf = (d: Asked, part: string, before: string): boolean => shares(newIn(part, d), before)
+/** Chief's own sentence [before] leaves all of it as it is, or for later: a yes to that is a yes to no part of the order. */
+export const leavesAll = (d: Asked, before: string): boolean => LEAVES.test(plain(lastOf(before))) || ['all', 'unsure'].includes(staysOf(lastOf(before), ofIt(d)) ?? '')
+/** Their words as they stand behind the order: what goes is all that goes. */
+function asPart(one: string, d: Asked, tongue: Tongue): string {
+  const goes = REMOVES.test(plain(ofIt(d))) ? GOES.map((way) => way.exec(one)?.[1]).find((it) => it !== undefined) : undefined
+  return goes === undefined ? one : `${tongue === 'vi' ? 'nhưng chỉ' : 'but only'} ${goes.replace(tongue === 'vi' ? /^\p{Lu}(?=\p{Ll}+ \p{Ll})/u : /^(?:The|That|Those|This|These|My|Our)(?= )/u, (word) => word.toLowerCase())}`
+}
+/** Their words of a part of [d], in what was said since it was put to them. "Delete all of them." ends that, and so does a no to the whole. */
+export function standsWith(d: Asked, since: ReadonlyArray<{ heard: string; said: string }>, tongue: Tongue): string | undefined {
+  const of = ofIt(d), words: string[] = []
+  for (const { heard, said } of since) {
+    const one = behindAnswer(heard).trim().replace(/[\s.!…]+$/u, ''), stays = staysOf(heard, of)
+    if (stays === 'all' || wantsAll(heard)) { words.length = 0; continue }
+    if (!isMore(one) || isYesOrNo(heard) || isQuestion(heard) || within(one, of) || (stays === undefined && isOrder(one))) continue
+    // Where no rule knows it for a limit, Chief took it up in its own sentence.
+    const isNew = newIn(one, d), part = asPart(one, d, tongue)
+    if ((stays !== undefined || limitsIt(heard) || (isNew !== '' && shares(isNew, said))) && !words.some((had) => plain(had) === plain(part))) words.push(part)
+  }
+  return words.length ? words.join(', ') : undefined
+}
