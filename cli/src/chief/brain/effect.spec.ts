@@ -309,6 +309,12 @@ describe('how the model is asked', () => {
     await askedFor(1); answers(open[0]!, 'never')
     expect([(await odds)! > 0, open.length]).toEqual([true, 1])
   })
+  // One in some hundred comes after two seconds: the read-back that it cost took them ten (2027-01-01).
+  it('one that comes after more than two seconds still counts', async () => {
+    const since = Date.now(), odds = effectOf({ chosen: 'Sort the guests by table' }, access(), never)
+    await askedFor(2); await expect.poll(() => Date.now() - since, { timeout: 4_000 }).toBeGreaterThan(2_200)
+    answers(open[1]!, 'undo'); expect(await odds).toBeLessThan(0)
+  })
   it('with none at all it is still nobody who could say', async () => { expect(await effectOf({ chosen: 'Sort the guests by table' }, access(), never, 900)).toBeUndefined() })
   /** The two questions, whichever came first: [first] whether it can be taken back, [guard] whether something protects less. */
   // "Delete the drafts at six" went at once, one time of five: a model took it for a draft of the agent's own (2026-12-31).

@@ -344,7 +344,7 @@ function isRelease(hold: ImageHold, key: string, release: FirmwareRelease): bool
 }
 
 /**
- * The wait before trying the plug-in's lane again, doubling to the cap: the same backoff as the lane's own reconnect
+ * The wait before trying the plug-in's lane again, doubling to the cap, as the lane's own reconnect does
  * (deviceLink.ts reconnectLater). Diego, 11-01: a first open lost to a refresh that failed in a network blip was
  * never tried again, and the wheel had no other Mac until the dial was replugged.
  */

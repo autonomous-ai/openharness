@@ -14,11 +14,12 @@
  */
 import { readFileSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { LaneOpened, LaneSeal, LaneSealed } from '../core/api.js'
 import { FAKE_COMPUTER_NAME } from '../__fixtures__/computerNameFake.js'
 import { DeviceLink, NOT_CONNECTED, type DeviceFrame } from './deviceLink.js'
+import { passes } from '../testing/passingClock.js'
 import { VERSION } from '../version.js'
 
 // A computer's name that is not its hostname, so the device-ws label shows which one it sends.
@@ -111,6 +112,8 @@ function fakeSeal() {
 
 const links: DeviceLink[] = []
 const servers: Array<{ close(): Promise<void> }> = []
+/** Where between a redial's least wait and its most: the least, unless a test says otherwise. */
+beforeEach(() => { vi.spyOn(Math, 'random').mockReturnValue(0) })
 afterEach(async () => {
   for (const link of links.splice(0)) link.stop()
   for (const server of servers.splice(0)) await server.close()
@@ -640,7 +643,7 @@ describe('the lane for the account\'s dials', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       const asked = link.rpc('notice_post', { kind: 'sync' }, LINKED, { sealedOnly: true, timeoutMs: 25_000 }).catch((error: Error) => error)
-      await vi.advanceTimersByTimeAsync(15_000)
+      await passes(15_000)
       expect(lines.some((line) => line.includes('notice_post timed out'))).toBe(false)
       await vi.advanceTimersByTimeAsync(9_999)
       expect(lines.some((line) => line.includes('notice_post timed out'))).toBe(false)
@@ -734,10 +737,10 @@ describe('the lane for the account\'s dials', () => {
       const asked = link.rpc('notice_post', { kind: 'sync' }, LINKED, { sealedOnly: true, timeoutMs: 25_000 }).catch((error: Error) => error)
       await settles('the hello', () => server.received.some((frame) => frame.type === 'e2e_hello'))
       now += 10_000
-      await vi.advanceTimersByTimeAsync(10_000)
+      await passes(10_000)
       server.send({ type: 'e2e_welcome', machineId: LINKED, payload: { ephPub: 'E' } })
       await settles('the request', () => server.received.some((frame) => frame.type === 'notice_post'))
-      await vi.advanceTimersByTimeAsync(24_999)
+      await passes(24_999)
       expect(lines.some((line) => line.includes('notice_post timed out'))).toBe(false)
       await vi.advanceTimersByTimeAsync(1)
       expect(await asked).toMatchObject({ message: 'notice_post timed out', code: 'REQUEST_TIMEOUT' })
@@ -1407,14 +1410,14 @@ describe('a late reply from a slow machine', () => {
     try {
       const list = link.rpc('agents_list', {}, LINKED).catch((error: Error) => error)
       const models = link.rpc('models_list', {}, LINKED).catch((error: Error) => error)
-      await vi.advanceTimersByTimeAsync(15_000)
+      await passes(15_000)
       tick(15_000)
       expect(await models).toMatchObject({ message: 'models_list timed out', code: 'REQUEST_TIMEOUT' })
       // Its late answer to something else: the machine is slow, not gone, and the list waits on.
       seal.open.mockResolvedValueOnce({ frame: { type: 'models_list_result', machineId: LINKED, payload: { requestId: 'late', models: [] } } })
       server.send({ type: 'models_list_result', machineId: LINKED, payload: { __e2e: { n: 3 } } })
       await heardOver(() => lines.includes('device: unmatched models_list_result'))
-      await vi.advanceTimersByTimeAsync(29_999)
+      await passes(29_999)
       expect(lines.some((line) => line.includes('agents_list timed out'))).toBe(false)
       await vi.advanceTimersByTimeAsync(1)
       expect(await list).toMatchObject({ message: 'agents_list timed out', code: 'REQUEST_TIMEOUT' })
@@ -1430,7 +1433,7 @@ describe('a late reply from a slow machine', () => {
     try {
       tick(5_000)
       const list = link.rpc('agents_list', {}, LINKED).catch((error: Error) => error)
-      await vi.advanceTimersByTimeAsync(24_999)
+      await passes(24_999)
       expect(lines.some((line) => line.includes('agents_list timed out'))).toBe(false)
       await vi.advanceTimersByTimeAsync(1)
       tick(25_000)
@@ -1438,7 +1441,7 @@ describe('a late reply from a slow machine', () => {
       expect(await list).toMatchObject({ message: 'agents_list timed out', code: 'REQUEST_TIMEOUT' })
       // Still nothing: the next list has the 15 s anything else has.
       const next = link.rpc('agents_list', {}, LINKED).catch((error: Error) => error)
-      await vi.advanceTimersByTimeAsync(15_000)
+      await passes(15_000)
       expect(lines).toContain('device: agents_list timed out after 15000 ms')
       expect(await next).toMatchObject({ message: 'agents_list timed out', code: 'REQUEST_TIMEOUT' })
     } finally { vi.useRealTimers() }
@@ -1450,13 +1453,13 @@ describe('a late reply from a slow machine', () => {
     try {
       const list = link.rpc('agents_list', {}, LINKED).catch((error: Error) => error)
       // 10 s on, so a reply counted as heard would be news: the list would wait on to 45 s (#2395's security review 2).
-      await vi.advanceTimersByTimeAsync(10_000)
+      await passes(10_000)
       tick(10_000)
       server.send({ type: 'agents_list_result', machineId: LINKED, payload: { requestId: 'forged', agents: [] } })
       seal.open.mockResolvedValueOnce({ frame: { type: 'agents_list_result', machineId: LINKED, payload: { requestId: 'group', agents: [] } } })
       server.send({ type: 'agents_list_result', machineId: LINKED, payload: { __e2e: { k: 'g', n: 1, epoch: 'e' } } })
       await heardOver(() => lines.filter((line) => line.includes('unmatched agents_list_result')).length === 2)
-      await vi.advanceTimersByTimeAsync(20_000)
+      await passes(20_000)
       expect(lines).toContain('device: agents_list timed out after 30000 ms')
       expect(await list).toMatchObject({ message: 'agents_list timed out', code: 'REQUEST_TIMEOUT' })
     } finally { vi.useRealTimers() }
@@ -1468,7 +1471,7 @@ describe('a late reply from a slow machine', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       const list = link.rpc('agents_list', {}, CLOUD).catch((error: Error) => error)
-      await vi.advanceTimersByTimeAsync(44_999)
+      await passes(44_999)
       expect(lines.some((line) => line.includes('agents_list timed out'))).toBe(false)
       await vi.advanceTimersByTimeAsync(1)
       expect(lines).toContain('device: agents_list timed out after 45000 ms')

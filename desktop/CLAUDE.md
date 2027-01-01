@@ -325,7 +325,8 @@ The native desktop target uses the CLI for cloud access and SSO tokens:
   token (`ws/windows_pipe_auth.dart`, held to the CLI's `__fixtures__/pipe-auth-vectors.json`). An
   unproven pipe is no pipe: Add Phone shows its QR without the sign-in code, and the daemon's keys
   and talk say harnessd's private connection is missing. The pipe client is kernel32 over FFI on two
-  background isolates (`ws/windows_pipe.dart`); its real-pipe test is
+  background isolates (`ws/windows_pipe.dart`), which quitting closes (`openPipes`): the process stays
+  for as long as one still reads. Its real-pipe test is
   `integration_test/windows_pipe_test.dart`, on Windows CI. With no socket, the loopback port on
   Windows is the one the daemon recorded in `daemon-<port>.json` (`LocalDaemonTransport.refreshTcpBase`):
   another user's daemon may hold the configured one.
