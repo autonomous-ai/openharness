@@ -222,6 +222,8 @@ async function refusedOnce<T>(write: () => Promise<T>, during: () => void): Prom
     expect(io.publications).toEqual([])
     during()
     timers.fire(RENAME_WAIT_MS)
+    // Only that wait was the test's: a refusal by this machine's own scanner waits on the host's clock.
+    deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS)
     return await pending
   } finally { Object.defineProperty(process, 'platform', platform); io.refuse = undefined }
 }
@@ -230,6 +232,13 @@ async function refusedOnce<T>(write: () => Promise<T>, during: () => void): Prom
 it('saves a name once the names file is let go', async () => {
   expect(await refusedOnce(() => registry!.rename(ID, 'Second name'), () => {})).not.toBeNull()
   expect(names()).toEqual({ [ID]: 'Second name' })
+  expect(io.publications).toHaveLength(1)
+})
+
+it('saves once a name and another that came while the names file was held', async () => {
+  await refusedOnce(() => registry!.rename(ID, 'Second name'), () => registry!.inheritName(ID, 'next-session'))
+  await registry!.flush()
+  expect(names()).toEqual({ [ID]: 'Second name', 'next-session': CHOSEN })
   expect(io.publications).toHaveLength(1)
 })
 

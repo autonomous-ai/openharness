@@ -686,7 +686,8 @@ describe('a rename over the registry that is refused (#6500)', () => {
   })
 
   it('has one count of tries however often its image is written again', async () => {
-    const prepared = await prepareRegistryImage(file, '[0]', deadline())
+    // Ten flushed images: how fast this machine's disk is never ends them.
+    const prepared = await prepareRegistryImage(file, '[0]', deadline(Infinity))
     refuse('EPERM')
     on('win32')
     for (let tried = 1; tried < RENAME_TRIES; tried++) {
