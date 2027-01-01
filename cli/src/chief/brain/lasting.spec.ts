@@ -261,3 +261,8 @@ describe('a verb of paying or sending with a sum of money behind it is money, wh
     expect(said.filter((question) => lastingIn(d(question), 0) !== undefined)).toEqual([])
   })
 })
+
+describe('a paper that is sent in goes to somebody outside, though nobody is named', () => {
+  it.each(['Send the form in.', 'Send in the form.', 'Hand the application in today.', 'Turn in the paperwork.', 'Send our claim off by Friday.', 'Send the tax return in, please.', 'Nộp đơn đi.', 'Nộp hồ sơ nhé.'])('"%s"', (words) => { expect(lastingOf(words)).toBe('write') })
+  it.each(['Send the form in the chat.', 'Send the form in an email to me.', 'Send the form in English.', 'Send the form in blue.', 'Put the form in the middle.', 'Turn the form into a table.', 'Send in your numbers.', 'Put in a form for the address.', 'Make the form shorter.', 'Send the form to Otter.', 'File the papers by date.', 'Turn off the form check.'])('"%s" stays inside', (words) => { expect(lastingOf(words, ['Otter'])).toBeUndefined() })
+})
