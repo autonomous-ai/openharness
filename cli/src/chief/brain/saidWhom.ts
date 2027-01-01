@@ -3,6 +3,7 @@
  * "everyone" is only for words that say all of them, and whom they leave out gets nothing.
  */
 import type { ChiefAgent } from '../types.js'
+import { partOfEach } from './eachOwn.js'
 import { afterYes, content, isQuestion, isYes, isYesOrNo, plain, saysNot, tongueOf } from './heard.js'
 import { handles, mentioned, NAMED, SURE } from './names.js'
 import { questionsIn } from './speech.js'
@@ -83,6 +84,8 @@ const TO_ONE = /^(?:(?:and|then|but|also|please|và|rồi|còn|nhưng)\s+)*(?:te
 /** Of [words], what is for [to]: "tell Docs to delete the drafts, and tell Shop to sort the list" has one part for each, and what is said of a part goes for its
  *  own agent alone. What names nobody belongs to the part before it. */
 export function partFor(agents: ChiefAgent[], words: string, to: ReadonlyArray<Pick<ChiefAgent, 'id'>>): string {
+  const its_ = partOfEach(agents, words, to.map(({ id }) => id))
+  if (its_) return its_
   let isOthers = false
   const own = words.split(NEXT_ONE).filter((part) => {
     const head = TO_ONE.exec(part)?.[1]?.split(/\s+to\s|:/iu)[0], whom = head ? namesIn(agents, head).named : []

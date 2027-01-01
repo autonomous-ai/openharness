@@ -1208,7 +1208,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       })
     }
     // Called in a later message, it is what waits already, in other words.
-    turn.onWaits = ({ agents, words }) => { if (turn.calls && turn.seconds?.of === turn.calls && !turn.seconds.all.some((one) => one.words === words && one.agents.join() === agents.join())) turn.seconds.all.push({ agents, words }) }
+    turn.onWaits = ({ agents, words }) => { if (turn.seconds && turn.seconds.of === turn.calls && !turn.seconds.all.some((one) => one.words === words && one.agents.join() === agents.join())) turn.seconds.all.push({ agents, words }) }
     turn.onSecond = (second) => {
       if (turn.spoken) return
       // One question at a time: that there is another is said with it, or it would be lost without a word.
