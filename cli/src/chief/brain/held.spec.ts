@@ -12,7 +12,7 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, docs: ChiefAgent, clock: number, voices: number, odds: number, isWeighty: boolean
 /** The option that the reader of answers takes their words for. */
-let reads: number | undefined
+let reads: number | 'over' | 'later' | undefined
 /** What the model does with their words, and what it says. */
 let model: (() => Promise<unknown>) | undefined, reply: string
 const now = (): number => clock
@@ -23,7 +23,7 @@ beforeEach(async () => {
   ;[docs] = ['Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
   delivery = openDelivery({ reader, decisions, devices, lasts: async ({ isNamed }) => isNamed === true || isWeighty, settles: async () => 'send' })
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => { await model?.(); return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now, whom: async () => odds, reads: async ({ d }) => (reads === undefined ? undefined : { options: d.options.map((_, i) => (i === reads ? 0.97 : 0.01)), ways: { own: 0.005, later: 0.005, over: 0.005, else: 0.005 } }), bears: async () => [] })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => { await model?.(); return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now, whom: async () => odds, reads: async ({ d }) => (reads === undefined ? undefined : { options: d.options.map((_, i) => (i === reads ? 0.97 : 0.01)), ways: { own: 0.005, later: reads === 'later' ? 0.97 : 0.005, over: reads === 'over' ? 0.97 : 0.005, else: 0.005 } }), bears: async () => [] })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
   for (let n = 0; n < 6; n++) await say('how is Docs')
 })
@@ -74,6 +74,14 @@ it.each(['Correct.', 'Right.', "That's right.", 'Exactly.', 'Đúng rồi.'])('"
   model = async () => { const turn = talk.turn(); if (turn) await delivery.tell(turn, { agents: ['Shop'], message: 'Use the short title.', words: turn.heard }) }
   expect(await say('Tell Shop to use the short title.')).toMatch(/^(?:\[\w+\] )?Told/); model = undefined; reads = 0; reply = 'I see.'
   expect([await say(words), devices.sends.length, decisions.get(d.id)!.how]).toEqual(['', 1, undefined])
+})
+// "Forget it." behind "Told docs" had told site that its question of before is not needed any more (walk 2212).
+it.each((['Forget it.', 'Never mind.', 'Skip it.', 'Leave it.', 'Drop it.', 'Cancel that.', "Don't bother.", 'Scrap that.', 'No, leave it.', 'Bỏ đi.', 'Thôi khỏi.'] as const).flatMap((words) => (['over', 1, 'later', undefined] as const).map((read) => [words, read] as const)))('"%s" right behind something else that went lets go of no older question, be it read as %s', async (words, read) => {
+  const d = await ask('The painters asked about Gate 1. Shall it tell them the date?', 'Yes, tell them', 'No, leave them')
+  model = async () => { const turn = talk.turn(); if (turn) await delivery.tell(turn, { agents: ['Shop'], message: 'Use the short title.', words: turn.heard }) }
+  expect(await say('Tell Shop to use the short title.')).toMatch(/^(?:\[\w+\] )?Told/); model = undefined; reads = read
+  const said = await say(words)
+  expect([devices.sends.filter(({ agentId }) => agentId === docs.id).map(({ text }) => text), decisions.get(d.id)!.how, said !== '']).toEqual([[], undefined, true])
 })
 it.each([['Yes.', 0], ['No.', 1]] as const)('"%s" to the question itself is one', async (words, option) => {
   const d = await ask('The painters asked about Gate 1. Shall it tell them the date?', 'Yes, tell them', 'No, leave them')

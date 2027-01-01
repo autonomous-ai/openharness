@@ -907,7 +907,9 @@ export function openByCode(talk: Talking): ByCode {
     const read = plainly ?? await talk.said(turn, it), said = plainly ?? (read && await stated(turn, it.q, read))
     // "Correct." behind "Told Docs" had answered what Docs had asked two orders before: a yes or a no alone is none to that, whoever reads it (2027-01-01). A nod is for what they
     // heard and gets no word, as the older question had come again at each of those; a yes or a no has it put again.
-    if (!it.own && asked && typeof read?.is === 'number' && !turn.signal.aborted && !turn.before.includes('?') && talk.past.at(-1)?.sent?.some(({ ok, decision }) => ok && decision !== asked!.id)) {
+    if (!it.own && asked && read && read.is !== 'else' && !turn.signal.aborted && !turn.before.includes('?') && talk.past.at(-1)?.sent?.some(({ ok, decision }) => ok && decision !== asked!.id)) {
+      // "Forget it." there had told site that its question is not needed any more: of what just went it may be, and code knows that by itself (walk 2212).
+      if (drops(plain(turn.heard)) || onlyNo(turn.heard) && !isYesOrNo(turn.heard)) { turn.code.push('they turn down what Chief said last: nothing older is let go of by that'); return undefined }
       if (/^(?:(?:yes|yeah|ừ|vâng) )?(?:correct|right|exactly|precisely|(?:that|this) (?:is|s) (?:right|correct|it)|đúng(?: (?:rồi|vậy|thế))*|chính xác)(?: (?:em|ạ|nhé|nha))*$/u.test(plain(turn.heard))) return did('a nod behind something else that went: nothing older is answered', () => talk.leave(turn, { as: 'heard' }))
       if (isYesOrNo(turn.heard)) return did('a yes or a no behind something else that went: what was asked before is put again', () => talk.askWhether(turn, asked!, true))
     }
