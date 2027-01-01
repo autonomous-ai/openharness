@@ -6,8 +6,9 @@
  */
 import { errorKind } from '../../../lib/log.js'
 import type { Decision } from '../../types.js'
+import { answerByName } from '../byName.js'
 import { couldDo, wantsOf } from '../could.js'
-import { asksAgain, asksElse, asksMore, asksOptions, asksSent, asksToHear, asksViewOn, asksWhy, hadEnough, isHum, isNoise, isQuestion, isYesOrNo, optionOf, plain, saysBye, saysThanks, shortOf, stopsShort, understood, wantsAnswer } from '../heard.js'
+import { asksAgain, asksElse, asksMore, asksOptions, asksSent, asksToHear, asksViewOn, asksWhy, hadEnough, isHum, isNoise, isQuestion, isYes, isYesOrNo, optionOf, plain, saysBye, saysThanks, shortOf, stopsShort, understood, wantsAnswer } from '../heard.js'
 import { isIdea } from '../check.js'
 import { asksForIdea, asksWhose, wantsIdea } from '../initiative.js'
 import { asSaid, callsChief } from '../lead.js'
@@ -144,12 +145,13 @@ export function openEarly(talk: Talking): Early {
     }
   }
 
-  /** "Yes.", "Just the doubles.", "The second one.", to what Chief has just asked: that is all of it, and code knows it. */
+  /** "Yes.", "Just the doubles.", "The second one.", to what Chief has just asked, and "Yes, Shop." to what was just read back for Shop: that is all of it, and code knows it. */
   const isPlainAnswer = (heard: string, asked: Decision | undefined): boolean => {
     const last = talk.recent()
     if (last?.means && !isYesOrNo(heard)) return false
     if (!last || !(last.text.endsWith('?') || last.opens)) return false
     if (isYesOrNo(heard) || isHum(heard) || (last.opens !== undefined && wantsIt(heard))) return true
+    if (last.second && isYes(answerByName(heard, last.second.agents, talk.reader.agents()) ?? '')) return true
     const is = asked && !isIdea(asked) ? understood(asked, heard, last.put, last.text, last.isBack) : undefined
     return asked !== undefined && (optionOf(asked.options, heard) !== undefined || (typeof is === 'object' && is.sure))
   }

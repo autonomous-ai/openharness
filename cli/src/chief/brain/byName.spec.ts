@@ -107,6 +107,21 @@ describe('where others are about it is one too, with the name and without', () =
     await say('Yep, that one is for Shop.')
     expect(sent()).toEqual([expect.stringMatching(/delete the May photos/i)])
   })
+  // The microphone waits for a plain yes for 1.05 s. "Yes, Shop." had 1.95 (2027-01-02).
+  it.each([['Yes, Shop.', true], ['Shop, yes.', true], ['Ừ, Shop.', true], ['Yes.', true], ['Yes, Docs.', false], ['Yes, Shop, but not the first one.', false], ['Yes, Shop and Docs.', false], ['Shop.', false], ['No, Shop.', false]])('to what was just read back for Shop "%s" is a plain yes at the pause: %s', async (heard, isPlain) => {
+    await say('Tell Shop to delete the May photos.')
+    talk.line({ said: { id: devices.clips.at(-1)!.id!, ok: true } }); clock += 2_000; devices.readies.length = 0
+    talk.line({ perhaps: { id: 'p1', text: heard, loud: -20 } })
+    for (let n = 0; n < 40; n++) await new Promise((done) => setImmediate(done))
+    expect([devices.readies.some(([, is]) => is), sent()]).toEqual([isPlain, []])
+  })
+  it('nor is it one where Shop only asks, and nothing of it was read back', async () => {
+    await ask('The poster is ready. Print it?')
+    talk.line({ said: { id: devices.clips.at(-1)!.id!, ok: true } }); clock += 2_000; devices.readies.length = 0
+    talk.line({ perhaps: { id: 'p1', text: 'Yes, Shop.', loud: -20 } })
+    for (let n = 0; n < 40; n++) await new Promise((done) => setImmediate(done))
+    expect(devices.readies.some(([, is]) => is)).toBe(false)
+  })
   it('what cannot be taken back is asked aloud once, and goes with their yes to that', async () => {
     await ask('Delete the old branch?', DEAR)
     expect([await say('Yes.'), sent()]).toEqual(['Should I ask Shop to delete the old branch?', []])
