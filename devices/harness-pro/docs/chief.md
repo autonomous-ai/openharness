@@ -1535,6 +1535,8 @@ Chief to devices:
   Garden that runs, however many Gardens were closed before. A closed one is meant only where they say so: "the old Garden", "the closed Garden", "Garden cũ".
   By its sound alone a word is a name only where somebody is told or asked something ("tell goat to wait", of one called Kite), or does what
   only somebody does ("what is time doing?"). Elsewhere it has to be written nearly so: "Is the goat fed?" is of a goat.
+  Where its very name is said, a word that only comes near it is not it: in "Bakery, pay the baker." the baker is somebody. And behind a "the", with a small letter,
+  the name itself is a thing where that agent is named by itself too: "Docs, send the docs to Dana. Shop, buy the bell." has two orders.
 - **Bringing a decision** needs no model: Think writes what Chief will say (`spoken`) as it opens one, so a tap is answered
   in the time speech takes.
 - **Tools.** An MCP server in Chief's process on 127.0.0.1 behind a token made at each start: the only way either session

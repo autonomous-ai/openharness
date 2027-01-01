@@ -617,7 +617,8 @@ export function openAsksBack(talk: Talking): AsksBack {
     // The model has written of one of them so far, or of one alone: what the other may not get without a yes either is in the same question. It had been lost without a word.
     const at = (one: { agents: string[] }): number => asked?.each.findIndex(({ agents: of }) => of.some((id) => one.agents.includes(id))) ?? 0
     const waits = all_.slice(1).map(withLeft), others = isNew ? owedOf(agents, heard, talk.nameOf, [...[second, ...waits].flatMap((one) => one.agents), ...turn.sent.map(({ agent }) => agent)]) : []
-    const all = [second, ...waits, ...others].sort((a, b) => at(a) - at(b)), to = all.flatMap((one) => one.agents), said = new Set(to).size === to.length ? joined(agents, all, talk.nameOf) : undefined
+    const isDoing = (one: { agents: string[] }): boolean => asked?.each[at(one)]?.isDoing === true
+    const all = [second, ...waits, ...others].map((one) => ({ ...one, ...(isDoing(one) && { isDoing: true as const }) })).sort((a, b) => at(a) - at(b)), to = all.flatMap((one) => one.agents), said = new Set(to).size === to.length ? joined(agents, all, talk.nameOf) : undefined
     return said === undefined || !isHeardWhole(eachSaid(said, talk.tongue)) ? second : { key: keyOf(to, said), agents: to, words: said }
   }
   /** What they said to the question that is open, where the model left it out of what it wanted to send: "Everything but the soups." had "Delete the old dishes." read back, and the yes to that deleted

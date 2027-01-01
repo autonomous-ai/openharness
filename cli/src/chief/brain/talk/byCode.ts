@@ -1449,7 +1449,7 @@ export function openByCode(talk: Talking): ByCode {
       const some = isShaky(turn.heard, turn.unsure) ? undefined : someOf(talk.reader.agents(), own_.message, own_.agents, turn.whole ?? turn.heard)
       if (some) {
         turn.early?.drop()
-        const all = some.each.map((one) => ({ agents: one.agents, words: one.message })), agents = all.flatMap((one) => one.agents), words = all.length > 1 ? joined(talk.reader.agents(), all, talk.nameOf)! : all[0]!.words, second = { key: keyOf(agents, words), agents, words }
+        const all = some.each.map((one) => ({ ...one, words: one.message })), agents = all.flatMap((one) => one.agents), words = all.length > 1 ? joined(talk.reader.agents(), all, talk.nameOf)! : all[0]!.words, second = { key: keyOf(agents, words), agents, words }
         // It was read back to them with its name, and their yes is to that part of it alone.
         if (!some.isSaid) {
           Object.assign(turn, { second: undefined, stands: { ...turn.stands, crowd: undefined } })

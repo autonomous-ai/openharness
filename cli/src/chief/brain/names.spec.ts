@@ -114,6 +114,14 @@ describe('an agent is found', () => {
     for (const text of ['what has been said', 'open it to everyone tonight', 'yes do that', 'who is stuck', 'sit down', 'the dogs are out', 'what needs me']) expect(sure(text), text).toEqual([])
     expect(mentioned(agents, 'ask chip cable for the numbers')[0].heard).toBe('chip cable')
   })
+  it('by its very name, where it is called by that, and not by a word near it', () => {
+    const some = [agent('Bakery'), agent('Garden')], heardAs = (text: string, name: string): string | undefined => mentioned(some, text).find((one) => one.agent.name === name)?.heard
+    for (const text of ['Bakery, pay the baker.', 'Garden, rest. Bakery, ask the baker for a bill.', 'Hey Bakery, pay the baker.', 'The baker is late. Bakery, pay him.']) expect(heardAs(text, 'Bakery'), text).toBe('bakery')
+    // Somebody else is told here, and the bakery is a place: that one is asked about, as before.
+    for (const text of ['Tell the baker to open the bakery early.', 'Tell the baker that Bakery opens early.', 'Tell the baker to come at six. Bakery opens early.', 'Have the baker come early. Bakery opens late.', 'Let the baker come early. Bakery opens late.']) expect(heardAs(text, 'Bakery'), text).toBe('baker')
+    for (const text of ['Tell gordon to water the garden.', 'Tell gordon to lock the shed, garden and garage.']) expect(heardAs(text, 'Garden'), text).toBe('gordon')
+    expect(heardAs('Garden, tell the baker to come. Bakery, pay him.', 'Bakery')).toBe('bakery')
+  })
   it('as the product\'s own transcriber wrote it (measured on 40 clips in two voices, 2026-12-29)', () => {
     const some = [agent('rampOS PM'), agent('Painter 2b'), agent('Gardener 6'), agent('Stand K2'), agent('MusicalAI'), agent('chief-pro'), agent('chief-cable'), agent('order the first eight cups'), agent('Docs')]
     for (const [text, name] of [

@@ -22,7 +22,7 @@ beforeEach(async () => {
   voices = 0
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
   delivery = openDelivery({
-    reader, decisions, devices, lasts: async ({ chosen }) => /publish|delete|đăng|xóa/iu.test(chosen), settles: async ({ message = '' }) => { const how = judge(message); return how === 'unsure' || how === 'open' || how === 'later' || how === 'hold' ? how : 'send' },
+    reader, decisions, devices, lasts: async ({ chosen }) => /publish|delete|\bpay\b|đăng|xóa/iu.test(chosen), settles: async ({ message = '' }) => { const how = judge(message); return how === 'unsure' || how === 'open' || how === 'later' || how === 'hold' ? how : 'send' },
     fits: async ({ message }) => { const how = judge(message); if (how === 'failed') throw new Error('down'); if (how === 'slow') await new Promise((done) => setTimeout(done, 150)); return how === 'late' ? undefined : 'so' },
   })
   const ask = async (_: string, options?: AskOptions): Promise<{ text: string; tokens: number }> => {
@@ -87,6 +87,54 @@ describe.each(SAID)('"%s"', (heard, orders, yes) => {
   it.each((['late', 'failed', 'unsure', 'open', 'later', 'hold', 'slow'] as const).flatMap((is) => Object.keys(LATE).flatMap((which) => ['each', 'each, the last first', 'the first alone', 'the last alone'].map((how) => [is, which, how] as const))))('a judge is %s of %s, and the model tells %s: none is lost', async (is, which, how) => {
     tells = MODEL[how]!(orders); judge = (message) => (LATE[which]!(orders, message) ? is : 'so'); writes = 'Is that a yes to both?'
     await all(heard, orders, yes)
+  })
+})
+
+/** Each is named at the head of its own sentence, and a person or a thing in it is called nearly so. */
+describe('named at the head of a sentence, with somebody in it who is called nearly so', () => {
+  const LISTS: Tell = ['garden', 'Delete the old lists.'], BAKER: Tell = ['bakery', 'Pay the baker.'], FILES: Tell = ['docs', 'Send the docs to Dana.'], FLOUR: Tell = ['bakery', 'Buy the flour.']
+  const ROWS: Array<[heard: string, orders: Tell[]]> = [
+    ['Garden, delete the old lists. Bakery, pay the baker.', [LISTS, BAKER]], ['Bakery, pay the baker. Garden, delete the old lists.', [BAKER, LISTS]], ['Docs, send the docs to Dana. Bakery, buy the flour.', [FILES, FLOUR]],
+    ['Hey Garden, delete the old lists. Bakery, pay the baker.', [LISTS, BAKER]], ['Garden, delete the old lists. Okay Bakery, pay the baker.', [LISTS, BAKER]],
+  ]
+  it.each(ROWS.flatMap(([heard, orders]) => [...Object.keys(MODEL), 'all to the first', 'all to the last'].map((how) => [how, heard, orders] as const)))('the model tells %s of "%s": each gets its own at one yes', async (how, heard, orders) => {
+    const whole = orders.map(([, what]) => what).join(' ')
+    tells = how === 'all to the first' ? [[orders[0]![0], whole]] : how === 'all to the last' ? [[orders.at(-1)![0], whole]] : MODEL[how]!(orders)
+    let said = await say(heard)
+    const first = said, grave = went().filter((one) => /delete|pay/iu.test(one))
+    for (let n = 0; n < 2 && said.endsWith('?'); n++) said = await say('Yes.')
+    expect([first, grave, went()]).toEqual([first, [], orders.map(([to, what]) => `${to}: ${what}`).sort()])
+  })
+  it.each(['Garden, delete the old lists. Hey Bakery, please bake the muffins.', 'Garden, delete the old lists. Bakery, can you bake the muffins?'])('"please" is no part of what one is to do: "%s"', async (heard) => {
+    tells = [LISTS]
+    let said = await say(heard)
+    const first = said
+    for (let n = 0; n < 2 && said.endsWith('?'); n++) said = await say('Yes.')
+    expect([first, went()]).toEqual([first, ['bakery: Bake the muffins.', 'garden: Delete the old lists.']])
+  })
+  it.each(['Tell Garden to delete the old lists and Bakery to email Dana.', 'Garden, delete the old lists. Bakery, can you email Dana?', 'Garden, delete the old lists. Hey Bakery, please email Dana.'])('and it has a doing of its own, whatever that is: "%s"', async (heard) => {
+    tells = [LISTS]
+    const all = [await say(heard)]
+    for (let n = 0; n < 2 && all.at(-1)!.endsWith('?'); n++) all.push(await say('Yes.'))
+    expect([all, /delete email/iu.test(all.join(' ')), went()]).toEqual([all, false, ['bakery: Email Dana.', 'garden: Delete the old lists.']])
+  })
+  it('and with a no to one of three the others go', async () => {
+    tells = [LISTS, ['bakery', 'Email Dana.'], ['harbor', 'Publish the menu.']]
+    const all = [await say('Tell Garden to delete the old lists, Bakery to email Dana, and Harbor to publish the menu.')]
+    all.push(await say('Yes, but not Harbor.'))
+    for (let n = 0; n < 2 && all.at(-1)!.endsWith('?'); n++) all.push(await say('Yes.'))
+    expect([all, went()]).toEqual([all, ['bakery: Email Dana.', 'garden: Delete the old lists.']])
+  })
+  it('both stand in the read-back with their names', async () => {
+    tells = [['garden', 'Delete the old lists. Pay the baker.']]
+    expect(await say('Garden, delete the old lists. Bakery, pay the baker.')).toBe('Should I ask garden to delete the old lists, and bakery to pay the baker?')
+  })
+  it.each([['bakery', 'Bakery, pay the baker.', 'Pay the baker.'], ['docs', 'Docs, send the docs to Dana.', 'Send the docs to Dana.']])('alone, it is for %s: "%s"', async (to, heard, what) => {
+    tells = [[to, what]]
+    let said = await say(heard)
+    const first = said
+    for (let n = 0; n < 2 && said.endsWith('?'); n++) said = await say('Yes.')
+    expect([first, went()]).toEqual([first, [`${to}: ${what}`]])
   })
 })
 

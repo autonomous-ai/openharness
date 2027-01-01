@@ -33,6 +33,50 @@ describe('each has its own', () => {
     ['Nói với Garden vẽ bản đồ và nói với Bakery viết thực đơn.', 'Garden: vẽ bản đồ | Bakery: viết thực đơn'],
   ])('%s', (heard, is) => { expect(read(heard)).toBe(is) })
 })
+/** "The baker", with one called Bakery named at the head of its own sentence: somebody, and no agent. All of it, the payment too, had gone to Garden, and nothing to Bakery (2027-01-02). */
+describe('somebody, or a thing, that is called nearly as an agent is', () => {
+  it.each([
+    ['Garden, delete the old lists. Bakery, pay the baker.', 'Garden: delete the old lists | Bakery: pay the baker'],
+    ['Bakery, pay the baker. Garden, delete the old lists.', 'Bakery: pay the baker | Garden: delete the old lists'],
+    ['garden, delete the old lists. bakery, pay my bakers.', 'Garden: delete the old lists | Bakery: pay my bakers'],
+    ['Garden, delete the old lists. Bakery, pay a baker.', 'Garden: delete the old lists | Bakery: pay a baker'],
+    ['Garden delete the old lists. Bakery pay the baker.', 'Garden: delete the old lists | Bakery: pay the baker'],
+    ['Garden, rest. Bakery, ask the baker for a bill.', 'Garden: rest | Bakery: ask the baker for a bill'],
+    ['Garden, draw the map. Bakery, tell the baker to rest.', 'Garden: draw the map | Bakery: tell the baker to rest'],
+    ['Bakery, pay the bakery. Garden, draw the map.', 'Bakery: pay the bakery | Garden: draw the map'],
+    ['Garden, water the garden. Bakery, ask the bakery for a bill.', 'Garden: water the garden | Bakery: ask the bakery for a bill'],
+    ['Harbor, send the harbor to Dana. Bakery, buy the flour.', 'Harbor: send the harbor to Dana | Bakery: buy the flour'],
+    ['Bakery, buy the flour. Harbor, send the harbor to Dana.', 'Bakery: buy the flour | Harbor: send the harbor to Dana'],
+    ['Garden, xóa danh sách cũ. Bakery, trả tiền cho baker.', 'Garden: xóa danh sách cũ | Bakery: trả tiền cho baker'],
+    ['Hey Garden, delete the old lists. Bakery, pay the baker please.', 'Garden: delete the old lists | Bakery: pay the baker please'],
+    ['Garden, draw the map. Okay Bakery, write the menu.', 'Garden: draw the map | Bakery: write the menu'],
+    ['Này Garden, vẽ bản đồ. Bakery, viết thực đơn.', 'Garden: vẽ bản đồ | Bakery: viết thực đơn'],
+    ['Garden, draw the map. Hey Bakery, please write the menu.', 'Garden: draw the map | Bakery: write the menu'],
+    ['Garden, delete the old lists. Bakery, can you write the menu?', 'Garden: delete the old lists | Bakery: write the menu'],
+    ['Garden, draw the map. And hey Bakery, write the menu.', 'Garden: draw the map | Bakery: write the menu'],
+    ['Hey Garden draw the map. Hey Bakery write the menu.', 'Garden: draw the map | Bakery: write the menu'],
+    ['Hello Garden, delete the old lists. Bakery, pay the baker.', 'Garden: delete the old lists | Bakery: pay the baker'],
+    ['Harbor, find the map. Send the harbor to Dana. Bakery, buy the flour.', 'Harbor: find the map. Send the harbor to Dana | Bakery: buy the flour'],
+    ['Garten, water the garden. Bakery, pay the bills.', 'Garden: water the garden | Bakery: pay the bills'],
+    // "Tell the bakery" tells that agent, also where it is named by itself behind that.
+    ['Garden, draw the map. Tell the bakery to write the menu. Bakery, be quick.', 'Garden: draw the map | Bakery: write the menu, be quick'],
+    ['Ask the bakery to write the menu, and ask the garden to print it for Bakery.', 'Bakery: write the menu | Garden: print it for Bakery'],
+    ['Ask the garden to draw the map and send it to the bakery, and ask the bakery to print it.', 'Garden: draw the map and send it to the bakery | Bakery: print it'],
+    ['Ask Harbor to draw the map for Bakery, and tell the bakery to print it.', 'Harbor: draw the map for Bakery | Bakery: print it'],
+    ['Ask Harbor to ship it to Bakery and the bakery to write the menu.', 'Harbor: ship it to Bakery | Bakery: write the menu'],
+    ['Garden and Bakery, draw the map. Tell the bakery to print it.', 'Garden: draw the map | Bakery: draw the map, and print it'],
+    ['Tell Gordon to draw the map and Bakery to write the menu. Garden, use blue ink.', 'Garden: draw the map | Bakery: write the menu. Garden, use blue ink'],
+    // Told so and named nowhere else, it is that agent.
+    ['Tell the garden to draw the map and the bakery to write the menu.', 'Garden: draw the map | Bakery: write the menu'],
+  ])('%s', (heard, is) => { expect(read(heard)).toBe(is) })
+  it('and alone in it, it is one order for that one', () => { for (const heard of ['Bakery, pay the baker.', 'Harbor, pay the harbor.', 'For Garden, write the menu. Bakery, rest.', 'Not Garden, draw the map. Bakery, rest.', 'Bakery, delete the old lists. Sorry Garden, delete them.', 'Bakery, delete the old lists. Actually Garden, delete them.', 'Garden, draw the map. Call Bakery, order the flour.', 'Garden, vẽ bản đồ. Gọi Bakery, đặt bánh mì.']) expect(read(heard)).toBe('one') })
+})
+it.each([
+  ['Tell Garden to delete the old lists and Bakery to email Dana.', 'Garden to delete the old lists, and Bakery to email Dana'],
+  ['Ask Garden to please print the map and Bakery the menu.', 'Garden to print the map, and Bakery to print the menu'],
+  ['Ask Garden to also print the map and Bakery the menu.', 'Garden to print the map, and Bakery to print the menu'],
+  ['Ask Garden to switch to blue and Bakery to green.', 'Garden to switch to blue, and Bakery to switch green'],
+])('a doing is borrowed only where there is none: %s', (heard, is) => { expect(eachAsked(agents, heard, nameOf)?.words).toBe(is) })
 describe('one thing for all of them', () => {
   it.each([
     'Ask Garden and Bakery to publish the menu.', 'Tell Garden, Bakery and Harbor to rest.', 'Tell both Garden and Bakery to write a summary.', 'Tell Garden and Bakery to each write one title.', 'Garden and Bakery should draw the map and write the menu.',

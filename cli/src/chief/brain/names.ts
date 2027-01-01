@@ -349,6 +349,11 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   const names = namesOf(agents)
   const weigh = weigher(names)
   const best = new Map<string, Mention>()
+  /** Who is called by their very name, at the head of a clause: "Bakery, …", "Hey Bakery, …". In "open the bakery" it is a place. */
+  const itself = new Map<string, string>(), heads = new Set<number>()
+  let head = 0, first = Infinity
+  for (const clause of text.split(/[.,;:!?…]+/u)) { heads.add(head); head += tokens(clause).length }
+  const isCalled = (at: number, length: number): boolean => heads.has(at) || (heads.has(at - 1) && heads.has(at + length) && !FUNCTION.has(words[at - 1]!))
   const take = (agent: ChiefAgent, heard: string, score: number, isWord?: true): void => {
     const had = best.get(agent.id)
     if (!had || score > had.score || (score === had.score && heard.length > had.heard.length)) best.set(agent.id, { agent, heard, score, ...(isWord && { isWord }) })
@@ -423,7 +428,7 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
       for (let from = 0; from < words.length; from++) for (let length = 1; length <= Math.min(Math.max(size + 2, spelt[from]), words.length - from); length++) {
         const { said, heard, isNobody } = windowAt(from, length)
         // A name of one word may be a word like any other: "do not touch it".
-        if (said === whole) take(agent, heard, size > 1 || stands(from) || words[from + length] === 's' ? 1 : 0.7)
+        if (said === whole) { if (isCalled(from, length)) { itself.set(agent.id, heard); first = Math.min(first, from) } take(agent, heard, size > 1 || stands(from) || words[from + length] === 's' ? 1 : 0.7) }
         else if (isOld && form !== name.full) continue
         else if (isNobody || (length > 1 && words.slice(from, from + length).some(takesIn) && like(said, whole) < SURELY)) continue
         else if (whole.length >= 6 && Math.abs(said.length - whole.length) <= whole.length * 0.35) {
@@ -443,6 +448,11 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
       else if (rare.length) take(agent, rare[0].word, rare.some(({ word, at, is }) => word.length >= 4 && stands(at) && (isTold(at) || (word === is && !OURS.has(words[at - 1]!)))) ? SURE : 0.5)
     }
   }
+  // "Bakery, pay the baker.": it is called by its name, and the baker is somebody else. He had been taken for Bakery, and its own order went to another with theirs (2027-01-02).
+  // In "tell the baker to come. Bakery opens early." nobody was called before the baker is told, and he is asked about: "Bakery?".
+  const isTeller = (word: string): boolean => TOLD_TO.has(word) || /^(?:have|let|get)$/u.test(word)
+  const isToldFirst = (heard: string): boolean => { const its = heard.split(' '), at = words.findIndex((_, i) => its.every((word, n) => words[i + n] === word)); return at >= 0 && at < first && isTeller((DETERMINERS.has(words[at - 1]!) ? words[at - 2] : words[at - 1]) ?? '') }
+  for (const [id, heard] of itself) { const one = best.get(id)!; if (!` ${one.heard} `.includes(` ${heard} `) && !isToldFirst(one.heard)) best.set(id, { ...one, heard }) }
   // One that is closed is meant only where they say that it is the old one. "Ask Garden to …, and Bakery to …" was of two that were closed, as they had the same names, and the order for the running Bakery
   // was lost without a word (2027-01-01). A closed Gordon stays beside a running Garden: that is another name.
   const all = [...best.values()], isBehind = (one: Mention): boolean => !runs(one.agent) && all.some((other) => other.heard === one.heard && runs(other.agent) && other.score >= one.score)
