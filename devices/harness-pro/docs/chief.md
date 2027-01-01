@@ -1193,6 +1193,10 @@ Chief to devices:
   sentence with the hour, and of an order in the same breath that it is not sent. Nothing is asked before that hour but one plain
   word at a touch, once a minute at most: an allowance may be raised meanwhile, and Chief is back at once. That word has room for a whole turn, as
   the server refuses only what is more than is left of the day; for the same reason a small answer in between does not end it.
+  A 429 is also read for what it says (`limitIn`): of a day with no wait named, which is then over at midnight UTC, and of a credit that is gone (402 too), which is as a key that is
+  refused. One of a minute is asked again, but for the talk only where the wait it names is 5 s or less, and for the looks 30 s: else they hear at once "I can't think right now.
+  Ask me again in a minute.", and of an order that it is not sent. Again within five minutes that is "I still can't think." and "That is not sent either." The log has the kind and the
+  wait, and nothing of the server's words, which may name whose key it is.
 - **Without anybody who listens** (`notHeard` in `cli/src/cable/chiefPro.ts`). Their day of listening may be used up, which the backend says with the hour at which it is new, or the transcriber
   is out of reach or fails. They hear why, in one sentence behind what is being said, and the talk is over: "I've used up my listening time for today. I can hear you again at 7 in the morning." or "I can't hear
   you right now. Try again in a minute." Until that hour no microphone opens behind anything, each touch is told so at once, and opens a stream beside it: once one listens again the next touch is a

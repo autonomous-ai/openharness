@@ -35,7 +35,7 @@ import { pickBeside } from '../decide/recall.js'
 import { openOwn } from '../decide/own.js'
 import { proposes } from '../decide/proposes.js'
 import { openAway } from './away.js'
-import { holdLooks, isCutOff, LookFailed, reason, takesKey, untilFree, whenAsked } from './reason.js'
+import { holdLooks, isCutOff, isLimited, LookFailed, reason, takesKey, untilFree, whenAsked, whenLimited } from './reason.js'
 import { REPORT } from './report.js'
 import { ASKED } from './askedFor.js'
 import { bareOption } from './speech.js'
@@ -130,8 +130,15 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     talk.isNew(version, () => { try { atomicWriteFile(saidIn, version, 'cache') } catch (error) { log(`the version was not kept (${errorKind(error)})`) } })
   }
   const untold = whenAsked(took)
+  /** When a refusal of each kind was last in the log: every look may hear the same one. */
+  const limits = new Map<string, number>(), unlimited = whenLimited((said) => {
+    const [kind] = said.split(','), last = limits.get(kind!)
+    if (last !== undefined && Date.now() - last < LIST_MS) return
+    limits.set(kind!, Date.now())
+    log(`reason: a model refuses (${said})`)
+  })
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
-  const usedUp = (until: number): void => took(false, until)
+  const usedUp = (until?: number): void => took(false, until)
   const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, writes: () => { const turn = talk?.turn(); if (turn) turn.isWriting = true }, heard: heardOf('talk'), usedUp, log })
   const ideasDoor = await openMindDoor(model, 'ideas', log, { heard: heardOf('ideas'), usedUp }), thinkDoor = await openMindDoor(model, 'think', log, { heard: heardOf('think'), usedUp })
   const session = openSession({ name: 'talk', engine, system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, midway: () => talk?.talking() !== undefined, trace, took: (is) => { if (!isTheirs('talk')) took(is) } })
@@ -214,6 +221,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     isOut: reach.isOut,
     checkOut: reach.check,
     isCutOff,
+    isLimited,
     whom: (asked, signal) => toWhom(asked, word, signal),
     through: (asked, signal) => through(asked, word, signal),
     aside: (asked, signal) => whose(asked, word, signal),
@@ -314,6 +322,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       clearInterval(looking)
       clearTimeout(picking)
       untold()
+      unlimited()
       reach.close()
       await Promise.all([auto!.close(), line!.close()])
       theirs.close()

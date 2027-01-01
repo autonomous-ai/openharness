@@ -292,12 +292,14 @@ export function openByCode(talk: Talking): ByCode {
   let pointed: { heard: string; talking: unknown; of: string; option: number } | undefined
   /** Asked which of these two they mean, which no open question of an agent's has, and the one they were talking of. */
   let ofTwo: { said: string; talking: unknown; two: string[]; agent?: string; /** Picked, and asked about since. */ option?: number } | undefined
+  const isAble = (): boolean => !talk.isOut() && !talk.isLimited() && !talk.isCutOff()
   /** What became of the last words that went to an agent, or to [of]. */
   const arrived = (of?: string, isWhat = false, isAsk = false, isJust = false, isOlder = false): string => {
     const last = talk.past.findLast((one) => one.sent?.some((to) => !of || to.agent === of) && talk.now() - Date.parse(one.t) < LATELY_MS)
     // What did not go is none of what was told, and nothing older is told in its place.
-    const unsent = isWhat ? talk.past.findLast((one) => one.heard !== '' && !one.sent?.length && saysUnsent(one.said) && talk.now() - Date.parse(one.t) < LATELY_MS) : undefined, to_ = unsent && mentioned(talk.reader.agents(), unsent.heard).map(({ agent }) => agent.id)
-    if (unsent && (!last || unsent.t > last.t) && (!of || !to_!.length || to_!.includes(of))) return neverWentSaid(of ? talk.nameOf(of) : to_!.length === 1 ? talk.nameOf(to_![0]!) : undefined, talk.tongue)
+    const forWhom = (one: { heard: string }): string[] => mentioned(talk.reader.agents(), one.heard).map(({ agent }) => agent.id), isIts = (ids: string[]): boolean => !of || !ids.length || ids.includes(of)
+    const unsent = isWhat ? talk.past.findLast((one) => one.heard !== '' && !one.sent?.length && saysUnsent(one.said) && talk.now() - Date.parse(one.t) < LATELY_MS && isIts(forWhom(one))) : undefined, to_ = unsent && forWhom(unsent)
+    if (unsent && (!last || unsent.t > last.t)) return neverWentSaid(of ? talk.nameOf(of) : to_!.length === 1 ? talk.nameOf(to_![0]!) : undefined, isAble(), talk.tongue)
     if (!last) return arrivedSaid(undefined, talk.tongue)
     const to = last.sent!.filter((one) => !of || one.agent === of)
     // Held then, it may have been taken since: the person's words are in the agent's conversation.
@@ -343,7 +345,7 @@ export function openByCode(talk: Talking): ByCode {
     // "The case is too heavy." is of one of them as "The cloth pouch wins." is: which of them goes is theirs to say.
     if (d && leans(heard)) return () => talk.finish(turn, notYetThat(talk.nameOf(d.agent), whichOneSaid(d.options, talk.tongue), talk.tongue), { asks: d.id, means: true, isBack: true })
     // What names another agent alone is for that one, and is not offered to this one.
-    if (agent === undefined || (named(heard).length && !named(heard).includes(agent))) return () => talk.finish(turn, neverWentSaid(agent && talk.nameOf(agent), talk.tongue), { asks: asked?.id })
+    if (agent === undefined || (named(heard).length && !named(heard).includes(agent))) return () => talk.finish(turn, neverWentSaid(agent && talk.nameOf(agent), isAble(), talk.tongue), { asks: asked?.id })
     const words = wantsOf(heard, agents)?.words ?? heard
     // "Shop should know that.", "Does Shop know that?": every word of it is in their question, and it went as that.
     turn.isOfSent = true

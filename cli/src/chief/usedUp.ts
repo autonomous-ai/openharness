@@ -15,6 +15,43 @@ export function usedUntil(status: number, retryAfter: string | null | undefined,
   return ms >= LEAST_MS ? now + Math.min(ms, DAY_MS) : undefined
 }
 
+/** What a refusal for now says of itself: of a minute's limit, of the day's, or that the credit is gone. [waitMs]: the wait it names. [until]: all is used up till then. */
+export interface Limit { kind?: 'minute' | 'day' | 'credit'; waitMs?: number; until?: number }
+const OF_MINUTE = /per[ _-]?min|\b[tr]pm\b/i, OF_DAY = /per[ _-]?day|daily|\b[tr]pd\b/i
+const OF_CREDIT = /insufficient[ _-](?:quota|funds|balance|credits?)|(?:no|not enough|out of) credits?\b|used all (?:available |your )?credits?\b|credits? (?:balance |limit )?(?:is )?(?:too low|exhausted|exceeded|used up)|exceeded your current quota|payment required/i
+const WAIT = /(?:try again|retry) (?:in|after) (?=\d)(?:(\d+(?:\.\d+)?) ?h(?:ours?|rs?)?(?![a-z]))? ?(?:(\d+(?:\.\d+)?) ?m(?:in(?:ute)?s?)?(?![a-z]))? ?(?:(\d+(?:\.\d+)?) ?s(?:ec(?:ond)?s?)?(?![a-z]))?/i
+
+/** What the refusal [status] with these words means, undefined where it is none for now. A day with no wait named is over at midnight UTC. */
+export function limitIn(status: number, retryAfter: string | null | undefined, words: string, now = Date.now()): Limit | undefined {
+  if (status === 402) return { kind: 'credit' }
+  if (status !== 429) return undefined
+  const seconds = Number(retryAfter?.trim() || NaN), [, h = 0, m = 0, s = 0] = WAIT.exec(words) ?? [], inWords = (Number(h) * 3_600 + Number(m) * 60 + Number(s)) * 1_000
+  const waitMs = [seconds * 1_000, Date.parse(retryAfter ?? '') - now, inWords].find((ms) => ms > 0)
+  // A limit tells where more can be bought as well, and one that says when to come back is no credit that is gone. Of two limits it may be the shorter.
+  const kind = OF_MINUTE.test(words) ? 'minute' : OF_DAY.test(words) ? 'day' : waitMs === undefined && OF_CREDIT.test(words) ? 'credit' : undefined
+  const until = waitMs !== undefined ? usedUntil(status, String(waitMs / 1_000), now) : kind === 'day' ? Math.ceil(now / DAY_MS) * DAY_MS : undefined
+  return { ...(kind && { kind }), ...(waitMs !== undefined && { waitMs }), ...(until !== undefined && { until }) }
+}
+/** For a log: no word of the server's, which may name whose key it is. */
+export const kindSaid = ({ kind, waitMs }: Limit): string => `${kind === 'credit' ? 'the credit' : kind ? `the limit of a ${kind}` : 'no kind named'}, ${waitMs === undefined ? 'no wait named' : `${Math.ceil(waitMs / 1_000)} s to wait`}`
+
+const WORDS_BYTES = 8_192, WORDS_MS = 300
+/** The same of [answer], whose words are read for it, as far as they are there at once; and that answer, to be given on. */
+export async function limitOf(answer: Response, now = Date.now()): Promise<{ response: Response; limit?: Limit }> {
+  if (answer.status !== 429 && answer.status !== 402) return { response: answer }
+  const parts: Uint8Array[] = [], reader = answer.body?.getReader(), late = setTimeout(() => { void reader?.cancel().catch(() => {}) }, WORDS_MS)
+  try {
+    for (let size = 0; reader && size < WORDS_BYTES;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      parts.push(value)
+      size += value.length
+    }
+  } catch { /* what came is enough */ } finally { clearTimeout(late); void reader?.cancel().catch(() => {}) }
+  const words = Buffer.concat(parts)
+  return { response: new Response(words, { status: answer.status, headers: answer.headers }), limit: limitIn(answer.status, answer.headers.get('retry-after'), words.toString('utf8'), now) }
+}
+
 /** That it is used up. [until]: from when it can answer, said where that is midnight UTC: no other hour has a sound that is kept. [isUnsent]: they gave an order. */
 export function usedUpSaid(tongue: Tongue, { until, isUnsent = false }: { until?: number; isUnsent?: boolean } = {}): string {
   const at = midnightSaid(until, tongue)

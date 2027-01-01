@@ -9,7 +9,7 @@ import { errorKind } from '../../lib/log.js'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { redact } from '../listen/redact.js'
 import type { ModelAccess } from '../types.js'
-import { usedUntil } from '../usedUp.js'
+import { kindSaid, limitOf, usedUntil } from '../usedUp.js'
 import type { Heard } from '../shared/ownModel.js'
 import { type Away, BACK_MS, BESIDE_MS } from './away.js'
 
@@ -79,6 +79,18 @@ export function whenAsked(told: (took: boolean, until?: number) => void): () => 
   return () => { asked.delete(told) }
 }
 
+/** Told of each refusal for now what it was, in words for a log. */
+const limited = new Set<(said: string) => void>()
+export function whenLimited(told: (said: string) => void): () => void {
+  limited.add(told)
+  return () => { limited.delete(told) }
+}
+/** One that names a longer wait than this is not asked again: whoever waits is gone by then. */
+const WORTH_MS = 30_000
+/** When nobody of those who speak with them could answer, for a limit, and none has answered since. */
+let limitedAt = -Infinity
+export const sawLimit = (is: boolean): void => { limitedAt = is ? Date.now() : -Infinity }
+
 /** Nobody was reached: no name, no way there, nobody who listens. One that is slow, or breaks off what it says, is there. */
 const isUnreached = (error: unknown): boolean => /(?:^| )(?:ENOTFOUND|EAI_AGAIN|ENETUNREACH|ENETDOWN|EHOSTUNREACH|EHOSTDOWN|ECONNREFUSED|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT)$/u.test(errorKind(error))
 /** When a call last came to nobody, and none has come through since. */
@@ -89,6 +101,8 @@ export const sawLine = (error?: unknown): void => { if (error === undefined) cut
 const CUT_MS = 30_000
 /** Whether our server could not be reached a moment ago, and has not been since. */
 export const isCutOff = (): boolean => Date.now() - cutAt < CUT_MS
+/** Whether all who speak with them refused a moment ago, as too much was asked of them (door.ts). */
+export const isLimited = (): boolean => Date.now() - limitedAt < CUT_MS
 
 /** One call. Rejects with LookFailed. */
 const PROBE_MS = 10_000
@@ -217,30 +231,38 @@ async function send(access: LookAccess, path: string, body: object, signal: Abor
   }
 }
 async function sent(access: LookAccess, path: string, body: object, signal: AbortSignal): Promise<Response> {
-  const ask = async (key: string) => fetch(`${access.baseUrl}${path}`, {
+  // A model of theirs is read by its status alone: what its server means by its words nobody here knows.
+  const read = async (its: Response): ReturnType<typeof limitOf> => {
+    if (!access.isTheirs) return await limitOf(its)
+    const until = usedUntil(its.status, its.headers.get('retry-after'))
+    return { response: its, ...(its.status === 429 && { limit: { ...(until !== undefined && { until }) } }) }
+  }
+  const ask = async (key: string) => read(await fetch(`${access.baseUrl}${path}`, {
     method: 'POST', redirect: 'error', signal,
     headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': key, authorization: `Bearer ${key}` },
     body: JSON.stringify({ model: access.model, ...masked(body) }),
-  })
+  }))
   // A key may have to be fetched first, which waits for ten seconds by itself.
   let key = await whileAsked(access.key(), signal)
-  let response = await ask(key)
+  let { response, limit } = await ask(key)
   if (response.status === 401) {
     await response.body?.cancel()
-    response = await ask(key = await whileAsked(access.key(key), signal))
+    ;({ response, limit } = await ask(key = await whileAsked(access.key(key), signal)))
   }
   // Busy for a moment: asked again until its time is up. A day that is used up stays so: it was asked every ten seconds, and they waited all that time (2026-12-31).
-  let until = usedUntil(response.status, response.headers.get('retry-after'))
-  while (until === undefined && (response.status === 429 || response.status === 529) && response.headers.get('x-should-retry') !== 'false') {
+  const isBusy = (): boolean => response.status === 529 || (limit !== undefined && limit.until === undefined && limit.kind !== 'credit' && (limit.waitMs ?? 0) <= WORTH_MS)
+  if (limit && !access.isTheirs) for (const told of limited) told(kindSaid(limit))
+  while (isBusy() && response.headers.get('x-should-retry') !== 'false') {
     await response.body?.cancel()
     await sleep(Math.min(Math.max(Number(response.headers.get('retry-after')) || 1, 1), 10) * 1000, undefined, { signal })
-    response = await ask(key)
-    until = usedUntil(response.status, response.headers.get('retry-after'))
+    ;({ response, limit } = await ask(key))
   }
+  // With no credit left nothing is answered, as where the key itself is refused: nobody knows until when.
+  const isRefused = response.status === 401 || response.status === 403 || (limit?.kind === 'credit' && limit.until === undefined), until = limit?.until
   if (!response.ok) {
     await response.body?.cancel()
-    if (!access.isTheirs && (response.status === 401 || response.status === 403 || until !== undefined)) for (const told of asked) told(false, until)
-    throw new LookFailed(response.status === 401 || response.status === 403 ? 'refused' : response.status === 429 ? 'used up' : 'model', until)
+    if (!access.isTheirs && (isRefused || until !== undefined)) for (const told of asked) told(false, until)
+    throw new LookFailed(isRefused ? 'refused' : response.status === 429 ? 'used up' : 'model', until)
   }
   if (!access.isTheirs) for (const told of asked) told(true)
   return response
