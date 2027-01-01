@@ -50,6 +50,42 @@ describe('a small question', () => {
     await expect.poll(() => stopped).toEqual(['first'])
   })
 
+  describe('where the second refuses whatever it is asked (400)', () => {
+    let rests: Away, told: string[]
+    const none: Does = (response) => { response.writeHead(400).end('{"error":{"message":"The input is longer than this model\'s limit of 1 tokens."}}') }
+    beforeEach(() => {
+      told = []
+      rests = openAway({ now: () => time, gone: (why) => { told.push(`second ${why}`) } })
+      access.instead = { ...access.instead!, rests }
+      does.second = none
+    })
+
+    it('the first has all the time there is, and the second is not asked for a minute', async () => {
+      does.first = says('yes', 130)
+      expect([await ask(), at()]).toEqual(['first', ['first', 'second']])
+      expect([await ask(), at().length, told]).toEqual(['first', 3, ['second 400:server']])
+      time += 61_000
+      expect([await ask(), at().length]).toEqual(['first', 5])
+    })
+
+    it('the first too, where it was away, and by its word it is back', async () => {
+      away.failed()
+      does.first = says('yes', 700)
+      expect([await ask(undefined, 1_500), at()]).toEqual(['first', ['first', 'second']])
+      expect(away.is()).toBe(false)
+      away.failed()
+      expect([await ask(undefined, 1_500), at().length, away.is()]).toEqual(['first', 3, false])
+    })
+
+    it('where the first fails as well it is told why, once, and at once', async () => {
+      away = access.instead!.away = openAway({ now: () => time, gone: (why) => { told.push(`first ${why}`) } })
+      does.first = fails(503)
+      await expect(ask()).rejects.toThrow(LookFailed)
+      await expect(ask()).rejects.toThrow(LookFailed)
+      expect([told, at()]).toEqual([['first 503', 'second 400:server'], ['first', 'second', 'first']])
+    })
+  })
+
   it('is answered by whichever comes first, and the second is stopped', async () => {
     does = { first: says('yes', 150), second: nothing }
     expect([await ask(undefined, 400), at()]).toEqual(['first', ['first']])
@@ -118,7 +154,7 @@ describe('a small question', () => {
     it('fails as the second did where both refuse', async () => {
       await leave()
       does = { first: fails(500), second: fails(401) }
-      await expect(ask(undefined, 4_000)).rejects.toThrow(new LookFailed('refused'))
+      await expect(ask(undefined, 4_000)).rejects.toThrow(new LookFailed('refused', undefined, '401'))
     })
 
     it('waits half a second for a first that still says nothing, and no longer', async () => {
@@ -233,7 +269,7 @@ describe('a small question', () => {
     does = { first: nothing, second: nothing }
     await expect(ask()).rejects.toThrow(new LookFailed('timeout'))
     does = { first: fails(500), second: fails(500) }
-    await expect(ask()).rejects.toThrow(new LookFailed('model'))
+    await expect(ask()).rejects.toThrow(new LookFailed('model', undefined, '500'))
   })
 
   it('says nothing of the first where whoever asked wants it no more', async () => {

@@ -19,15 +19,17 @@ import { errorKind } from '../../lib/log.js'
 import { redact } from '../listen/redact.js'
 import type { Log, ModelAccess } from '../types.js'
 import { openAway } from './away.js'
-import { holdLooks, sawLimit, sawLine, type LookAccess } from './reason.js'
+import { holdLooks, isCutOff, sawLimit, sawLine, type LookAccess } from './reason.js'
 import type { Heard } from '../shared/ownModel.js'
-import { kindSaid, type Limit, limitOf } from '../usedUp.js'
+import { kindSaid, type Limit, limitOf, refusedAs } from '../usedUp.js'
 import { strays, wholeSoFar } from './speech.js'
 
 /** [pass]: its own key, which only the Claude Code started for it is given, in its environment (session.ts). */
 export interface Door { url: string; pass: string; close(): Promise<void> }
 /** The header its key comes in: the model's own key has its place in the others, and goes on as it is. */
 export const PASS = 'x-chief-way'
+/** In place of a server's own words. */
+const NO_ANSWER = '{"type":"error","error":{"type":"api_error","message":"no answer"}}'
 const digest = (text: string): Buffer => createHash('sha256').update(text).digest()
 
 /** A conversation of 150,000 tokens, and then some. */
@@ -52,6 +54,8 @@ const TALK_BESIDE_MS = 1_300
 /** Nobody has had a word for so long: the first is asked beside them, once more or though it is left alone, and ours anew behind as long again. It is one call that hangs, and seldom the server: of 2,882 calls to ours
  *  half had their first word after 0.9 s and nine in ten after 2.4, and single ones after 13 to 19, with good ones before and behind them (2027-01-01). */
 const HUNG_MS = 2_000
+/** Claude Code asks again after half a second and after one (measured with 2.1.358). */
+const AGAIN_MS = 3_000
 
 /**
  * An answer that has begun, whole. Their service takes a request at once and then holds it open, a comment now and then, until it has its turn: the
@@ -123,26 +127,29 @@ function endsItself(body: ReadableStream<Uint8Array>, isOver: () => void): Reada
   }, { highWaterMark: 0 })
 }
 
+/** Why a call is stopped whose time is up. */
+const LATE = new DOMException('no word in time', 'AbortError')
+
 /** One line for each call of a talk, also for the one whose answer nobody hears: which of the two it went to, when its answer began, how many tokens of the
- *  talk that server had kept and how many it read anew, and how it ended. Numbers alone. What it is not told stays unknown (`-`): the tokens count only
+ *  talk that server had kept and how many it read anew, and how it ended: of one that failed in which way, and of one that was stopped whether its time was up. Numbers alone, and no word of theirs. What it is not told stays unknown (`-`): the tokens count only
  *  once the model tells them at its end, so not for a call that is stopped before that. */
-function watched(server: 'first' | 'second', signal: AbortSignal, log: Log): { of(answer: Response): Response; failed(): void } {
+function watched(server: 'first' | 'second', signal: AbortSignal, log: Log): { of(answer: Response, as?: string): Response; failed(why: string): void } {
   const since = performance.now(), usage: Record<string, number> = {}
   let first: number | undefined, isCounted = false, isTold = false
   const count = (field: string, more?: string): number | string => (isCounted && usage[field] !== undefined ? usage[field] + (more ? usage[more] ?? 0 : 0) : '-')
-  const over = (how: 'done' | 'stopped' | 'failed'): void => {
+  const over = (how: 'done' | 'stopped' | 'failed', why?: string): void => {
     if (isTold) return
     isTold = true
-    log(`door: call server=${server} first=${first ?? '-'} kept=${count('cache_read_input_tokens')} anew=${count('input_tokens', 'cache_creation_input_tokens')} written=${count('output_tokens')} ms=${Math.round(performance.now() - since)} ${how}`)
+    log(`door: call server=${server} first=${first ?? '-'} kept=${count('cache_read_input_tokens')} anew=${count('input_tokens', 'cache_creation_input_tokens')} written=${count('output_tokens')} ms=${Math.round(performance.now() - since)} ${how}${why ? ` why=${why.replaceAll(' ', '-')}` : ''}`)
   }
-  const stopped = (): void => over('stopped'), failed = (): void => over(signal.aborted ? 'stopped' : 'failed')
+  const stopped = (): void => over('stopped', signal.reason === LATE ? 'late' : undefined), failed = (why: string): void => { if (signal.aborted) stopped(); else over('failed', why) }
   // Nobody may be reading it by then.
   signal.addEventListener('abort', stopped, { once: true })
   const heard = (event: string): void => {
     const name = /^event: ?(\S+)/m.exec(event)?.[1]
     if (name?.startsWith('content_block_')) first ??= Math.round(performance.now() - since)
     if (name === 'message_stop') return over('done')
-    if (name === 'error') return over('failed')
+    if (name === 'error') return over('failed', 'error-in-it')
     if (name !== 'message_start' && name !== 'message_delta') return
     try {
       const its = JSON.parse(/^data: ?([^\r\n]*)/m.exec(event)?.[1] ?? '{}') as { usage?: object; message?: { usage?: object } }
@@ -152,8 +159,8 @@ function watched(server: 'first' | 'second', signal: AbortSignal, log: Log): { o
   }
   return {
     failed,
-    of(answer) {
-      if (!answer.ok) failed()
+    of(answer, as = String(answer.status)) {
+      if (!answer.ok) failed(as)
       if (!answer.body || !answer.headers.get('content-type')?.startsWith('text/event-stream')) { over('done'); return answer }
       const reader = answer.body.getReader(), decoder = new TextDecoder()
       let rest = ''
@@ -161,12 +168,12 @@ function watched(server: 'first' | 'second', signal: AbortSignal, log: Log): { o
         pull: async (all) => {
           try {
             const { done, value } = await reader.read()
-            if (done) { failed(); return all.close() }
+            if (done) { failed('broke-off'); return all.close() }
             const events = (rest + decoder.decode(value, { stream: true })).split(/\r?\n\r?\n/)
             rest = events.pop() ?? ''
             events.forEach(heard)
             all.enqueue(value)
-          } catch (error) { failed(); throw error }
+          } catch (error) { failed(errorKind(error)); throw error }
         },
         cancel: (why) => { stopped(); return reader.cancel(why) },
       }, { highWaterMark: 0 }), { status: answer.status, headers: answer.headers })
@@ -181,6 +188,10 @@ function watched(server: 'first' | 'second', signal: AbortSignal, log: Log): { o
 export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedUp, patientMs, log, now = Date.now, calls, lateMs = LATE_MS, besideMs = TALK_BESIDE_MS, hungMs = HUNG_MS }: { baseUrl: string; instead?: { baseUrl: string; model: string }; isPlain: () => boolean; heard?: (how: Heard) => void; usedUp?: (until?: number) => void; patientMs?: number; writes?: () => void; log: Log; calls?: Log; now?: () => number; lateMs?: number; besideMs?: number; hungMs?: number }): Promise<Door> {
   const pass = randomBytes(32).toString('base64url'), right = digest(pass)
   const away = openAway({ now }), limits = new WeakMap<Response, Limit & { by: string }>()
+  /** Ours, where it refuses whatever it is asked, and the refusals by which a server does. Claude Code is told none of those: by their words it may take the conversation for too long, and begin a new one. */
+  const rests = openAway({ now, gone: (why) => log(`door: ours refuses whatever it is asked (${why}): it is not asked for a minute`) }), down = new WeakSet<Response>()
+  /** Nobody had an answer, and Claude Code asks that question again by itself: when it was first asked, and when it was refused. */
+  let unanswered: { since: number; at: number } | undefined
   const masked = new Map<string, string>()
   const mask = (text: string): string => {
     const known = masked.get(text) ?? redact(text)
@@ -193,7 +204,9 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
     if (request.headers.host !== host) return void response.writeHead(403).end()
     // Before anything is read, asked or told of the model.
     if (!timingSafeEqual(digest(String(request.headers[PASS] ?? '')), right)) return void response.writeHead(401).end()
-    const over = new AbortController()
+    const over = new AbortController(), began = performance.now(), since = unanswered && began - unanswered.at < AGAIN_MS ? unanswered.since : began
+    /** A turn of the talk, which two servers may answer. */
+    const isTurn = patientMs !== undefined && !!instead && /^\/v1\/messages(?:\?|$)/.test(request.url ?? '')
     // Stopped by Claude Code, it is stopped at the model too.
     let isWhole = false
     response.once('close', () => { if (!isWhole) over.abort() })
@@ -214,16 +227,17 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
       try {
         const answer = await fetch(`${base}${request.url}`, { method: request.method, headers: passed(Object.entries(request.headers)), signal, redirect: 'error', ...(sent.length && { body: sent }) })
         // What the server of a model of theirs means by its words nobody here knows.
-        const { response: its, limit }: Awaited<ReturnType<typeof limitOf>> = heard ? { response: answer } : await limitOf(answer, now())
-        const given = call?.of(its) ?? its
+        const { response: its, limit, isDown }: Awaited<ReturnType<typeof limitOf>> = heard ? { response: answer } : await limitOf(answer, now())
+        const as = refusedAs(its.status, { limit, isDown }), given = call?.of(its, as) ?? its
+        if (isDown) { down.add(given); if (server === 'second') rests.failed(as) }
         if (limit) limits.set(given, { ...limit, by: server === 'second' ? 'ours' : instead ? 'the model of the talk' : 'the model' })
         return given
-      } catch (error) { call?.failed(); throw error }
+      } catch (error) { call?.failed(errorKind(error)); throw error }
     }
-    const other = instead && body.length ? (signal: AbortSignal) => ask('second', instead.baseUrl, Buffer.from(JSON.stringify({ ...JSON.parse(body.toString('utf8')), model: instead.model })), signal) : undefined
+    const other = instead && body.length ? async (signal: AbortSignal) => { if (rests.is()) throw new Error('ours refuses'); return ask('second', instead.baseUrl, Buffer.from(JSON.stringify({ ...JSON.parse(body.toString('utf8')), model: instead.model })), signal) } : undefined
     /** Ours looks at what the agents ask, too: where it is to answer them, that waits. */
     let free: (() => void) | undefined
-    const oursAnswers = (): void => { if (!over.signal.aborted) free ??= holdLooks() }
+    const oursAnswers = (): void => { if (!over.signal.aborted && !rests.is()) free ??= holdLooks() }
     response.once('close', () => free?.())
     const first = async (): Promise<Response> => {
       if (!other) return ask('first', baseUrl, body, over.signal)
@@ -235,11 +249,11 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
       const extra = async (server: 'first' | 'second', isLast?: true): Promise<Response> => {
         if (isOver || over.signal.aborted) throw new Error('nobody waits for it')
         if (server === 'second') oursAnswers()
-        const its: (typeof extras)[number] = { server, stop: new AbortController() }, time = setTimeout(() => its.stop.abort(), server === 'first' ? lateMs : 2 * lateMs)
+        const its: (typeof extras)[number] = { server, stop: new AbortController() }, time = setTimeout(() => its.stop.abort(LATE), server === 'first' ? lateMs : 2 * lateMs)
         extras.push(its)
         try {
           const answer = await (server === 'first' ? ask('first', baseUrl, body, its.stop.signal) : other(its.stop.signal))
-          return its.answer = await sentenceOf(answer, () => { time.refresh(); hasWord() }, words, isLast && ((all) => { last = its.answer = all }))
+          return its.answer = await sentenceOf(answer, () => { time.refresh(); hasWord() }, words, isLast && !down.has(answer) ? (all) => { last = its.answer = all } : undefined)
         } finally { clearTimeout(time) }
       }
       /** Once for a request: the first, and behind it ours anew, as soon as that one fails or has no word either. */
@@ -247,8 +261,9 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
         isMore = true
         if (!over.signal.aborted) log('door: no word yet: the model of the talk is asked beside')
         let soon: NodeJS.Timeout | undefined
-        const again = extra('first'), anew = new Promise<void>((go) => { soon = setTimeout(go, hungMs); again.catch(() => go()) }).then(() => extra('second', true))
-        try { return await Promise.any([again, anew]) } catch { return await anew } finally { clearTimeout(soon) }
+        // Where ours refuses whatever it is asked nothing of it is given on: what counts is what the first says.
+        const again = extra('first', rests.is() || undefined), anew = new Promise<void>((go) => { soon = setTimeout(go, hungMs); again.catch(() => go()) }).then(() => extra('second', true))
+        try { return await Promise.any([again, anew]) } catch { return await (rests.is() ? again : anew) } finally { clearTimeout(soon) }
       }
       /** The first sentence to come, of [asked] or of those who are asked beside them. Only where nobody has one the last of all is given on as it is, or why it failed is told: there may be no line. */
       const soonest = async (asked: Array<Promise<Response>>): Promise<Response> => {
@@ -262,16 +277,16 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
         for (const its of extras) if (its.answer !== answer) its.stop.abort()
         return extras.find((its) => its.answer === answer)
       }
-      if (away.is()) {
+      if (away.is() && !rests.is()) {
         const answer = await soonest([extra('second')])
         ends(answer)
         return answer
       }
       const nth = away.asked()
       /** Each of the two has its own time for its first words, ours twice as long, as it is there where the other one is not, and is stopped with the turn only while nobody is answered yet: behind that it is let to them. */
-      const theirsOver = new AbortController(), oursOver = new AbortController(), theirTime = setTimeout(() => theirsOver.abort(), lateMs)
+      const theirsOver = new AbortController(), oursOver = new AbortController(), theirTime = setTimeout(() => theirsOver.abort(LATE), lateMs)
       let theirs: Response | undefined, isStopped = false, hasWords = false, isCounted = false, oursWrites = false
-      let ourTime = setTimeout(() => oursOver.abort(), 2 * lateMs)
+      let ourTime = setTimeout(() => oursOver.abort(LATE), 2 * lateMs)
       over.signal.addEventListener('abort', () => { if (isOver) return; isStopped = true; theirsOver.abort(); oursOver.abort() }, { once: true })
       // Ours is asked at once, though it counts only from [besideMs] on: asked only then it had the whole talk before it for the first time, 26,000 to 34,000 tokens, and its
       // first word took 2 to 3.8 s more (2026-12-31). So it has heard each turn, whoever answers it.
@@ -292,8 +307,8 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
         let why: string
         try {
           const its = await ask('first', baseUrl, body, theirsOver.signal)
-          // 400: the request itself is wrong, and as wrong for the other one.
-          if (its.status === 400) return theirs = its
+          // 400: the request itself is wrong, and as wrong for the other one, or that server refuses them all.
+          if (its.status === 400 && !down.has(its)) return theirs = its
           if (its.ok) {
             return theirs = await begun(its, () => {
               // It was only slow: it is there, and nobody waits for it any more.
@@ -305,7 +320,7 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
             }, words)
           }
           const limit = limits.get(its)
-          why = limit ? `${its.status}: ${kindSaid(limit)}` : String(its.status)
+          why = limit ? `${its.status}: ${kindSaid(limit)}` : down.has(its) ? `${its.status}, whatever it is asked` : String(its.status)
           void its.body?.cancel()
         } catch (error) {
           if (isStopped || (isOver && hasWords)) throw error
@@ -313,7 +328,7 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
         } finally { clearTimeout(theirTime); if (!isOver) clearTimeout(soon) }
         const isSilent = isOver && theirsOver.signal.aborted
         if (!isSilent) away.failed()
-        if (!isSilent || away.silent(nth)) log(`door: the model of the talk does not answer (${why}): ours does for a minute`)
+        if (!isSilent || away.silent(nth)) log(`door: the model of the talk does not answer (${why}): ${rests.is() ? 'nor does ours' : 'ours does for a minute'}`)
         throw new Error(why)
       }
       const asked = asks(), ours = new Promise<void>((go) => { soon = setTimeout(go, besideMs); asked.catch(() => go()) }).then(counts)
@@ -335,11 +350,22 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
       return answer
     }
     let answer: Response
+    /** Nobody answers this turn. True: they have waited long enough, and Claude Code is not to ask it all again. */
+    const isLate = (): boolean => {
+      const at = performance.now(), is = at - since > hungMs
+      unanswered = is ? undefined : { since, at }
+      return is
+    }
     try {
       answer = await first()
     } catch (error) {
-      if (!over.signal.aborted) { heard?.('down'); if (!heard) sawLine(error) }
-      throw error
+      if (over.signal.aborted) throw error
+      heard?.('down')
+      if (!heard) sawLine(error)
+      if (isTurn && !isCutOff()) sawLimit(true)
+      if (!isTurn || !isLate()) throw error
+      log(`door: nobody answers (${errorKind(error)})`)
+      return void response.writeHead(502, { 'x-should-retry': 'false', 'content-type': 'application/json' }).end(NO_ANSWER)
     }
     // [heard] is of a model of their own, which says nothing of ours.
     if (!heard) sawLine()
@@ -347,10 +373,14 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
     const limit = limits.get(answer), isOver = limit !== undefined && (limit.until !== undefined || limit.kind === 'credit')
     if (limit) log(`door: ${limit.by} refuses (${answer.status}: ${kindSaid(limit)})`)
     if (isOver) usedUp?.(limit.until)
-    if (patientMs !== undefined && (limit || answer.ok)) sawLimit(limit !== undefined)
+    // A key that is refused, and a request that is wrong in itself, are told of in other ways.
+    const isDown = down.has(answer), isNobodys = isTurn && !answer.ok && (isDown || ![400, 401, 403, 413].includes(answer.status)), isOut = isNobodys && isLate()
+    if (isTurn && !isNobodys) unanswered = undefined
+    if (patientMs !== undefined && (limit || answer.ok || isNobodys)) sawLimit(!answer.ok)
     // 400: the request itself is wrong, which says nothing of the model.
-    if (answer.status !== 400) heard?.(answer.ok ? 'took' : answer.status === 401 || answer.status === 403 ? 'key' : 'down')
-    response.writeHead(answer.status, { ...passed(answer.headers), ...(limit && (isOver || (limit.waitMs ?? 0) > (patientMs ?? Infinity)) && { 'x-should-retry': 'false' }) })
+    if (answer.status !== 400 || isDown) heard?.(answer.ok ? 'took' : answer.status === 401 || answer.status === 403 ? 'key' : 'down')
+    if (isDown) { void answer.body?.cancel().catch(() => {}); return void response.writeHead(502, { ...(isOut && { 'x-should-retry': 'false' }), 'content-type': 'application/json' }).end(NO_ANSWER) }
+    response.writeHead(answer.status, { ...passed(answer.headers), ...(isOut && { 'x-should-retry': 'false' }), ...(limit && (isOver || (limit.waitMs ?? 0) > (patientMs ?? Infinity)) && { 'x-should-retry': 'false' }) })
     const its = answer.body && answer.headers.get('content-type')?.startsWith('text/event-stream') ? endsItself(answer.body, () => { isWhole = true }) : answer.body
     if (its) await pipeline(Readable.fromWeb(its as Parameters<typeof Readable.fromWeb>[0]), response)
     else response.end()

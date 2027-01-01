@@ -429,12 +429,12 @@ describe('between Talk and the model', () => {
         ours.on('request', (request, response) => { request.resume(); response.writeHead(200, STREAM).end(BEGINS + TEXT + says('<say>Ours.</say>') + used(0, 26_998)) })
         expect(await say()).toContain('Ours.')
         await expect.poll(() => calls.length).toBe(2)
-        expect(shape()).toEqual(['door: call server=first first=- kept=- anew=- written=- ms=N stopped', 'door: call server=second first=N kept=0 anew=27000 written=9 ms=N done'])
+        expect(shape()).toEqual(['door: call server=first first=- kept=- anew=- written=- ms=N stopped why=late', 'door: call server=second first=N kept=0 anew=27000 written=9 ms=N done'])
         calls.length = 0
         answers = (_, response) => { response.writeHead(503).end('The lamp is off.') }
         await say()
         await expect.poll(() => calls.length).toBe(2)
-        expect(shape()[0]).toBe('door: call server=first first=- kept=- anew=- written=- ms=N failed')
+        expect(shape()[0]).toBe('door: call server=first first=- kept=- anew=- written=- ms=N failed why=503')
         expect(calls.join()).not.toMatch(/lamp|Ours/)
         await told.close()
       })
@@ -445,11 +445,11 @@ describe('between Talk and the model', () => {
         ['ends whole', 200, START + SAID + last({ cache_read_input_tokens: 26_000, input_tokens: 1_000, output_tokens: 4 }) + event('message_stop'), 'first=N kept=26000 anew=1000 written=4 ms=N done'],
         ['tells its tokens at the start, and nothing in their place at the end', 200, START + SAID + last({ cache_read_input_tokens: null, output_tokens: 4 }) + event('message_stop'), 'first=N kept=0 anew=27000 written=4 ms=N done'],
         ['says nothing of what it kept', 200, BEGINS + SAID + last({ input_tokens: 27_000, output_tokens: 4 }) + event('message_stop'), 'first=N kept=- anew=27000 written=4 ms=N done'],
-        ['breaks off behind its first sentence', 200, START + SAID, 'first=N kept=- anew=- written=- ms=N failed'],
-        ['fails behind its first sentence', 200, START + SAID + event('error', { error: { type: 'overloaded_error' } }), 'first=N kept=- anew=- written=- ms=N failed'],
-        ['fails before its first word', 200, START + event('error', { error: { type: 'overloaded_error' } }), 'first=- kept=- anew=- written=- ms=N failed'],
-        ['has nothing in it', 200, '', 'first=- kept=- anew=- written=- ms=N failed'],
-        ['is refused', 529, event('error', { error: { type: 'overloaded_error' } }), 'first=- kept=- anew=- written=- ms=N failed'],
+        ['breaks off behind its first sentence', 200, START + SAID, 'first=N kept=- anew=- written=- ms=N failed why=broke-off'],
+        ['fails behind its first sentence', 200, START + SAID + event('error', { error: { type: 'overloaded_error' } }), 'first=N kept=- anew=- written=- ms=N failed why=error-in-it'],
+        ['fails before its first word', 200, START + event('error', { error: { type: 'overloaded_error' } }), 'first=- kept=- anew=- written=- ms=N failed why=error-in-it'],
+        ['has nothing in it', 200, '', 'first=- kept=- anew=- written=- ms=N failed why=broke-off'],
+        ['is refused', 529, event('error', { error: { type: 'overloaded_error' } }), 'first=- kept=- anew=- written=- ms=N failed why=529'],
       ])('the line of a call that %s', async (_, status, text, line) => {
         const calls: string[] = [], told = await openDoor({ baseUrl: `http://127.0.0.1:${(model.address() as AddressInfo).port}`, isPlain: () => false, log: () => {}, calls: (its) => calls.push(its) })
         answers = (_request, response) => { response.writeHead(status, STREAM).end(text) }
@@ -709,6 +709,116 @@ describe('between Talk and the model', () => {
         await expect.poll(() => ended).toEqual(['second'])
         await new Promise((done) => setTimeout(done, 20))
         expect(calls()).toEqual([2, 1])
+      })
+
+      // On 2027-01-01 ours refused whatever it was asked, in these words, by which Claude Code takes the conversation for too long and begins a new one.
+      describe('and ours refuses whatever it is asked', () => {
+        const OF_NONE = '{"error":{"code":"context_length_exceeded","message":"The input is longer than this model\'s limit of 1 tokens.","type":"invalid_request_error"}}'
+        const nothing = (words = OF_NONE): Does => (response) => { response.writeHead(400, { 'content-type': 'application/json' }).end(words) }
+        let lines: string[]
+        const opens = async (hungMs = 40): Promise<void> => {
+          const at = (server: Server): string => `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+          lines = []
+          three = await openDoor({ baseUrl: at(model), instead: { baseUrl: at(ours), model: 'our own' }, isPlain: () => false, log: (line) => logged.push(line), calls: (line) => lines.push(line), now: () => time, lateMs: 120, besideMs: 20, hungMs, patientMs: 5_000 })
+          does = { first: [], second: [nothing(), nothing(), nothing(), nothing()] }
+        }
+
+        it('it is said once that nobody answers, in time, and the conversation stays', async () => {
+          await opens()
+          const at = performance.now(), answer = await post()
+          expect([answer.status, answer.headers.get('x-should-retry')]).toEqual([502, 'false'])
+          expect(performance.now() - at).toBeLessThan(600)
+          expect(await answer.text()).not.toMatch(/context|longer|tokens/)
+          expect([isLimited(), calls()]).toEqual([true, [2, 1]])
+        })
+
+        it('a first that only fails is tried again by Claude Code, a moment later', async () => {
+          await opens(300)
+          does.first = [refuses(80), refuses(80)]
+          const answer = await post()
+          expect([answer.status, answer.headers.get('x-should-retry'), isLimited()]).toEqual([500, null, true])
+          // That is the same question still: it is no longer waited for than the first time.
+          does.first = [refuses(80), refuses(80)]
+          expect((await post()).headers.get('x-should-retry')).toBe('false')
+          does.first = [tells('The lamp is on.')]
+          expect([await ask(), isLimited()]).toEqual([whole('The lamp is on.'), false])
+        })
+
+        it('the next question is the first one\'s, also where that was away, and ours is not asked for a minute', async () => {
+          await opens()
+          await ask()
+          does.first = [tells('The lamp is on.')]
+          expect([await ask(), calls()]).toEqual([whole('The lamp is on.'), [3, 1]])
+          expect(logged.filter((line) => line.includes('ours refuses'))).toEqual([expect.stringMatching(/\(400/)])
+          time += 61_000
+          does = { first: [hangs], second: [tells('Ours.')] }
+          expect([await ask(), calls()]).toEqual([whole('Ours.'), [4, 2]])
+        })
+
+        it('the first is told of as it is where its day is used up', async () => {
+          await opens()
+          does.first = [refuses(0, 402), refuses(0, 402)]
+          expect((await post()).status).toBe(402)
+        })
+
+        it.each([['nobody answered in time', (): Does[] => [], 502], ['was wrong in itself', (): Does[] => [nothing('{"error":{"message":"The lamp is no lamp."}}')], 400]])('a question behind one that %s is tried again as any other', async (_, before, status) => {
+          await opens(150)
+          does.first = before()
+          expect((await post()).status).toBe(status)
+          does.first = [refuses(), refuses()]
+          expect((await post()).headers.get('x-should-retry')).toBeNull()
+        })
+
+        it('where no second one is, the first has the time that it had, and is asked once more', async () => {
+          await three?.close()
+          three = await openDoor({ baseUrl: `http://127.0.0.1:${(model.address() as AddressInfo).port}`, isPlain: () => false, log: () => {}, hungMs: 40, patientMs: 5_000 })
+          does = { first: [tells('The lamp is on.'), refuses(100)], second: [] }
+          await ask()
+          const answer = await post()
+          expect([answer.status, answer.headers.get('x-should-retry'), isLimited()]).toEqual([500, null, false])
+        })
+
+        it('that there is no line is known by it all the same', async () => {
+          await opens()
+          await ask()
+          sawLine()
+          for (const server of [model, ours]) { server.closeAllConnections(); await new Promise((done) => server.close(done)) }
+          await ask()
+          expect(isCutOff()).toBe(true)
+          sawLine()
+        })
+
+        it('what is refused beside a turn says nothing of the turns', async () => {
+          await opens()
+          does.first = [tells('The lamp is on.'), refuses(0, 404), refuses(0, 404)]
+          await ask()
+          await (await fetch(`${three!.url}/v1/messages/count_tokens`, { method: 'POST', headers: { [PASS]: three!.pass }, body: JSON.stringify(asked) })).text()
+          expect(isLimited()).toBe(false)
+        })
+
+        it('a question that is too long for it is no such refusal', async () => {
+          await opens()
+          does = { first: [hangs, hangs], second: [nothing(OF_NONE.replace('of 1 ', 'of 65536 ')), hangs] }
+          await ask()
+          expect([calls(), logged.join()]).toEqual([[2, 2], expect.not.stringContaining('ours refuses')])
+        })
+
+        it('and where the first does that, ours answers', async () => {
+          await opens()
+          does = { first: [nothing()], second: [tells('Ours.')] }
+          expect(await ask()).toBe(whole('Ours.'))
+          expect(logged).toEqual([expect.stringContaining('(400')])
+        })
+
+        it('each line says which of them failed and how, and no word of theirs', async () => {
+          await opens()
+          does.first = [refuses(0, 503), hangs]
+          await ask()
+          await expect.poll(() => lines.length).toBe(3)
+          const how = lines.map((line) => `${/server=(\w+)/.exec(line)![1]} ${/ms=\d+ (.*)/.exec(line)![1]}`).sort()
+          expect(how).toEqual(['first failed why=503', 'first stopped why=late', 'second failed why=400:server'])
+          expect(logged.join('\n')).not.toContain('ours does')
+        })
       })
 
       it.each([['while the first is left alone', true], ['while it is not', false]])('no call is waited for without an end: where all of them hang that is told, %s', async (_, isLeft) => {

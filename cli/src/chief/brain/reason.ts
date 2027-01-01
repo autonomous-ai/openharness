@@ -9,7 +9,7 @@ import { errorKind } from '../../lib/log.js'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { redact } from '../listen/redact.js'
 import type { ModelAccess } from '../types.js'
-import { kindSaid, limitOf, usedUntil } from '../usedUp.js'
+import { kindSaid, limitOf, refusedAs, usedUntil } from '../usedUp.js'
 import type { Heard } from '../shared/ownModel.js'
 import { type Away, BACK_MS, BESIDE_MS } from './away.js'
 
@@ -17,7 +17,7 @@ import { type Away, BACK_MS, BESIDE_MS } from './away.js'
  *  model.ts), which gives no odds and is told no key of an agent's. */
 /** [isTheirs]: the person's own model (part 9). [heard]: told how each call to it went; what watches ours (whenAsked) is not.
  *  [instead]: who answers a question of one word where that one is slow or away (away.ts), with the same key. */
-export type LookAccess = Pick<ModelAccess, 'baseUrl' | 'model' | 'key'> & { isTheirs?: true; heard?: (how: Heard) => void; instead?: { baseUrl: string; model: string; away: Away } }
+export type LookAccess = Pick<ModelAccess, 'baseUrl' | 'model' | 'key'> & { isTheirs?: true; heard?: (how: Heard) => void; instead?: { baseUrl: string; model: string; away: Away; /** That one refuses whatever it is asked: it is not asked for a minute, and the first has all the time there is. */ rests?: Away } }
 
 /** Calls at once, over all that make one. */
 export const AT_ONCE = 24
@@ -28,7 +28,7 @@ const LEAST_THINKING = 1_024
 
 /** Why a call gave no answer, in fixed words that are safe to log. */
 export class LookFailed extends Error {
-  constructor(readonly kind: 'cancelled' | 'timeout' | 'refused' | 'used up' | 'model' | 'unreachable' | 'unreadable', /** [used up]: when that is over, where the server says so. */ readonly until?: number) { super(`no answer from a look: ${kind}`) }
+  constructor(readonly kind: 'cancelled' | 'timeout' | 'refused' | 'used up' | 'model' | 'unreachable' | 'unreadable', /** [used up]: when that is over, where the server says so. */ readonly until?: number, /** Of a refusal, for a log (`refusedAs`). */ readonly as?: string, /** That server refuses whatever it is asked. */ readonly isDown?: true) { super(`no answer from a look: ${kind}`) }
 }
 
 export interface Reasoned {
@@ -244,10 +244,10 @@ async function sent(access: LookAccess, path: string, body: object, signal: Abor
   }))
   // A key may have to be fetched first, which waits for ten seconds by itself.
   let key = await whileAsked(access.key(), signal)
-  let { response, limit } = await ask(key)
+  let { response, limit, isDown } = await ask(key)
   if (response.status === 401) {
     await response.body?.cancel()
-    ;({ response, limit } = await ask(key = await whileAsked(access.key(key), signal)))
+    ;({ response, limit, isDown } = await ask(key = await whileAsked(access.key(key), signal)))
   }
   // Busy for a moment: asked again until its time is up. A day that is used up stays so: it was asked every ten seconds, and they waited all that time (2026-12-31).
   const isBusy = (): boolean => response.status === 529 || (limit !== undefined && limit.until === undefined && limit.kind !== 'credit' && (limit.waitMs ?? 0) <= WORTH_MS)
@@ -255,14 +255,14 @@ async function sent(access: LookAccess, path: string, body: object, signal: Abor
   while (isBusy() && response.headers.get('x-should-retry') !== 'false') {
     await response.body?.cancel()
     await sleep(Math.min(Math.max(Number(response.headers.get('retry-after')) || 1, 1), 10) * 1000, undefined, { signal })
-    ;({ response, limit } = await ask(key))
+    ;({ response, limit, isDown } = await ask(key))
   }
   // With no credit left nothing is answered, as where the key itself is refused: nobody knows until when.
   const isRefused = response.status === 401 || response.status === 403 || (limit?.kind === 'credit' && limit.until === undefined), until = limit?.until
   if (!response.ok) {
     await response.body?.cancel()
     if (!access.isTheirs && (isRefused || until !== undefined)) for (const told of asked) told(false, until)
-    throw new LookFailed(isRefused ? 'refused' : response.status === 429 ? 'used up' : 'model', until)
+    throw new LookFailed(isRefused ? 'refused' : response.status === 429 ? 'used up' : 'model', until, refusedAs(response.status, { limit, isDown }), isDown)
   }
   if (!access.isTheirs) for (const told of asked) told(true)
   return response
@@ -306,24 +306,28 @@ export async function chancesOf({ system, text, access, words, timeoutMs, signal
 /** Ours judges worse than the first. Of 212 made-up messages that nobody wanted it held 63 to be right, and 2 when it was this sure, with 109 of 116 right ones still; of its 19 wrong
  *  readings of an answer 1 is left (2026-12-31). */
 const SURE = 0.95
+/** Why there is no answer, in one word for a log. */
+const whyOf = (error: unknown): string => error instanceof LookFailed ? error.as ?? error.kind : errorKind(error)
 /** The first answer to come: of [access], or of the one in its place, asked after [besideMs] or as soon as the first fails, and at once where that one is away. */
-async function eitherOf<T>(ask: (at: LookAccess, over: AbortSignal) => Promise<T>, access: LookAccess, { away, ...its }: NonNullable<LookAccess['instead']>, until: AbortSignal, besideMs: number): Promise<T> {
+async function eitherOf<T>(ask: (at: LookAccess, over: AbortSignal) => Promise<T>, access: LookAccess, { away, rests, ...its }: NonNullable<LookAccess['instead']>, until: AbortSignal, besideMs: number): Promise<T> {
   const second = { ...access, ...its }, isUnread = (error: unknown): boolean => error instanceof LookFailed && error.kind === 'unreadable'
   // A key that has to be fetched is no silence of the server.
   await whileAsked(access.key(), until)
-  const isAway = away.is(), nth = away.asked(), stop = new AbortController(), over = AbortSignal.any([until, stop.signal])
+  const isAlone = rests?.is() === true, isAway = away.is() && !isAlone, nth = away.asked(), stop = new AbortController(), over = AbortSignal.any([until, stop.signal])
   // One that is away is asked to its own end, whoever answers: by its word it is back.
-  const own = isAway ? AbortSignal.timeout(BACK_MS) : over, answered = isAway ? away.back : away.answered
+  const back = new AbortController(), own = isAway ? back.signal : over, answered = away.is() ? away.back : away.answered
+  // But where nobody answers in its place it has all the time of the question.
+  if (isAway) setTimeout(() => { if (rests?.is() && !over.aborted) over.addEventListener('abort', () => back.abort(), { once: true }); else back.abort() }, BACK_MS).unref()
   let timer: NodeJS.Timeout | undefined, isKnown = false, isThere = false
   const first = ask(access, own).then((found) => { isKnown = true; answered(); return found }, (error: unknown) => {
     // Stopped is neither, and what could not be read was an answer.
-    if (!own.aborted) { isKnown = true; if (isUnread(error)) answered(); else away.failed() }
+    if (!own.aborted) { isKnown = true; if (isUnread(error)) answered(); else away.failed(whyOf(error)) }
     // The other one was reached: what fails here is that server, and not the line.
     if (isThere) sawLine()
     throw error
   })
-  const beside = new Promise<void>((go, not) => { timer = setTimeout(go, isAway ? 0 : besideMs); first.catch((error: unknown) => (isUnread(error) ? not(error) : go())) }).then(() => { over.throwIfAborted(); return ask(second, over) })
-    .then((found) => { isThere = true; return found }, (error: unknown) => { isThere = error instanceof LookFailed; throw error })
+  const beside = new Promise<void>((go, not) => { timer = setTimeout(go, isAway ? 0 : besideMs); first.catch((error: unknown) => (isUnread(error) ? not(error) : go())) }).then(() => { over.throwIfAborted(); if (isAlone) throw new LookFailed('model'); return ask(second, over) })
+    .then((found) => { isThere = true; return found }, (error: unknown) => { isThere = !isAlone && error instanceof LookFailed; if (error instanceof LookFailed && error.isDown) rests?.failed(error.as); throw error })
   try {
     return await Promise.any([isAway ? whileAsked(first, until) : first, beside])
   } catch (error) { throw (error as AggregateError).errors[isAway ? 1 : 0] } finally {
