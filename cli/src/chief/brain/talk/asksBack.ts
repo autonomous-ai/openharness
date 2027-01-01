@@ -490,8 +490,8 @@ export function openAsksBack(talk: Talking): AsksBack {
     // What the model left out of what each is to do: each by the words for it alone.
     const isNew = !turn.second && turn.earlier === undefined, apart = isNew ? eachIn(agents, heard) : undefined, names = agents.map(({ name }) => name)
     const wordsFor = (one: { agents: string[] }): string | undefined => (!isNew || apart === 'unsure' ? undefined : apart ? apart.each.find(({ agents: of }) => one.agents.every((id) => of.includes(id)))?.words : all_.length === 1 && !turn.sent.length ? heard : undefined)
-    const withLeft = <T extends { agents: string[]; words: string; key: string }>(one: T): T => { const own = wordsFor(one), left = own === undefined ? undefined : lostLimit(one.words, own, names, apart !== undefined); if (left === undefined) return one; const words = withLimit(one.words, left); return { ...one, words, key: keyOf(one.agents, words) } }
-    const second = withLeft(given), its = splitFor(agents, second.words, second.agents)
+    const withLeft = <T extends { agents: string[]; words: string }>(one: T): T => { const own = wordsFor(one), left = own === undefined ? undefined : lostLimit(one.words, own, names, apart !== undefined); return left === undefined ? one : { ...one, words: withLimit(one.words, left) } }
+    const its_ = withLeft(given), second = its_ === given ? given : { ...its_, key: keyOf(its_.agents, its_.words) }, its = splitFor(agents, second.words, second.agents)
     if (its?.length === 1) return { ...second, key: keyOf(second.agents, its[0]!.message), words: its[0]!.message }
     if (its || turn.second) return second
     // The model has written of one of them so far, or of one alone: what the other may not get without a yes either is in the same question. It had been lost without a word.
