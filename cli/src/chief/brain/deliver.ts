@@ -110,7 +110,7 @@ export interface Turn {
   /** They only point, and choose nothing (thatOne.ts): at these options of what they were asked, or at what Chief said last. */
   points?: number[] | 'last'
   /** They speak of "the other one", and nothing is before them: of the two that they picked from last in this talk (leftOf in thatOne.ts). */
-  left?: { asked: string; took: string; other: string }
+  ofPick?: { asked: string; took: string; other: string }
   /** What was read back to them before, and still waits for their yes (stillWaits.ts). [isRecalled]: what they say now is to that. */
   waits?: string
   isRecalled?: true
