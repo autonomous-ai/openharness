@@ -15,8 +15,8 @@ KEY = Path.home() / ".config" / "harness" / "pro-relay.key"
 MODEL = "qwen/qwen4-35b-a3b"
 # As Chief looks at an agent (chief/brain/look.ts): three thoughts, and what most of them say.
 THOUGHTS, THINKING = 3, 2500
-# Chief itself may take 24.
-AT_ONCE = 8
+# Others are served by the same model: 24 at once made their answers take 3 to 10 s in place of one (2027-01-01).
+AT_ONCE = 4
 
 
 def letter(text, count):

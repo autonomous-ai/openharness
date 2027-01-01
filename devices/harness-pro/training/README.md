@@ -141,6 +141,22 @@ took 0.55 s there, three to five orders, and 0.13 s to find what is alike among 
 It is not taught with them: taught so it is no better (112 of 144 to 111, 12 of 30 to 13), and a step takes four times as long. Chief's own model has as many right with
 the short lines as with the 16 told whole (243 to 245 of 318, 10 to 12, p 0.83), and sees more of the others (12 to 9 of 64).
 
+What they type to their agents each day has to be among them soon (`cli/src/chief/decide/past.ts`). On the same 448, with the last three days left out but for one in four, which is
+what Chief itself had opened:
+
+| Read | Chief's model: right of 318, and of the 64 | their own model |
+|---|---|---|
+| at once | 240, 12 | 247, 19 |
+| five minutes later | 237, 8 | 248, 18 |
+| twenty minutes later | 240, 11 | |
+| an hour later | 233, 7 | |
+| not for three days | 234, 6 | 244, 15 (log-loss 0.025 more, 0.005 to 0.043) |
+| not for thirty | | 246, 18 (0.039 more, 0.020 to 0.056) |
+
+What they wrote last to any of their agents, whether it settled something or not, does nothing for their own model: with the last ten messages of six hours in front as well it had 248
+right in place of 246 (5 to 3) and tells no better where they go along (0.702 to 0.705). Chief's model is surer with them (log-loss 0.170 less, 0.077 to 0.253) and has 243 in place of 240;
+which ten, and how much of each, is the same. With the end of what the agent wrote it is worse (243, and 14 of the 64 in place of 18). So neither is shown (2027-01-01).
+
 ### With many calls
 
 One person's calls from May to December 2026, read out of what they had typed to their agents (2026-12-30). The training was
