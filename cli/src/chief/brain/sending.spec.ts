@@ -346,6 +346,18 @@ describe('what went, as they ask for it', () => {
     talk.line({ perhaps: { id: 'p', text: words } }); await pass(100)
     expect([devices.made.slice(from), devices.pieces.slice(heard)]).toEqual([made, []])
   })
+  // "Your last message to Shop was to keep the equipment list": that was the one before (2027-01-01).
+  it.each([
+    ['What was my last message to Docs?', 'I told Docs to print the map.'], ['What was the last thing I told Docs?', 'I told Docs to print the map.'], ['What did I last ask Docs to do?', 'I asked Docs to print the map.'],
+    ["What's your latest message to Docs?", 'I told Docs to print the map.'], ['Tin nhắn cuối của tôi cho Docs là gì?', 'Đã nhắn Docs, "Print the map".'],
+  ])('"%s" is the last of two', async (words, is) => {
+    await say(TITLE); await say('Tell Docs to print the map.')
+    expect(await say(words)).toBe(is)
+  })
+  it('and where nothing went there, or they wrote there since, the model looks for it', async () => {
+    let n = 0; mind = async () => { n++; return '<say>[calm] I have not seen one.</say>' }
+    await say('What was my last message to Site?'); expect(n).toBeGreaterThan(0)
+  })
   it('is each its own where two were told', async () => {
     mind = async () => { for (const [agent, message] of [['Docs', 'Print the map.'], ['Site', 'Write the intro.']] as const) await delivery.tell(talk.turn()!, { agents: [agent], message, words: message.slice(0, -1).toLowerCase() }); return '<say></say>' }
     await say('I want Docs to print the map, and Site to write the intro.')

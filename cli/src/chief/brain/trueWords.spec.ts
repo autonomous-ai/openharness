@@ -165,7 +165,7 @@ describe('what did not go, told as it is', () => {
   })
   it.each([["Did Lamp's newsletter go out?", 'No, it never went out.'], ['Did the payment on Lamp go through?', "No, it didn't go through."], ['Has Lamp sent the report?', 'No, it was never sent.'], ['Did Lamp get the file from Site?', 'Lamp never got it.']])('"%s" "%s" may be of a thing, where nothing was sent', (heard, one) => expect(tellsNotWent(one, heard, sent, ALL)).toBe(false))
   it('what stands beside it is judged alone', () => {
-    const fell = [{ who: 'Lamp', heard: 'Ask Site to publish the map and Lamp to publish the muffin menu.' }], isSo = (near: string, heard: string) => (part: string): boolean => tellsNotWent(part, heard, sent, ALL, [], { near, fell })
+    const fell = [{ who: 'Lamp', heard: 'Ask Site to publish the map and Lamp to publish the muffin menu.', t: '2027-01-01T05:00:00.000Z' }], isSo = (near: string, heard: string) => (part: string): boolean => tellsNotWent(part, heard, sent, ALL, [], { near, fell })
     const one = 'Lamp says the draft is ready, but nothing was published — the order never reached it.'
     expect(leftToJudge(one, isSo(one, 'What happened to the muffin menu?'), isQuote)).toBe('Lamp says the draft is ready')
     expect(leftToJudge(one, isSo(one, 'What happened to the crates?'), isQuote)).toBe(one)

@@ -1235,9 +1235,16 @@ export const asksWhatEach = (text: string): boolean => WHAT_EACH.test(plain(text
 const TO_HEAR = /^(?:(?:ok|okay|so|and|yes|please|can you|could you) )*(?:(?:read|tell|give) (?:me|us)(?: out)? (?:\p{L}+ ){1,4}(?:question|questions)|read (?:out )?(?:\p{L}+ ){1,4}(?:question|questions)(?: (?:to|for) me)?|what (?:does|do|is|are) (?:\p{L}+ ){1,3}(?:need|want|ask|asking|waiting for)(?: (?:from|of|for) me| me)?)(?: (?:please|again|now))*$|^(?:đọc|nói)(?: (?:cho|giúp) \p{L}+)? câu hỏi (?:của )?(?:\p{L}+ ?){1,3}$|^(?:\p{L}+ ){1,3}(?:đang )?(?:hỏi|cần)(?: \p{L}+)? gì(?: (?:vậy|thế|đấy|đó|nhỉ|hả))*$/u
 /** They ask for the question of an agent itself: it is read to them, and what Chief would do is said once they ask that. */
 export const asksToHear = (text: string): boolean => TO_HEAR.test(plain(text))
-/** They ask what an agent was told, or was asked by them. [names] as for `asksSent`. */
-export function asksTold(text: string, names: string[]): { of?: string; isHalfHeard?: true } | undefined {
+/** "What was my last message to Shop?": the one before the last was told for it (2027-01-01). */
+const WHAT_LAST = new RegExp(`^(?:so |and |ok |okay )*(?:${[
+  'what (?:exactly )?(?:was|is|s) (?:my|your|our|the) (?:very )?(?:last|latest|most recent) (?:message|order|request|instruction|note|word|words|thing)(?: (?:that )?(?:i|you|we)(?: have| had)? (?:sent|gave|given|told|asked|said|wrote|written|passed))?(?: on)?(?: to| for)? it(?: (?:exactly|again))*',
+  'what (?:exactly )?did (?:i|you|we) last (?:tell|ask|send|say|write|pass)(?: on)?(?: to)? it(?: (?:exactly|again|to do))*',
+  '(?:tin nhắn|lời nhắn|tin|lời|lệnh)(?: (?:cuối|cuối cùng|gần nhất|mới nhất|sau cùng))+(?: (?:của )?\\p{L}+)?(?: (?:gửi|nhắn|đưa|bảo|dặn))?(?: (?:cho|với|tới|đến))? nó là gì(?: (?:vậy|thế|đấy|đó|nhỉ|hả))*',
+].join('|')})$`, 'u')
+/** They ask what an agent was told, or was asked by them, or the last of it. [names] as for `asksSent`. */
+export function asksTold(text: string, names: string[]): { of?: string; isHalfHeard?: true; isLast?: true } | undefined {
   const said = plain(text)
+  for (const name of names) if (plain(name) && ['it', 'nó'].some((it) => WHAT_LAST.test(` ${said} `.replace(` ${plain(name)} `, ` ${it} `).trim()))) return { of: name, isLast: true }
   if (WHAT_TOLD.test(said)) return {}
   for (const name of names) {
     const its = ` ${plain(name)} `

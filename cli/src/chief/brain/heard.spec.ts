@@ -399,6 +399,8 @@ it('hears them ask what each of them got', () => {
 it('knows a question about what an agent was told, and takes no order or other question for one', () => {
   const names = ['Site']
   for (const text of ['what did you tell Site?', 'So what exactly did you send to Site just now?', 'what did I ask Site to do?', 'what did you say to Site', 'em nói gì với Site rồi?', 'nhắn gì cho Site rồi', 'bảo Site làm gì rồi?', 'đã nhắn Site những gì vậy?']) expect(asksTold(text, names), text).toEqual({ of: 'Site' })
+  for (const text of ['What was my last message to Site?', 'so what was the last thing you told Site', 'What did I last ask Site to do?', 'Lời nhắn cuối cùng cho Site là gì vậy?']) expect(asksTold(text, names), text).toEqual({ of: 'Site', isLast: true })
+  for (const text of ['What was the last message from Site?', 'What was the last thing Site told me?', 'What was my last message?']) expect(asksTold(text, names), text).toBeUndefined()
   for (const text of ['what did you tell them?', 'what did you send it', 'em nói gì với nó vậy?']) expect(asksTold(text, names), text).toEqual({})
   for (const text of ['what did Site tell you?', 'what did Site say?', 'what did you do?', 'tell Site what you think', 'what should I tell Site?', 'what did you tell the client', 'bảo Site làm gì đó đi', 'Site nói gì?', 'bảo Site dừng lại', 'did you send it to Site?']) expect(asksTold(text, names), text).toBeUndefined()
 })

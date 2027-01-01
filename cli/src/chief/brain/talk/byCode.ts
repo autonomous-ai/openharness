@@ -284,6 +284,11 @@ export function openByCode(talk: Talking): ByCode {
   const toldIn = (whole: string): { isHalfHeard?: true; says: () => string } | undefined => {
     const named = mentioned(talk.reader.agents(), whole), told = asksTold(whole, named.map((one) => one.heard))
     if (!told || (told.isHalfHeard && !talk.past.some((one) => one.sent?.length && talk.now() - Date.parse(one.t) < LATELY_MS))) return undefined
+    // Where nothing went there lately, or they have written there themselves since, its conversation has the last one: the model looks there.
+    if (told.isLast) {
+      const of = named.find((one) => one.heard === told.of)!.agent, last = talk.past.findLast(({ sent }) => sent?.some(({ agent }) => agent === of.id))
+      if (!last || talk.now() - Date.parse(last.t) >= LATELY_MS || (!last.sent!.some(({ held }) => held) && (of.personAt ?? '') > new Date(Date.parse(last.t) + TAKEN_MS).toISOString())) return undefined
+    }
     return { ...(told.isHalfHeard && { isHalfHeard: true as const }), says: () => arrived(told.of === undefined ? undefined : named.find((one) => one.heard === told.of)!.agent.id, true, /(?:^| )ask(?:ed)?(?= )/u.test(plain(whole)), /(?:^| )(?:just|vừa|mới)(?= |$)/u.test(plain(whole))) }
   }
   /** They ask what each of them got: the record says it, and who got nothing is named. Shop was told of as asked, where nothing had gone to it (2027-01-01). */
