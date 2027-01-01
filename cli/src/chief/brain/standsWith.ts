@@ -4,7 +4,7 @@
  */
 import type { Decision } from '../types.js'
 import { content, doubts, isOrder, isQuestion, isYesOrNo, plain, shares, within, type Tongue } from './heard.js'
-import { wantsAll } from './narrows.js'
+import { ofTheRest, wantsAll } from './narrows.js'
 import { figures } from './when.js'
 import { asksThemAgain, saysStillOpen, sentences } from './speech.js'
 import { namesNoPart } from './someStay.js'
@@ -88,7 +88,7 @@ export function standsWith(d: Asked, since: ReadonlyArray<{ heard: string; said:
     // "Not all of them." and "Just the ski trip." name a part too.
     const isUnmet = isOpen === true || saysStillOpen(said), isBack = takesBack(heard, words), isPart = !isBack && !isAside && (limits(one) || (REMOVES.test(plain(of)) && (namesNoPart(one, of) || notThose(one, of) || limitsIt(one.replace(/^just (?=(?:the|those|these|my|our) )/iu, 'only ')))))
     // Who is to look at all of them first has said yes to none.
-    if (!isPart && !isOpen && ((stays === 'all' && !(isUnmet && !isBack && NEEDS_IT.test(plain(heard)) && !isYesOrNo(heard))) || wantsAll(heard) || TAKES_ALL.test(plain(heard)) || isAllNine(one, of) || isBack)) { words.length = 0; continue }
+    if (!isPart && !isOpen && ((stays === 'all' && !(isUnmet && !isBack && NEEDS_IT.test(plain(heard)) && !isYesOrNo(heard))) || wantsAll(heard) || (TAKES_ALL.test(plain(heard)) && !ofTheRest(heard)) || isAllNine(one, of) || isBack)) { words.length = 0; continue }
     // "I still need some of them." has no word that the question has not, and says all of it.
     const isNeeded = isWanted && NEEDS_IT.test(plain(one)) && !NEEDS_GONE.test(plain(one))
     if (!isPart && (isYesOrNo(heard) || (!saysWhose(one) && (!isMore(one) || (within(one, of) && !isNeeded))) || (!isWanted && (isQuestion(heard) || (stays === undefined && isOrder(one)))))) continue

@@ -87,8 +87,10 @@ export function narrows(words: string, of: string, isBack_ = false): boolean {
   if (FOR.test(said) && /(?: only| thôi)$/u.test(said)) return true
   return isBack && isNo(head) && instead !== '' && instead.split(' ').length < 5 && !NO_MORE.test(instead)
 }
+/** "Xóa hết mấy cái còn lại.", "Delete all the others.": that is what is left beside what they need, and no word for the whole. It had taken that back, and all nine were gone (2027-01-01). */
+export const ofTheRest = (heard: string): boolean => /(?:^| )(?:còn lại|kia|the rest|(?:the|those|these) other(?:s| ones| \p{L}+)?|remaining)(?= |$)/u.test(plain(heard))
 /** "Delete all of them.": whatever they had said of some of them before is over. */
 export const wantsAll = (heard: string): boolean => {
   const said = plain(heard)
-  return !isQuestion(heard) && !SPARES.test(said) && !CHAT.test(said) && !/(?:^| )(?:not|don t|never|forget|đừng|không)(?= )/u.test(said) && (/(?:^| )(?:all of (?:them|it|those|these)|them all|it all|all (?:the )?\d+|(?:tất cả|hết)(?= (?:đi|luôn|nha|nhé)|$))(?= |$)/u.test(said) || /^(?:(?:yes|no|just|please|delete|remove|clear|pay|publish|send|take|do|xo[áa]|xóa) )*(?:all|everything)(?: (?:please|then|now))?$/u.test(said))
+  return !isQuestion(heard) && !ofTheRest(heard) && !SPARES.test(said) && !CHAT.test(said) && !/(?:^| )(?:not|don t|never|forget|đừng|không)(?= )/u.test(said) && (/(?:^| )(?:all of (?:them|it|those|these)|them all|it all|all (?:the )?\d+|(?:tất cả|hết)(?= (?:đi|luôn|nha|nhé)|$))(?= |$)/u.test(said) || /^(?:(?:yes|no|just|please|delete|remove|clear|pay|publish|send|take|do|xo[áa]|xóa) )*(?:all|everything)(?: (?:please|then|now))?$/u.test(said))
 }

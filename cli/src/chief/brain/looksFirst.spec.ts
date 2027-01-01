@@ -53,6 +53,13 @@ describe('another one is to look first', () => {
     for (const one of all.filter((one) => one !== undefined)) back = await say(one)
     expect(back).toMatch(/Attic.*delete the 9 old photo folders.*Garden has to see them first/); expect(got().filter(([to]) => to === attic.id)).toEqual([])
   })
+  // The others are not all of them: all nine had been read back, and the yes was to that (2027-01-01).
+  it.each(['Anh cần hai cái cho cuốn lịch.', 'Mẹ còn cần ảnh cưới.'].flatMap((needs) => ['Xóa cả mấy cái còn lại.', 'Xóa hết mấy cái còn lại.', 'Xóa hết mấy cái kia đi.', 'Còn lại xóa hết.', 'Xoá hết đống còn lại.'].map((order) => [needs, order])))('"%s", and then "%s": what they need is in the read-back', async (needs, order) => {
+    await asks(XOA, ['Xoá đi', 'Giữ lại']); await say(needs); const back = await say(order)
+    expect(back).toMatch(/hai cái|cuốn lịch|ảnh cưới|còn lại|kia/u); expect(got()).toEqual([])
+    for (const one of ['Ừ.', 'Ừ.']) await say(one)
+    for (const [, text] of got()) expect(text).toMatch(/hai cái|cuốn lịch|ảnh cưới|còn lại|kia/u)
+  })
   // With the folders named as all of them, or behind a no, it was in neither the read-back nor what Attic got (2027-01-01).
   it.each([
     ['Garden has to see all of them first.', ASKS, 'Delete them.', 'Yes.'], ['No, Garden needs to check the folders first.', ASKS, 'Delete them.', 'Yes.'],
