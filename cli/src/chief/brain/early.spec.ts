@@ -62,6 +62,57 @@ const beta = (): Decision => decisions.add({
 })
 const tap = async (d: Decision): Promise<void> => { talk.line({ touch: 'next', decision: d.id }); await devices.says() }
 
+// Three orders of twelve went to the one that had a question open, and each was thought about only once the microphone was shut (2027-01-01).
+it.each(['Tell Site to suggest a name for a pear turnover.', 'Tell it to fix the footer as well.', 'Tell Site that the footer is wrong.', 'Tell Docs to draft a slogan for a peach crumble.'])('an order is thought about at their pause, though one that it is for has a question open: "%s"', async (words) => {
+  isOrder = true
+  await tap(beta())
+  const sent = devices.clips.length
+  talk.line({ speaking: true })
+  talk.line({ perhaps: { id: 'v1', text: words } })
+  await settle()
+  expect(asked).toHaveLength(1)
+  talk.line({ heard: { id: 'v1', text: words, ms: 300 } })
+  await settle()
+  // The same one, neither stopped nor asked again, and nothing is said of it yet.
+  expect([asked.length, stopped, devices.clips.length]).toEqual([1, 0, sent])
+})
+it.each(['Tell me more.', 'Give me a minute.', 'Give me time to think.', 'Tell me the question again.', 'Nói lại câu hỏi đi.'])('nor does the microphone wait for the model where code has what they want: "%s"', async (words) => {
+  await tap(beta())
+  talk.line({ speaking: true })
+  talk.line({ perhaps: { id: 'v1', text: words } })
+  await settle()
+  expect([asked, devices.readies.map(([id]) => id)]).toEqual([[], ['v1']])
+})
+it.each(['Tell him no.', 'Tell it not yet.'])('"%s" is the answer to what stands there: code has it, and no model is asked', async (words) => {
+  await tap(beta())
+  talk.line({ speaking: true })
+  talk.line({ perhaps: { id: 'v1', text: words } })
+  await settle()
+  talk.line({ heard: { id: 'v1', text: words, ms: 300 } })
+  await settle()
+  expect(asked).toEqual([])
+})
+
+// Code has the view that was written as the question was opened, and no more: what else was asked of it was thought about 1.9 s after their last word (2027-01-01).
+it.each(['Which one did you recommend earlier?', 'Would you recommend that to Docs as well?'])('"%s" asks for more than the view that code has: the model is asked at their pause', async (words) => {
+  await tap(beta())
+  talk.line({ speaking: true })
+  talk.line({ perhaps: { id: 'v1', text: words } })
+  await settle()
+  expect(asked).toHaveLength(1)
+  talk.line({ heard: { id: 'v1', text: words, ms: 300 } })
+  await settle()
+  expect([asked.length, stopped]).toEqual([1, 0])
+})
+it.each(['Which one do you recommend?', 'What would you do?'])('"%s" is answered by code, and no model is asked', async (words) => {
+  await tap(beta())
+  talk.line({ speaking: true })
+  talk.line({ perhaps: { id: 'v1', text: words } })
+  await settle()
+  talk.line({ heard: { id: 'v1', text: words, ms: 300 } })
+  await settle()
+  expect(asked).toEqual([])
+})
 // Asked only once the microphone was shut, that judge had 0.3 s for what takes it 0.35 in the middle: 9 of 16 came too late (2026-12-31).
 it.each([['Site can update the packages.', 'Shall I tell Site'], ['Nobody renames files this week.', 'rule']])('whether "%s" is an order is asked at their pause, once, and its answer counts when they are through', async (words, _) => {
   isOrder = true

@@ -11,17 +11,17 @@ import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, attic: ChiefAgent, voices: number
-let judged: string[], readings: number, answers: string, wants: string[], lasts: boolean, settles: Settled, reading: Reading
+let judged: string[], readings: number, answers: string, wants: string[], lasts: boolean, settles: Settled, reading: Reading, asks: string[]
 const NONE = { own: 0, later: 0, over: 0, else: 0 }, first: Reading = { options: [1, 0], ways: NONE }
 beforeEach(async () => {
-  voices = 0; judged = []; readings = 0; answers = '<say>I see.</say>'; wants = []; lasts = false; settles = 'send'; reading = first
+  voices = 0; judged = []; readings = 0; answers = '<say>I see.</say>'; wants = []; lasts = false; settles = 'send'; reading = first; asks = []
   const book = new Book(folder())
   reader = new FakeReader(); devices = new FakeDevices(); attic = reader.add('Attic'); reader.add('Kettle')
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), devices, log: () => {}, reads: async () => { readings++; return reading },
     delivery: openDelivery({ reader, decisions, devices, lasts: async ({ chosen }) => { judged.push(chosen); return lasts }, settles: async ({ said }) => { wants.push(said); return settles } }),
-    session: { ask: async () => ({ text: answers, tokens: 1 }), close: async () => {} },
+    session: { ask: async (text) => { asks.push(text); return { text: answers, tokens: 1 } }, close: async () => {} },
   })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
@@ -89,6 +89,19 @@ describe('an answer is looked at while their microphone is open', () => {
     expect([wants, judged, sent()]).toEqual([[words], ['Give them to the school'], []])
     await through(words)
     expect([wants.length, sent().length]).toEqual([1, goes ? 1 : 0])
+  })
+  it.each([0, 2])('and an order for the one that asks is thought about then, once, where its reader says that it is no answer, %i turns behind the question too', async (between) => {
+    reading = { options: [0, 0], ways: { ...NONE, else: 1 } }
+    await ask()
+    for (let i = 0; i < between; i++) {
+      await through('How long are the shelves?')
+      talk.line({ said: { id: devices.clips.at(-1)!.id!, ok: true } }); await settle()
+    }
+    const words = 'Tell Attic to draft a slogan for a peach crumble.', asked = () => asks.filter((text) => text.includes(`They said: "${words}"`)).length
+    await pause(words)
+    expect([asked(), sent()]).toEqual([1, []])
+    await through(words)
+    expect([asked(), sent()]).toEqual([1, []])
   })
   it('nothing of it counts where they went on', async () => {
     await ask(); await pause('Give them to the school.')
