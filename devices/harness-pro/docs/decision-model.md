@@ -49,7 +49,7 @@ All of these, else it is brought as in Advice. Code holds them, right before the
    as is one of which nobody can say that in time.
 5. Not more than three in a row to one agent with no word of the person's own to it in between: then it is brought to them.
 
-How sure the pick is counts for nothing so far. Of 16 such small things they had gone along with 12 ([training/README.md](../training/README.md#what-auto-takes)): too few to say from how
+How sure the pick is counts for nothing so far. Of 17 such small things they had gone along with 12 ([training/README.md](../training/README.md#what-auto-takes)): too few to say from how
 sure on they always would. So it goes on with what is small, which can be made the other way tomorrow, and stops at what is not.
 
 Never while they talk with Chief, and only by the computer that thinks (`decide/auto.ts`). And what the agent asks that they are talking with themselves (the one they

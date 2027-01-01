@@ -187,8 +187,8 @@ That is how it was chosen. On the 230 above it had two more right, and was far l
 
 ### What Auto takes
 
-Small things that an agent waits for, where the pick is what it proposes itself (`decide/auto.ts`). Of 16 of these they had gone along with 12: too few to say how often Auto is right, or from
-how sure on. What had been measured of it on calls that single words had read is gone with them.
+Small things that an agent waits for, where the pick is what it proposes itself (`decide/auto.ts`). Of the 303 calls 17 were small and waited for, and they had gone along with 12. Auto would have taken 9 of
+them, 7 rightly: too few to say how often it is right, or from how sure on. What had been measured of it on calls that single words had read is gone with them.
 
 ## What they ask for with it
 
