@@ -330,6 +330,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       talk.session.between?.()
       talk.begun.shutAt = how === 'touch' ? talk.endedAt : 0
       talk.queue = []
+      talk.after = undefined
       talk.decisions.put()
     }
     if (isTaken) talk.opening.taken()
