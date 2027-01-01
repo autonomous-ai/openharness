@@ -59,12 +59,15 @@ const wantsThen = (said: string, of: string): boolean => {
   return (!/^(?:we|you|i)$/u.test(who) || /(?:^| )(?:it|that|this|them|those|these)(?= )/u.test(what) || shares(what, of)) && own.slice(0, 5).some((_, at) => saysWhen(own.slice(at).join(' ')))
 }
 /** "Vợ anh muốn giữ hai cái đầu." */
-const WANTS_KEPT = /^(?:\p{L}+ ){1,3}(?:muốn|nên|phải) (?=(?:giữ|chừa) (?:lại )?(?:(?:mấy|những|các|một|hai|ba|bốn|năm|\d+) )?(?:cái|dòng|tấm|bản) )/u
+const WANTS_KEPT = /^(?!.*(?:không|chẳng|chưa|đừng) )(?:\p{L}+ ){1,3}(?:muốn|nên|phải) (?=(?:giữ|chừa) (?:lại )?(?:(?:mấy|những|các|một|hai|ba|bốn|năm|\d+) )?(?:cái|dòng|tấm|bản) )/u
+const ASKS = /^(?:(?:so|and|then|now|please|ok|okay),? )*(?:(?:shall|should|may|can|do|must) (?:i|we)|(?:do you )?want (?:me|us) to|(?:do|would) you (?:want|like) (?:me |us )?to|is it (?:ok|okay|all right|alright|fine) (?:if (?:i|we)|to)) /iu
 const SAID_FIRST = /^(?:(?:yes|yeah|yep|ok|okay|sure|please|and)[, ]+)*(?:(go ahead|go on|go for it)|(\p{L}+) (?:it|them|those|these|that)(?: all(?! (?:but|except) )| (?:all )?of (?:it|them))?|(\p{L}+)(?= (?:only|just) ))[,.;:]? +(?=but |(?:and )?(?:only|just|not|no|without|except|minus|keep|leave|skip|spare|save|(?:all|everything) (?:but|except)) )/iu
 /** "Publish it, but no ads.", "Delete them, but keep the first two.": without the act that was asked about, which is their yes, it is how they want it. */
 export function behindIts(heard: string, of: string): string {
   const said = SAID_FIRST.exec(heard.trim()), act = (said?.[2] ?? said?.[3])?.toLowerCase()
-  return said && (act === undefined || act === 'do' || (plain(of).split(' ').includes(act) && !/^(?:keep|leave|save|hold|wait|skip|spare)$/u.test(act))) ? heard.trim().slice(said[0].length) : heard
+  // "Archive them, but keep the last one.", to "Delete them, or archive them?": that is another act, and theirs.
+  const [first] = plain((of.match(/[^.?!]+\?/u)?.[0] ?? '').trim().replace(ASKS, '')).split(' ')
+  return said && (act === undefined || act === 'do' || (act === first && !/^(?:keep|leave|save|hold|wait|skip|spare|i|the|it|a)$/u.test(act))) ? heard.trim().slice(said[0].length) : heard
 }
 /** [of] is what was asked, and [isBack]: it had been read back to them. */
 export function narrows(words: string, of: string, isBack_ = false): boolean {

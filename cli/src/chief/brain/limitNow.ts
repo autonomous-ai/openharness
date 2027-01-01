@@ -23,7 +23,9 @@ const WHOM = /^(?:only |just )?(?:for|to) /iu
 /** "Shouldn't the wedding stay?" is how they say that it is to be kept. */
 const STAYS = /^(?:(?:maybe|but|and) )*(?:should|shouldn['’]?t|can|can['’]?t|could|couldn['’]?t) (.+?) (?:stay|be kept|remain)(?: please)?\??$/iu
 /** "My wife wants to keep the first two.", "I think we should keep the last one.", "You can only delete the old ones.": the wish is what stands behind it. */
-const KEEPS = /^(?:(?:\p{L}+ ){1,3}(?:wants?|needs?|has|have|would like) to |(?:i(?: think| guess|['’]d say) )?(?:(?:i|we|you)(?: (?:should|must|can|could)|['’]d (?:like to|rather|better)|['’]ll) |let['’]s )|i (?:think|guess) we )(?=(?:keep|save|skip|leave|spare|(?:only|just) (?:delete|remove|pay|publish|send|take)) )|^(?:\p{L}+ ){1,3}(?:muốn|nên|phải) (?=(?:giữ|chừa) )/iu
+const KEEPS = /^(?!.*(?:not|never|nobody|no one|không|chẳng|chưa|đừng) )(?:(?:\p{L}+ ){1,3}(?:wants?|needs?|has|have|would like) to |(?:i(?: think| guess|['’]d say) )?(?:(?:i|we|you)(?: (?:should|must|can|could)|['’]d (?:like to|rather|better)|['’]ll) |let['’]s )|i (?:think|guess) we )(?=(?:keep|save|skip|leave|spare) )|^(?:i(?: think| guess|['’]d say) )?(?:(?:i|we|you) (?:should|must|can|could) |let['’]s )(?=(?:only|just) (?:delete|remove|pay|publish|send) )|^(?!.*(?:không|chẳng|chưa|đừng) )(?:\p{L}+ ){1,3}(?:muốn|nên|phải) (?=(?:giữ|chừa) )/iu
+/** "Nobody wants to keep the first two." */
+const NOBODY = /^(?:nobody|no one|(?:\p{L}+ ){1,3}(?:do|does) not want|(?:\p{L}+ ){1,3}(?:don|doesn)['’]?t want|không ai|(?:\p{L}+ ){0,2}không muốn)(?= )/iu
 /** "Can we keep Dana's?", "Can we only take the ones from May?": what they ask for is how it is to be. */
 const POLITE = /^(?:(?:please|and|but) )*(?:can|could|shall|should|may|can['’]?t|couldn['’]?t|shouldn['’]?t) (?:we|you|i) (?:please )?(?=(?:keep|skip|spare|leave|only|just) )/iu
 /** "Keep the old drafts.", where the old drafts are all that was asked about, is the other option in their own words, and "not yet" puts it off: put to a delete it had gone with it (2027-01-01). */
@@ -80,7 +82,7 @@ export function limitNow(was: string, heard: string, of: string, isBack = false)
   // "On Friday, after lunch" is all one, and theirs: nothing of it is a limit to the rest.
   if (rest && saysWhen(head)) return undefined
   // "Mấy tấm mờ thôi." asks nothing: "mấy" is also how many.
-  if (!own || / too (?:late|early|soon|much|many|long)$/iu.test(own) || (isQuestion(heard) && !stays && !isAsked && !/ thôi$/iu.test(own))) return undefined
+  if (!own || / too (?:late|early|soon|much|many|long)$/iu.test(own) || (isQuestion(heard) && !stays && !isAsked && !/ thôi$/iu.test(own)) || NOBODY.test(own)) return undefined
   if (BESIDE.test(own) && isAllOfIt(own, of)) return undefined
   // "June.", by itself, is one only where a month stood.
   const parts = rest ? rest.replace(/^(?:but|nhưng) /iu, '').split(/, (?:but |nhưng )?/iu) : [], isOf = narrows(heard, of, isBack) || (rest !== '' && wantsAll(heard))
