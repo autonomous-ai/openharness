@@ -29,7 +29,7 @@ const JOINS = /^(?:(?:and|but|so|also|by the way|as i said|và|nhưng|mà|với 
 const CLOSES = /(?:[\s,]+(?:please|thanks|chief|okay|ok|nhé|nha|ạ)|\s*,\s*(?:thank you|cảm ơn|em|đi)|(?<!\s(?:cho|của|với|và|và cả|tặng))\s+em)+$/iu
 
 /** [behind]: what they say behind the act stands in [more], and where it is 'loose' it goes nowhere before they have heard it with the act. */
-export type Given = NonNullable<ReturnType<typeof givenTo>> & { behind?: 'plain' | 'loose' }
+export type Given = NonNullable<ReturnType<typeof givenTo>> & { behind?: 'plain' | 'loose'; /** What is Chief's own in it, which it does once the act has gone. */ then?: string }
 /** To whom they hand what [asker] asked, as givenTo (other.ts) has it, and with what of theirs behind it. */
 export function givenWith(words_: string, order: string, its: string, agents: ChiefAgent[], asker = ''): Given | undefined {
   const words = words_.replace(/,?\s+(?:instead of|rather than) (?:you|yourself)(?=[\s.!,]|$)/iu, '')
@@ -42,7 +42,9 @@ export function givenWith(words_: string, order: string, its: string, agents: Ch
   if (given && !given.isNotClear && given.more === undefined && !more) return given
   if (!given || given.isNotClear || given.more !== undefined || (!/\S/u.test(joint) && TELLS.test(said)) || FOR_ASKER.test(said)) return plainly
   const all = sentences(more).map((one) => one.replace(/^(?:(?:and|but|then|now|và|nhưng|rồi)\s+)+/iu, ''))
-  if (sentences(more).some((one) => doubts(one) || takesItBack(one, act)) || all.some(isOfChief) || mentioned(agents, more).some(({ score }) => score >= NAMED)) return plainly
+  if (sentences(more).some((one) => doubts(one) || takesItBack(one, act)) || mentioned(agents, more).some(({ score }) => score >= NAMED)) return plainly
+  // Quiet begins before all else, and comes back here with the act alone (talk/byCode.ts).
+  if (all.some(isOfChief)) return all.every(isOfChief) && quietWish(more, 0) === undefined ? { ...given, then: all.join(' ') } : plainly
   if (isOwn && sentences(more).length === 1) return given
   const isPlain = GOES_ON.test(said) && !BUT_I.test(said) && !WISHES.test(bare) && sentences(more).length === 1 && !GRAVE.test(said) && !TO_SOMEONE.test(said) && !all.some(isForChief)
   return { ...given, more: GOES_ON.test(said) ? more.replace(/^\p{Lu}/u, (one) => one.toLowerCase()) : more, behind: isPlain ? 'plain' : 'loose' }

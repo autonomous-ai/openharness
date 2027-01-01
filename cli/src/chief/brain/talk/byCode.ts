@@ -1623,23 +1623,33 @@ export function openByCode(talk: Talking): ByCode {
       // So it is behind what was read back for the one that asks: "No, Harbor should pay that.".
       const ofIts = asked && turn.second?.agents.every((id) => id === asked.agent) && (turn.stands.offer === undefined || turn.stands.offer.decision === asked.id) && !turn.stands.crowd
       const isWho = /^(?:who should do it|ai làm việc đó) /u.test(plain(turn.before))
-      const canGive = asked && !isIdea(asked) && (ofIts || (!turn.second && !turn.put && !putsOwn(turn.stands) && (isWho || isAt(turn, asked) === 'said'))) && !turn.forRoom && !turn.isWhose && !isShaky(heard, turn.unsure) && asked.yes !== undefined && !noAhead(turn.whole ?? heard, othersThan(talk.reader.agents(), asked), matterOf(asked))
-      const whole_s = canGive ? insteadOf(asked, asked.yes!, talk.nameOf(asked.agent), tongueOf(asked.spoken)) : '', order = sentences(whole_s).at(-1) ?? '', gives = canGive ? givenWith(isWho ? whoSaid(turn.whole ?? heard, turn.before, asked!.agent, talk.reader.agents()) : turn.whole ?? heard, order, `${asked.question} ${asked.spoken} ${asked.options[asked.yes!]}`, talk.reader.agents(), talk.nameOf(asked.agent)) : undefined, other = gives?.id
+      // "Let Lamp do it, and keep quiet for an hour.": a reader took that for no answer, and the act was left to the model, which did it in two of four (2027-01-01). It is seen here without the quiet, which begins with it.
+      const quiet_ = asked && turn.hush === undefined && turn.quietAfter === undefined && !turn.isLast ? quietWish(turn.whole ?? heard, talk.now(), `${turn.before} ${asked.question} ${asked.options.join(' ')}`) : undefined
+      // "Docs, be quiet" is to Docs.
+      const hushes_ = quiet_?.rest && (quiet_.isThere || !/^\S+(?: \S+)?$/u.test(quiet_.rest)) ? quiet_ : undefined
+      const all_ = hushes_?.rest ?? (turn.hush !== undefined && turn.isLast ? heard : turn.whole ?? heard)
+      const canGive = asked && !isIdea(asked) && (ofIts || (!turn.second && !turn.put && !putsOwn(turn.stands) && (isWho || isAt(turn, asked) === 'said'))) && !turn.forRoom && !turn.isWhose && !isShaky(heard, turn.unsure) && asked.yes !== undefined && !noAhead(all_, othersThan(talk.reader.agents(), asked), matterOf(asked))
+      const whole_s = canGive ? insteadOf(asked, asked.yes!, talk.nameOf(asked.agent), tongueOf(asked.spoken)) : '', order = sentences(whole_s).at(-1) ?? '', gives = canGive ? givenWith(isWho ? whoSaid(all_, turn.before, asked!.agent, talk.reader.agents()) : all_, order, `${asked.question} ${asked.spoken} ${asked.options[asked.yes!]}`, talk.reader.agents(), talk.nameOf(asked.agent)) : undefined, other = gives?.id
       if (isWho && asked && isYesOrNo(heard) && !isNo(heard)) return did('a yes to who is to do it names nobody: they are asked once more', () => talk.finish(turn, turn.before, turn.stands))
       if (isWho && asked && gives && !gives.isNotClear && other === asked.agent) return did('asked who is to do it, they name the one that asks: it is read back for that one', () => gives.more ? talk.asLimited(turn, asked, insteadWith(order, gives.more, talk.tongue).replace(/\.$/u, '')) : talk.askSecond(turn, { key: keyOf([asked.agent], asked.options[asked.yes!]!, asked.id), agents: [asked.agent], words: asked.options[asked.yes!]!, decision: asked.id, option: asked.yes! }))
       // "I'll write it myself." and "Let Walnut open it." are for the one that asks.
       const isForAnother = other && other !== asked!.agent && !(gives!.isFirst && asked!.also?.length) && !OF_ITSELF.test(plain(order)) && !namedIn(talk.reader.agents(), order).length && !namedIn(talk.reader.agents(), `${asked!.spoken} ${asked!.question} ${asked!.options.join(' ')}`).some(({ id }) => id === other)
+      if (isForAnother && hushes_) {
+        Object.assign(turn, { whole: turn.whole ?? heard, heard: all_, isLast: true, isOwed: true, hush: hushes_.until })
+        talk.hushed = { until: hushes_.until }
+        turn.code.push('they want quiet too: that begins with this')
+      }
       // "No, let Harbor pay half.": the same question had come again as if they had said nothing (2027-01-01).
       if (isForAnother && gives!.isNotClear) return did('they want another one to do something of it, and not plainly all of it: they are asked who is to do it', () => talk.finish(turn, whoDoesSaid(talk.nameOf(asked!.agent), talk.nameOf(other), talk.tongue), { asks: asked!.id }))
       if (isForAnother && content(whole_s).length > 1) {
         const had = ofIts && turn.stands.offer ? limitOf(turn.stands.offer.words) : undefined, isBoth = had !== undefined && gives!.behind !== undefined
         const words = insteadWith(isBoth ? insteadWith(whole_s, had, talk.tongue) : whole_s, gives!.more ?? had, talk.tongue)
         // "Fix the typo?" "Let Lamp take care of it.": everyday, that goes at once. What cannot be taken back is said back first, and so is all that does not plainly hand it over: "no Docs" had sent it to Docs.
-        if (gives!.behind !== 'loose' && !isBoth && givesPlainly(turn.whole ?? heard, talk.reader.agents()) && !isGraveVerb(order) && lastingOf(words) === undefined && lastingIn(asked!, asked!.yes, talk.namesIn(heard)) === undefined && await talk.delivery.whole(turn, { agents: [other], words }) === undefined) {
+        if (gives!.behind !== 'loose' && !isBoth && givesPlainly(all_, talk.reader.agents()) && !isGraveVerb(order) && lastingOf(words) === undefined && lastingIn(asked!, asked!.yes, talk.namesIn(heard)) === undefined && await talk.delivery.whole(turn, { agents: [other], words }) === undefined) {
           turn.instead = { agent: other, words, of: asked!.id }
-          const given = turn.signal.aborted ? undefined : await talk.delivery.tell(turn, { agents: [other], isById: true, message: words, words: heard, isSure: true })
+          const given = turn.signal.aborted ? undefined : await talk.delivery.tell(turn, { agents: [other], isById: true, message: words, words: all_, isSure: true })
           if (turn.asking) { await turn.asking; return true }
-          if (given?.ok) { await closeInstead(turn, turn.instead); return sentThen(turn, 'they want it done by another one than the one that asks: it goes to that one', turn.rest || undefined, did) }
+          if (given?.ok) { await closeInstead(turn, turn.instead); return sentThen(turn, 'they want it done by another one than the one that asks: it goes to that one', turn.rest || gives!.then, did) }
         }
         return did('they want it done by another one than the one that asks: that is read back for the one they named', () => talk.askSecond(turn, { key: keyOf([other], words), agents: [other], words, instead: asked!.id }))
       }
