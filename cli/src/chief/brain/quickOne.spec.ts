@@ -164,6 +164,29 @@ describe('a question that is put at once', () => {
   })
 })
 
+// On a real Pro it never came: something old was always in the book (2027-01-01).
+describe('what they were told of before does not count', () => {
+  const TENT = { topic: 'Camp list', question: 'The torch, or the sleeping bag?', spoken: 'The torch, or the sleeping bag?', options: ['The torch', 'The sleeping bag'] }
+  const heardLast = async (): Promise<void> => { const { id } = devices.clips.at(-1)!; talk.line({ speaks: { id, voice: 1, began: 1 } }); await pass(4_000); talk.line({ said: { id, ok: true } }); await pass(500) }
+  it('one old one waits, and one new comes', async () => {
+    await opens(); await heardLast(); talk.line({ over: 'silence' }); await pass(5 * MINUTE)
+    asks(TENT, 1); await pass(5 * MINUTE)
+    expect(last()).toBe(`Quick one from ${agents[1]!.name}: the torch, or the sleeping bag?`)
+    await heardLast(); await say('The torch.')
+    expect(devices.sends.map(({ agentId, text }) => [agentId, text.split('\n')[0]])).toEqual([[agents[1]!.id, 'The torch']]); expect(decisions.open()).toHaveLength(1)
+  })
+  it('so it is as the old one is due again at that very time', async () => {
+    await opens(); await heardLast(); talk.line({ over: 'silence' }); await pass(580_000)
+    asks(TENT, 1); await pass(MINUTE)
+    expect(devices.clips.map(({ text }) => text)).toEqual([QUICK, `Quick one from ${agents[1]!.name}: the torch, or the sleeping bag?`])
+  })
+  it('two new ones beside an old one do', async () => {
+    await opens(); await heardLast(); talk.line({ over: 'silence' }); await pass(5 * MINUTE)
+    asks(TENT, 1); asks({ topic: 'Box colour', question: 'A red box, or a blue one?', spoken: 'A red box, or a blue one?', options: ['A red box', 'A blue one'] }, 2); await pass(5 * MINUTE)
+    expect(last()).not.toMatch(/^Quick one/)
+  })
+})
+
 describe('and "Got a minute?" stays', () => {
   // Their yes to "First up, ..." was to the news by then, and opened nothing (the review, 2027-01-01).
   it('what an order brought waits while they are told that two need them', async () => {

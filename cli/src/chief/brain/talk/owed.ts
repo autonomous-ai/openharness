@@ -26,6 +26,10 @@ export interface OwedAnswers {
 /** So long after it was done it is no news that they wait for. */
 const OLD_MS = 2 * 60 * 60_000
 
+/** The microphone is theirs behind every clip, for 20 s: with nobody speaking for so long it is a pause. Of 76 times that they spoke into it 72 had begun by then; news that came as it
+ *  opened took it from them (2027-01-01). */
+export const PAUSE_MS = 3_000
+
 export function openOwed(talk: Talking): OwedAnswers {
   /** Of an agent that is closed by now it is told once, and not again as they come back. */
   const isClosed = (id: string): boolean => { const state = talk.reader.agent(id)?.state; return state === undefined || state === 'stopped' || state === 'gone' }
@@ -57,7 +61,7 @@ export function openOwed(talk: Talking): OwedAnswers {
     return talk.finished.filter(({ agent, said }) => talk.reader.agent(agent.id)?.person === agent.person && !talk.begun.raised.has(finishOf(agent.id, said.at)) && !isOldNews({ agent: agent.id, since: said.at }))
   }
   const owedSaid = (rows: Report[]): string => reportSaid(rows, tellable(talk.reader.agents()), talk.tongue)
-  let isAtIt = false
+  let isAtIt = false, later: NodeJS.Timeout | undefined
   /** The clip that told one last, what was kept of it, and what they had heard before. */
   let last: { id: number; one: Exchange; was: Talking['before'] } | undefined
   /** What was so as one was dropped: until something of it is new they are at their words, or there is no voice. */
@@ -78,6 +82,10 @@ export function openOwed(talk: Talking): OwedAnswers {
     // One that Chief has begun a talk with is said, also while nobody has spoken a word to it.
     const rows = owedNow().filter(({ id }) => !talk.begun.raised.has(id))
     if (!rows.length) return
+    // The microphone opens a moment behind the clip.
+    const left = talk.speaking ? 0 : (talk.saidAt ?? 0) + PAUSE_MS - talk.now()
+    clearTimeout(later)
+    if (left > 0) { later = setTimeout(tellsOwed, left); later.unref(); return }
     isAtIt = true
     void tells(rows).catch((error) => talk.log(`talk: the answer to what they had asked was not told: ${errorKind(error)}`)).finally(() => { isAtIt = false })
   }
