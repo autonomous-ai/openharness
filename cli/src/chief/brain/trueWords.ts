@@ -4,7 +4,7 @@
  * It is so only word for word: whatever is told in other words goes to the judge, as before.
  */
 import { LATELY_MS, type Exchange } from './brief.js'
-import { content, isQuestion, plain } from './heard.js'
+import { COMMON, content, isQuestion, plain } from './heard.js'
 
 /** What was sent to an agent, or was to be. */
 export interface Went { who: string; went: string; /** When, in ms, and how long that is ago. */ at: number; ago: number; /** It reached whom it was for. */ isThere: boolean }
@@ -62,6 +62,19 @@ export function tellsWhatWent(one: string, heard: string, all: readonly Went[]):
   const frame = FRAME.exec(said), to = frame?.groups!.to ?? frame?.groups!.of, rest = said.slice((frame ?? ONLY_IT.exec(said))?.[0].length ?? said.length).replace(/[\s.!…]+$/u, '').replace(TAIL, '').replace(TAIL, '')
   return (to === undefined || plain(to) === plain(of.who)) && rest !== '' && isAsItWent(rest, of.went, heard)
 }
+/** "Did you tell Site about the sign?": whether it was told, and of what. */
+const ASKS_WHETHER = /^(?:(?:so|and|but|ok|okay|well|wait|sorry) )*(?:did|have) (?:you|i|we) (?:already |really )?(?:tell|told|ask|asked) /u
+const HAS_IT = /^(?:yes,? )?(\p{L}[^,.:;]*?) (?:has|got) it(?: (?:already|now))?(?:[.!]?$|(?:,? and |: )(?:is|(?:it )?says (?:it is|it['’]s)) ((?:at it|on it|(?:still )?working|(?:still )?working on [^,.:;]+?)(?: now| right now)?)[.!]?$)/iu
+/** What it works on is no second thing that happened. */
+const ELSE = /(?:^| )(?:and (?:has|have|is|was|will|it|then|told|sent|asked)|told|sent|done|finished|ready|paid|deleted|published|who|which|that)(?= |$)/u
+/** "Site has it and is at it now.", to who asks whether Site was told of the very thing that reached it last. [isWorking]: whether an agent is at work, by its name. What stands the other way round, with a no or a limit, is read by the judge. */
+export function hasItNow(one: string, heard: string, all: readonly Went[], isWorking: (who: string) => boolean): boolean {
+  const [, who = '', does] = HAS_IT.exec(one.trim()) ?? [], of = who && isQuestion(heard) && ASKS_WHETHER.test(plain(heard)) ? askedOf(heard, all) : undefined
+  if (!of || plain(who) !== plain(of.who) || (does !== undefined && (!isWorking(of.who) || ELSE.test(plain(does))))) return false
+  const its = new Set(words(of.went)), asked = words(heard).filter((word) => !ASKING.has(word) && !words(of.who).includes(word))
+  return asked.some((word) => !COMMON.has(word)) && asked.every((word) => its.has(word)) && ![...asked, ...its].some((word) => TURNS.has(word))
+}
+
 /** They ask which would be better, and not how it stands. */
 const ASKS_WHICH = /^(?:(?:so|and|but|ok|okay|well) )*(?:which (?:\p{L}+ )?(?:would|(?:is|s|looks|sounds|works|feels|seems) (?:\p{L}+ )?(?:better|best|\p{L}{2,}(?<!ev|nev|oth|und|aft|ov)er)|(?:do|would|should) (?:you|i|we) (?:prefer|recommend|suggest|take|pick|choose))|what (?:would|do) you (?:take|pick|do|choose|recommend|suggest|prefer|think)|what (?:would|s|is) (?:be )?(?:better|best|easier|cheaper|nicer|simpler|faster|safer))(?= |$)/u
 /** "Green it is.", "The painter one, then.", "The fence goes blue.", "It is booked.": that sounds as if it was taken. */

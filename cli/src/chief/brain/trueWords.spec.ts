@@ -6,7 +6,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, readsSent } from './testing/fakes.js'
-import { givesView, tellsWhatWent, type Went } from './trueWords.js'
+import { givesView, hasItNow, tellsWhatWent, type Went } from './trueWords.js'
 
 const AT = new Date(2027, 0, 1, 10, 5).getTime(), TICKETS = ['One family ticket covering five guests.', 'A wristband per guest.']
 const went = (who: string, words: string, after = 0, isThere = true): Went => ({ who, went: words, at: AT + after * 60_000, ago: 5 * 60_000, isThere })
@@ -32,6 +32,18 @@ describe('what went, told as it went', () => {
     expect([tellsWhatWent('I told Docs to make the booklet eight pages, not ten.', OF_BOOKLET, more), tellsWhatWent('I told Docs to make the booklet twelve pages.', OF_BOOKLET, more)]).toEqual([false, true])
     expect([tellsWhatWent('I told Site to paint the sign red.', 'What did you tell Site?', failed), tellsWhatWent('Site has it.', 'Did you tell Site about the door?', failed), tellsWhatWent('Site has it.', 'Did you tell Site about the sign?', failed)]).toEqual([false, false, false])
   })
+})
+describe('it has it, and is at it', () => {
+  const OF_SIGN = 'Did you ask Site about the sign?', has = (one: string, heard = OF_SIGN, all = WENT, isWorking = true): boolean => hasItNow(one, heard, all, () => isWorking)
+  it.each(['Site has it and is at it now.', 'Yes, Site has it and is working on the sign now.', "Site has it, and says it's working on signs and doors.", "Site has it: it says it's working on the sign now.", 'Site has it and is on it.', 'Site has it.', 'Yes, Site has it already.', 'Site got it, and is working on it.'])('"%s" is so', (one) => expect(has(one)).toBe(true))
+  it.each(['Did you tell Site to paint the sign?', 'Have you asked Site about the sign?', 'And did you ask Site to paint the sign red?'])('to "%s" as well', (heard) => expect(has('Site has it and is at it now.', heard)).toBe(true))
+  it('at work only where its agent is', () => expect([has('Site has it and is at it now.', OF_SIGN, WENT, false), has('Site has it.', OF_SIGN, WENT, false)]).toEqual([false, true]))
+  it.each([
+    ['Site has it, and the door is red too.'], ['Site has it and is done.'], ['Site has it and has painted it.'], ['Site has it, and says it is working on it and told Docs.'], ['Site has it and is working on it, and Docs has it too.'], ['Site has them.'], ['Docs has it and is at it now.'], ['Site has the crates.'], ['I told Site, and it is at it now.'], ['Site has it, does it not?'],
+    ['Site has it.', 'Did you ask Site about the crates?'], ['Site has it.', 'Did you tell Site?'], ['Site has it.', 'Did Site get the sign?'], ['Site has it.', 'Did you tell Site not to paint the sign?'], ['Site has it.', 'Can you ask Site about the sign?'], ['Site has it.', 'Is the sign red?'], ['Lamp has it.', 'Did you ask Lamp about the sign?'],
+  ])('and no more than that: "%s" "%s"', (one, heard) => expect(has(one, heard)).toBe(false))
+  it.each([['Do not paint the sign.', OF_SIGN], ['Make the booklet eight pages.', 'Did you tell Site to make the booklet eighteen pages?'], ['Move the call from Monday to Friday.', 'Did you tell Site to move the call from Friday to Monday?'], ['Paint the sign, but not today.', OF_SIGN]])('a no, a limit and another number go to the judge: "%s" "%s"', (words, heard) => expect(has('Site has it.', heard, [went('Site', words)])).toBe(false))
+  it('nor where the newest of it did not arrive', () => expect(has('Site has it.', OF_SIGN, [...WENT, went('Site', 'Make it blue instead.', 2, false)])).toBe(false))
 })
 describe('which would be better', () => {
   it.each([['Which would work better for a family with three kids?', 'The family ticket, since five guests get one predictable price.'], ['Which is cheaper?', 'The wristband, for two guests.'], ['What would you take?', 'The family ticket covers all five.'], ['What would be easier at the door?', 'A wristband per guest, as nobody has to count heads.']])('"%s" "%s"', (heard, one) => expect(givesView(one, heard, TICKETS, ['Shop'])).toBe(true))
@@ -96,5 +108,22 @@ describe('in the talk, where the judge takes all of it for a claim', () => {
     says = ['The family ticket, since five guests get one predictable price.', 'Something else.']
     expect([await say('Which would work better for a family with three kids?'), asks]).toEqual(['The family ticket, since five guests get one predictable price.', 1])
     expect(devices.sends).toEqual([])
+  })
+  const OF_BOOK = 'Did you tell Docs about the booklet?', HAS = 'Docs has it and is at it now.'
+  it('"Docs has it and is at it now." is said as the model says it, where Docs works', async () => {
+    await told()
+    reader.agents().find(({ name }) => name === 'Docs')!.state = 'working'
+    says = [HAS, 'Something else.']
+    expect([await say(OF_BOOK), asks]).toEqual([HAS, 1])
+  })
+  it('and not where it rests, or where another order for it waits for their yes', async () => {
+    await told()
+    const docs = reader.agents().find(({ name }) => name === 'Docs')!
+    docs.state = 'idle'; says = [HAS, 'Something else.']
+    expect(await say(OF_BOOK)).not.toContain(HAS)
+    docs.state = 'working'; asks = 0; says = ['Shall I ask Docs whether the booklet is done?']
+    expect(await say('The booklet should be done by now.')).toMatch(/^Should I tell Docs/)
+    asks = 0; says = [HAS, 'Something else.']
+    expect(await say(OF_BOOK)).not.toContain(HAS)
   })
 })
