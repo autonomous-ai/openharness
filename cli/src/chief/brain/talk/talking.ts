@@ -491,8 +491,8 @@ export interface State {
   pro?: ProState
   /** They wanted quiet until then. It holds from their word on: the devices are set so only once that was said to them (`isTold`: it went out). `isOver`: so with
    *  its end, which holds against the devices' last word on it until they say it too. */
-  /** Quiet that begins behind their answer to what Chief has just asked. */
-  quietNext?: number
+  /** Quiet that begins behind their answer to what Chief has asked first, and until then waits: [of] is the question that is over with that answer. */
+  quietNext?: { until: number; of?: string }
   hushed?: { until: number; isTold?: true; isOver?: true }
   isQuiet(): boolean
   isLocked: boolean

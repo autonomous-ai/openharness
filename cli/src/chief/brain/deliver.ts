@@ -423,6 +423,8 @@ const turnsTo = (d: Decision, text: string): boolean => {
   if (!content(text).some((word) => !known.has(word))) return false
   return TURNS_TO.test(`${said} `) || (said.split(' ').length <= 3 && !content(text).some((word) => ways.has(word)))
 }
+/** It says what it is for, and not only the ways: "the door" of "Should the door be green or white?". */
+const saysOfWhat = (d: Decision, text: string): boolean => { const ways = new Set(d.options.flatMap((one) => content(one))), its = new Set(content(`${d.topic ?? ''} ${d.question}`).filter((word) => !ways.has(word))); return its.size === 0 || content(text).some((word) => its.has(word)) }
 /** [d] took the place of [was], and asks for the very same: what they pick for the one is for the other. */
 export const asksAnew = (was: Decision, d: Decision): boolean => {
   const ways = (one: Decision): string => one.options.map((option) => plain(bareOption(option))).sort().join('|')
@@ -1146,12 +1148,14 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const all = sentences(text)
       return all.every((one) => isOfIt(one) && (!asks(one) || asksSame(d.question, one) || !sameChoice(d, one) || all.every((other) => other === one || !turnsTo(d, other))))
     }
-    let until = heardAt
+    let until = heardAt, isElse = false
     for (const one of await writtenSince(reader, side.agent, side.message, true)) {
       const at = Date.parse(one.at)
       if (!(at > until)) continue
       if (!(at <= still) && !one.program && !decisions.sentByUs(side.agent, one) && (isLasting || one.from !== 'agent')) break
-      if (one.from === 'agent' && !isStillIts(one.text)) break
+      // "Now the gate.", and "Green or white?" in a message of its own behind it: that is of the gate.
+      if (one.from === 'agent' && (!isStillIts(one.text) || (isElse && asks(one.text) && !saysOfWhat(d, one.text)))) break
+      if (one.from === 'agent') for (const each of sentences(one.text)) if (!asks(each)) isElse = (TURNS_TO.test(`${plain(each)} `) && turnsTo(d, each)) || (isElse && !saysOfWhat(d, each))
       until = at
     }
     return until

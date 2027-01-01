@@ -77,7 +77,7 @@ import { isNoToIt, notThose, REMOVES, lowered, behindAnswer, behindOrder, staysO
 import { dueSaid, asksDeadline, asksOnly, asksWho, deadlineSaid, namesDue, saidTimeOf, spokeOfTime, tooLateSaid } from '../deadline.js'
 import { againAt, offersToKeep, wantsTime } from '../time.js'
 import { namesTwoWays, questionOf } from '../sound.js'
-import { asksChief, quietWish, takesBack } from '../quiet.js'
+import { asksChief, type QuietWish, quietWish, takesBack, withoutQuiet } from '../quiet.js'
 import { takenFor } from '../unlike.js'
 import { loudness, setLoudness, type Loudness } from '../volume.js'
 import { drops, hasTime, holdsBack, passedOn, proposes } from '../words.js'
@@ -1031,12 +1031,17 @@ export function openByCode(talk: Talking): ByCode {
     && !isQuestion(words) && !isWait(words) && !hasNoTime(words) && !asksLater(words) && !wantsTime(words, { options: [], spoken: '' }) && timeIn(words, talk.now()) === undefined
   /** "Leave that.", "skip it": as much of what Chief has just offered as of an option that is called so. */
   const MAY_BE_EITHER = /(?:^| )(?:it|that|this|them|those|these|one of them|nó|đó|đi|vậy|cái này|cái đó|chúng)(?= |$)/u
+  /** "Let's take the cricket out.", "Anything but the cricket.", "Cricket? Out.": they name [option] and turn it down (2027-01-02). A word that is the option's own says nothing of that. */
+  const TURNS_DOWN = /(?:^| )(?:(?:any|every)(?:thing|one)? but|all but|except(?: for)?|other than|besides|not|no|never|without|lose|drop|skip|remove|delete|cut|ditch|scrap|hate|no to|no more|(?:take|leave|throw|cut) out|trừ|ngoài|bỏ|loại|xóa|xoá|không|đừng|khỏi|ghét|(?:không|đừng) (?:lấy|chọn|dùng))$/u, IS_OUT = /(?:^| )(?:out|off|(?<!right )away|down|back|apart|gone|no more|(?:has|have|needs?) to go|(?:must|can|should) go|ra|đi chỗ khác)$/u
+  const rejects = (option: string, heard: string): boolean => {
+    const own = new Set(plain(option).split(' ')), words = plain(heard.replace(/^\s*(?:no|nope|nah|không|thôi)\s*[,.]\s*/iu, '')).replace(/^(?:no|nope|nah|không|thôi) (?=(?:the|an?|cái|con) )/u, '').replace(/(?: (?:please|then|again|now|thanks|đi|nhé|nha|em))+$/u, '').split(' '), at = words.findIndex((word) => content(word).length > 0 && own.has(word))
+    const last = (words: string[]): string => words.join(' ').replace(/(?: (?:the|an?|that|this|cái|con))+$/u, '')
+    return at >= 0 && [TURNS_DOWN.exec(last(words.slice(0, at))), IS_OUT.exec(words.slice(at + 1).join(' '))].some((one) => one !== null && !one[0].trim().split(' ').some((word) => own.has(word)))
+  }
   /** "Okay, folded then.", behind "Folded or flat?" and an offer about something else since: they had heard both, and said an option of the one. The offer had taken it for its yes,
    *  or no answer (2026-12-31). What the offer speaks of itself is to that, and what is read back to be sent has its own yes. */
   const ownOption = async (turn: Answering): Promise<{ d: Decision; option: number } | undefined> => {
     const { heard, whole, stands: { offer, crowd } } = turn, words = offer?.words ?? crowd?.message
-    // "Let's take the cricket out." is the contrary.
-    if (/^(?:.* )?(?:take|leave|keep|have|throw|cut|pick|choose) .* (?:out|off|away|down|back|apart)$/u.test(plain(heard).replace(/(?: (?:please|then|again|now))+$/u, ''))) return undefined
     if (words === undefined || turn.second || turn.forRoom || turn.isWhose || turn.mayBeCall || offer?.decision !== undefined || isQuestion(heard) || isYesOrNo(heard) || isShaky(heard, turn.unsure) || isUnsure(whole ?? heard) || /(?:[?…]|\.{2,})\s*$/u.test(heard) || mentioned(talk.reader.agents(), heard).length) return undefined
     // The newest question of an agent that was put to them in this talk.
     const of = turn.asked?.id ?? talk.past.findLast((line) => Date.parse(line.t) >= (talk.talking?.at ?? 0) && line.stands?.asks !== undefined)?.stands?.asks, was = of === undefined ? undefined : talk.openOf([of])[0], old = of === undefined || was ? undefined : talk.decisions.get(of)
@@ -1050,7 +1055,7 @@ export function openByCode(talk: Talking): ByCode {
     // "Make it flat." is no form that code knows: who reads what they say to a question reads it to that one.
     const read = typeof plainly === 'object' ? undefined : await talk.said({ ...turn, asked: d, table: d.id, stands: { ...onlyCameFor(turn.stands), asks: d.id } }, { q: d })
     const option = typeof plainly === 'object' ? plainly.option : read && !read.asks && typeof read.is === 'number' ? read.is : undefined
-    return option !== undefined && its(option) ? { d, option } : undefined
+    return option !== undefined && its(option) && !rejects(bareOption(d.options[option]!), heard) ? { d, option } : undefined
   }
   /** "Tell Almanac to write the morning texts too." "Actually, make it all the towns on the coast.", with a question of Radar's open: Radar got that as its answer, and Almanac kept the old
    *  order (2027-01-01). Since something else went, only what is of the question is an answer to it: a word of it that the order has not, its agent's name, or one of its options by its place. */
@@ -1454,8 +1459,41 @@ export function openByCode(talk: Talking): ByCode {
     if (keepsAll(all)) { turn.code.push('all of it is to stay: that is a no'); Object.assign(turn, { ...(asked && { stands: { asks: asked.id } }), whole: undefined, heard: talk.tongue === 'vi' ? 'Không.' : 'No.' }); return byCode(turn) }
     return undefined
   }
+  /** "Yes, and keep quiet for an hour.", to a read-back: their answer, and the quiet behind it. It had been no sure yes, for the words about the quiet, and those were read back as a limit of the act (2027-01-02).
+   *  quiet.ts leaves a bare "be quiet" beside anything else, as it may be of that: behind a plain yes or no it is Chief's. */
+  const quietToo = (turn: Answering): QuietWish | undefined => {
+    const { asked, second } = turn, said = turn.whole ?? turn.heard
+    if (!second || turn.forRoom || turn.hush !== undefined || turn.quietAfter !== undefined || turn.isLast || (asked && optionOf(asked.options, turn.heard) !== undefined)) return undefined
+    const wish = quietWish(said, talk.now(), `${turn.before} ${asked ? `${asked.question} ${asked.options.join(' ')}` : ''}`), bare = wish ? undefined : quietBehind(said, asked ? matterOf(asked) : '')
+    if (wish && !wish.rest) return undefined
+    if (wish) return isYesOrNo(wish.rest) || (isLedByAnswer(wish.rest) && !wish.isThere && !isQuestion(wish.rest)) ? wish : undefined
+    return bare && isYesOrNo(bare) ? { until: talk.now() + TABLE_MS, rest: bare } : undefined
+  }
   const byCode = async (turn: Answering): Promise<boolean> => {
-    if (talk.quietNext !== undefined && !turn.forRoom) { turn.quietFirst ??= talk.quietNext; talk.quietNext = undefined }
+    // "Actually, you can talk.": the quiet that was to come is off, and what was asked first still is.
+    const talks = talk.quietNext === undefined || turn.forRoom ? undefined : withoutQuiet(turn.whole ?? turn.heard, turn.before)
+    if (talks !== undefined) {
+      turn.code.push('they want no quiet after all')
+      talk.quietNext = undefined
+      if (!talks) { await talk.finish(turn, turn.before, turn.stands); return true }
+      Object.assign(turn, { whole: undefined, heard: talks }, talk.looksLike(talks, turn.asked, undefined), { forRoom: undefined })
+    }
+    // "Keep quiet for two hours.", and no more, to a read-back: that "keep" was taken for a part that is to stay.
+    const onlyQuiet = !turn.second || turn.forRoom || turn.hush !== undefined || wantsQuiet(turn.whole ?? turn.heard) ? undefined : quietWish(turn.whole ?? turn.heard, talk.now(), turn.before)
+    if (onlyQuiet && !onlyQuiet.rest) {
+      turn.code.push('they want quiet: what was read back is not done')
+      Object.assign(turn, { hush: onlyQuiet.until, isOwed: true })
+      talk.hushed = { until: onlyQuiet.until }
+      await talk.finish(turn, '')
+      return true
+    }
+    const too = quietToo(turn)
+    if (too) {
+      turn.code.push('they want quiet too: that begins behind this')
+      const { offer, put } = turn.stands, of = offer?.instead ?? offer?.decision ?? put?.of
+      talk.quietNext = { until: too.until, ...(of !== undefined && { of }) }
+      Object.assign(turn, { whole: undefined, heard: too.rest }, talk.looksLike(too.rest, turn.asked, undefined), { forRoom: undefined })
+    }
     // Told that something did not arrive, and asked nothing: "okay" is no order to send it again, and "try again" is. So is a plain yes where nobody knows whether it did.
     const isYesToUnknown = isYes(turn.heard) && SAYS_YES.test(plain(turn.heard)) && !endsAsking(turn.heard) && !isShaky(turn.heard, turn.unsure) && saysUnknown(turn.before)
     if (turn.stands.again && !questionsIn(turn.before) && !isYesToUnknown && !isRetry(turn.heard) && !isNoRetry(turn.heard)) turn.stands = { ...turn.stands, again: undefined }
@@ -1837,12 +1875,6 @@ export function openByCode(talk: Talking): ByCode {
       const { rest, until } = hush, isAsked = asked !== undefined || questionsIn(turn.before) !== ''
       const isOrder_ = isOrder(rest) || whomTold(rest, talk.reader.agents()).length > 0 || takesBack(rest), goes = rest !== '' && (isOrder_ || (!isQuestion(rest) && (isAsked || (!asksChief(rest) && !isHum(rest)))))
       turn.isOwed = goes && !asksChief(rest) && (isOrder_ || (isAsked && !turn.stands.opens))
-      // "Yes, and keep quiet for an hour.", to a read-back: a plain yes, and the quiet behind it. It had been no sure yes, for the words about the quiet.
-      if (turn.second && isYesOrNo(rest)) {
-        turn.code.push('they want quiet too: that begins behind this')
-        Object.assign(turn, { whole: undefined, heard: rest, quietFirst: until }, talk.looksLike(rest, asked, undefined), { forRoom: undefined })
-        return await byCode(turn)
-      }
       // What they asked is answered as while it is quiet, and the quiet comes behind it.
       if (rest && !isOrder_ && (isQuestion(rest) || asksChief(rest))) {
         turn.code.push('they asked something, and want quiet: that is answered, and then it is quiet')

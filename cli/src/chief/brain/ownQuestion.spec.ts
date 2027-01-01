@@ -410,7 +410,7 @@ describe('a half question goes with what it hangs on', () => {
     expect([sent(), decisions.get(d.id)?.how]).toEqual([[expect.stringMatching(/flat/i)], expect.any(String)]); expect(sent()[0]).not.toMatch(/gold/)
   })
   const cricket = (question: string, spoken: string, options = ['A cricket', 'Rain']): Decision => decisions.add({ kind: 'design', agent: falcon.id, message: reader.write(falcon, 'agent', question).n, question, options, facts: [], spoken, topic: 'night walk', pick: 0, why: '' })
-  const PICKED = ['The cricket, then.', 'The cricket.', 'A cricket.', 'Cricket, then.', 'The cricket, please.', "Let's take the cricket.", "I'll have the cricket.", 'Okay, the cricket then.']
+  const PICKED = ['No, cricket.', 'No. Cricket.', 'Nothing but the cricket.', 'The cricket, then.', 'The cricket.', 'A cricket.', 'Cricket, then.', 'The cricket, please.', "Let's take the cricket.", "I'll have the cricket.", 'Okay, the cricket then.']
   // [anew]: its second question took the place of the first, and nobody has told them that one yet.
   it.each(PICKED.flatMap((words) => [[words, false], [words, true]] as const))('and behind Chief\'s own view and its offer: "%s", with a question anew: %s', async (words, anew) => {
     const d = cricket('Which sound should it be: a cricket, or rain?', 'For the night walk: a cricket, or rain?'); talk.line({ touch: 'next', decision: d.id }); await pass(500); talk.line({ said: { id: devices.clips.at(-1)!.id!, ok: true } }); await pass(500)
@@ -425,9 +425,9 @@ describe('a half question goes with what it hangs on', () => {
     says = 'Nobody has said. Shall I ask Falcon?'; await say('What about a gold edge?'); decisions.close(d.id, 'moved_on', {}, 'it asks anew'); const its = cricket(question, spoken, options)
     await pass(500); says = 'Noted.'; isMisread = true; await say('The cricket, then.'); expect(decisions.get(its.id)?.how).toBeUndefined(); expect(sent().filter((one) => /: a cricket/i.test(one))).toEqual([])
   })
-  it.each(["Let's take the cricket out.", "Let's take the cricket away, please."])('nor is the contrary a pick: "%s"', async (words) => {
+  it.each(["Let's take the cricket out.", "Let's take the cricket away, please.", "Let's take out the cricket.", 'Anything but the cricket.', 'Cricket? Out.', 'Everything except the cricket.', 'Lose the cricket.', 'The cricket is out.', 'The cricket has to go.', 'No to the cricket.', 'No more cricket.'])('nor is the contrary a pick: "%s"', async (words) => {
     const d = cricket('Which sound should it be: a cricket, or rain?', 'For the night walk: a cricket, or rain?'); talk.line({ touch: 'next', decision: d.id }); await pass(500); talk.line({ said: { id: devices.clips.at(-1)!.id!, ok: true } }); await pass(500)
-    says = 'Nobody has said. Shall I ask Falcon?'; await say('What about a gold edge?'); says = 'Noted.'; await say(words); expect(sent().filter((one) => /: a cricket$/i.test(one))).toEqual([])
+    says = 'Nobody has said. Shall I ask Falcon?'; await say('What about a gold edge?'); says = 'Noted.'; isMisread = true; await say(words); expect([decisions.get(d.id)?.how, sent().filter((one) => /^Falcon: a cricket/i.test(one))]).toEqual([undefined, []])
   })
   it.each(['Is flat any cheaper?', 'Flat or folded, I have no idea.'])('and no pick is made of it: "%s"', async (words) => {
     const d = await menu(); says = 'Nobody has said. Shall I ask Falcon?'; await say('What about a gold edge?'); says = 'I see.'; await say(words); expect(decisions.get(d.id)?.how).toBeUndefined(); expect(sent().filter((one) => /: flat/i.test(one))).toEqual([])

@@ -747,7 +747,8 @@ export function openSays(talk: Talking): Says {
     const itsAsker = open_.length === 1 && !isIdea(open_[0]!) ? open_[0]!.agent : undefined
     // Its first sentence may be out already, and then the offer stands here alone.
     const all_ = `${turn.words} ${said_}`.trim()
-    const asksToo = isModels && itsAsker !== undefined && gaveView(turn.heard, all_) && !namedIn(talk.reader.agents(), sentences(untagged(all_)).filter((one) => !one.endsWith('?') && !saysUntold(one, [talk.nameOf(itsAsker)]) && !leavesUntold(one, [talk.nameOf(itsAsker)])).join(' ')).length ? questionsIn(said_) : ''
+    const ofWays = new Set(itsAsker === undefined ? [] : open_[0]!.options.flatMap((one) => content(one)))
+    const asksToo = isModels && itsAsker !== undefined && gaveView(turn.heard, all_) && sentences(untagged(all_)).some((one) => !one.endsWith('?') && (content(one).some((word) => ofWays.has(word)) || /(?:^| )(?:the (?:first|second|former|latter)|cái (?:đầu|sau|thứ))(?= |$)/u.test(plain(one)))) && !namedIn(talk.reader.agents(), sentences(untagged(all_)).filter((one) => !one.endsWith('?') && !saysUntold(one, [talk.nameOf(itsAsker)]) && !leavesUntold(one, [talk.nameOf(itsAsker)])).join(' ')).length ? questionsIn(said_) : ''
     if (asksToo && said_.endsWith(asksToo) && sentences(asksToo).every((one) => (offersToAsk(one) || /^(?:để em )?hỏi /u.test(plain(one))) && namedIn(talk.reader.agents(), one).every(({ id }) => id === itsAsker))) {
       said_ = said_.slice(0, -asksToo.length).trim(); mark = undefined; stands = { ...stands, offer: undefined, crowd: undefined }
     }
@@ -761,10 +762,21 @@ export function openSays(talk: Talking): Says {
         return await talk.leave(turn, { as: 'room', why: `others are about, and it may well be to them (${odds === undefined ? 'no verdict' : odds.toFixed(1)}): nothing is asked back` })
       }
     }
-    if (turn.quietFirst !== undefined && turn.hush === undefined) {
-      if (said_.trimEnd().endsWith('?') && [stands.offer, stands.crowd, stands.second, stands.asks].some((one) => one !== undefined)) talk.quietNext = turn.quietFirst
-      else { turn.hush = turn.quietFirst; talk.hushed = { until: turn.hush } }
+    // A question of theirs in between, or "Say that again.", is no answer to what was read back: with the quiet begun there they heard "Quiet for an hour." in place of theirs, and not that nothing was done (2027-01-02).
+    const pending = turn.forRoom ? undefined : talk.quietNext, until = turn.quietFirst ?? pending?.until
+    if (until !== undefined && turn.hush === undefined && turn.quietAfter === undefined) {
+      const asksFirst = said_.trimEnd().endsWith('?') && [stands.offer, stands.crowd, stands.second, stands.asks].some((one) => one !== undefined)
+      const its = pending?.of, isSettled = (isNo(turn.heard) && (turn.second !== undefined || !questionsIn(turn.before))) || (turn.sent.length > 0 && (its === undefined ? turn.isOffered === true : !talk.openOf([its]).length)) || (its !== undefined && (stands.left === its || (talk.decisions.get(its)?.how === 'later' && stands.asks !== its)))
+      const of = stands.offer?.instead ?? stands.offer?.decision ?? stands.asks
+      const begins = turn.quietFirst !== undefined || isSettled
+      if (begins && asksFirst) talk.quietNext = { until, ...(of !== undefined && { of }) }
+      else if (begins) {
+        turn.hush = until
+        talk.hushed = { until }
+        if (turn.quietFirst === undefined && !turn.sent.length && !isNo(turn.heard)) turn.isOwed = true
+      }
     }
+    if (turn.hush !== undefined || turn.quietAfter !== undefined) talk.quietNext = undefined
     if (turn.hush !== undefined) return await hushes(turn, [stands.offer, stands.crowd, stands.second, stands.again].some((one) => one !== undefined))
     const isQuiet = talk.isQuiet(), after = turn.quietAfter, bye = after === undefined ? '' : hushSaid(after, talk.now(), talk.tongue)
     if (after !== undefined) {

@@ -133,7 +133,7 @@ describe('an answer says what it is to, and its agent\'s computer holds it to th
   it.each<[string, string, string, boolean]>([
     ['the same choice in other words', "It's still your pick: green or white?", 'Green', true], ['with what speaks for each of them, and "your pick"', "A green door is easier to see, white is calmer. It's still your pick: green or white?", 'Green', true], ['with what speaks for each of them, and no more', 'Green is easier to see, and white is calmer. Green or white?', 'White', true], ['with what it did before, and "your pick"', "The hinges are on. It's still your pick: green or white?", 'Green', true], ['and as a question of its own', 'Which color do you want, green or white?', 'White', true], ['with what it did before it', 'The hinges are on. So, green or white for the door?', 'Green', true],
     ['their choice is not in it any more', "It's still your pick: blue or white?", 'Green', false], ['one way more', "It's still your pick: green, white or blue?", 'Green', false], ['the same two for something else', 'Green or white for the gate?', 'Green', false],
-    ['only theirs, to another end', 'Is the green paint dry?', 'Green', false], ['which of them is to go', 'Which should go, green or white?', 'Green', false], ['what it was', 'Was it green or white?', 'White', false], ['of something else, named before it', 'Now the gate. Green or white?', 'Green', false], ['another question behind it', "It's still your pick: green or white? And shall I send the letter out?", 'Green', false],
+    ['only theirs, to another end', 'Is the green paint dry?', 'Green', false], ['which of them is to go', 'Which should go, green or white?', 'Green', false], ['what it was', 'Was it green or white?', 'White', false], ['of something else, named before it', 'Now the gate. Green or white?', 'Green', false], ...['I am working on the door.', 'I can start on it as soon as you pick.', 'I looked at both.', 'I will go with your pick.', 'I cannot go on without your pick.', 'Em đang chờ anh.', 'Bản lề xong hôm qua rồi.', 'The tin is on the shelf.', 'I have started on the hinges.', "I'm at the last step.", 'I am working on the paint.', "I'm on my way."].map((one) => [`nothing else begun: ${one}`, `${one} Green or white?`, 'Green', true] as [string, string, string, boolean]), ['another question behind it', "It's still your pick: green or white? And shall I send the letter out?", 'Green', false],
   ])('a choice: %s', async (_, wrote, option, isKnown) => {
     reader.change(docs, { conversation: 's1' })
     const question = 'Should the door be green or white?', { n } = reader.write(docs, 'agent', question), message = reader.said.get(docs.id)!.at(-1)!, tableAt = Date.now()
@@ -141,6 +141,21 @@ describe('an answer says what it is to, and its agent\'s computer holds it to th
     reader.write(docs, 'agent', wrote); Object.assign(reader.said.get(docs.id)!.at(-1)!, { at: new Date(tableAt + 1_000).toISOString() })
     await delivery.decide(turn(option, { table: d.id, tableAt }), { decision: d.id, option, words: option })
     expect(devices.abouts.at(-1)!.read.includes(digest(wrote))).toBe(isKnown)
+  })
+  it.each([[['I have started on the door.', 'Green or white?']], [['Hinges done.', 'Green or white?']], [['Still waiting.', 'Green or white?']], [['Now the gate.', 'The gate is done. Back to the door.', 'Green or white?']]])('a choice, asked again behind %j: it is still of the door', async (wrote) => {
+    reader.change(docs, { conversation: 's1' })
+    const question = 'Should the door be green or white?', { n } = reader.write(docs, 'agent', question), message = reader.said.get(docs.id)!.at(-1)!, tableAt = Date.now()
+    const d = decisions.add({ kind: 'other', agent: docs.id, message: n, saw: sawOf(message, 's1'), question, options: ['Green', 'White'], facts: [], spoken: question, pick: 0, why: 'x' })
+    for (const [k, one] of wrote.entries()) reader.write(docs, 'agent', one).at = new Date(tableAt + 5 * (k + 1)).toISOString()
+    await delivery.decide(turn('Green', { table: d.id, tableAt }), { decision: d.id, option: 'Green', words: 'Green' }); expect(devices.abouts.at(-1)!.read.includes(digest('Green or white?'))).toBe(true)
+  })
+  it('a choice, asked again in a message of its own behind "Now the gate."', async () => {
+    reader.change(docs, { conversation: 's1' })
+    const question = 'Should the door be green or white?', { n } = reader.write(docs, 'agent', question), message = reader.said.get(docs.id)!.at(-1)!, tableAt = Date.now()
+    const d = decisions.add({ kind: 'other', agent: docs.id, message: n, saw: sawOf(message, 's1'), question, options: ['Green', 'White'], facts: [], spoken: question, pick: 0, why: 'x' })
+    for (const [k, one] of ['Now the gate.', 'Green or white?'].entries()) reader.write(docs, 'agent', one).at = new Date(tableAt + 5 * (k + 1)).toISOString()
+    await delivery.decide(turn('Green', { table: d.id, tableAt }), { decision: d.id, option: 'Green', words: 'Green' })
+    expect(devices.abouts.at(-1)?.read.includes(digest('Green or white?')) ?? false).toBe(false)
   })
   it('a choice, and Chief had asked that agent something in between', async () => {
     reader.change(docs, { conversation: 's1' })

@@ -95,6 +95,8 @@ describe('a question about their own mind', () => {
       'Nobody has said which works better; a cricket is the more familiar night sound, though.', "Nobody has said which works better; a cricket is the more familiar night sound, but that's only my guess.", 'Nobody has said which works better; a cricket carries far on a quiet night, rain covers the gaps.',
       'I lean to the cricket. Shall I ask Falcon?',
     ])('behind Chief\'s own view nobody offers to ask the one that asks: "%s"', async (answer) => { const said = await SOUND(answer, isLate_); expect([said, sent()]).toEqual([expect.stringMatching(/cricket/), []]); expect(said).not.toMatch(/ask Falcon/i) })
+    // None of these says a thing of the cricket or the rain: the offer had been cut all the same, and their "Yes." was to nothing (2027-01-02).
+    it.each(['I have not heard either of them. Shall I ask Falcon?', 'There are two speakers. Shall I ask Falcon?', "I can't hear them. Shall I ask Falcon?", 'That was never measured. Shall I ask Falcon?'])('nor is it a view of theirs, and the offer stands: "%s"', async (answer) => { const said = await SOUND(answer, isLate_); expect(/ask(?:ing|ed)? Falcon/i.test(said) || sent().length > 0).toBe(true) })
     it.each(['Nobody has said.', 'Nobody has said which works better.'])('and where it has no view it is offered, or asked: "%s"', async (answer) => { const said = await SOUND(answer, isLate_); expect(/ask(?:ing|ed)? Falcon/i.test(said) || sent().length > 0).toBe(true) })
   })
   it('what the agent found is no view of Chief\'s: the offer to ask it stands, or it is asked', async () => {

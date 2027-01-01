@@ -4,7 +4,7 @@
  * and nothing is said but what became of an answer in the same breath, and for how long. What code does not know the model tells by its tool
  * (`quiet`, tools.ts). While it is quiet, who taps and asks is answered that alone.
  */
-import { plain, type Tongue } from './heard.js'
+import { isYesOrNo, plain, type Tongue } from './heard.js'
 import { whenIn } from './opening.js'
 import { whenSaid } from './when.js'
 import { led } from './words.js'
@@ -129,6 +129,20 @@ export function hushSaid(until: number, now: number, tongue: Tongue): string {
 
 /** It may say that somebody is there, in words that nothing here knows: what the model writes is read to its end, as it may tell so by its tool. */
 export const mayNotBeAlone = (words: string): boolean => /(?:^| )(?:here|room|next to|beside|behind me|sits?|sitting|came|come|coming|walk\p{L}*|arriv\p{L}*|asleep|sleep\p{L}*|hears?|listen\p{L}*|over my shoulder|alone|ở đây|trong phòng|cạnh|ngồi|vừa|mới (?:tới|đến|vào)|đang (?:ngủ|nghe))(?= |$)/u.test(plain(words))
+/** They want none after all: "Actually, you can talk.", "and no need to be quiet". */
+const TALKS = new RegExp(`^${LED}(?:(?:you|chief) (?:can|may) (?:talk|speak)(?: (?:again|now|aloud|out loud))*|(?:there s )?(?:no|not) need (?:to (?:be|stay|keep) (?:quiet|silent)|for (?:the )?(?:quiet|silence))|(?:you )?(?:don t|do not) (?:(?:need|have) to )?(?:be|stay|keep) (?:quiet|silent)|(?:forget|cancel|never ?mind) (?:about )?(?:the |being )?(?:quiet|silence)|(?:i|we) (?:don t|do not) need (?:the |any )?(?:quiet|silence)(?: after all)?|(?:em |chief )?(?:cứ )?(?:nói được rồi|nói đi|nói bình thường)|(?:em |chief )?(?:khỏi|không cần|đừng) (?:phải )?(?:giữ )?(?:im lặng|yên lặng|im)(?: nữa)?)(?: ${GOES_ON})*$`, 'u')
+const LEADS = /^(?:(?:actually|well|oh|wait|sorry|ok|okay|chief|thật ra|thôi|à) ?)+$/u
+/**
+ * What is left of [heard] without that, or undefined where they say no such thing, or where [before] asks about just that: then it is their answer. A yes beside it is to the talking, as far as anybody
+ * can tell: "Sure, you can talk." had sent the delete that was read back (2027-01-02).
+ */
+export function withoutQuiet(heard: string, before: string): string | undefined {
+  if (/(?:^| )(?:quiet|silent|silence|im lặng|yên lặng)(?= |$)/u.test(plain(before))) return undefined
+  const all = pieces(heard), rest = all.filter(({ text }) => !TALKS.test(plain(text.replace(JOINS, ''))))
+  if (rest.length === all.length) return undefined
+  if (rest.every(({ text }) => LEADS.test(plain(text)) || isYesOrNo(text))) return ''
+  return rest.map(({ text, behind }) => text + behind).join('').replace(/(?:[,;\s]+|\s(?:and|but|và|nhưng))+$/iu, '').replace(JOINS, '').trim()
+}
 /** They ask Chief to tell them something: no order for an agent. */
 const ASKS_CHIEF = /^(?:(?:and|so|now|please|chief) )*(?:(?:tell|show|read) me|give me (?:an? |the )?(?:quick |short )?(?:update|status|news|overview|summary)|let me (?:hear|know)|(?:nói|kể|đọc) (?:anh|chị|tôi|mình)|cho (?:anh|chị|tôi|mình) (?:biết|nghe))(?= |$)/u
 /** They take something back: that it stands all the same is told. */

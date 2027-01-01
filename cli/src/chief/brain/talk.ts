@@ -339,7 +339,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       if (cameFor.includes(id) || (isPassed(was) && was.at >= (talk.talking?.at ?? Infinity))) talk.begun.raised.set(id, { ...was, due: talk.now() })
     }
     // Asked something before the quiet that they want, they said nothing more: it is quiet all the same.
-    if (talk.quietNext !== undefined) { talk.hushed = { until: talk.quietNext, isTold: true }; talk.quietNext = undefined }
+    if (talk.quietNext !== undefined) { talk.hushed = { until: talk.quietNext.until, isTold: true }; talk.quietNext = undefined }
     talk.talking = undefined
     talk.garbled = { in: '', times: 0 }
     if (!goesOn) talk.tongue = talk.lastTongue(talk.pro?.device)

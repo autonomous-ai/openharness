@@ -480,6 +480,63 @@ describe('what Chief asks back is what their yes is to', () => {
     isWeighty = true; const d = await ask('Delete the 9 old photo folders?', 'Delete them'), heard = await say('Let Shop do it. I have a client here.')
     expect([heard, sent(), decisions.open().includes(d)]).toEqual([expect.stringMatching(/^That isn't done yet\. Quiet/), [], true])
   })
+  // What they say in between settles nothing: they are answered, and both the read-back and the quiet wait behind it (2027-01-02).
+  const OLD = async (): Promise<Decision> => { isWeighty = true; const d = await ask('Delete the 9 old photo folders?', 'Delete them'); expect(await say('Let Shop do it, and keep quiet for an hour.')).toMatch(/Shop.*9 old photo folders\?$/); return d }
+  it.each([['How many folders are there?', /Nine/], ['Wait, which folders?', /Nine|folders/], ['How is Shop?', /Nine|Shop/], ['What waits?', /folders/i], ['Say that again.', /9 old photo folders\?$/], ['What did you ask?', /9 old photo folders\?$/]] as const)('"%s", to that read-back: they get their answer, and it is not quiet yet', async (words, answer) => {
+    await OLD(); reply = 'Nine of them.'; const heard = await say(words)
+    expect([heard, sent()]).toEqual([expect.stringMatching(answer), []]); expect(heard).not.toMatch(/Quiet for/)
+  })
+  it.each(['Say that again.', 'What did you ask?', 'How many folders are there?'])('"%s", and then the yes: it goes, and the quiet begins behind it', async (words) => {
+    await OLD(); reply = 'Nine of them.'; await say(words); const heard = await say('Yes.')
+    if (!sent().length) expect(await say('Yes.')).toMatch(/Quiet for an hour\.$/); else expect(heard).toMatch(/Quiet for (?:an hour|\d+ minutes)\.$/)
+    expect([sent(), toldSo()]).toEqual([['Delete the 9 old photo folders.'], ['Docs']])
+  })
+  it.each(['Sure, you can talk.', 'Alright, you can talk.', 'Fine, you can talk now.', 'Sure. No need to be quiet.', 'Sure, but you can talk.', "Fine, but don't be quiet.", 'Yes, and no need to be quiet.', 'Ừ, và nói đi.', 'Ừ, nói đi.', 'Được, nói đi em.'])('"%s" is no yes to the delete: it is read back once more, and no quiet comes', async (words) => {
+    await OLD(); const back = await say(words); expect([back, sent()]).toEqual([expect.stringMatching(/9 old photo folders/), []]); expect([await say('Yes.'), sent()]).toEqual([expect.not.stringMatching(/Quiet for|Im lặng/), ['Delete the 9 old photo folders.']])
+  })
+  it.each([['Yes, but how many are there, and keep quiet for an hour.'], ['Yes, but is it safe, and keep quiet for an hour.'], ['Yes, wait, and keep quiet for an hour.'], ['Ừ, mà có bao nhiêu cái, và im lặng một tiếng nhé.']])('"%s", to a read-back: nothing goes, and it does not end there in the quiet', async (words) => {
+    isWeighty = true; await ask('Delete the 9 old photo folders?', 'Delete them'); await say('Let Shop do it.'); reply = 'Nine of them.'; const heard = await say(words)
+    expect(sent()).toEqual([]); if (/Quiet for|Im lặng/.test(heard)) expect(heard).toMatch(/isn't done|chưa làm/)
+  })
+  it('a longer quiet while the first one waits: it begins, and they hear that the act is not done', async () => { await OLD(); expect([await say('Keep quiet for two hours.'), sent()]).toEqual([expect.stringMatching(/Quiet for 2 hours\.$/), []]) })
+  // An order of their own, with a question of Docs's open: the quiet had waited for that one.
+  it.each([['Yes, and keep quiet for an hour.'], ['Yes. Be quiet for an hour.']])('an order of theirs is read back while another question is open, and "%s": it goes, and then it is quiet', async (words) => {
+    isWeighty = true; await ask('Rotate the first photo?', 'Rotate it'); tells('Delete the old drafts.'); await say('Tell Docs to delete the old drafts.'); model = undefined; expect(sent()).toEqual([])
+    expect([await say(words), sent()]).toEqual([expect.stringMatching(/Quiet for an hour\.$/), [expect.stringMatching(/delete the old drafts/i)]])
+  })
+  it('a no to the question of another one is no end of the wait', async () => {
+    await OLD(); const shop_ = reader.agents().find(({ name }) => name === 'Shop')!, asks_ = 'Shall I water the plants?', other = decisions.add({ kind: 'other', agent: shop_.id, message: reader.write(shop_, 'agent', asks_).n, question: asks_, options: ['Water them', 'No'], facts: [], spoken: asks_, pick: 0, why: '', yes: 0, no: 1 })
+    isWeighty = false; const from = devices.clips.length; talk.line({ touch: 'next', decision: other.id }); await devices.until(() => devices.clips.length > from); expect(await say('No.')).not.toMatch(/Quiet for/)
+  })
+  // They asked something in between, and then turned it down or put it off: that settles it as well.
+  it.each([['How many folders are there?', 'No.'], ['How many folders are there?', 'Later.'], ['How many folders are there?', 'Not now.'], ['Có bao nhiêu thư mục?', 'Không.']])('"%s", and then "%s": nothing goes, and the quiet begins', async (between, words) => {
+    await OLD(); reply = 'Nine of them.'; await say(between); expect([await say(words), sent()]).toEqual([expect.stringMatching(/Quiet for an hour|Im lặng/), []])
+  })
+  it('the question is closed elsewhere, and they ask something: they are answered', async () => { const d = await OLD(); decisions.close(d.id, 'moved_on', {}, 'it asks no more'); reply = 'Nine of them.'; expect(await say('How many folders are there?')).toMatch(/Nine/) })
+  it('"No need to be quiet.", where that is what an agent asked: it is the answer', async () => {
+    await OLD(); const shop_ = reader.agents().find(({ name }) => name === 'Shop')!, asks_ = 'Should the demo page be quiet, or play music?', other = decisions.add({ kind: 'other', agent: shop_.id, message: reader.write(shop_, 'agent', asks_).n, question: asks_, options: ['Quiet', 'Play music'], facts: [], spoken: asks_, pick: 0, why: '' })
+    isWeighty = false; reads = 'own'; const from = devices.clips.length; talk.line({ touch: 'next', decision: other.id }); await devices.until(() => devices.clips.length > from); await say('No need to be quiet.'); expect(sent()).toEqual([expect.stringMatching(/quiet/i)])
+  })
+  it.each(['Actually, you can talk.', 'You can talk.', 'No need to be quiet.', "Actually, don't be quiet.", 'Forget the quiet.', 'Never mind the quiet.', "I don't need quiet after all."])('"%s": the quiet that was to come is off', async (words) => {
+    await OLD(); expect(await say(words)).not.toMatch(/Quiet for/); expect(await say('Yes.')).not.toMatch(/Quiet for/); expect(sent().every((one) => one === 'Delete the 9 old photo folders.')).toBe(true)
+  })
+  it('"Yes, and no need to be quiet.": it goes, without a word on the quiet, and none begins', async () => {
+    await OLD(); let heard = await say('Yes, and no need to be quiet.'); if (!sent().length) heard += await say('Yes.')
+    expect([heard, sent()]).toEqual([expect.not.stringMatching(/Quiet for/), ['Delete the 9 old photo folders.']])
+  })
+  it.each([['Yes, and be quiet.', /Quiet for 10 minutes\.$/], ['Yes, be quiet.', /Quiet for 10 minutes\.$/], ['Ừ, im lặng đi.', /Im lặng trong (?:10 phút|một tiếng)\.$/]] as const)('"%s", to a read-back: it goes, and then it is quiet', async (words, ends) => {
+    isWeighty = true; await ask('Delete the 9 old photo folders?', 'Delete them'); await say('Let Shop do it.'); expect([await say(words), sent(), toldSo()]).toEqual([expect.stringMatching(ends), ['Delete the 9 old photo folders.'], ['Docs']])
+  })
+  it('a yes with a limit and a wish for quiet, to a read-back: the limit alone is read back, and the quiet comes behind the yes', async () => {
+    isWeighty = true; await ask('Delete the 9 old photo folders?', 'Delete them'); await say('Let Shop do it.'); const back = await say('Yes, but not the beach folder, and keep quiet for an hour.')
+    expect([back, sent()]).toEqual([expect.stringMatching(/9 old photo folders.*not the beach folder\?$/), []]); expect(back).not.toMatch(/quiet/i)
+    expect([await say('Yes.'), sent()]).toEqual([expect.stringMatching(/Quiet for an hour\.$/), [expect.stringMatching(/not the beach folder/)]]); expect(sent()[0]).not.toMatch(/quiet/i)
+  })
+  it('on to the question of another: that one is answered, and they hear that the first is not done before it is quiet', async () => {
+    await OLD(); const other = decisions.add({ kind: 'other', agent: reader.agents().find(({ name }) => name === 'Shop')!.id, message: reader.write(reader.agents().find(({ name }) => name === 'Shop')!, 'agent', 'Shall I water the plants?').n, question: 'Shall I water the plants?', options: ['Water them', 'No'], facts: [], spoken: 'Shall I water the plants?', pick: 0, why: '', yes: 0, no: 1 })
+    isWeighty = false; const from = devices.clips.length; talk.line({ touch: 'next', decision: other.id }); await devices.until(() => devices.clips.length > from)
+    const heard = await say('Yes.'); expect([sent(), heard]).toEqual([[expect.stringMatching(/water|yes/i)], expect.not.stringMatching(/Quiet for/)])
+  })
   it.each(['Yes, and keep quiet for an hour.', 'Yes. Be quiet for an hour.'])('"%s", to a read-back: it goes, and then it is quiet', async (words) => {
     isWeighty = true; await ask('Delete the 9 old photo folders?', 'Delete them'); await say('Let Shop do it.')
     expect([await say(words), sent(), toldSo()]).toEqual([expect.stringMatching(/Quiet for an hour\.$/), ['Delete the 9 old photo folders.'], ['Docs']])
