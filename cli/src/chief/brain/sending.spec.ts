@@ -377,6 +377,14 @@ describe('what went, as they ask for it', () => {
     expect(devices.sends).toHaveLength(n)
     expect(await say('What did you just tell Docs?')).toBe('That did not go to Docs. Say it again, and I will send it.')
   })
+  // "That did not go to Lamp.", and Lamp was deleting (2027-01-02).
+  it.each(['tell the painter I am late', 'ask the baker for two more loaves'])('words that named no agent and went nowhere do not hide what that one got: "%s"', async (words) => {
+    await say('Tell Docs to print the map.'); const n = devices.sends.length
+    mind = async () => '<say>Sent.</say>'
+    expect(await say(words)).toMatch(/I didn't send|Nothing went/)
+    expect(devices.sends).toHaveLength(n)
+    expect(await say('What did you send to Docs?')).toBe('I told Docs to print the map.')
+  })
 })
 
 describe('what each of them got', () => {

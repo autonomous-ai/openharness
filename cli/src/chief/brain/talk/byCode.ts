@@ -337,7 +337,8 @@ export function openByCode(talk: Talking): ByCode {
     // What the one that asked was told beside an order is its own, and no word of theirs: asked about that one, they hear what it was told (2027-01-01).
     const last = talk.past.findLast((one) => (one.sent?.some((to) => !of || to.agent === of) || one.knows?.some(({ agent }) => agent === of)) && talk.now() - Date.parse(one.t) < LATELY_MS), isTold = last !== undefined && !last.sent?.some((to) => !of || to.agent === of)
     // What did not go is none of what was told, and nothing older is told in its place.
-    const forWhom = (one: { heard: string }): string[] => mentioned(talk.reader.agents(), one.heard).map(({ agent }) => agent.id), isIts = (ids: string[]): boolean => !of || !ids.length || ids.includes(of)
+    // Words that named nobody are not taken for this one's where it has got something: a delete that went had not gone, as they heard it (2027-01-02).
+    const forWhom = (one: { heard: string }): string[] => mentioned(talk.reader.agents(), one.heard).map(({ agent }) => agent.id), isIts = (ids: string[]): boolean => !of || (ids.length ? ids.includes(of) : !last)
     const unsent = isWhat ? talk.past.findLast((one) => one.heard !== '' && !one.sent?.length && (saysUnsent(one.said) || asksUnsent(one.said)) && talk.now() - Date.parse(one.t) < LATELY_MS && isIts(forWhom(one))) : undefined, to_ = unsent && forWhom(unsent)
     if (unsent && (!last || unsent.t > last.t)) return neverWentSaid(of ? talk.nameOf(of) : to_!.length === 1 ? talk.nameOf(to_![0]!) : undefined, isAble(), talk.tongue)
     if (!last && talk.delivery.isSending?.()) return SAID.underway[talk.tongue]
