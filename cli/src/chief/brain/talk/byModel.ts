@@ -529,7 +529,7 @@ export function openByModel(talk: Talking): ByModel {
     let isToldSo = false
     /** How an agent that they ask about stands is no claim of Chief's. Where the last that went there waits still, or did not reach it, it is read: "Docs has the new time." would be untrue. */
     const isItsState = (said: string, one: string): boolean => {
-      const its = acting || maybe ? undefined : talk.reader.agents().find(({ id }) => tellsItsState(said, one, talk.nameOf(id)))
+      const nameOf = nameIn(), its = acting || maybe ? undefined : talk.reader.agents().find(({ id }) => tellsItsState(said, one, nameOf(id)))
       const last = its && talk.past.findLast(({ sent }) => sent?.some(({ agent }) => agent === its.id))?.sent!.filter(({ agent }) => agent === its.id)
       return its !== undefined && (last ? last.every(({ ok, held, asks }) => ok && !held && !asks) : !/(?:^| )(?:get|got|receive|received|have|has|using)(?= |$)/u.test(plain(said)))
     }
@@ -556,17 +556,20 @@ export function openByModel(talk: Talking): ByModel {
       const said = plain(sentence.replace(/\[\w+\]\s*/g, '')), lead = names_().map((name) => new RegExp(`^${plain(name)} (?:wrote|said|says|viết|nói) `, 'u').exec(said)?.[0]).find(Boolean) ?? '', one = said.slice(lead.length)
       return one.split(' ').length >= 2 && [...written, ...wrote, ...turn.found ?? [], ...talk.past.slice(-3).map(({ said }) => said)].some((its) => ` ${plain(its.replace(/\[\w+\]\s*/g, ''))} `.includes(` ${one} `))
     }
-    /** What went to whom before this turn, and what did not: worked out once for all the pieces that an answer comes in, as long as nothing was added to it. */
+    const nameIn = (): ((id: string) => string) => { const own = handles(talk.reader.agents()); return (id) => own.get(id) ?? 'it' }
+    /** What went to whom before this turn: what came of it may come while the answer is written. */
+    const went_ = (): Went[] => wentTo(talk.past, nameIn(), talk.now())
+    /** Who was ever told anything, and the orders of which nothing went to somebody: once for all the pieces that an answer comes in, as long as nothing was added to the talk. */
     const recordOf = (): NonNullable<typeof record> => {
       if (record?.past === talk.past) return record
-      const { past } = talk, agents = talk.reader.agents(), own = handles(agents), nameOf = (id: string): string => own.get(id) ?? 'it', at = talk.now()
+      const { past } = talk, agents = talk.reader.agents(), nameOf = nameIn(), at = talk.now()
       let fell: Fell[] | undefined
-      return record = { past, went: wentTo(past, nameOf, at), ever: everTold(past, nameOf), fell: () => fell ??= fellOf(past, nameOf, names_(), at, (who) => agents.find(({ id }) => nameOf(id) === who)?.personAt) }
+      return record = { past, ever: everTold(past, nameOf), fell: () => fell ??= fellOf(past, nameOf, names_(), at, (who) => agents.find(({ id }) => nameOf(id) === who)?.personAt) }
     }
-    let record: { past: readonly Exchange[]; went: Went[]; ever: string[]; fell: () => Fell[] } | undefined
+    let record: { past: readonly Exchange[]; ever: string[]; fell: () => Fell[] } | undefined
     /** Whether each sentence is so: of what went, and of what it has an agent say. */
     const readOf = (sentence: string): Read => {
-      const one = sentence.replace(/\[\w+\]\s*/g, '').trim(), left = did() || talk.delivery.isSending?.() ? one : leftToJudge(one, (part) => { if (!mayBeUntold(part)) return false; const { went, ever, fell } = recordOf(); return tellsNotWent(part, turn.left ?? heard, went, names_(), ever, { near: one, fell }) }, (part) => quotedIn(part, names_()).length > 0)
+      const one = sentence.replace(/\[\w+\]\s*/g, '').trim(), left = did() || talk.delivery.isSending?.() ? one : leftToJudge(one, (part) => { if (!mayBeUntold(part)) return false; const { ever, fell } = recordOf(); return tellsNotWent(part, turn.left ?? heard, went_(), names_(), ever, { near: one, fell }) }, (part) => quotedIn(part, names_()).length > 0)
       const its = left === '' || isJustSo(sentence) ? IS_SO : claimOf(left === one ? sentence : left), who = talk.wroteSo === undefined || did() ? [] : quotedIn(left, names_())
       if (!who.length) return its
       const had = quotes.get(one)
@@ -595,7 +598,7 @@ export function openByModel(talk: Talking): ByModel {
       // What code did, or knows that it did not: "Back on, and listening." was struck as done by nobody, and of an order that fell they never heard (2027-01-01).
       if (turn.speaksUp && isBack(one, names_())) return IS_SO
       // What the record of what went bears out, and the pick that they ask for: true words had been thrown away as a claim.
-      const went = acting || maybe ? [] : recordOf().went, isNoneOpen = !turn.second && !turn.stands.offer && !turn.stands.crowd
+      const went = acting || maybe ? [] : went_(), isNoneOpen = !turn.second && !turn.stands.offer && !turn.stands.crowd
       if (isNoneOpen && hasItNow(one, said, went, (who) => { const its = talk.reader.agents().find(({ id, state }) => state === 'working' && talk.nameOf(id) === who); return its && talk.brief.line(its) })) return IS_SO
       if (!acting && !maybe && (tellsWhatWent(one, said, went) || (asked !== undefined && givesView(one, said, asked.options, names_())))) return IS_SO
       // "Docs hasn't said how many pages it has.", to who asked just that, says of nothing that it was done: it was taken out, twice, and they heard "I have no answer to that." (2026-12-31)
