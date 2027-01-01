@@ -135,7 +135,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
     with WidgetsBindingObserver, VisibleTick<SwarmResourcePreview> {
   AppNotifier get app => widget.search.app;
   SwarmDestination? get row => widget.search.selected;
-  ModelSearchEntry? get model => widget.search.models?.entries[row?.modelId];
+  ModelSearchEntry? get model => widget.search.models?.entry(row?.modelId);
   final _pending = <String>{};
   final _errors = <String, String>{};
   late SwarmPreviewScrollController _scroll;

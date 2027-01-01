@@ -1,10 +1,11 @@
 import 'dart:async';
-import 'dart:developer' as developer;
 import 'dart:io';
 
 import '../core/harness_file_store.dart';
 import '../core/harness_home.dart';
 import 'log_append.dart';
+import 'log_write.dart';
+import 'log_writer.dart';
 import 'redact.dart';
 
 /// Best-effort append-only diagnostic log split into one file per calendar day
@@ -19,9 +20,10 @@ import 'redact.dart';
 /// files let anything past [retentionDays] be pruned automatically. This caps
 /// retained age, not a busy day's byte count.
 ///
-/// Immediate writes are synchronous: the kernel has them when [append]
-/// returns. Only a [durable] write or flush also fsyncs (see [appendLog] for
-/// why routine records do not). Routine diagnostics may opt into bounded
+/// The writes happen on [LogWriter]'s thread, in order, not on the app's.
+/// The kernel still has an immediate write when [append] returns, unless the
+/// disk is slow. Only a [durable] write or flush also fsyncs (see [appendLog]
+/// for why routine records do not). Routine diagnostics may opt into bounded
 /// batches; an immediate write also commits the pending context.
 /// Every IO error is swallowed — diagnostics must never break the flow they
 /// only observe.
@@ -35,6 +37,7 @@ class DailyLogFile {
     this.maxBufferedEntries = 256,
     this.appendFile = appendDurableLog,
     this.appendFileUnsynced = appendLog,
+    LogWriter? writer,
     DateTime Function() clock = DateTime.now,
     // The field is private, so an initialising formal would name the
     // PARAMETER `_clock` — which no caller outside this library could pass.
@@ -42,6 +45,7 @@ class DailyLogFile {
   }) : assert(bufferInterval > Duration.zero),
        assert(maxBufferedCharacters > 0),
        assert(maxBufferedEntries > 0),
+       _writer = writer ?? logWriter,
        // ignore: prefer_initializing_formals
        _clock = clock;
 
@@ -90,6 +94,8 @@ class DailyLogFile {
   DateTime? _pendingAt;
   Timer? _bufferTimer;
 
+  final LogWriter _writer;
+
   final DateTime Function() _clock;
 
   /// `YYYYMMDD` of the file we last wrote, so pruning only runs when the day
@@ -125,8 +131,9 @@ class DailyLogFile {
         } else {
           // The diagnostic and the lines leading to it share one write.
           _pending.add(block);
-          flush(durable: durable);
+          _handOver(durable: durable);
         }
+        _writer.settle();
         return;
       }
       if (_pendingCharacters + block.length + 1 > maxBufferedCharacters) {
@@ -142,26 +149,28 @@ class DailyLogFile {
         _bufferTimer ??= Timer(bufferInterval, flush);
       }
     } catch (e) {
-      _debugLog('DailyLogFile.append failed: $e');
+      debugLogFailure('DailyLogFile.append failed: $e');
     }
   }
 
   /// Commit any pending batch and cancel its timer. Called on errors, export,
   /// backgrounding, normal quit and updater handoff; [durable] (errors, quit,
   /// handoff) also fsyncs, even with nothing pending when earlier writes were
-  /// not. Otherwise an empty flush does no IO.
+  /// not. Otherwise an empty flush does no IO. A [durable] flush returns once
+  /// all is written, as the process may go right after it.
   void flush({bool durable = false}) {
+    _handOver(durable: durable);
+    durable ? _writer.finish() : _writer.settle();
+  }
+
+  void _handOver({bool durable = false}) {
     _bufferTimer?.cancel();
     _bufferTimer = null;
     if (_pending.isEmpty) {
       final unsynced = _unsynced;
       if (durable && unsynced != null) {
         _unsynced = null;
-        try {
-          appendFile(unsynced, '');
-        } catch (e) {
-          _debugLog('DailyLogFile.flush failed: $e');
-        }
+        _writer.add(LogWrite(unsynced, '', appendFile));
       }
       return;
     }
@@ -176,60 +185,29 @@ class DailyLogFile {
   }
 
   void _appendNow(String block, DateTime now, {bool durable = false}) {
-    try {
-      final day = _ymd(now);
-      final file = _fileFor(now);
-      file.parent.createSync(recursive: true);
-      if (day != _activeDay) {
-        _activeDay = day;
-        _pruneOlderThan(now);
-      }
-      if (durable) {
-        appendFile(file, '$block\n');
-        if (_unsynced?.path == file.path) _unsynced = null;
-      } else {
-        appendFileUnsynced(file, '$block\n');
-        _unsynced = file;
-      }
-    } catch (e) {
-      // Best-effort: never surface an IO failure into the caller's flow.
-      _debugLog('DailyLogFile.append failed: $e');
+    final day = _ymd(now);
+    final file = _fileFor(now);
+    final isNewDay = day != _activeDay;
+    _activeDay = day;
+    _writer.add(
+      LogWrite(
+        file,
+        '$block\n',
+        durable ? appendFile : appendFileUnsynced,
+        prune: isNewDay && retentionDays > 0
+            ? (
+                base: base,
+                before: _ymd(now.subtract(Duration(days: retentionDays))),
+              )
+            : null,
+      ),
+    );
+    if (!durable) {
+      _unsynced = file;
+    } else if (_unsynced?.path == file.path) {
+      _unsynced = null;
     }
   }
-
-  /// Delete this base's dated files older than [retentionDays] before [now].
-  void _pruneOlderThan(DateTime now) {
-    if (retentionDays <= 0) return;
-    try {
-      final cutoff = _ymd(now.subtract(Duration(days: retentionDays)));
-      final prefix = '$base-';
-      for (final entry in directory.listSync()) {
-        if (entry is! File) continue;
-        final name = entry.uri.pathSegments.last;
-        if (!name.startsWith(prefix) || !name.endsWith('.log')) continue;
-        final day = name.substring(prefix.length, name.length - 4);
-        if (day.length == 8 &&
-            int.tryParse(day) != null &&
-            day.compareTo(cutoff) < 0) {
-          entry.deleteSync();
-        }
-      }
-    } catch (e) {
-      // Pruning is best-effort; on failure the old files simply stay put.
-      _debugLog('DailyLogFile._pruneOlderThan failed: $e');
-    }
-  }
-}
-
-/// Debug-only diagnostic for a swallowed log-sink IO failure. A log sink cannot
-/// route its own failure through the app's log stack without recursing, so this
-/// uses `dart:developer` directly — the one deliberate exception. `assert`
-/// strips it from release builds, so it never adds noise to a shipped app.
-void _debugLog(String message) {
-  assert(() {
-    developer.log(message);
-    return true;
-  }());
 }
 
 /// The dated filename for [base] on [day]: `app` → `app-20260907.log`.

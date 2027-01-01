@@ -156,11 +156,10 @@ class ModelSearchCatalog extends ChangeNotifier {
     this.subscriptions, {
     this.pollHosts = true,
   }) {
-    manager.addListener(_refresh);
-    manager.apis.addListener(_refresh);
-    subscriptions.addListener(_refresh);
+    manager.addListener(_changed);
+    manager.apis.addListener(_apisChanged);
+    subscriptions.addListener(_changed);
     manager.app.addListener(_machinesChanged);
-    _refresh();
   }
   final ModelManagerController manager;
   final ModelsMenuController subscriptions;
@@ -173,8 +172,49 @@ class ModelSearchCatalog extends ChangeNotifier {
   final _managedRowIds = <String, String>{};
   bool _visible = false;
   bool _watchInstalled = false;
-  Map<String, ModelSearchEntry> entries = {};
-  List<SwarmDestination> rows = const [];
+  bool _disposed = false;
+
+  /// Something the list is made of changed since it was built.
+  bool _stale = true;
+  bool _telling = false;
+  Map<String, ModelSearchEntry> _entries = const {};
+  List<SwarmDestination> _rows = const [];
+
+  Map<String, ModelSearchEntry> get entries {
+    if (_stale) _build();
+    return _entries;
+  }
+
+  /// The entry of a row, by its [SwarmDestination.modelId]. A row that is no model has none, and asking builds nothing.
+  ModelSearchEntry? entry(String? modelId) =>
+      modelId == null ? null : entries[modelId];
+
+  List<SwarmDestination> get rows {
+    if (_stale) _build();
+    return _rows;
+  }
+
+  /// The list is built when it is read, so not while it is closed. One change of the app comes from the app and from
+  /// each computer's models in turn: the listeners are told once, after the last.
+  void _changed() {
+    _stale = true;
+    if (_telling) return;
+    _telling = true;
+    scheduleMicrotask(() {
+      if (_telling) _tell();
+    });
+  }
+
+  /// Told at once: whoever saves an API looks for its row as soon as it is saved.
+  void _apisChanged() {
+    _stale = true;
+    _tell();
+  }
+
+  void _tell() {
+    _telling = false;
+    if (!_disposed) notifyListeners();
+  }
 
   /// The footer shares the picker's per-machine inventory, without loading API
   /// catalogs or marking the picker visible. Start after the first frame.
@@ -262,18 +302,18 @@ class ModelSearchCatalog extends ChangeNotifier {
           backgroundInventory: _watchInstalled,
         );
         _hosts[id] = controller;
-        controller.addListener(_refresh);
+        controller.addListener(_changed);
         controller.setPanelVisible(_visible);
         controller.start();
       }
     }
-    _refresh();
+    _changed();
   }
 
   /// Their rows follow them, and the minutes their figures age by, while they are in sight.
   void _followAccounts(bool follow) {
     for (final each in [_accounts, paneListClock]) {
-      follow ? each.addListener(_refresh) : each.removeListener(_refresh);
+      follow ? each.addListener(_changed) : each.removeListener(_changed);
     }
   }
 
@@ -281,7 +321,7 @@ class ModelSearchCatalog extends ChangeNotifier {
   void showAccountsOf(String? machineId) {
     if (_accountsOf == machineId) return;
     _accountsOf = machineId;
-    _refresh();
+    _changed();
   }
 
   /// The computer whose accounts are listed, or would be once it has told them.
@@ -384,7 +424,8 @@ class ModelSearchCatalog extends ChangeNotifier {
   String _managedKey(ModelManagerController owner, LocalModel model) =>
       '${owner.machine?.machine.machineId}:${model.id}';
 
-  void _refresh() {
+  void _build() {
+    _stale = false;
     final discovered = <ModelSearchEntry>[];
     final served = <String, GridModel>{};
     for (final section in manager.sections) {
@@ -552,9 +593,8 @@ class ModelSearchCatalog extends ChangeNotifier {
       final installed = a.localRank.compareTo(b.localRank);
       return installed != 0 ? installed : order[a.id]!.compareTo(order[b.id]!);
     });
-    entries = {for (final entry in all) entry.id: entry};
-    rows = [for (final entry in all) entry.destination];
-    notifyListeners();
+    _entries = {for (final entry in all) entry.id: entry};
+    _rows = [for (final entry in all) entry.destination];
   }
 
   String localStatus(LocalModel model, {ModelManagerController? controller}) {
@@ -629,14 +669,15 @@ class ModelSearchCatalog extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     if (_visible) _followAccounts(false);
     manager.app.removeListener(_machinesChanged);
     for (final controller in _hosts.values) {
       controller.dispose();
     }
-    manager.removeListener(_refresh);
-    manager.apis.removeListener(_refresh);
-    subscriptions.removeListener(_refresh);
+    manager.removeListener(_changed);
+    manager.apis.removeListener(_apisChanged);
+    subscriptions.removeListener(_changed);
     super.dispose();
   }
 }

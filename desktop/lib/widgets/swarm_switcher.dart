@@ -1975,7 +1975,7 @@ class _SearchRowContentState extends State<_SearchRowContent> {
           : null;
       final modelFacts = facts?.isNotEmpty == true ? facts : null;
       final entry = row.isModel
-          ? widget.search.models?.entries[row.modelId]
+          ? widget.search.models?.entry(row.modelId)
           : null;
       final account = entry?.account;
       final inUse = account != null && widget.search.modelRowInUse(row);
