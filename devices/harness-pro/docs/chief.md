@@ -125,6 +125,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    One door stands at the end of every turn (`brain/silence.ts`): in an open talk they have heard something, or one of its reasons allows
    silence, and that reason is written in the step. The reasons: they went on; the talk is over, or quiet as they asked; what comes of it is told;
    a call, or another Chief; they want no word ("hold on"); it was for somebody else in the room. What answers them only says that it has nothing for them.
+   What says how the thing just read back is to be ("My wife wants to keep the first two.") is for Chief whatever the judge makes of it, unless it is much
+   softer or calls somebody by name (`limitsReadBack` in `brain/talk.ts`): dropped, the next yes would go without it.
    Said straight to Chief it is dropped only where the judge is sure that it is somebody else's (`AGAINST` in `brain/talk.ts`): into its question, or as a question, an order or a request within 10 s of its last word. Except where
    something says that it is somebody else's: a voice clearly quieter than those that talk with Chief, another person's name, a sign of the room in the words, or
    somebody else heard before in this talk by a voice not known to be as near. With no judge in time, or one that is not sure, they hear one short question back, once in a row.
