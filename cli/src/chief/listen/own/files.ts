@@ -202,7 +202,7 @@ export class Files {
   private looks = 0
   /** The one timer of all looks but those every [LOOK_MS]: armed for the earliest that is due, and for none not at all. */
   private timer?: NodeJS.Timeout
-  /** With more due than one tick takes, the next comes no sooner. */
+  /** After a tick that took all it may, the next comes no sooner. */
   private notBefore = 0
 
   constructor(private readonly deps: FilesDeps) {
@@ -374,7 +374,7 @@ export class Files {
   private tick(): void {
     // Node counts whole milliseconds, and may come one early.
     const now = performance.now(), due = [...this.byKey.values()].filter((one) => one.due <= now + 1).sort((a, b) => a.due - b.due)
-    if (due.length > TICK_MOST) this.notBefore = now + TICK_MS
+    if (due.length >= TICK_MOST) this.notBefore = now + TICK_MS
     for (const one of due.slice(0, TICK_MOST)) {
       // What is written while its words are gathered is heard by nobody.
       one.due = one.gathersTo > now + 1 ? one.gathersTo : this.followBySize && one.stands !== 'rest' ? onTick(now + 1 + this.sizeMs) : Infinity
