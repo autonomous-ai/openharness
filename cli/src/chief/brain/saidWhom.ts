@@ -57,6 +57,8 @@ const placeIn = (words: string): { at: number | 'last' | 'other'; n: number } | 
   const its = words.match(TOLD_PLACE)?.slice(1).filter(Boolean) ?? [], at = PLACES.find(([is]) => its.some((one) => is.test(one)))?.[1]
   return at === undefined ? undefined : { at, n: Math.max(1, ...its.flatMap((one) => NUMBERS.map((all) => all.indexOf(one) + 2).filter((n) => n > 1))) }
 }
+/** "Tell it …": one, and no name. */
+export const saysIt = (heard: string): boolean => TOLD_ONE.test(plain(heard))
 /** "Tell them …": one or more. */
 export const saysThem = (heard: string): boolean => TOLD_THEM.test(plain(heard))
 /** Whether their words say whom an order is for, without a name: "it", "them", "both", all of them. */
@@ -230,6 +232,11 @@ const toldOf = (agents: ChiefAgent[], said: string): string[] => {
   const all = inOrderIn(agents, said), names = handles(agents), isWritten = (id: string): boolean => [names.get(id), agents.find((one) => one.id === id)?.name].some((name) => !!name && new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u').test(said)), written = all.filter(isWritten)
   return written.length ? written : all
 }
+/** "Both are at work": others, and no name says which. */
+const SEVERAL = /(?:^| )(?:both|neither|either|they|them|their|all of|each|the (?:other )?two|the others?|cả hai|hai đứa|tụi nó|mấy đứa|bọn nó|các agent)(?= |$)/u
+/** Whether anybody but [asker] came up in [since], what was said behind its question: then "it" is not that one. */
+export const othersCame = (agents: ChiefAgent[], asker: string, since: ReadonlyArray<{ heard: string; said: string }>): boolean =>
+  since.some(({ heard, said }) => [heard, said].some((one) => SEVERAL.test(plain(one)) || inOrderIn(agents, one).some((id) => id !== asker)))
 /** The one that an order with "it" or "them" is for: the agent of what Chief said last, where that is one. Where it names none, the one of all that was last said and sent. */
 export function justOf(agents: ChiefAgent[], { heard, before = '', talk = [], asker }: Pick<Picked, 'heard' | 'before' | 'talk' | 'asker'>): string | undefined {
   const said = plain(heard), last = talk.at(-1)

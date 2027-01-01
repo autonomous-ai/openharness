@@ -155,6 +155,34 @@ describe('in a talk', () => {
     expect(told).toContain('are Shop, the one that was just spoken of: do not ask which.')
     expect([went(), picked]).toEqual([['Shop: Draw a pear.'], []])
   })
+  // Its question was open still, and others had come up since: "Tell it to stop." went to the one that had asked (2027-01-01).
+  it.each([
+    ['How are Cleaner and Docs?', 'Both are at work, and neither is through.', 'Tell it to stop.', true], ['How are Cleaner and Docs?', 'Both are at work, and neither is through.', 'Tell it to stop.', false],
+    ['How are the other two?', 'Both are at work.', 'Ask it how long it takes.', true], ['Cleaner với Docs sao rồi?', 'Cả hai vẫn đang làm.', 'Bảo nó dừng lại.', true],
+  ])('but not once others came up behind its question: "%s" "%s" "%s"', async (first, last, order, judged) => {
+    const shop = reader.agents().find(({ name }) => name === 'Shop')!, asks = reader.write(shop, 'agent', 'Should the lamps be round?')
+    decisions.add({ kind: 'yesno', agent: shop.id, message: asks.n, question: 'Should the lamps be round?', spoken: 'Should the lamps be round?', options: ['Yes, round', 'No, square'], pick: -1, why: '', facts: [] } as never)
+    talk.line({ touch: 'next', decision: decisions.open()[0]!.id })
+    await devices.until(() => devices.clips.some(({ text }) => text.includes('lamps be round')))
+    mind = async () => `<say>${last}</say>`
+    await say(first)
+    let told = ''; isOpen = judged
+    mind = async (text) => { told = text; return tells(['Shop'], 'Stop.')() }
+    expect(await say(order)).toMatch(/\?$/u)
+    expect(told).not.toContain('the one that was just spoken of')
+    expect(went()).toEqual([])
+  })
+  it('one that came up behind it, and is not named in the answer, is the one', async () => {
+    const shop = reader.agents().find(({ name }) => name === 'Shop')!, asks = reader.write(shop, 'agent', 'Should the lamps be round?')
+    decisions.add({ kind: 'yesno', agent: shop.id, message: asks.n, question: 'Should the lamps be round?', spoken: 'Should the lamps be round?', options: ['Yes, round', 'No, square'], pick: -1, why: '', facts: [] } as never)
+    talk.line({ touch: 'next', decision: decisions.open()[0]!.id })
+    await devices.until(() => devices.clips.some(({ text }) => text.includes('lamps be round')))
+    mind = async () => '<say>It is at work.</say>'
+    await say('How is Docs?')
+    mind = tells(['Docs'], 'Stop.')
+    await say('Tell it to stop.')
+    expect(went()).toEqual(['Docs: Stop.'])
+  })
   // "How is Walnut?" of the day before made two of the one that was just spoken of: it heard both, and asked which.
   it('what was said the day before is not what was just spoken of', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2027-01-04T08:00:00Z') })
