@@ -558,6 +558,27 @@ describe('what they asked for is words', () => {
     mind = () => gives('long', 'a letter on the noise and how long it will last')
     expect(await comesOf('tell Shelf to write to the neighbours', `Dear neighbours,\n\n${'We build until the end of May, from eight to five, and we are sorry for the hammering. '.repeat(4)}\n\nWant me to make it shorter?`)).toEqual(['Shelf is done: a letter on the noise and how long it will last. More on its screen.'])
   })
+  // The question was the letter's own, and that the letter never went out was told to nobody.
+  const ASKS = `Dear neighbours,\n\nwe build until the end of May, from eight to five. ${'We are sorry for the hammering. '.repeat(6)}Would you like to come and see it on Sunday?\n\nSee you there,\nthe house at the corner`
+  const half = (said: string, is = 'part'): string => JSON.stringify({ done: is, said, words: 'long' })
+  it.each([
+    ['part', 'the letter is written, but it is not sent', 'Shelf is partly done: the letter is written, but it is not sent.'],
+    ['cannot', 'the mail server could not be reached', 'Shelf could not do it: the mail server could not be reached.'],
+  ])('what failed of their order is told, whatever the text beside it asks: %s', async (is, news, whole) => {
+    mind = () => half(news, is)
+    expect(await comesOf('tell Shelf to write a letter to the neighbours and send it', `${ASKS}\n\nNot sent: could not reach the mail server.`)).toEqual([whole])
+  })
+  it('nor is it ever told as done', async () => {
+    mind = () => gives('long', 'a letter on the noise')
+    expect((await comesOf('tell Shelf to write a letter to the neighbours and send it', `${ASKS}\n\nNot sent: could not reach the mail server.`)).filter((one) => one.startsWith('Shelf is done'))).toEqual([])
+  })
+  it.each([
+    ['and then it asks them', `${ASKS}\n\nNot sent: could not reach the mail server. Should I try another one?`],
+    ['and then it goes on by itself', `${ASKS}\n\nNot sent: could not reach the mail server. I will check again in an hour.`],
+  ])('but not where that is not the end of it: %s', async (_, wrote) => {
+    mind = () => half('the letter is written, but it is not sent')
+    expect(await comesOf('tell Shelf to write a letter to the neighbours and send it', wrote)).toEqual([])
+  })
   it.each(['We will let you know when the road is open again.', 'We cannot say yet how long it will take.'])('a letter may close as it likes: "%s"', async (close) => {
     mind = () => gives('long', 'a letter on the noise and how long it will last')
     expect(await comesOf('tell Shelf to write to the neighbours', `Dear neighbours,\n\n${'We build until the end of May, from eight to five, and we are sorry for the hammering. '.repeat(4)}\n\n${close}`)).toEqual(['Shelf is done: a letter on the noise and how long it will last. More on its screen.'])

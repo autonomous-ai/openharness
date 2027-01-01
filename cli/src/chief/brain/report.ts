@@ -154,8 +154,11 @@ function withThose(news: string, words: string, its: string): string {
   if (!those || those.length + news.length > ASKED_LETTERS || piecesOf(words).every((one) => ` ${plain(news)} `.includes(` ${plain(one)} `))) return news
   return `${those}${/[!?…]$/u.test(those) ? '' : '.'} ${news.replace(/^./u, (first) => first.toUpperCase())}`
 }
-/** Whether what stands first or at the end of a long text is the agent's word that it is not through: "we cannot" is the letter's, and "I could not send it" behind it is no part of it. */
-const isLeft = (text: string): boolean => { const all = text.split('\n').filter((line) => line.trim()); return [all[0] ?? '', ...all.slice(-2)].some((line) => /(?<![\p{L}\p{N}])(?:I|em|tôi)(?![\p{L}\p{N}])/u.test(line) && (LEFT.test(line) || WAITS.test(line))) }
+const linesOf = (text: string): string[] => text.split('\n').filter((line) => line.trim())
+/** Whether what stands first or at the end of a long text is the agent's word that it is not through: "we cannot" is the letter's, and "Not sent: could not reach the server" behind it is no part of it. */
+const isLeft = (text: string): boolean => { const all = linesOf(text); return [all[0] ?? '', ...all.slice(-2)].some((line) => !/(?<![\p{L}\p{N}])(?:we|our|us|chúng)(?![\p{L}\p{N}])/iu.test(line) && (LEFT.test(line) || WAITS.test(line))) }
+/** Whether an agent's answer ends there, with nothing that it asks or still does: a question before that is of a text that they asked for, or a decision's (isAsking). */
+const isEnd = (words: string, after: string): boolean => { const last = linesOf(words).at(-1) ?? ''; return !asks(last.replace(COURTESY, ' ')) && !WAITS.test(last) && !after.includes('?') && !WAITS.test(after) }
 
 /** What the model wrote, or why that is not said. [words]: the agent's own since the order. */
 export function readReport(written: string, { order, words, after = '', all: every = `${words}\n${after}`, only, tongue }: { order: string; words: string; /** What it wrote behind them as its own app sent it on. */ after?: string; /** With what it wrote before them. */ all?: string; /** Why nothing but words that they asked for may be told of it. */ only?: string; tongue: Tongue }): News | { not: 'not done' | 'nothing' | 'unreadable'; why: string } | { not: 'unsayable'; why: string; is: News['how'] } {
@@ -170,7 +173,8 @@ export function readReport(written: string, { order, words, after = '', all: eve
   // What a joke says cannot be done is nothing that was left undone.
   if (whole && !LEFT.test(whole.rest)) return { how, what: whole.said, words: 'whole' }
   const isLong = (asked === 'long' || asked.length > ASKED_LETTERS) && words.length > ASKED_LETTERS && !isLeft(words) && !after.includes('?') && !LEFT.test(after)
-  if (only && !isLong) return no(only)
+  // What they ordered and what failed of it is told, whatever the letter asks that it did write.
+  if (only && !isLong && (how === 'done' || !isEnd(words, after))) return no(only)
   const all = typeof found.said === 'string' ? found.said.replace(/\s+/g, ' ').trim() : '', heard = withoutHoles(all), own = heard.replace(/^[^:.!?]{0,60}?(?: is (?:partly )?done| could not do it| xong(?: rồi| một phần)?| không làm được):\s*/iu, '')
   const what = inside(sayable(own, SAID_LETTERS)).replace(/[.!\s]+$/, ''), source = `${every}\n${order}`
   if (all && !heard) return no('it would be heard with a hole where a value it cannot say stood')
