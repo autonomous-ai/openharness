@@ -483,7 +483,7 @@ terminal to see.
   left on, a server, holds it back for ten minutes) and no agent of its own at work. Of one in another app nobody can tell what still
   runs: there the end of its turn is the end (`still.ts` `isQuiet`). Never of a failed turn or a question of
   the agent's own, which are decisions, but where the question is in what they asked for, as in a riddle. Harness asks an agent whether its question needs them: what it writes
-  to that, "No question is waiting on you", does not take the place of its answer. What failed of their order is told whatever the text beside it asks: a letter that invites the neighbours, and "Not sent" behind it. Nor where it says that more is to come, nor of "stop" and "wait". What they typed
+  to that, "No question is waiting on you", does not take the place of its answer. What failed of their order is told whatever the text beside it asks: a letter that invites the neighbours, and "Not sent" behind it. Where code cannot tell whether such a line is the letter's own, they hear that it is written ("Shelf has written it: …"), never nothing. Nor where it says that more is to come, nor of "stop" and "wait". What they typed
   themselves they are looking at: that stays for "Welcome back". A newer order to the same agent takes its place.
 - **What came of something they asked for is owed to them** (`brain/talk/owed.ts`), an order as well as a question that Chief asked an agent for them, and is no cutting in: it is said by
   itself, "Falcon says: It has 40 pages.", at the next pause of a talk, and else in one of its own as soon as their hands rest. An open microphone that nobody has spoken into for 2 s is such a pause; where they begin just then the Pro
