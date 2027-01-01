@@ -138,7 +138,8 @@ export interface PastAnswer {
   /** The end of what the agent had last said, and what they had begun that with, or nothing. */
   said: string
   began: string
-  /** The end of their talk, both sides, the newest last, where Chief followed it: they write while it works, so any of what it told there may be what they answer. */
+  /** The end of their talk, both sides, the newest last: they write while it works, so any of what it told there may be what they answer. [message]: its number where Chief followed it, and 0 in an old session.
+   *  None from a computer whose Harness is older. */
   talk?: Array<{ from: 'agent' | 'person'; message: number; at: string; text: string }>
   /** Their words. Of a form: what they took of it, or wrote in its place. */
   words: string
@@ -484,6 +485,8 @@ export interface Decision {
   /** They heard Chief's pick on this decision before making their call. */
   afterView?: true
   words?: string
+  /** What their words come to, in one sentence, as the model that read them has it (decide/read.ts). Only where that model thought it over: none where they took an option of a form, or said it to Chief. */
+  settles?: string
   reason?: string
   /** `said` to Chief, `typed` to the agent, put off for `later`, the agent `moved_on` without it, or Chief took it itself, in their name (`auto`, decide/auto.ts): that is no
    *  call of theirs, and nothing learns from it. */
@@ -500,8 +503,6 @@ export interface Decision {
   outcome?: string
   /** From before Chief, brought in: it trains the person's model, and is never what that is scored on. */
   imported?: true
-  /** How sure it is that they chose [call], or with null what they want in its place, where a model read that out of what they had typed (decide/read.ts), 0 to 1. */
-  read?: number
   /** Where and when this line was written (shared/book.ts). */
   on?: string
   n?: number

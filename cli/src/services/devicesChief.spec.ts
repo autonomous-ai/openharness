@@ -51,7 +51,7 @@ describe('what they answered in old sessions', () => {
 
   it('is read here, asked of the computer it lies on, and told to one that asks, with none of the engine read for it', async () => {
     const heard = vi.spyOn(Share.prototype, 'heard'), { sharing, asked } = setup({ places: lie() })
-    const one = { agent: '0b1c2d3e-0000-4000-8000-000000000001', machine: 'here', project: 'garden', at: '2026-11-20T09:01:00.000Z', said: 'Paint it red?', began: '', words: 'yes, red' }
+    const one = { agent: '0b1c2d3e-0000-4000-8000-000000000001', machine: 'here', project: 'garden', at: '2026-11-20T09:01:00.000Z', said: 'Paint it red?', began: '', words: 'yes, red', talk: [{ from: 'agent', message: 0, at: '2026-11-20T09:00:00.000Z', text: 'Paint it red?' }] }
     expect(await sharing.past('here', { limit: 5 })).toEqual({ answers: [one], more: false })
     const told = await sharing.heard('b', { past: { limit: 5 } })
     expect(JSON.parse(gunzipSync(Buffer.from(told.gz as string, 'base64')).toString())).toEqual({ answers: [one], more: false })

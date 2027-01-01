@@ -17,7 +17,7 @@ import { askedOfAll, askedToo, saysOf } from './too.js'
 import { asks, asksOnceMore, asksSame, namesAnother, writtenSince } from './still.js'
 
 /** What opens one: the rest is the store's. */
-export type NewDecision = Omit<Decision, 'id' | 't' | 'by' | 'machine' | 'screen' | 'still' | 'until' | 'call' | 'afterView' | 'words' | 'reason' | 'how' | 'called' | 'sent' | 'outcome'> & {
+export type NewDecision = Omit<Decision, 'id' | 't' | 'by' | 'machine' | 'screen' | 'still' | 'until' | 'call' | 'afterView' | 'words' | 'settles' | 'reason' | 'how' | 'called' | 'sent' | 'outcome'> & {
   /** Its message is the question that stands on its agent's screen now. */
   isShown?: boolean
 }
@@ -146,6 +146,7 @@ const clean = (d: Decision, its?: ChiefAgent): Decision => {
       ...(d.warning.instruction && { instruction: source(d.warning.instruction) }),
     } }),
     ...(d.words !== undefined && { words: redact(d.words).slice(0, WORDS_CHARS) }),
+    ...(d.settles !== undefined && { settles: redact(d.settles).slice(0, WORDS_CHARS) }),
     ...(d.reason !== undefined && { reason: redact(d.reason).slice(0, WORDS_CHARS) }),
     ...(d.outcome !== undefined && { outcome: redact(d.outcome).slice(0, WORDS_CHARS) }),
   }
@@ -553,7 +554,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     takeBack(id) {
       const d = decisions.get(id)
       if (!d?.imported) return
-      const { call: _, words: __, reason: ___, ...rest } = d
+      const { call: _, words: __, settles: ___, reason: ____, ...rest } = d
       const kept = here(book.write('decisions', { ...rest, how: 'moved_on' as const }, d.w))
       decisions.set(id, kept)
     },

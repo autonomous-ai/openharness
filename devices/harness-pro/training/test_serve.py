@@ -230,8 +230,8 @@ class Asked(Serving):
         folder = self.person(KIM)
         (folder / "sent.json").write_text(json.dumps({"zone": "Asia/Tokyo", "calls": calls(4)}))
         serve.Learner(serve.People(self.people), serve.Reader(self.read), self.night).start()
-        self.until(lambda: self.nights)
-        self.assertEqual(self.nights, [(KIM, "Asia/Tokyo", 4)])
+        # To its end: what a night still wrote as the test was over made its folder one that could not be removed.
+        self.assertEqual((self.learned(KIM)["calls"], self.nights), (4, [(KIM, "Asia/Tokyo", 4)]))
 
     def test_a_night_that_failed_says_when_and_leaves_what_it_had_learned_from(self):
         folder = self.person(KIM)

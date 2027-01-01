@@ -7,11 +7,12 @@ import tempfile
 import time
 import unittest
 from collections import Counter
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import made_up
-from dataset import ANSWERED, ASKED, LEFT_OUT, OWN_WAY, is_own_way, messages, orders, read, split, told
+from dataset import ANSWERED, ASKED, LEFT_OUT, OWN_WAY, beside, is_own_way, messages, orders, read, split, told
 
 ZONE = "Asia/Tokyo"
 TYPES = Path(__file__).parents[3] / "cli/src/chief/types.ts"
@@ -50,7 +51,7 @@ class NothingLeaks(unittest.TestCase):
     def test_the_prompt_is_the_same_whatever_the_person_answered(self):
         """Every field but the asked ones is changed, the call too: not a letter of any prompt may move."""
         other = {
-            "call": 0, "afterView": True, "words": "canary words", "reason": "canary reason", "how": "typed", "called": "2026-12-19T01:00:00Z",
+            "call": 0, "afterView": True, "words": "canary words", "settles": "canary settles", "reason": "canary reason", "how": "typed", "called": "2026-12-19T01:00:00Z",
             "sent": [{"agent": "canary", "ok": False, "reason": "canary"}], "outcome": "canary outcome", "pick": 1,
             "why": "canary why", "by": "canary", "agent": "canary", "machine": "canary", "message": 7, "isAtKeyboard": True,
             "also": [{"agent": "canary", "message": 1}], "screen": "canary", "shows": "canary", "until": "2026-12-19T01:00:00Z", "imported": True, "isSet": True, "read": 0.97, "enough": True, "other": True, "final": True, "tried": True, "order": "canary", "on": "canary", "n": 7,
@@ -64,6 +65,13 @@ class NothingLeaks(unittest.TestCase):
         self.assertNotEqual(one.call, two.call)
         self.assertEqual(prompts(one), prompts(two))
         self.assertNotIn("canary", json.dumps(prompts(two)))
+
+    def test_what_they_settled_is_read_and_stands_in_no_question(self):
+        [one], _ = reading([answered(settles="  They keep\n it closed. ")])
+        [none], _ = reading([answered()])
+        self.assertEqual((one.settles, none.settles), ("They keep it closed.", ""))
+        self.assertEqual(prompts(one), prompts(none))
+        self.assertNotIn("They keep it closed.", beside(replace(one, id="another", at=one.at + timedelta(hours=1)), [one], ZONE))
 
     def test_what_the_agent_proposes_is_the_first_fact(self):
         def facts(**fields):

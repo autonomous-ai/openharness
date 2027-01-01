@@ -66,7 +66,7 @@ export function theirs(d: Decision, { mode, agent, all }: { mode: Mode; agent: C
   if (d.brought === 'them') return 'they put it off, and want to be asked'
   if (!agent || agent.state !== 'idle') return 'its agent does not stand still'
   if (!d.message || agent.answered > d.message) return 'somebody has written to its agent since'
-  // How sure whoever picked is says nothing of whether they would mind: a bar on that made everything fewer, and found none of those (training/README.md, 2026-12-31).
+  // How sure whoever picked is says nothing of whether they would mind a small thing: 0.51 on 58 of them, where 0.5 is chance (training/README.md, "What Auto takes", 2027-01-01).
   if (d.other) return 'they would want something else than what is offered'
   if (!isProposed(d)) return 'it is not what the agent itself proposes'
   const no = never(d)

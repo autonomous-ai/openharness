@@ -24,9 +24,9 @@ import type { Decisions } from '../brain/decisions.js'
 import type { Past } from './past.js'
 import { known } from './recall.js'
 
-/** With fewer it learns nothing that holds (training/nightly.py). While Chief still looks back it waits for more: of one person's 1,007 it had 789 right
- *  having learned from 150, which is what their past calls beside the question give, 793 from 300, 805 from 600 and 807 from all 2,439. */
-const LEAST = 100, FIRST = 300
+/** With fewer it learns nothing that holds (training/nightly.py). While Chief still looks back it waits for more, and a computer of theirs that is away holds that up for a week: having
+ *  learned from 152 calls of one person it had 69 right of 106 that it had not seen, from 271 it had 68, and their past calls beside the question give 64 (2027-01-01). */
+const LEAST = 100, FIRST = 150
 /** With so many times what it had it learns again by day, however many that is: nothing they decided waits for a night while Chief reads on. */
 const MORE = 1.5
 /** So many new ones are worth a night. */
@@ -46,7 +46,7 @@ const MOST_BYTES = 63_000_000, MOST_PACKED = 7_900_000
 /** So many lines of them at once, which take 4 ms, the mask with them. */
 const STEP = 50
 /** What it learns from, and nothing else of a decision leaves for it (training/dataset.py). */
-const SENT = ['id', 'w', 't', 'kind', 'question', 'options', 'facts', 'spoken', 'proposed', 'pick', 'beside', 'recalled', 'imported', 'read', 'call', 'words', 'reason', 'how', 'called', 'afterView'] as const
+const SENT = ['id', 'w', 't', 'kind', 'question', 'options', 'facts', 'spoken', 'proposed', 'pick', 'beside', 'recalled', 'imported', 'call', 'words', 'settles', 'reason', 'how', 'called', 'afterView'] as const
 
 /** Where it stands (training/serve.py): [calls] is what it last learned from, [knew] how many Chief had when it sent them, [newest] when the last of these was made and [at] when it learned, and of [of] calls that it
  *  had not seen it had [right], and past calls beside the question [recalled]. [failed]: at [at] nothing was learned, and what it says of calls is of the time before.
@@ -69,8 +69,8 @@ export function isDue(calls: readonly Decision[], state: State, isAll: boolean, 
   // Held against how many Chief knew then: its server sets some aside, as an answer that was given again, and by its own count half as many more could be there
   // every hour.
   const { at, calls: learned = 0, knew: before = learned, newest } = state
-  // Chief may have read older ones since.
-  const fresh = Math.max(calls.length - before, calls.filter(({ called }) => time(called) > time(newest)).length)
+  // Chief may have read older ones since, or all of them anew: then there are fewer, and none is younger.
+  const fresh = Math.max(calls.length - before, calls.filter(({ called, w }) => time(called) > time(newest) || time(w) > time(at)).length)
   if (calls.length < (isAll ? LEAST : FIRST) || fresh < NEW || now - time(at) < HOUR_MS) return false
   // A night that failed for want of room fails an hour later as well: all their calls went to it twelve times in a day.
   return (calls.length >= MORE * before && !state.failed) || time(at) < lastNight(now, its)
