@@ -983,6 +983,7 @@ export const SAID = {
   open: { en: 'Got it. Still open: {question}', vi: 'Nghe rồi. Vẫn còn câu này: {question}' },
   openStill: { en: 'Got it. That question is still open.', vi: 'Nghe rồi. Câu hỏi đó vẫn còn.' },
   notIn: { en: 'I only got part of that. Could you say the whole message again?', vi: 'Mới nghe được một phần. Nói lại cả câu giúp nhé?' },
+  shorter: { en: 'That is more than I can read back. Could you say it shorter?', vi: 'Dài quá, đọc lại không hết. Nói gọn hơn giúp nhé?' },
   ...AWAY, ...SHORT,
   noDecision: { en: "I couldn't find a decision on that.", vi: 'Chưa tìm thấy quyết định nào về việc đó.' },
   oneDecision: { en: "That's the only decision I found.", vi: 'Đó là quyết định duy nhất về việc này.' },

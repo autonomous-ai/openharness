@@ -3,7 +3,7 @@ import { eachAsked, eachIn, joined } from '../eachOwn.js'
 import { isUntold, heardOpenSaid } from '../speech.js'
 import { callsSomebody } from '../room.js'
 import { standsWith } from '../standsWith.js'
-import { lastingOf } from '../lasting.js'
+import { lastingIn, lastingOf } from '../lasting.js'
 import { isAllTold, isUnnamed, whichThingSaid } from '../thatOne.js'
 import { mayNotBeAlone } from '../quiet.js'
 import { codeLine, markIn, newCode, withoutCode, withoutOffers, withoutTags, type Marked } from '../offerMark.js'
@@ -169,6 +169,8 @@ const ASKS_TO_TELL = /^(?:(?:no|yes|and|please) )*(?:can|could|would|will) you (
 
 /** They want to know how an agent's work stands, and Chief may know. */
 const ASKS_HOW_IT_STANDS = /(?:^| )(?:how|what|where|when|if|whether) (?:it|they|things|everything)(?= |$)|(?:^| )(?:updates?|status|news|sao rồi|tới đâu|đến đâu|xong|đang làm|tình hình)(?= |$)/u
+/** "Show me the two for the calendar.": that is asked of Chief, for themselves. */
+const TO_THEM = /^\S+ (?:me|us)(?= )|(?:^| )cho (?:tôi|mình|anh|em|xem)(?= |$)/u
 export function openByModel(talk: Talking): ByModel {
   /** One turn of the model for [turn]: what of it is meant to be heard, and the rest for whoever watches. */
   const hearRun = (turn: Pick<Answering, 'runs'> | undefined, run: Run | undefined): { said?: string; run?: Run } => {
@@ -442,19 +444,23 @@ export function openByModel(talk: Talking): ByModel {
     /** Right behind Chief's open question, and nobody else is heard here: that is said to Chief, whatever the model makes of it, and is never met with silence. Who calls somebody by name,
      *  is further away than the person, or is the room's by the judge and all else that is known of it, speaks to somebody else. */
     const isToOpen = async (): Promise<boolean> => {
-      if (!asked || turn.stands.asks !== asked.id || turn.forRoom || turn.isOfRoom || turn.isWhose || turn.isAcross || turn.mayBeCall || talk.mayBeHeard() || talk.isCrowded() || isGreeting(heard) || callsSomebody(heard, talk.reader.agents())) return false
+      if (!asked || turn.stands.asks !== asked.id || turn.forRoom || (turn.isOfRoom && !turn.isMine) || turn.isWhose || turn.isAcross || turn.mayBeCall || talk.mayBeHeard() || talk.isCrowded() || isGreeting(heard) || callsSomebody(heard, talk.reader.agents())) return false
       const odds = await talk.oddsOf(turn)
-      return odds !== undefined && talk.weighs(turn, odds) >= 0
+      return odds !== undefined && (turn.isMine === true || talk.weighs(turn, odds) >= 0)
     }
     /** With a word that asks: "The kettle is on?" only says it back. */
     const asksWith_ = (said: string): boolean => said.endsWith('?') && (isQuestion(said.replace(/\?+$/u, '')) || /(?:^| )(?:nào|gì|mấy|ai|đâu|bao nhiêu|which|what|who|when|where|how)(?= |$)/u.test(plain(said)))
     /** "Keep two for the calendar." is no order that did not go: it is said of the question. */
     const ofPart = asked && !isIdea(asked) && !isQuestion(heard) ? standsWith(asked, [{ heard, said: '' }], talk.tongue) : undefined
     const isToDo = ofPart === undefined && (isQuestion(heard) || isOrder(heard) || asksForIt(heard))
+    /** "Save the wedding.", to "Delete the 9 old photo folders?", has the form of an order, and names a part of them: the judge says whether it does (touchesIt.ts). */
+    let isOfIt_: Promise<boolean> | undefined
+    const isOfIt = (d: Decision): Promise<boolean> => (isOfIt_ ??= isQuestion(heard) || asksToHear(heard) || TO_THEM.test(plain(heard)) || !talk.touches || lastingIn(d, d.yes) === undefined || whomTold(heard, talk.reader.agents()).length ? Promise.resolve(false)
+      : talk.touches({ question: questionOf(d.spoken), options: d.options, heard, said: '' }, turn.signal).then((it) => it === true, () => false))
     /** They hear that it was heard, and what is still open: the question itself once, and no more than that it is. */
     const saysOpen = async (d: Decision): Promise<void> => {
       // "Got it." is no answer to a question, nor to an order.
-      if (isToDo || isIdea(d) || !await talk.still(d.id, STILL_MS)) return await talk.finish(turn, await lastWord(turn, isChat, unseen), { heardBySession: true })
+      if ((isToDo && !await isOfIt(d)) || isIdea(d) || !await talk.still(d.id, STILL_MS)) return await talk.finish(turn, await lastWord(turn, isChat, unseen), { heardBySession: true })
       const isKnown_ = talk.put.has(d.id)
       code.push('they said that to the question that is open: they hear that it was heard, and that the question still is')
       talk.put.add(d.id)
@@ -1034,7 +1040,7 @@ export function openByModel(talk: Talking): ByModel {
             return await talk.askWhether(turn, asked, true)
           }
           // "I didn't send 'I need two of those'.": they had not asked for that, and were to say it all again.
-          if (!reply.text && !answer && !verdict && !isToDo && !isYesOrNo(heard) && await isToOpen()) return await saysOpen(asked!)
+          if (!reply.text && !answer && !verdict && !isYesOrNo(heard) && await isToOpen() && (!isToDo || await isOfIt(asked!))) return await saysOpen(asked!)
           if (!reply.text) code.push('still nothing was done, so they are told that')
           if (answer && !reply.text) return await talk.finish(turn, behind(answer, notSentSaid(ordered(), talk.tongue)), { heardBySession: true })
           // Who wanted nothing sent hears what was so of its first answer. What is neither an order nor an answer, and names no agent, is something that Chief cannot do;
@@ -1250,7 +1256,7 @@ export function openByModel(talk: Talking): ByModel {
     if (isMute && (await isMeant() || (speaks && !turn.clip))) {
       code.push(speaks ? 'they speak of what Chief has just said, with a name out of it: that is for Chief, so the model is asked for an answer' : 'that was for Chief, and the model had nothing to say to it: it is asked for an answer')
       reply = await askPlain(`They speak to you${speaks ? `, of what you have just said: "${turn.before}"` : `: "${asSaid(turn)}"`} If an agent is to do something, offer that, with the mark. Else say one short sentence to what they said${speaks ? '' : ', and where you do not know it, say so'}. Answer ${inSay(talk.tongue)}`)
-      if (!reply.text && !isToDo && !isYesOrNo(heard) && await isToOpen()) return await saysOpen(asked!)
+      if (!reply.text && !isYesOrNo(heard) && await isToOpen() && (!isToDo || await isOfIt(asked!))) return await saysOpen(asked!)
       if (!reply.text) code.push('and nothing again: they hear what code knows of it')
       reply.text ||= await lastWord(turn, isChat, unseen)
     }

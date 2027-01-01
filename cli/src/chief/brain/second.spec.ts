@@ -299,13 +299,15 @@ describe('that yes is fresh, and to just that', () => {
     await say('Yes.')
     expect(sent()).toHaveLength(2)
   })
-  it('what is too long to follow by ear is asked short, and all of it goes with their yes', async () => {
+  it('what is too long to follow by ear is asked for shorter, and that goes', async () => {
     await ask('Publish the guide?')
     const limit = Array.from({ length: 12 }, (_, at) => `not page ${at + 1} of the winter list`).join(' and ')
-    expect(await say(`Yes, but ${limit}.`)).toBe('Just to be sure: Publish the guide?')
+    expect(await say(`Yes, but ${limit}.`)).toBe('That is more than I can read back. Could you say it shorter?')
+    expect(sent()).toEqual([])
+    expect(await say('Yes, but not the winter list.')).toContain('not the winter list')
     expect(sent()).toEqual([])
     await say('Yes.')
-    expect(sent().join()).toContain('not page 12 of the winter list')
+    expect(sent()).toEqual([expect.stringContaining('not the winter list')])
   })
   it("a limit of theirs to an idea is read back, and goes with it", async () => {
     await ask('Your disk fills up. Shall I have Site delete the old videos?', { kind: 'idea', agent: site.id, message: 0, options: ['Yes, do it', 'No, leave it'], order: 'Delete the old videos.' })

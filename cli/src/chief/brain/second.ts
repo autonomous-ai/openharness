@@ -105,7 +105,7 @@ export function isOnlyNo(heard: string): boolean {
   return then !== all && isNo(all.slice(0, all.length - then.length)) && ONLY_NO.test(plain(then))
 }
 const NOES = /^(?:(?:no|nope|nah|never|không|thôi|please|just|oh|hey|ấy|ơi)(?: |$))*/u, NOT_IT = /^(?:(?:please|just) )?(?:don t|do not|dont|never|not|đừng(?: có)?)(?= |$) ?/u
-const THAT = /^(?:it|them|that|this|those|these|do|touch|ever|even|dare|please|you|now|all|at|any|of|yet|the|a|chief|nó|cái đó|nữa|nha|nhé|đi|em|mà|đó|hết|gì|làm|vậy)$/u
+const THAT = /^(?:anything|any|nào|cái|it|them|that|this|those|these|do|touch|ever|even|dare|please|you|now|all|at|any|of|yet|the|a|chief|nó|cái đó|nữa|nha|nhé|đi|em|mà|đó|hết|gì|làm|vậy)$/u
 /** They say no to what they were asked, in more words than one: "No, don't.", "Don't delete them.", "Đừng xoá nữa." It is a no, and nothing else is read into it:
  *  behind the order, as "delete the old pages, don't?", the next yes would have turned it round (2026-12-30). [other]: the way that is not what was asked. */
 export function isNoToIt(heard: string, before: string, other = ''): boolean {
@@ -118,12 +118,20 @@ export function isNoToIt(heard: string, before: string, other = ''): boolean {
   const words = said.split(' ').filter((word) => word !== '' && !THAT.test(word)), elses = new Set(plain(other).split(' '))
   return words.every((word) => known.has(word)) && !words.some((word) => elses.has(word))
 }
-/** "Not the ski trip.", "Don't delete Christmas.", to [of], "Delete the 9 old photo folders?": a no with words of its own in it is none to the whole, and names what stays. "Not the right time." and "Never mind." name nothing. */
-export function notThose(heard: string, of: string): boolean {
+/** The no that [heard] begins with, and whether it is said of something that [of], the question, has no word of. "Not the right time." and "Don't delete anything." name nothing. */
+function negated(heard: string, of: string): { no: string; said: string; names: boolean } {
   const all = plain(heard).replace(/^(?:(?:but|and|nhưng|mà) )+/u, ''), said = all.replace(NOES, '').replace(NOT_IT, ''), no = all.slice(0, all.length - said.length), known = new Set(plain(of).split(' '))
-  if (!/\?/.test(heard) && (/(?:^| )(?:don t|do not|dont|never|not|đừng)(?= |$)/u.test(no) || (/(?:^| )không /u.test(no) && REMOVES.test(said)))) return !/^(?:(?:the|a|my) )?(?:right |best |good )?(?:time|moment|day|point|problem|case|mind|worry|rush|lo|vội)(?= |$)/u.test(said) && (/^(?:all|every|tất cả|hết)(?= |$)/u.test(said) && !REMOVES.test(all) || said.split(' ').some((word) => word !== '' && !THAT.test(word) && !known.has(word)))
-  return false
+  const isNo_ = !/\?/.test(heard) && (/(?:^| )(?:don t|do not|dont|never|not|đừng)(?= |$)/u.test(no) || (/(?:^| )không /u.test(no) && REMOVES.test(said)))
+  return { no: isNo_ ? no : '', said, names: (/^(?:all|every|tất cả|hết)(?= |$)/u.test(said) && !REMOVES.test(all)) || (!/^(?:(?:the|a|my) )?(?:right |best |good )?(?:time|moment|day|point|problem|case|mind|worry|rush|chance|single one|lo|vội)(?= |$)/u.test(said) && said.split(' ').some((word) => word !== '' && !THAT.test(word) && !known.has(word) && !REMOVES.test(word))) }
 }
+/** "Not the ski trip.", "Don't delete Christmas.", to "Delete the 9 old photo folders?": a no with words of its own in it is none to the whole, and names what stays. Behind a bare "not" stands a thing, or a name as it is written:
+ *  "Not bad at all." is for the judge. */
+export function notThose(heard: string, of: string): boolean {
+  const { no, said, names } = negated(heard, of)
+  return no !== '' && names && (!/(?:^| )not $/u.test(no) || /(?:^| )do not $/u.test(no) || /^(?:the|those|these|my|her|his|our|their|all|every) |^(?:mine|yours|hers|his|ours|theirs)$/u.test(said) || /\b[Nn]ot\s+\p{Lu}/u.test(heard))
+}
+/** "Never mind.", "Don't delete anything.", "Not a chance.": a no that names nothing. */
+export const isBareNot = (heard: string, of: string): boolean => { const { no, names } = negated(heard, of); return no !== '' && !names }
 /** What they say to an idea beside giving it on: "on Monday" of "do it on Monday", "but only the big ones" of "give it to Docs, but only the big ones". */
 export function limitToIdea(heard: string, names: string[]): string | undefined {
   const limit = limitOf(heard)
@@ -142,7 +150,7 @@ export function saysWhole(heard: string, before: string, who: string): boolean {
   return whole.endsWith(` ask ${name} to ${said}`) || whole.endsWith(`bảo ${name} ${said} đúng không`) || (it !== undefined && isOne && whole.includes(` ask ${name} to ${it} `))
 }
 /** A limit as it stands behind an order: no capital, but of a name. */
-export const lowered = (limit: string): string => limit.replace(/^(?:Not|Only|Just|Except|Keep|Leave|Skip|The|My|We|But|Everything|Giữ|Chừa|Trừ|Chỉ|Đừng|Cái|Mấy|Vợ|Anh|Em|Mình|Vẫn|Để|Nhưng)(?=\s)/u, (one) => one.toLowerCase())
+export const lowered = (limit: string): string => limit.replace(/^(?:Not|All|Only|Just|Except|Keep|Leave|Skip|The|My|We|But|Everything|Giữ|Chừa|Trừ|Chỉ|Đừng|Cái|Mấy|Vợ|Anh|Em|Mình|Vẫn|Để|Nhưng)(?=\s)/u, (one) => one.toLowerCase())
 /** [was], and with it what they said beside their yes, as one. */
 export const withLimit = (was: string, more: string): string => { const limit = behindOrder(was, more) ?? more; return `${was.replace(/[.!…]+$/u, '')}${/^(?:and|và) /iu.test(limit) ? ' ' : ', '}${limit}` }
 /** "but let Lamp keep the wedding" of "Delete them, but let Lamp keep the wedding.", where [order] is "Delete them": with the order in it once more, "Delete them, Delete them, but …" went (2027-01-01). */
@@ -342,11 +350,11 @@ function backSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue)
   if (d?.yes !== undefined && option === undefined && saysInstead(heard, `${d.question} ${d.spoken} ${d.options.join(' ')}`, d.options[d.yes]!)) return answers(inside(heard.replace(/^\s*(?:no|nope|nah|không)(?:\s*[,.–-]\s*|\s+)(?:(?:uh|um|er|wait|sorry|ờ|ừm)[,\s]+)*(?:I said |tôi nói )?(?=\S)/iu, '')))
   // "No, not today.", "No, wait with it.": what goes with a no never stands behind the order.
   if (d && option === undefined && /^(?:no|nope|nah|không|thôi)(?!\p{L})/iu.test(heard.trim())) return answers(inside(heard))
-  // An option of its own words is what is done; one that says no more than the question is that.
+  // An option of its own words is what is done; one that says no more than the question is that. "Delete them, pay Sam back first" does both: with the second alone read back the first had gone unheard (2027-01-01).
   const isIt = act !== undefined && (hasAll(act, said) || (onlyDoes(said) && doesWhat(said) === doesWhat(act) && !HAS_MORE.test(` ${plain(act)} `)) || (/^\S+ (?:it|them|this|that|these|nó)(?: (?:away|out|off|up|down|back|in|on|over))?$/iu.test(said) && plain(said).split(' ').every((word, at) => at === 1 || ` ${plain(act)} `.includes(` ${word} `)) && plain(said).split(' ')[0] === plain(act).split(' ')[0]))
   // It says all of the question and more: "go on with step three, which wipes the old list" is read back alone, never behind "go on with step three".
   const inSaid = new Set(content(said)), asked = content(act ?? d?.question.split(/(?<=[.!?])\s+/u).at(-1) ?? ''), isWhole = asked.length > 0 && !isIt && !isYesOrNo(said) && inSaid.size > 1 && asked.every((word) => inSaid.has(word))
-  const own = (lastingOf(said) || isWhole) && !isIt ? said : undefined, unsaid = d ? unsaidIn(beside(heard, `${act ?? ''} ${said}`), [act ?? '', said]) : '', more = said && onlyPoints(unsaid, said, placeOf(unsaid, d!.options.length) === option) ? '' : unsaid, isMoreIt = more !== '' && lastingOf(more) !== undefined && !JOINS.test(more) && !isBareAct(more) && !OF_ALL.test(more)
+  const own = (lastingOf(said) || isWhole) && !isIt ? said : undefined, unsaid = d ? unsaidIn(beside(heard, `${act ?? ''} ${said}`), [act ?? '', said]) : '', more = said && onlyPoints(unsaid, said, placeOf(unsaid, d!.options.length) === option) ? '' : unsaid, isMoreIt = more !== '' && lastingOf(more) !== undefined && !JOINS.test(more) && !isBareAct(more) && !OF_ALL.test(more) && !(act && d?.yes !== undefined && behindOrder(d.options[d.yes]!, heard) !== undefined && !plain(more).includes(plain(act)))
   if (d && !act && !own && !isMoreIt) return answers(option === undefined || (more && isYesOrNo(said)) ? inside(heard) : [said, more].filter(Boolean).join(', '))
   // The other way of two: "on Monday", of "publish it tonight, or on Monday?", and "the long title" to "Use the short title?".
   if (d && act && said && !own && !isYesOrNo(said) && !hasAll(act, said) && (hasAll(d.question, said) || (d.yes !== undefined && option !== d.yes))) return answers([said, more].filter(Boolean).join(', '))
@@ -520,10 +528,10 @@ const needsIts = (said: string, question: string): boolean => {
   const at = NEEDS.exec(said)!, all = said.slice(at.index).trim().split(' ').slice(1).join(' ')
   return OF_THINGS.test(all) || shares(all, question) || !OWN_DAY.test(all)
 }
+/** "I need a coffee.", "The dog needs a walk.": of their own day for sure, and nobody has to be asked about it. */
+export const isOfDay = (words: string, question: string): boolean => words.split(/[.;!?…]+/u).filter((one) => one.trim() !== '').every((one) => { const said = plain(one); return NEEDS.test(said) && !needsIts(said, question) })
 /** What one eats, drinks or does, and what they carry. A closed list: by any other word it may be what is there, and a silly word too many is heard in the read-back, where a part that is missing is not. */
 const OWN_DAY = new RegExp(String.raw`^(?:(?:(?:an?|some|more|another|one more) )?(?:(?:hot|cold|warm|little|quick|short|glass of|cup of|bit of|bottle of) )*(?:walk|nap|rest|sleep|break|bath|shower|ride|lift|hug|haircut|doctor|dentist|vet|hand|help|time|minute|moment|second|air|milk|coffee|tea|water|juice|beer|wine|bread|food|sugar|ice cream|snack|breakfast|lunch|dinner|supper|pizza|money|gas|petrol|(?:new )?(?:shoes|clothes)|operation|surgery)|(?:my|his|her|their) (?:glasses|keys|pills|medicine|phone|coat|jacket|shoes|breakfast|lunch|dinner))(?: (?:now|too|today|tonight|soon|again|(?:and|for|before|after) .+|at (?:noon|home|work|night|\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)))?$|^(?:phải )?(?:đi (?:dạo|chợ|ngủ|tắm|vệ sinh|làm|học|về|khám|nha sĩ|bác sĩ)|uống|ăn|ngủ|nghỉ|tắm|mổ|đổ xăng|tiền|xăng|(?:giày|quần áo)(?: mới)?$|(?:(?:một|ít|chút) )*(?:sữa|cà phê|trà|cơm|thuốc|ly|cốc|chai|phút|lát))(?= |$)`, 'u')
-/** "I need a coffee." */
-export const isOwnDay = (said: string): boolean => { const at = NEEDS.exec(said), all = at ? said.slice(at.index).trim().split(' ').slice(1).join(' ') : ''; return at !== null && OWN_DAY.test(all) && !OF_THINGS.test(all) }
 /** "I need to print a few first", "Anna wants to see them first", "we need them for the calendar", "mẹ muốn in ảnh cưới": something is still to be done with it. */
 const HAS_USE = /(?:^| )(?:(?:needs?|wants?) to (?:print|copy|save|scan|show|see|look at|look through|go through|check|sort|use|pick|choose|send|share|finish)|(?:cần|muốn) (?:in|chép|lưu|gửi|xem|chọn|lọc|dùng|chia sẻ)) \S|(?:^| )(?:needs?|wants?|uses?) (?:it|them|these|those|this|that) (?:for|first|before|until|till|when|in|on|at|tomorrow|tonight|today|again|later)(?= |$)/u
 /** "Docs should have a copy first", "she must not lose the boat folder". */

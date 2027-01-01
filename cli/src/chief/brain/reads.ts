@@ -44,6 +44,8 @@ export function mostly({ options, ways }: Reading): number | Way {
   // With nothing for any of them it says nothing, and that is no pick of the first.
   return all.reduce((best, one) => (one[1] > best[1] ? one : best), ['else', 0])[0]
 }
+/** It was not read, or nothing of it was. */
+export const givesNothing = (reading: Reading | undefined): boolean => !reading || [...reading.options, ...Object.values(reading.ways)].every((chance) => !chance)
 /** From here on it says the same. */
 const SAME = 0.5
 /** Whether what is to go to the agent is what they meant by this reading: an option, their own words as they are, or that it is not needed. */

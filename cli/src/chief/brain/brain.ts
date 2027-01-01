@@ -56,6 +56,7 @@ import { isOrdered } from './orders.js'
 import { picksBy } from './picks.js'
 import { through } from './through.js'
 import { whose } from './line/whose.js'
+import { touchesIt } from './touchesIt.js'
 import { isCalled, toWhom } from './toWhom.js'
 import { lastsBy } from './effect.js'
 import { openThink, THINKS, type Think } from './think.js'
@@ -227,6 +228,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     aside: (asked, signal) => whose(asked, word, signal),
     reads: (asked, signal) => readsAs(asked, word, signal),
     bears: (asked, signal) => bears(asked, accessFor('talk'), signal),
+    touches: (asked, signal) => touchesIt(asked, word, signal),
     opensNothing: (asked, signal) => opensNothing(asked, word, signal),
     wroteSo: (asked, signal) => isQuoted(asked, word, signal),
     isDone: (asked, signal) => isDone(asked, word, signal),

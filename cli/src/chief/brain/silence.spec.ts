@@ -18,6 +18,7 @@ beforeEach(async () => {
   shop = ['Site', 'Garden', 'Bakery'].map((name) => its.add(name))[2]!
   decisions = await openDecisions({ book, reader: its, model: 'm', log: () => {} })
   talk = openTalk({
+    touches: async ({ heard }) => !/warm in here|sound tired|is a lot|Good question|coming at six/.test(heard),
     book, reader: its, decisions, notes, delivery: openDelivery({ reader: its, decisions, devices }), devices, session: { ask: async () => ({ text: next.shift() ?? gives, tokens: 1 }), close: async () => {} }, log: () => {},
     whom: async (asked) => { told.push(asked.isAlone === true); return judges?.(asked.heard) ?? (asked.heard.includes('Greta') ? -5 : odds) }, orders: async () => isOrder, through: async () => (through === undefined ? undefined : { through, telling: 0 }), claims: async ({ sentences }) => sentences.filter((one) => isSo || one.startsWith('Nobody has said how many')), trace: (step) => { steps.push(...step.code ?? []); return step.id ?? `t${++hears}` },
   })
@@ -360,9 +361,18 @@ describe('what they say right behind an open question, as the only voice', () =>
   it('a statement said back with a question mark is an echo', async () => {
     await inEnglish(); gives = '<say>The kettle is on?</say>'; expect(await say('The kettle is on.')).not.toContain('kettle')
   })
-  it('not where the judge is sure that it is for the room, nor where somebody is called by name', async () => {
-    await inEnglish(); odds = -6; expect(await say(NEEDS)).toBe('')
+  it('whatever the judge has of it, where a yes deletes, but not where somebody is called by name', async () => {
+    await inEnglish(); odds = -6; expect(await say(NEEDS)).toBe(`Got it. Still open: ${ASKS}`)
     expect(await say('Greta, I need two of those for the calendar.')).toBe('')
+  })
+  it.each(['My sister needs them.', NEEDS, 'Save the wedding.'])('and behind what was read back it is heard too, and the next yes is to all of it: "%s"', async (words) => {
+    await inEnglish(); odds = 4; expect(await say('Yes.')).toMatch(/^Should I ask Bakery to delete/); odds = -2.3
+    expect(await say(words)).toContain('Got it.'); odds = 4
+    expect(await say('Yes.')).toContain(words.split(' ').at(-1)!.replace('.', '')); expect(devices.sends).toEqual([])
+  })
+  it.each(['Save the wedding.', 'Khoan xoá Đà Lạt.'])('what has the form of an order and names a part of it is heard, and stands in the read-back: "%s"', async (words) => {
+    await (words.startsWith('K') ? inVietnamese() : inEnglish()); expect(await say(words)).toMatch(/^(?:Got it|Nghe rồi)\./); odds = 4
+    expect(await say(words.startsWith('K') ? 'Ừ.' : 'Yes.')).toContain(words.split(' ').at(-1)!.replace('.', '')); expect(devices.sends).toEqual([])
   })
   it('not with others about', async () => {
     await wasMany(); await inEnglish(); expect(await say(NEEDS)).toBe('')

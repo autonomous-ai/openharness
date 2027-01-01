@@ -5,6 +5,7 @@ import type { Decision } from '../types.js'
 import { Book } from '../shared/book.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
+import { plain } from './heard.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
@@ -19,10 +20,13 @@ const begin = async (): Promise<void> => {
   const session = { ask: async (text: string) => { asks++; put = text; const turn = talk.turn(); if (asksIt && turn) { const { words, to } = asksIt; asksIt = undefined; await delivery.ask(turn, { agents: [to], words, isWanted: true }) } if (found) Object.assign(talk.turn()!, { looks: ['read_agent'], hasFound: true }); return { text: written(`${says.length > 1 ? says.shift()! : says[0]!}`, text), tokens: 1 } }, close: async () => {} }
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {},
-    reads: async ({ d }) => (reading === undefined ? undefined : { options: d.options.map(() => 0.01), ways: { own: 0.01, later: 0.01, over: 0.01, else: 0.95 } }), orders: async () => isOrder, whom: async () => odds, claims: async ({ sentences }) => sentences.filter((one) => !struck.test(one)), wroteSo: async ({ sentence, who, wrote }) => { read = { who, wrote }; return !made.includes(sentence) }, bears: async ({ sentences }) => sentences.filter(borne),
+    reads: async ({ d }) => (reading === undefined ? undefined : { options: d.options.map(() => 0.01), ways: { own: 0.01, later: 0.01, over: 0.01, else: 0.95 } }), orders: async () => isOrder, touches: async ({ heard }) => { judged.push(heard); return judge(heard) }, whom: async () => odds, claims: async ({ sentences }) => sentences.filter((one) => !struck.test(one)), wroteSo: async ({ sentence, who, wrote }) => { read = { who, wrote }; return !made.includes(sentence) }, bears: async ({ sentences }) => sentences.filter(borne),
   })
 }
 let reading: 'else' | undefined
+/** What the judge of whether their words bear on what is asked says: undefined where it says nothing in time. */
+let judge: (heard: string) => boolean | undefined = () => true, judged: string[] = []
+beforeEach(() => { judge = (heard) => !/noodles|dentist|dog needs|nha sĩ|last bus|What is Lamp|What time|lunch|game last/.test(heard); judged = [] })
 /** What the reader of claims takes for untrue. */
 let struck = /^(?!)/u
 beforeEach(() => { struck = /^(?!)/u })
@@ -672,7 +676,7 @@ describe('a yes or a no alone behind something small they had asked is never met
       expect([heard, wentNow().filter((one) => !new RegExp(last, 'i').test(one.split('That is my answer')[0]!))]).toEqual([expect.anything(), []])
     })
     it.each(['All good.', 'Everything is fine.', 'The last one was funny.', 'Dinner at 7.', 'Can we talk tomorrow?'])('"%s" takes nothing of it away', async (words) => {
-      await asked(DRAFTS)
+      judge = () => false; await asked(DRAFTS)
       const back = await then('Yes, but only the ones from May.')
       says = ['All right.']
       await then(words)
@@ -951,7 +955,282 @@ describe('a yes or a no alone behind something small they had asked is never met
         expect(wentNow().slice(length).filter((one) => !/first two|last one|letters|lá thư/.test(one))).toEqual([])
       }
     })
-    it.each(['My wife took the last one.', 'They moved the desk over there.', "I'll leave the door open.", 'My wife took the letters.', 'Nobody wants to keep the cat.', 'Anna, keep the first two.', 'Did you lock the back door?'])('"%s" there is still for somebody else, and the judge is heard', async (words) => {
+    // "Ben wanted a copy of the ski trip." got silence, and two yeses deleted all nine (2027-01-01).
+    it.each(['Ben wanted a copy of the ski trip.', 'My wife took the last one.', 'Mẹ còn hay xem ảnh đám cưới.'])('"%s" right behind the question itself is said to Chief where nobody else was heard: it is answered, and stands in the read-back', async (words) => {
+      await asked(DRAFTS); says = ['Good to know.']; odds = -5
+      expect([await then(words), wentNow()]).toEqual(['Good to know.', []]); odds = 7
+      const own = words.replace(/[.]$/u, '').slice(1), heard: string[] = []
+      while (!wentNow().length && heard.length < 4) heard.push(await then('Yes.'))
+      expect(wentNow()).toEqual([expect.stringContaining(own)]); expect(heard.at(-2)).toContain(own)
+    })
+    it.each(['Yes.', 'Yes, but only the ones from May.'].flatMap((first) => ['Ben wanted a copy of the ski trip.', 'My wife took the last one.'].map((words) => [first, words])))('and behind what was read back at "%s": "%s"', async (first, words) => {
+      await asked(DRAFTS); odds = 7; await then(first); says = ['Good to know.']; odds = -5
+      expect([await then(words), wentNow()]).toEqual(['Good to know.', []]); odds = 7
+      const own = words.replace(/[.]$/u, '').slice(1), heard: string[] = []
+      while (!wentNow().length && heard.length < 4) heard.push(await then('Yes.'))
+      expect(wentNow()).toEqual([expect.stringContaining(own)]); expect(heard.at(-2)).toContain(own)
+    })
+    it('what they ask there is answered, and is no part of the order', async () => {
+      await asked(DRAFTS); odds = 7; await then('Yes, but only the ones from May.'); says = ['That I cannot tell.']; odds = -5
+      expect(await then('Did you lock the back door?')).toBe('That I cannot tell.'); odds = 7
+      expect(await then('Yes.')).toMatch(/only the ones from May\?$/); await then('Yes.')
+      expect(wentNow()).toEqual([expect.stringMatching(/only the ones from May$/)])
+    })
+    const FOLDERS = { question: 'Delete the 9 old photo folders?', spoken: 'Delete the 9 old photo folders?', options: ['Delete them', 'Keep them'], topic: 'Old photos', yes: 0, no: 1 }
+    /** Yes, until something goes: what they heard each time. */
+    const yeses = async (): Promise<string[]> => { const heard: string[] = []; while (!wentNow().length && heard.length < 4) heard.push(await then('Yes.')); return heard }
+    it.each([
+      ['Sam is still using the boat pictures.', 'Delete them?'], ['Sam is still using the boat pictures.', 'So, delete them?'], ['Mẹ còn hay xem ảnh cưới.', 'Vậy xóa nhé?'],
+      ['Maybe my wife still needs the letters.', 'Should they go?'], ['Maybe keep the beach one.', 'Should they go?'], ["I'm not sure Sam is done with the boat pictures.", 'Should they go?'], ["I don't know, my wife still needs the letters.", 'Should they go?'],
+    ])('"%s" ("%s") is heard before anything goes', async (words, answer) => {
+      await asked(FOLDERS); says = [answer]; await then(words); says = ['I see.']
+      const own = words.replace(/[.]$/u, '').slice(1), heard = await yeses()
+      // What nobody could settle may be asked on; what goes has their words, and they heard them.
+      for (const one of wentNow()) { expect(one).toContain(own); expect(heard.at(-2)).toContain(own) }
+    })
+    it('so it is where Chief asks in short behind what was read back', async () => {
+      await asked(FOLDERS); await then('Yes.'); says = ['Delete them?']; await then('Sam is still using the boat pictures.'); says = ['I see.']
+      const heard = await yeses()
+      for (const one of wentNow()) { expect(one).toContain('am is still using the boat pictures'); expect(heard.at(-2)).toContain('am is still using the boat pictures') }
+    })
+    it('what is too long to be read back whole never goes unheard', async () => {
+      await asked(FOLDERS)
+      for (const words of ['I will be there around six because the train was late again and nobody told me about the bridge.', 'The man at the counter wanted to see three papers and a picture of the house before lunch.', 'My brother keeps asking about the garden chairs and the two lamps from the old kitchen.']) { says = ['Should they go?']; await then(words) }
+      says = ['I see.']
+      const heard = await yeses()
+      for (const one of wentNow()) expect(plain(heard.at(-2)!)).toContain(plain(one).split(' ').slice(-4).join(' '))
+      expect(heard.length).toBeGreaterThan(0)
+    })
+    const LONG = ['Sam is still using the boat pictures for his slides at the club.', 'Ben wanted a copy of the ski trip for his aunt in the village.', 'The wedding ones are precious to my mother and to her sister.']
+    it.each(['Delete them, but keep the boat pictures and the wedding ones.', 'Only the ones from May.'])('asked for all of it, what they say to that is all: "%s"', async (words) => {
+      await asked(FOLDERS); for (const one of LONG) { says = ['Should they go?']; await then(one) }
+      says = ['I see.']; const first: string[] = []
+      while (!first.at(-1)?.includes('shorter') && first.length < 5) first.push(await then('Yes.'))
+      expect([first.at(-1), wentNow()]).toEqual([expect.stringContaining('shorter'), []])
+      const heard = [await then(words), ...(await yeses())]
+      expect(wentNow()).toEqual([expect.stringMatching(/wedding ones|from May/)]); expect(wentNow()[0]).not.toMatch(/club|aunt|sister/); expect(heard.at(-2)).toMatch(/wedding ones|from May/)
+    })
+    it('a limit said to another question is none of this one', async () => {
+      await asked(FOLDERS); waits('Lamp', 'Delete the 5 old recipes?', { question: 'Delete the 5 old recipes?', options: ['Delete them', 'Keep them'], topic: 'Old recipes', yes: 0, no: 1 })
+      talk.line({ touch: 'next', decision: decisions.open().find((one) => one.topic === 'Old recipes')!.id }); await settled()
+      says = ['Should they go?']; await then('My wife still needs the soup one.')
+      talk.line({ touch: 'next', decision: decisions.open().find((one) => one.topic === 'Old photos')!.id }); await settled()
+      says = ['I see.']; expect([(await yeses()).join(' '), wentNow().join(' ')].join(' ')).not.toMatch(/soup/)
+    })
+    it('but one with the name of who asks this is, whatever is open', async () => {
+      await asked(FOLDERS); waits('Lamp', 'The printer bill is here, 80 dollars. Pay it?', BILL)
+      talk.line({ touch: 'next', decision: decisions.open().find((one) => one.topic === 'Printer bill')!.id }); await settled()
+      says = ['All right.']; await then('Otter should keep the boat pictures.')
+      talk.line({ touch: 'next', decision: decisions.open().find((one) => one.topic === 'Old photos')!.id }); await settled()
+      says = ['I see.']; const heard = await yeses()
+      for (const one of wentNow()) { expect(one).toMatch(/boat pictures/); expect(heard.at(-2)).toMatch(/boat pictures/) }
+    })
+    it('what they say the other way round is not the same words', async () => {
+      await asked(FOLDERS); says = ['Should they go?']; await then('Only the ones from May, not the ones from June.'); says = ['I see.']
+      for (let n = 0; n < 4 && !/June/.test(await then('Yes.')); n++);
+      says = ['Should they go?']; await then('Not the ones from May, only the ones from June.'); says = ['I see.']; const heard = await yeses()
+      for (const one of wentNow()) { expect(one).toMatch(/only the ones from June/i); expect(heard.at(-2)).toMatch(/only the ones from June/i) }
+    })
+    it('a question of theirs is not all of it, where they were asked for that', async () => {
+      await asked(FOLDERS); for (const one of LONG) { says = ['Should they go?']; await then(one) }
+      says = ['I see.']; for (let n = 0; n < 5 && !(await then('Yes.')).includes('shorter'); n++);
+      says = ['Just past eight.']; await then('What time is it?'); says = ['I see.']; await yeses()
+      expect(wentNow()).toEqual([])
+    })
+    it('the same words before and behind a read-back are in the order once', async () => {
+      await asked(FOLDERS); says = ['Should they go?']; await then('Sam is still using the boat pictures.'); says = ['I see.']
+      for (let n = 0; n < 4 && !/boat/.test(await then('Yes.')); n++);
+      says = ['Should they go?']; await then('Sam is still using the boat pictures.'); says = ['I see.']; await yeses()
+      expect(wentNow().join(' ').match(/boat pictures/g)).toHaveLength(1)
+    })
+    it('"Yes, but only the ones from May." of the room is not lost', async () => {
+      await asked(FOLDERS); odds = -5; await then('Yes, but only the ones from May.'); odds = 7; await yeses()
+      for (const one of wentNow()) expect(one).toMatch(/from May/)
+    })
+    it.each([7, -5])('what they say to another question is none of this one (the judge: %s)', async (by) => {
+      await asked(DRAFTS); waits('Lamp', 'The printer bill is here, 80 dollars. Pay it?', BILL)
+      talk.line({ touch: 'next', decision: decisions.open().find((one) => one.topic === 'Printer bill')!.id }); await settled()
+      says = ['Pay it, or hold it?']; odds = by; await then('The printer man was rude to Sam.'); odds = 7
+      talk.line({ touch: 'next', decision: decisions.open().find((one) => one.topic === 'Old drafts')!.id }); await settled()
+      const heard = await yeses()
+      expect([heard.join(' '), wentNow().join(' ')].join(' ')).not.toMatch(/rude/)
+    })
+    it.each(['Good to know.', 'Noted.', 'I see.', 'All right.', 'That was nice of Ben.'])('what the judge does not call something else is heard, whatever Chief said to it: "%s"', async (answer) => {
+      for (const words of ['Sam is still using the boat pictures.', "Isn't Sam still using the boat pictures?", 'Make a backup first.']) {
+        await asked({ ...FOLDERS, topic: `Old photos ${words}` }); const { length } = wentNow()
+        says = [answer]; await then(words); says = ['I see.']
+        const heard: string[] = []; while (wentNow().length === length && heard.length < 4) heard.push(await then('Yes.'))
+        const own = words.replace(/[.?]$/u, '').slice(1)
+        for (const one of wentNow().slice(length)) { expect(one).toContain(own); expect(heard.at(-2)).toContain(own) }
+      }
+    })
+    it('nor where nobody could say in time', async () => {
+      judge = () => undefined; await asked(FOLDERS); says = ['Good to know.']; await then('Sam is still using the boat pictures.'); says = ['I see.']
+      const heard = await yeses(); for (const one of wentNow()) { expect(one).toContain('boat pictures'); expect(heard.at(-2)).toContain('boat pictures') }
+    })
+    it('what it surely calls something else is left out, and is asked of once, as the read-back is made', async () => {
+      await asked(DRAFTS); says = ['Poor you.']; await then('I took the last bus.'); expect(judged).toEqual([]); says = ['I see.']
+      const heard = await yeses(); expect(wentNow().join(' ')).not.toMatch(/bus/); expect(heard.join(' ')).not.toMatch(/bus/)
+      expect(judged.filter((one) => one === 'I took the last bus.').length).toBeLessThanOrEqual(1)
+    })
+    it.each([['Delete the blurry ones.', /blurry/], ["Get rid of Ben's.", /Ben's/], ['Xóa mấy tấm mờ thôi.', /mờ/], ['Pay Sam back first.', /Sam back/]] as const)('what has an order in it is never read back in place of what is asked: "%s"', async (words, part) => {
+      await asked(FOLDERS); says = ['Good to know.']; await then(words); says = ['I see.']
+      const heard = await yeses(); expect(wentNow().join(' ')).toMatch(part)
+      expect(heard.find((one) => part.test(one))).toMatch(/delete the 9 old photo folders/)
+    })
+    it.each(['I already told you.', 'Sorry, one second.', 'The kettle is on.'])('asked for it shorter, what says nothing of it leaves all of it as it was: "%s"', async (words) => {
+      await asked(FOLDERS); says = ['Good to know.']
+      for (const one of ['Sam is still using the boat pictures that we took on the long trip to the islands two years ago with everybody from the school.', 'Ben wanted a copy of the ski trip with the big jump in it, and of the evening in the hut with his cousins and the two dogs.', 'The wedding ones belong to my sister, who has asked me for them three times already since the spring and has no copy of them herself.']) await then(one)
+      judge = (heard) => heard !== words; says = ['I see.']
+      expect(await then('Yes.')).toMatch(/shorter/); await then(words)
+      for (let i = 0; i < 3; i++) await then('Yes.')
+      expect(wentNow()).toEqual([])
+    })
+    it('a no to what was read back keeps the limit that was in it, whatever they say then', async () => {
+      await asked(FOLDERS); says = ['I see.']; await then('Yes, but keep the wedding ones.'); await then('No.'); says = ['Good to know.']; await then('Sam is still using the boat pictures.'); says = ['I see.']
+      await yeses(); expect(wentNow().join(' ')).toMatch(/wedding/); expect(wentNow().join(' ')).toMatch(/boat/)
+    })
+    it.each(['Keep the wedding photos.', 'Sam still needs the boat photos.'])('said while another question was open it is of the one whose things it names: "%s"', async (words) => {
+      await asked(FOLDERS); const d = decisions.open()[0]!, other = waits('Lamp', 'Delete the 5 old recipes?', { options: ['Delete them', 'Keep them'], topic: 'Recipes', yes: 0, no: 1 })
+      talk.line({ touch: 'next', decision: other.id }); await settled(); says = ['Good to know.']; await then(words); says = ['I see.']
+      talk.line({ touch: 'next', decision: d.id }); await settled(); const { length } = wentNow(); await yeses()
+      expect(wentNow().slice(length).filter((one) => /^Delete them$/.test(one))).toEqual([])
+    })
+    it.each(['The last one stays.', 'Leave the last one.'])('a part told with no word of its own is in no other limit: "%s"', async (words) => {
+      await asked(FOLDERS); says = ['Good to know.']; await then(words); says = ['I see.']; const heard = [await then('Yes, but only after lunch.')]
+      for (let i = 0; i < 3 && !wentNow().length; i++) heard.push(await then('Yes.'))
+      expect(heard[0]).toMatch(/last one/i); expect(wentNow().join(' ')).toMatch(/last one/i)
+    })
+    it.each(['Not hers.', 'Some are still his.', 'Send Ben the ski ones first.'])('and so is whose it is, and what is to be done with a part: "%s"', async (words) => {
+      await asked(FOLDERS); says = ['Good to know.']; await then(words); says = ['I see.']; await yeses()
+      expect(wentNow().join(' ')).toMatch(new RegExp(words.slice(1, -1)))
+    })
+    it.each(['Ribbon has to check them.', 'Lamp must look at those.', 'Ben has to see them first.'].flatMap((words) => ['So, delete all nine?', 'Delete the 9 old photo folders?', 'I see.'].map((answer) => [words, answer] as const)))('what somebody has to do with them first stands behind their order too: "%s", then "%s"', async (words, answer) => {
+      await asked(FOLDERS); says = [answer]; await then(words); says = ['I see.']; const heard = [await then('Delete them.')]
+      for (let i = 0; i < 3 && !wentNow().length; i++) heard.push(await then('Yes.'))
+      expect([heard, wentNow().join(' ')]).toEqual([heard, expect.stringMatching(new RegExp(words.slice(1, -1)))])
+      expect(wentNow().every((one) => one.startsWith('Delete them'))).toBe(true)
+    })
+    it.each([['Mình cần hai cái của Ben.', 'Xóa cả mấy cái còn lại.', /hai cái của Ben/], ['Ben wants two of them.', 'Delete all the rest.', /two of them/], ['Ben wants two of them.', 'Delete all the others.', /two of them/]] as const)('the rest is none of what they need: "%s", then "%s"', async (words, order, part) => {
+      await asked(FOLDERS); says = ['']; await then(words); says = ['I see.']; const heard = [await then(order)]
+      for (let i = 0; i < 3 && !wentNow().length; i++) heard.push(await then('Yes.'))
+      expect([heard, wentNow().join(' ')]).toEqual([heard, expect.stringMatching(part)])
+    })
+    it.each(['Delete them, my knee still hurts.', 'Yes, my knee still hurts.', 'Delete them, the soup is nearly ready.'])('nor does what is surely of something else stand there, said in one breath with the order: "%s"', async (words) => {
+      judge = () => false; await asked(FOLDERS); says = ['I see.']; const heard = [await then(words)]
+      for (let i = 0; i < 3 && !wentNow().length; i++) heard.push(await then('Yes.'))
+      expect([heard, wentNow()]).toEqual([heard, ['Delete them']]); expect(heard.join(' ')).not.toMatch(/knee|soup/)
+    })
+    it('what got no answer behind the read-back is put to them before it goes', async () => {
+      await asked(FOLDERS); says = ['I see.']; await then('Yes.'); says = ['<say></say>']; odds = -6; await then('Yeah, Sam is still using the boat pictures.'); odds = 7; says = ['I see.']
+      const heard = await then('Yes.'); expect([heard, wentNow()]).toEqual([expect.stringMatching(/boat pictures/), []])
+      await then('Yes.'); expect(wentNow()).toEqual([expect.stringMatching(/boat pictures/)])
+    })
+    const MONEY = { question: 'Pay the printer bill of 80 dollars?', spoken: 'Pay the printer bill of 80 dollars?', options: ['Pay it', 'Leave it'], topic: 'Printer bill', yes: 0, no: 1 }
+    it.each(["No, don't delete them. Ask Lamp to print the map, and keep the boat folder.", 'No, ask Lamp to print the map, and keep the boat folder.', 'Not now, ask Lamp to print the map, and keep the boat folder.', 'Leave them, and ask Lamp to print the map, and keep the boat folder.', 'Không, bảo Lamp in bản đồ, và giữ thư mục thuyền.'])('a no with an order for another is a no, whatever stays: "%s"', async (words) => {
+      await asked(FOLDERS); says = ['I see.']; const heard = [await then(words)]
+      expect([heard, wentNow().filter((one) => /^delete/i.test(one))]).toEqual([[expect.not.stringMatching(/ask Otter to delete/)], []])
+      heard.push(await then('Yes.')); expect([heard, wentNow().filter((one) => /^delete/i.test(one))]).toEqual([heard, []])
+    })
+    it.each([['Yes, but let Lamp check them first.', /check them first/], ['Yes, but ask Lamp to check them first.', /check them first/], ['Yes, but let Lamp make a copy first.', /copy first/], ['Yes, but tell Lamp to back them up first.', /back them up first/], ['Yes, Lamp has to check them.', /Lamp has to check them/]] as const)('what another is to do with them first stands behind the yes, whoever reads it: "%s"', async (words, part) => {
+      await asked(FOLDERS); says = ['I see.']; const heard = [await then(words)]
+      for (let i = 0; i < 3 && !wentNow().some((one) => /^(?:yes|delete)/i.test(one)); i++) heard.push(await then('Yes.'))
+      expect([heard, wentNow().filter((one) => /^(?:yes|delete)/i.test(one) && !part.test(one))]).toEqual([heard, []]); expect(heard.join(' ')).toMatch(part)
+    })
+    it.each([['Sam is still using the boat pictures.', 'Delete them.', /boat pictures/, FOLDERS], ['Keep the wedding ones.', 'Delete them.', /wedding/, FOLDERS], ['Keep the wedding ones.', 'Delete them today.', /wedding/, FOLDERS], ['Sam already paid half of it.', 'Pay it now.', /paid half/, MONEY]] as const)('what stood before is in it where their own words are asked back: "%s", then "%s"', async (words, order, part, d) => {
+      await asked({ ...d, options: [...d.options] }); says = ['Good to know.']; await then(words); says = ['I see.']; const heard = [await then(order)]
+      for (let i = 0; i < 3 && !wentNow().length; i++) heard.push(await then('Yes.'))
+      expect([heard, wentNow().filter((one) => !part.test(one))]).toEqual([heard, []])
+    })
+    it.each(['Lamp, clean up the page, but keep the big photo.', 'Lamp, clean up the page.', 'Lamp should fix the other page.', 'Lamp should use the blue one for the cover.', 'Lamp should send them the map.'])('what is for another alone is no part of it: "%s"', async (words) => {
+      await asked(FOLDERS); says = ['I see.']; const heard = [await then(words)]
+      for (let i = 0; i < 4; i++) heard.push(await then('Yes.'))
+      expect([heard, wentNow().filter((one) => /^delete/i.test(one) && one !== 'Delete them')]).toEqual([heard, []])
+    })
+    it('and what stays behind another\'s order, with its name in front, is left to neither alone', async () => {
+      await asked(FOLDERS); says = ['I see.']; const heard = await then('Lamp, print the map, and keep the boat folder.'); expect(heard).toMatch(/Lamp/)
+      for (let i = 0; i < 4; i++) await then('Yes.')
+      expect(wentNow().filter((one) => one === 'Delete them')).toEqual([])
+    })
+    it.each(["Ask Lamp to print the map, but don't delete the wedding photos.", 'Ask Lamp to print the map, and leave the wedding photos alone.', 'Ask Lamp to print the map and keep the boat folder.', 'Ask Lamp to print the map, but keep the boat folder.'])('what stays is of the question, however it hangs on the order: "%s"', async (words) => {
+      await asked(FOLDERS); says = ['I see.']; const heard = [await then(words)]
+      for (let i = 0; i < 4; i++) heard.push(await then('Yes.'))
+      expect([heard, wentNow().filter((one) => one === 'Delete them')]).toEqual([heard, []]); expect(wentNow().filter((one) => /^print the map.*(?:wedding|boat)/i.test(one))).toEqual([])
+    })
+    it.each([['Get rid of the blurry ones.', /but only the blurry ones/, FOLDERS], ['Remove the duplicates.', /but only the duplicates/, FOLDERS], ['Throw out the blurry ones.', /but only the blurry ones/, FOLDERS], ['Bỏ mấy cái trùng đi.', /chỉ mấy cái trùng|only mấy cái trùng/, FOLDERS], ['Pay half of it.', /but only half of it/, MONEY]] as const)('what may go of it is said as that much: "%s"', async (words, part, d) => {
+      await asked({ ...d, options: [...d.options] }); says = ['Good to know.']; await then(words); says = ['I see.']; const heard = await yeses()
+      expect([heard, wentNow()]).toEqual([heard, [expect.stringMatching(part)]])
+    })
+    it.each([['Delete them after Lamp has made a copy.', /only them/], ['Xóa luôn đi.', /chỉ luôn|only luôn/]] as const)('the order said again names no part: "%s"', async (words, wrong) => {
+      await asked(FOLDERS); says = ['I see.']; const heard = [await then(words)]
+      for (let i = 0; i < 3 && !wentNow().length; i++) heard.push(await then('Yes.'))
+      expect(`${heard.join(' ')} ${wentNow().join(' ')}`).not.toMatch(wrong)
+    })
+    it.each(["Don't worry about my knee, it's fine. Nora was asking about those pictures though.", "Don't mind the noise. Sam is still using the boat pictures."])('a no to something small takes nothing from the sentence behind it: "%s"', async (words) => {
+      await asked(FOLDERS); says = ['All right.']; await then(words); says = ['I see.']
+      const heard = await yeses(); expect([heard, wentNow()]).toEqual([heard, [expect.stringMatching(/pictures/)]])
+    })
+    it('a word of theirs in Chief\'s answer makes no part of what is surely of something else', async () => {
+      judge = () => false; await asked(FOLDERS); says = ['Sorry about your knee.']; await then('My knee still hurts.'); says = ['I see.']
+      await yeses(); expect(wentNow()).toEqual(['Delete them'])
+    })
+    it('and a yes to those words alone sends those words, and deletes nothing', async () => {
+      await asked(FOLDERS); says = ['']; const heard = await then('Ben has to see them first.'); says = ['I see.']
+      if (/should I tell Otter/.test(heard)) { await then('Yes.'); expect(wentNow()).toEqual([expect.stringMatching(/^ben has to see them first\.?$/i)]) }
+    })
+    it.each(['Lamp finished before noon.', 'Ribbon decides on the colour.'])('what the judge is sure is of something else is left out, whoever is named in it: "%s"', async (words) => {
+      judge = () => false; await asked(FOLDERS); says = ['Good to know.']; await then(words); says = ['I see.']
+      const heard = await yeses(); expect([heard, wentNow()]).toEqual([heard, ['Delete them']])
+    })
+    it.each(['Yes, but ask Lamp first.', 'Yes, but Lamp should have a copy first.'])('and a question whose answer can be taken back is not sent bare: "%s"', async (words) => {
+      await asked(); says = ['I see.']; await then(words); expect(wentNow().filter((one) => !/Lamp/.test(one) && /round/.test(one))).toEqual([])
+    })
+    it.each(['Good luck there.', 'Good luck there. So, delete all nine?', 'So, delete all nine?', 'Delete them?', ''])('of their own day nothing goes to an agent, whatever Chief said to it: "%s"', async (answer) => {
+      for (const words of ['I have to see the dentist at four.', 'The dog needs a walk.', 'Bốn giờ mình đi nha sĩ.']) {
+        await asked({ ...FOLDERS, topic: `Old photos ${words}` }); const { length } = wentNow()
+        says = [answer]; await then(words); says = ['I see.']
+        const heard: string[] = []; while (wentNow().length === length && heard.length < 4) heard.push(await then('Yes.'))
+        expect(wentNow().length).toBe(length + 1)
+        for (const one of [...heard, ...wentNow()]) expect(one).not.toMatch(/dentist|dog|nha sĩ/)
+      }
+    })
+    it.each(['but only after lunch', 'but not before Friday', 'except the wedding ones', 'but only the old ones', 'but keep the wedding ones'])('what they said before and the limit behind their yes are both in it: "%s"', async (limit) => {
+      for (const words of ['Ben wanted a copy of the ski trip.', 'Sam is still using the boat pictures.']) for (const act of ['Delete them', 'Yes', 'Yes, delete them', 'Go ahead']) for (const answer of ['Should they go?', 'Good to know.']) {
+        await asked({ ...FOLDERS, topic: `Old photos ${words}${act}${answer}` }); const { length } = wentNow()
+        says = [answer]; await then(words); says = ['I see.']; await then(`${act}, ${limit}.`)
+        const heard: string[] = []; while (wentNow().length === length && heard.length < 3) heard.push(await then('Yes.'))
+        expect([act, answer, wentNow().slice(length)]).toEqual([act, answer, [expect.stringContaining(limit)]]); expect(wentNow().at(-1)).toContain(words.slice(1, -1))
+      }
+    })
+    it('nor what they say of it behind a read-back, and the next yes sends what was read back', async () => {
+      await asked(FOLDERS); await then('Yes, but keep the ones from the lake.'); says = ['Good luck there.']; await then('I have to see the dentist at four.'); says = ['I see.']
+      const heard = await yeses(); expect(wentNow()).toEqual([expect.stringMatching(/lake/)]); expect([...heard, ...wentNow()].join(' ')).not.toMatch(/dentist/)
+    })
+    it('a yes with more than can be read back is asked for shorter, and nothing of it goes unread', async () => {
+      await asked(FOLDERS); const long = 'Yes, but keep the boat pictures that Sam shows at the club every winter, and the ones from the ski trip that Ben wanted for his aunt in the village, and the wedding ones that are so precious to my mother and to her sister in the north, and the ones from the lake with the old dog.'
+      expect([await then(long), wentNow()]).toEqual([expect.stringContaining('shorter'), []])
+      expect([await then('Yes.'), wentNow()]).toEqual([expect.stringContaining('shorter'), []])
+      expect([await then('Yes, but keep the ones from the lake.'), wentNow()]).toEqual([expect.stringMatching(/keep the ones from the lake\?$/), []])
+      await then('Yes.'); expect(wentNow()).toEqual([expect.stringMatching(/keep the ones from the lake[.]?$/)])
+    })
+    it('a yes of the room is still the room\'s', async () => {
+      await asked(FOLDERS); odds = -5; expect([await then('Yes, dinner is at seven.'), wentNow()]).toEqual(['', []])
+    })
+    it('a no with what stays is not lost there', async () => {
+      await asked(FOLDERS); odds = -5
+      says = ['Should they go?']; expect(await then('No, Sam is still using the boat pictures.')).not.toBe(''); expect(wentNow()).toEqual([])
+    })
+    it('beside a question that can be taken back the judge is heard', async () => {
+      await asked(); odds = -5; expect([await then('Ben wanted a copy of the ski trip.'), wentNow()]).toEqual(['', []])
+    })
+    it('who calls somebody there by name is heard to speak to that one all the same', async () => {
+      await asked(DRAFTS); odds = -5; expect([await then('Anna, keep the first two.'), wentNow()]).toEqual(['', []])
+    })
+    it('and with another voice near it stays the room\'s', async () => {
+      await asked(DRAFTS); odds = -5; await then('Anna, keep the first two.')
+      expect([await then('Ben wanted a copy of the ski trip.'), wentNow()]).toEqual(['', []])
+    })
+    it.each(['Anna, keep the first two.', 'Minh ơi, người ta đợi kìa.'])('"%s" there is still for somebody else, and the judge is heard', async (words) => {
       await asked(DRAFTS); odds = 7
       await then('Yes, but only the ones from May.'); odds = -5
       expect([await then(words), wentNow()]).toEqual(['', []])

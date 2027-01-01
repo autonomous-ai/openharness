@@ -60,7 +60,7 @@ import { holdLooks } from './reason.js'
 import { openReports } from './report.js'
 import { callsSomebody, forWhom, isCall, doubtedBeside, isChiefs, recognizerDoubts, orderBehind, orderBeside, withoutChiefs, withoutMachines, namesSomebody } from './room.js'
 import { SessionFailed } from './session.js'
-import { saysWhatStays, goesOf, keyOf, takesIt } from './second.js'
+import { limitsIt as limitsOrder, saysWhatStays, goesOf, keyOf, takesIt } from './second.js'
 import { limitNow } from './limitNow.js'
 import { ownOf } from './stoodWhole.js'
 import { asksThemAgain, noThinkingSaid, aloud, asksHalf, calledOffSaid, notYetSaid, sendingSaid, asksWhole, leaveSaid, questionsIn, restSaid, SAID, whatSaid, sentences, bareOption, crowdSaid, notToldSaid, sendsSaid, tellNowSaid, tellSaid } from './speech.js'
@@ -69,6 +69,7 @@ import { openVoice } from './voice.js'
 import { asksOnly } from './deadline.js'
 import { wantsTime } from './time.js'
 import { steers } from './steers.js'
+import { lastingIn } from './lasting.js'
 import { calledOf, isFarBelow, isNoneOf, nearer, openRoom, SURELY, type Overheard } from './toWhom.js'
 import { setsLoudness } from './volume.js'
 import { loudness } from './volume.js'
@@ -218,9 +219,9 @@ const MOST_JUDGED = 12
 /** While it is put together. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), isCutOff = () => false, isLimited = () => false, whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, opensNothing, wroteSo, isDone, ends, isQuietOver, claims, orders, called, isMisheard, oneOrder, topicElse, asWritten = (d) => d, ideas, isElsewhere = false, isApart = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), isCutOff = () => false, isLimited = () => false, whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, touches, opensNothing, wroteSo, isDone, ends, isQuietOver, claims, orders, called, isMisheard, oneOrder, topicElse, asWritten = (d) => d, ideas, isElsewhere = false, isApart = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
   const talk = {
-    book, reader, decisions, notes, delivery, devices, session, report, standing, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, isCutOff, isLimited, whom, through, aside, reads, bears, opensNothing, wroteSo, isDone, ends, isQuietOver, claims, orders, called, isMisheard, oneOrder, asWritten, ideas, isElsewhere, isTheirs, tryNow, ended, onLive, heardThere, modes,
+    book, reader, decisions, notes, delivery, devices, session, report, standing, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, isCutOff, isLimited, whom, through, aside, reads, bears, touches, opensNothing, wroteSo, isDone, ends, isQuietOver, claims, orders, called, isMisheard, oneOrder, asWritten, ideas, isElsewhere, isTheirs, tryNow, ended, onLive, heardThere, modes,
     topics: openTopics(topicElse),
     moment: openMoment(now),
     endedAt: 0,
@@ -1002,6 +1003,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       turn.vague = turn.forRoom = turn.isDoubt = turn.isCall = turn.mayBeCall = undefined
       return true
     }
+    // "Ben wanted a copy of the ski trip.", right behind "Delete the 9 old photo folders?": Chief was silent, and two yeses deleted all nine (2027-01-01). With nobody else heard it is said to Chief, where a yes would delete, pay or publish. Elsewhere the judge is heard: people do talk beside a question.
+    if (sure < 0 && voice > FAR && !isMany && !room.hasOthers() && !isToAnother && !isToThem && turn.asked !== undefined && lastingIn(turn.asked, turn.asked.yes) !== undefined && hasAsked(turn.before, turn.stands) && !asksThemAgain(turn.before) && talk.before !== undefined && !room.saidSince(talk.before.at) && (!isYes(yesOrNoIn(turn.heard) ?? '') || limitsOrder(turn.heard)) && !callsSomebody(all, talk.reader.agents()) && namesSomebody(all, talk.reader.agents()) === undefined) {
+      turn.code.push(`its words alone speak against it (${odds.toFixed(1)}), and nobody else was heard right behind what Chief asked: it is for Chief`)
+      turn.isToChief = turn.isMine = true
+      turn.vague = turn.forRoom = turn.isDoubt = turn.isCall = turn.mayBeCall = undefined
+      return true
+    }
     // They say again what had got silence, and it is theirs: so it was the first time.
     if (sure >= 0 && wasPassed) room.forget()
     room.heard(odds + voice)
@@ -1017,6 +1025,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return true
   }
 
+  const readByCode = (turn: Answering): Promise<boolean> => {
+    const { asked, heard } = turn
+    if (!(asked && !turn.forRoom && lastingIn(asked, asked.yes) !== undefined && (isYes(yesOrNoIn(heard) ?? '') || takesIt(heard) || limitsOrder(heard) || saysWhatStays(heard, asked.question)))) return talk.byCode(turn)
+    return talk.sortsOut(turn, asked).then(() => turn.signal.aborted || talk.byCode(turn))
+  }
   const afterWhat = (): 'question' | undefined => talk.recent()?.text.endsWith('?') ? 'question' : undefined
   const isSaid: Talking['isSaid'] = (turn, { ms, from, code }) => {
     talk.lapsed = turn.lapses
@@ -1288,9 +1301,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     turn.onAsked = (order, d) => {
       if (turn.spoken || turn.asking) return
       // "Ben has not paid yet." "Got it. Still open: …?" "Yes.": it was heard, so they need not say it all again: it is read back with that.
-      const isHeard = !order && d?.yes !== undefined && !isIdea(d) && turn.last && saysStillOpen(turn.before), part = isHeard ? standsWith(d!, [{ heard: turn.last!, said: turn.before }], talk.tongue) : undefined
-      const words = !isHeard ? undefined : part === undefined ? d!.options[d!.yes!]! : withLimit(d!.options[d!.yes!]!, lowered(part))
-      turn.asking = words !== undefined ? talk.askSecond(turn, { key: keyOf([d!.agent], words, d!.id), agents: [d!.agent], words, decision: d!.id }) : order ? talk.askHeld(turn, order, d) : talk.sayNotIn(turn, d)
+      const option = !order && d?.yes !== undefined && !isIdea(d) && turn.last && saysStillOpen(turn.before) ? d.yes : undefined, words = option === undefined ? undefined : d!.options[option]!
+      turn.asking = words !== undefined ? talk.askSecond(turn, { key: keyOf([d!.agent], words, d!.id), agents: [d!.agent], words, decision: d!.id, option }) : order ? talk.askHeld(turn, order, d) : talk.sayNotIn(turn, d)
       turn.asking.catch(() => { /* told where it is waited for */ })
     }
     turn.onBroke = (d, why) => {
@@ -1451,7 +1463,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       if (turn.signal.aborted) turn.code.push(WENT_ON)
       else if (turn.codes) await talk.finish(turn, turn.codes.text, turn.codes.stands)
       else if (turn.isHalf && !turn.forRoom && !(turn.asked && breaksOff(turn.heard) !== undefined) && await asksRest(turn)) { /* they are asked for the rest, or listened to */ }
-      else if (!await asksNear(turn) && !await talk.byCode(turn)) {
+      else if (!await asksNear(turn) && !await readByCode(turn)) {
         if (talk.isOut()) await talk.toldOut(turn)
         else if (await talk.toStanding(turn)) { /* it is answered, and no model is asked for an answer */ }
         else if (turn.early?.fits()) await turn.early.stand()

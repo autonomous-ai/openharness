@@ -8,7 +8,7 @@ import { afterYes, content, isQuestion, isYesOrNo, passesOn, plain, shares, tong
 import { lastingOf } from './lasting.js'
 import { mentioned, NAMED } from './names.js'
 import { givenTo } from './other.js'
-import { isNoToIt, limitOf, REMOVES, saysWhatStays, staysOf } from './second.js'
+import { isNoToIt, limitOf, notThose, REMOVES, saysWhatStays, staysOf } from './second.js'
 import { sentences } from './speech.js'
 import { standsWith } from './standsWith.js'
 
@@ -90,10 +90,16 @@ export function isToLook(words: string, name: string, agents: ChiefAgent[], d: P
 }
 /** "Garden has to see them first.", "Garden wants two of them.": what one has to do with what is asked of another, and no order to it. "Garden needs to stop." is of Garden alone. */
 const OF_THOSE = /(?:^| )(?:ones?|them|those|these|rest|others?|(?:see|check|read|use|have|need|needs|want|wants|keep) it|xem|dùng|mấy cái|chúng|còn lại)(?= |$)/u
-export const saysOfOne = (words: string, others: ChiefAgent[], matter: string): boolean => orderToOne(words, others, matter) === undefined && !isQuestion(words) && mentioned(others, words).some(({ heard, score }) => {
-  const act = score < NAMED ? undefined : new RegExp(`^(?:(?:but|and|nhưng|mà) )?${plain(heard)} (?:(?:still|also|vẫn|còn) )?(?:has to|have to|needs?|must|should|wants?|uses?|works|had better|phải|cần|đang|muốn|dùng) (.+)$`, 'u').exec(plain(words))?.[1]
+/** Done with those themselves. "Use the blue one for the cover", "fix the other page" and "send them the map" are of something else. */
+const WITH_THOSE = new RegExp(String.raw`${OF_THOSE.source.replace(/\(\?= \|\$\)$/u, '')}(?= (?:first|before|after|until|too|again|today|trước|đã|nữa|sau)(?= |$)|$)`, 'u')
+/** What one of [others] has to do: "see them first". */
+const actOfOne = (words: string, others: ChiefAgent[]): string | undefined => mentioned(others, words).flatMap(({ heard, score }) => (score < NAMED ? [] : new RegExp(`^(?:(?:but|and|nhưng|mà) )?${plain(heard)} (?:(?:still|also|vẫn|còn) )?(?:has to|have to|needs?|must|should|wants?|uses?|works|had better|phải|cần|đang|muốn|dùng) (.+)$`, 'u').exec(plain(words))?.[1] ?? []))[0]
+export const saysOfOne = (words: string, others: ChiefAgent[], matter: string): boolean => {
+  const act = isQuestion(words) || orderToOne(words, others, matter) !== undefined ? undefined : actOfOne(words, others)
   return act !== undefined && (OF_THOSE.test(act) || shares(act, matter))
-})
+}
+/** "Garden has to check them.", to "Delete the 9 old photo folders?", reads as an order to Garden too: where what is asked cannot be taken back, it is of that first. "Garden should print the map, but keep the old colors." is Garden's alone. */
+export const hasToDo = (words: string, others: ChiefAgent[]): boolean => !isQuestion(words) && WITH_THOSE.test(actOfOne(words.split(',')[0]!, others) ?? '')
 /** "prints the map, but keeps the colors", as it is told to do it. */
 const verbOf = (act: string | undefined): string | undefined => act?.replace(/(^|[,;] (?:but |and )?|(?: and | but ))(\p{L}{2,}[^s\W])s(?= )/giu, '$1$2')
 
@@ -122,19 +128,34 @@ function ownOrder(words: string, then: string | undefined, others: ChiefAgent[],
   const act = order?.words.split(/[,;]|\s(?=(?:but|nhưng)\s)/iu)[0] ?? '', isSame = shares(does[0]!, matter) || (shares(act, matter) && lastingOf(act) !== undefined)
   return !order || does.length < (tongueOf(order.words) === 'vi' ? 3 : 2) || isSame || (REMOVES.test(plain(order.words)) && REMOVES.test(plain(matter))) || THOSE.test(plain(order.words)) || /^\S+ (?:it|that|this|nó)(?= |$)/u.test(plain(order.words)) || OF_TURN.test(plain(order.words)) ? undefined : order
 }
+const withoutJoin = (one: string): string => one.replace(/^(?:and|but|và|nhưng) /iu, '')
+/** "Keep the boat folder.", to "Delete the 9 old photo folders?": the very thing that is asked about. "Keep the old colors" has no more than its "old". */
+const keepsOfIts = (one: string, matter: string): boolean => {
+  const said = one.replace(/(?: (?:alone|be))?[\s.!…]*$/iu, ''), isVi = tongueOf(one) === 'vi', thing = isVi ? content(said)[1] : content(said).length > 1 ? plain(said).split(' ').at(-1) : undefined
+  // "The big photo" is none of "the 9 old photo folders", "the wedding photos" are in them.
+  const all = isVi ? content(matter) : plain(matter).split(' '), isOne = (its: string, at: number): boolean => its === `${thing}s` || `${its}s` === thing || (its === thing && !(!isVi && !its.endsWith('s') && all[at + 1]?.endsWith('s')))
+  return thing !== undefined && REMOVES.test(plain(matter)) && (staysOf(one, matter) === 'part' || notThose(one, matter)) && all.some(isOne)
+}
+/** "Ask Lamp to print the map, and keep the boat folder." in two, where what is behind the comma is of the question: the boats had gone to Lamp, or to nobody, and two yeses deleted them (2027-01-01). */
+function tailOf(order: string, others: ChiefAgent[], matter: string): [order: string, its: string] | undefined {
+  // "Lamp, clean up the page, but keep the big photo.": its name alone is no order yet.
+  const at = [...order.matchAll(/,\s+(?:(?:and|but|và|nhưng) )?|\s+(?:and|but|và|nhưng) /giu)].find(({ index, 0: gap }) => keepsOfIts(order.slice(index + gap.length).replace(/[\s.!…]+$/u, '').split(',')[0]!, matter) && orderToOne(order.slice(0, index), others, matter) !== undefined)
+  return at && [`${order.slice(0, at.index)}.`, order.slice(at.index + at[0].length)]
+}
 /** What they say of the question, and what is behind it for another: "No, not all of them." and "Let Lamp print the map.", with a comma or a full stop between them. */
-function sentenceBehind(words: string, others: ChiefAgent[], matter: string): [lead: string, then: string] | undefined {
-  const isOrder = (one: string): boolean => orderToOne(one, others, matter) !== undefined && !spares(one, others, matter)
+function sentenceBehind(words: string, others: ChiefAgent[], matter: string): [lead: string, then: string, ahead: string] | undefined {
+  const isOrder = (one: string): boolean => orderToOne(one, others, matter) !== undefined && !spares(one, others, matter), isIts = (one: string): boolean => keepsOfIts(one, matter) || (REMOVES.test(plain(matter)) && notThose(one, matter))
   const all = sentences(words.normalize('NFC').trim()).flatMap((one) => {
     const at = isOrder(one) ? undefined : [...one.matchAll(/,\s+(?:(?:and|và) )?/giu)].map(({ index, 0: gap }) => index + gap.length).find((start) => isOrder(one.slice(start)))
     return at === undefined ? [one] : [one.slice(0, at).replace(/,\s+(?:(?:and|và) )?$/iu, '.'), one.slice(at)]
-  }), at = all.findIndex((one, n) => n > 0 && isOrder(one))
+  }).flatMap((one) => (isOrder(one) ? tailOf(one, others, matter) ?? [one] : [one]))
+  // "Ask Lamp to print the map, and keep the boat folder." begins with the order, and says what stays all the same.
+  const first = all.findIndex(isOrder), at = first === 0 && !all.slice(1).some((one) => isIts(withoutJoin(one))) ? all.findIndex((one, n) => n > 0 && isOrder(one)) : first
   // "Don't tell Otter, tell Lamp to stop.": that is of what was told, and not of the question.
-  if (at <= 0 || passesOn(plain(all[0]!).replace(/^(?:(?:no|please|không|thôi) )*(?:don t|do not|never|đừng|khỏi) /u, ''))) return undefined
+  if (at < 0 || (at > 0 && passesOn(plain(all[0]!).replace(/^(?:(?:no|please|không|thôi) )*(?:don t|do not|never|đừng|khỏi) /u, '')))) return undefined
   // "And keep the boat folder." behind the order is of the question too, where it has a word of that: else it is the order's.
-  const of = content(matter), behind = all.slice(at + 1).map((one) => one.replace(/^(?:and|but|và|nhưng) /iu, ''))
-  const isIts = (one: string): boolean => staysOf(one, matter) === 'part' && content(one).slice(1).some((word) => of.some((its) => its === word || its === `${word}s`))
-  return [[...all.slice(0, at), ...behind.filter(isIts)].join(' ').replace(/[\s.!…]+$/u, ''), [all[at]!, ...all.slice(at + 1).filter((_, n) => !isIts(behind[n]!))].join(' ')]
+  const behind = all.slice(at + 1).map(withoutJoin)
+  return [[...all.slice(0, at), ...behind.filter(isIts)].join(' ').replace(/[\s.!…]+$/u, ''), [all[at]!, ...all.slice(at + 1).filter((_, n) => !isIts(behind[n]!))].join(' '), all.slice(0, at).join(' ')]
 }
 /** "No, don't delete them.", "No, leave the folders alone.": what begins with a no is the no, where it names no part. "Not all of them." is none: some may go. */
 const BEGINS_NO = /^(?:(?:oh|ah|well|sorry|please|à|ờ) )*(?:no|nope|nah|not|don t|do not|never|leave|keep|không|đừng|thôi|khỏi|chưa|giữ|để)(?= |$)/u
@@ -142,22 +163,26 @@ const isWholeNo = (lead: string, matter: string): boolean => (isNoToIt(lead, mat
 /** "No, let Lamp print the map.", "No, don't delete them. Let Lamp print the map.", to what Otter asks: the no is the answer, and behind it is an order for Lamp. */
 export function noAhead(words: string, others: ChiefAgent[], matter: string): { first: string; then: string; order: { agent: string; words: string } } | undefined {
   const behind = sentenceBehind(words, others, matter)
-  for (const [first, then] of [noThen(words, others), behind && isWholeNo(behind[0], matter) ? behind : undefined].filter((one) => one !== undefined)) {
+  // "No, don't delete them. Ask Lamp to print the map, and keep the boat folder.": with all of it kept, what stays says no more.
+  for (const [first, then] of [noThen(words, others), behind && isWholeNo(behind[0], matter) ? behind : behind?.[2] && isWholeNo(behind[2], matter) ? [behind[2].replace(/[\s.!…]+$/u, ''), behind[1]] : undefined].filter((one) => one !== undefined)) {
     const order = ownOrder(words, then, others, matter)
     if (order) return { first: `${first}.`, then: `${then.charAt(0).toUpperCase()}${then.slice(1)}`, order }
   }
   return undefined
 }
 /** "No, not all of them. Let Lamp print the map.": what stays of it, and the order for Lamp. */
-export function limitThen(words: string, others: ChiefAgent[], d: Pick<Decision, 'question' | 'spoken' | 'options'>, tongue: Tongue): { limit: string; then: string } | undefined {
+export function limitThen(words: string, others: ChiefAgent[], d: Pick<Decision, 'question' | 'spoken' | 'options'>, tongue: Tongue): { limit: string; then: string; order: { agent: string; words: string } } | undefined {
   const matter = matterOf(d), [lead, then] = sentenceBehind(words, others, matter) ?? []
-  if (lead === undefined || !REMOVES.test(plain(matter)) || isWholeNo(lead, matter) || !ownOrder(words, then, others, matter)) return undefined
+  if (lead === undefined || !REMOVES.test(plain(matter)) || isWholeNo(lead, matter) || noAhead(words, others, matter)) return undefined
+  const order = ownOrder(words, then, others, matter)
   const limit = [lead, afterYes(lead)].map((heard) => standsWith(d, [{ heard, said: '' }], tongue)).find((one) => one !== undefined)
-  return limit === undefined ? undefined : { limit, then: then! }
+  return limit === undefined || !order ? undefined : { limit, then: then!, order }
 }
 /** "Delete them, but Lamp should keep the wedding.": that limits the delete, whoever keeps it. */
 const SPARES = /^(?:(?:still|also|just|please|only|vẫn|cứ|chỉ) )*(?:keep(?! an eye)|save|store|hold on to|back up|spare|have|get|giữ|lưu|cất|chừa|có)(?= |$)/u
-const spares = (one: string, others: ChiefAgent[], matter: string): boolean => REMOVES.test(plain(matter)) && SPARES.test(plain(orderToOne(one, others, matter)?.words ?? ''))
+/** "… but tell Lamp to take a copy first." */
+const IS_BEFORE = /(?:^| )(?:copy|copies|backup|bản sao)(?= |$).* (?:first|before|trước)(?= |$)/u
+const spares = (one: string, others: ChiefAgent[], matter: string): boolean => { const does = plain(orderToOne(one, others, matter)?.words ?? ''); return REMOVES.test(plain(matter)) && (SPARES.test(does) || IS_BEFORE.test(does)) }
 /** "Let Lamp keep the Christmas ones" and "let Lamp have a copy" say what is to stay, "I want Lamp to print the map" does not. */
 export const saysKept = (one: string, others: ChiefAgent[], matter: string): boolean => REMOVES.test(plain(matter)) && saysWhatStays(one, matter) && (orderToOne(one, others, matter) === undefined || spares(one, others, matter))
 /** "Yes, but ask Lamp to keep the Christmas ones." */
@@ -171,7 +196,13 @@ export function withoutOrders(words: string, agents: ChiefAgent[], d: Pick<Decis
     const at = [0, ...[...one.matchAll(/,\s+/gu)].map(({ index, 0: gap }) => index + gap.length)].find((start) => isOrder(one.slice(start)))
     if (at === undefined) return [one]
     isLess = true
-    return at === 0 ? [] : [one.slice(0, at).replace(/,\s*$/u, '.')]
+    return at === 0 ? tailOf(one, others, matterOf(d))?.slice(1) ?? [] : [one.slice(0, at).replace(/,\s*$/u, '.')]
   })
-  return isLess ? `${begins}${kept.join(' ')}`.trim() : words
+  return isLess ? `${begins}${kept.map((one, at) => (at ? one : withoutJoin(one))).join(' ')}`.trim() : words
 }
+/** What has to be before it, or who has a word in it: "ask Lamp first", "wait for Lamp", "after Lamp has a copy", "Lamp should decide". */
+const BEFORE_IT = /(?:^| )(?:first|before|until|till|after|once|when|wait for|decides?|trước|sau khi|khi nào|chờ|đợi|quyết)(?= |$)/u
+/** "Let Lamp check them first", behind a yes: the yes hangs on it, and "Delete them" had gone alone (2027-01-01). */
+export const hangsOn = (words: string, others: ChiefAgent[], matter: string): boolean => { const does = plain(orderToOne(words, others, matter)?.words ?? ''); return hasToDo(words, others) || IS_BEFORE.test(does) || (BEFORE_IT.test(does) && OF_THOSE.test(does)) }
+/** [words] name one of [others], and are of the question that is open all the same: a part that stays for it, or what has to be before it. Taken for that one's they were left out, and two yeses deleted it all (2027-01-01). */
+export const limitsByOther = (words: string, others: ChiefAgent[], matter: string): boolean => !/\?\s*$/u.test(words) && mentioned(others, words).some(({ score }) => score >= NAMED) && orderToOne(words, others, matter) === undefined && (saysWhatStays(words, matter) || BEFORE_IT.test(plain(words)))

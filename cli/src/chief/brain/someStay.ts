@@ -3,7 +3,7 @@
  * they are asked which, and only what they name then goes into what is read back.
  */
 import { doubts, isOrder, isQuestion, isYesOrNo, plain, type Tongue } from './heard.js'
-import { behindAnswer, isCondition, isOwnDay, keepsPart, limitsIt, lowered, notThose, REMOVES, staysOf } from './second.js'
+import { behindAnswer, isCondition, isOfDay, keepsPart, limitsIt, lowered, notThose, REMOVES, staysOf } from './second.js'
 import { whatStaysSaid } from './speech.js'
 import { isWait } from './opening.js'
 
@@ -50,7 +50,7 @@ export function namesPart(words: string, of: string): boolean {
 /** What they say to "Which ones should stay?", as it stands behind the order: "but keep the wedding" of "The wedding.". Undefined: it names none. */
 export function keptOf(heard: string, of: string, tongue: Tongue): string | undefined {
   const said = behindAnswer(heard).trim().replace(/[\s.!…]+$/u, '').replace(/,? (?:please|thanks|thank you|nhé|nha|ạ)$/iu, ''), isVi = tongue === 'vi'
-  if (said === '' || isYesOrNo(heard) || isQuestion(heard) || isWait(heard) || doubts(heard) || isOwnDay(plain(said)) || keepsAll(heard) || keepsNone(heard) || namesNoPart(said, of)) return undefined
+  if (said === '' || isYesOrNo(heard) || isQuestion(heard) || isWait(heard) || doubts(heard) || isOfDay(said, of) || keepsAll(heard) || keepsNone(heard) || namesNoPart(said, of)) return undefined
   // "Only the ski trip can go."
   const goes = REMOVES.test(plain(of)) ? /^(?:(?:only|just) )?(.+?) (?:can|may|could|should) go$/iu.exec(said)?.[1] : undefined
   if (goes !== undefined) return `but only ${lowered(goes)}`
