@@ -927,3 +927,33 @@ describe('a no and an order for another in one breath: the no is the answer, and
     await say(words); expect(went()).toEqual([])
   })
 })
+
+/** "Delete the 12 old recipes?" "The neighbor is waiting for the pie." "Then the recipes stay for now." "Yes.": that yes had brought the delete, six of eight times with real models (2027-01-02). It is to what Chief said last. */
+describe('a yes to Chief\'s own "they stay for now"', () => {
+  const RECIPES = ['Delete the 12 old recipes?', ['Delete them', 'Keep them']] as const, VI = ['Xoá 12 công thức cũ nhé?', ['Xoá đi', 'Giữ lại']] as const
+  const readBy = (way: string): void => { readsIt = () => ({ options: way === 'yes' ? [0.97, 0.01] : [0.02, 0.02], ways: { own: way === 'own' ? 0.95 : 0.01, later: 0, over: 0, else: way === 'else' ? 0.95 : 0.01 } }) }
+  const STAY = [
+    [RECIPES, 'The neighbor is waiting for the pie.', 'Then the recipes stay for now, the pie comes first.', 'Yes.'], [RECIPES, 'The neighbor is waiting for the pie.', 'The pie comes first, then. The recipes can wait.', 'Yes.'],
+    [RECIPES, 'The oven is still hot.', "I'll leave them for now.", 'Okay.'], [RECIPES, 'My sister is at the door.', 'We keep the recipes until you are back, then.', 'Yes, please.'], [RECIPES, 'The oven is still hot.', 'Nothing gets deleted for now.', 'Yeah.'],
+    [VI, 'Hàng xóm đang đợi cái bánh.', 'Vậy mấy công thức cứ để đó đã, làm bánh trước.', 'Ừ.'], [VI, 'Hàng xóm đang đợi cái bánh.', 'Vậy tạm giữ lại mấy công thức cũ.', 'Vâng.'], [VI, 'Lò còn nóng.', 'Vậy chưa xoá công thức nào cả.', 'Ừ, được.'],
+  ] as const
+  it.each(STAY.flatMap((one) => ['yes', 'else', 'own'].map((way) => [...one, way] as const)))('%j "%s" "%s" "%s", read as %s: nothing goes, nothing of it is read back, and it stays open', async ([question, options], remark, stays, yes, way) => {
+    const id = asks(shop, question, [...options], { yes: 0, no: 1 }); await reads(id); isWeighty = true; readBy('else'); reply = stays
+    expect(await say(remark)).toContain(stays.split('.')[0]!)
+    readBy(way); reply = 'All right.'
+    const said = await say(yes)
+    expect([went(), decisions.get(id)]).toMatchObject([[], { how: 'later', until: expect.any(String) }]); expect(said).toMatch(options[0] === 'Xoá đi' ? /^.*hỏi lại.*\.$/ : /^.*(?:again|back).*\.$/)
+  })
+  it.each([
+    [RECIPES, 'The neighbor is waiting for the pie.', 'Shop is still waiting for your word on the recipes.', 'Yes.'], [RECIPES, 'The neighbor is waiting for the pie.', 'The pie can wait.', 'Yes.'], [RECIPES, 'Are they old?', 'They are all from last year.', 'Yes.'],
+    [['Keep the shop open tonight?', ['Keep it open', 'Close it']], 'The street is full.', 'Then the shop stays open.', 'Yes.'],
+  ] as const)('%j "%s" "%s" "%s" is to the question, as before', async ([question, options], remark, answer, yes) => {
+    await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); isWeighty = /delete/i.test(question); readBy('else'); reply = answer; await say(remark)
+    readBy('yes'); reply = 'All right.'
+    const said = await say(yes); expect(went().length > 0 || /\?$/.test(said)).toBe(true)
+  })
+  it('and "Delete them." there still wants the delete', async () => {
+    await reads(asks(shop, RECIPES[0], [...RECIPES[1]], { yes: 0, no: 1 })); isWeighty = true; readBy('else'); reply = 'Then the recipes stay for now.'; await say('The neighbor is waiting for the pie.')
+    readBy('yes'); const heard = [await say('Delete them.'), await say('Yes.')]; expect([heard.join(' '), decisions.open().length]).toEqual([expect.stringMatching(/Should I ask Shop to delete the 12 old recipes/), 1])
+  })
+})

@@ -8,7 +8,7 @@ import { takesOne, answerAskedWhy } from '../thatOne.js'
 import { asksOfOne, isAllNamed, otherWay, asksWhatOther, askedForSaid, otherSaid, isAllTold, isOfLast, meantOf, pickedSaid, picksOf, pointedAt, pointsAt, whichOneSaid, twoIn } from '../thatOne.js'
 import type { Decision, Mode } from '../../types.js'
 import { asHeard, takes } from '../../decide/advice.js'
-import { argues, isWithAnother, isYesPastNod, isPlainYes, isYesTo } from '../anew.js'
+import { argues, leavesAsIs, isWithAnother, isYesPastNod, isPlainYes, isYesTo } from '../anew.js'
 import { isGrave } from '../../decide/final.js'
 import { yesTo } from '../../decide/yesTo.js'
 import { asksMode, MODE_SAID } from '../../decide/mode.js'
@@ -1627,6 +1627,8 @@ export function openByCode(talk: Talking): ByCode {
       // "Pay them?" of Walnut's, "Yes, ask Harbor.": that went round in circles (2027-01-01). Harbor is to do it, and they hear just that. Where the question speaks of Harbor itself it is the answer.
       // So it is behind what was read back for the one that asks: "No, Harbor should pay that.".
       const ofIts = asked && turn.second?.agents.every((id) => id === asked.agent) && (turn.stands.offer === undefined || turn.stands.offer.decision === asked.id) && !turn.stands.crowd
+      // "Delete the 12 old recipes?" "The neighbor is waiting for the pie." "Then the recipes stay for now." "Yes.": that brought the delete, six of eight times (2027-01-02). It is a yes to what Chief said last.
+      if (asked?.yes !== undefined && !isIdea(asked) && !turn.forRoom && !turn.isWhose && isYes(heard) && isYesOrNo(heard) && !isNo(heard) && isYesOrNo(turn.whole ?? heard) && leavesAsIs(turn.before, asked)) { turn.code.push('a yes to what Chief said last, that it stays for now: that is none to the question'); return putOff(turn, asked, did) }
       const isWho = /^(?:who should do it|ai làm việc đó) /u.test(plain(turn.before))
       // "Let Lamp do it, and keep quiet for an hour.": a reader took that for no answer, and the act was left to the model, which did it in two of four (2027-01-01). It is seen here without the quiet, which begins with it.
       const quiet_ = asked && turn.hush === undefined && turn.quietAfter === undefined && !turn.isLast ? quietWish(turn.whole ?? heard, talk.now(), `${turn.before} ${asked.question} ${asked.options.join(' ')}`) : undefined
@@ -3026,8 +3028,8 @@ export function openByCode(talk: Talking): ByCode {
     const said_ = saidLast && waitsYet(saidLast, [...talk.underWay.values()].filter(({ asks }) => asks).map(({ agent }) => talk.nameOf(agent)), talk.tongue, turn.unsent ?? talk.talking?.canceled)
     // "Later." "I'll ask again in an hour." "What was it?" is of what was put off.
     const theirLast = asksWhatItWas(heard) && !said_?.includes('?') ? talk.past.findLast((one) => one.heard !== '') : undefined
-    const putOff = theirLast && talk.decisions.all().findLast((d) => d.how === 'later' && isOpen(d) && Date.parse(d.called ?? d.t) >= Date.parse(theirLast.t))
-    if (putOff) return did('they ask what it was that they had put off: it is put to them again', () => talk.askWhether(turn, putOff, true))
+    const hadPutOff = theirLast && talk.decisions.all().findLast((d) => d.how === 'later' && isOpen(d) && Date.parse(d.called ?? d.t) >= Date.parse(theirLast.t))
+    if (hadPutOff) return did('they ask what it was that they had put off: it is put to them again', () => talk.askWhether(turn, hadPutOff, true))
     if (asksAgain(heard) && saidLast && !said_) return did('they want it said again: that is over by now', () => talk.finish(turn, talk.talking?.canceled ? '' : arrived()))
     if (asksAgain(heard) && said_) {
       turn.spoken = true

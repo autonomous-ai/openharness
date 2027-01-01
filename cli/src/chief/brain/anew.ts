@@ -18,6 +18,19 @@ const SAYS_YES = /^(?:yes|yep|yup|yeah|okay|ok|sure|có|ừ)(?= )/u
 const PLAIN_YES = /^(?:yes|yeah|yep|yup|có|ừ+|ừa|vâng|dạ)(?: (?:yes|yeah|yep|vâng|ừ|dạ|ạ|nhé|nha|em|please))*$/u
 /** A yes and no word beside it. */
 export const isPlainYes = (words: string): boolean => PLAIN_YES.test(plain(words))
+const WHILE = '(?:$|for (?:now|today|tonight|the moment|a while)|until|till|then|first|as (?:it|they)|where (?:it|they)|untouched|alone|be$|put$|here$|too$)'
+/** "The recipes stay for now", "the recipes can wait", "I'll leave them for now", "nothing gets deleted for now", and "they stay in the bin for a month" is none. */
+const LEFT = [
+  new RegExp(`(?:^| )(?:stays?|remains?) ?${WHILE}`, 'u'), /(?:^| )(?:can|could|will|may|ll|should) (?:all |just |still )?wait(?! for (?:you|your)(?: |$))(?= |$)/u, new RegExp(`(?:^| )(?:(?:i|we)(?: ll| will)?|let s) (?:just )?(?:leave|keep) (?:\\S+ ){0,4}?\\S+ ?${WHILE}`, 'u'),
+  /(?:^| )(?:nothing|none|not|no|won t|don t|isn t|aren t) .*(?:delet|remov|eras|clear|drop|thr[eo]w|wip|trash|clean|paid|pay|sent|send|publish)\S* (?:.* )?(?:for now|until|till|today|tonight|first)(?= |$)/u,
+  /(?:^| )(?:cứ|tạm|vẫn|hãy|thì) (?:\S+ )?(?:để (?:đó|lại|yên|nguyên)|giữ)(?= |$)|(?:^| )(?:để (?:đó|lại|yên)|giữ (?:lại|nguyên)) (?:.* )?(?:đã|cái đã|hẵng|trước mắt)$|(?:^| )(?:chưa|không|khoan|đừng) (?:vội )?(?:xóa|xoá|gỡ|bỏ|dọn|gửi|trả|đăng)(?= ).*(?: cả| đã| vội| hết| đâu)$/u,
+]
+const NAMES_IT = /(?:^| )(?:they|them|it|that|those|these|everything|nothing|none|nó|chúng|tất cả|(?:mấy cái|việc|chuyện|cái) (?:đó|này))(?= |$)/u
+/** Chief [said] last that what [open] asks to do is left as it is for now. Where staying is what its yes does ("Keep the shop open?") that is its yes. */
+export const leavesAsIs = (said: string, open: Open & { spoken: string }): boolean => {
+  const its = `${open.question} ${open.spoken} ${open.options.join(' ')}`, left = (one: string): boolean => LEFT.some((form) => form.test(one))
+  return !said.includes('?') && !/(?:^| )(?:stay|keep|leave|remain|wait|giữ|để lại|chờ|đợi)(?= |$)/u.test(plain(`${open.question} ${open.options[open.yes ?? 0] ?? ''}`)) && sentences(said).flatMap((one) => one.split(/[,;:]\s+/u)).map(plain).some((one) => left(one) && (NAMES_IT.test(one) || shares(one, its)))
+}
 type Told = { past: ReadonlyArray<{ t: string; sent?: ReadonlyArray<{ ok: boolean; decision?: string; went?: string }> }>; nodded?: string }
 type Open = { id: string; question: string; options: string[]; yes?: number }
 const ASKS_HOW = /^(?:how|whether|if|what|why|when|where|which|who|làm sao|làm thế nào|có nên|vì sao|tại sao|khi nào)(?= |$)/u
