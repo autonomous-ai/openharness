@@ -1371,7 +1371,8 @@ Chief to devices:
   A name is of no language: "Shop nhé." leaves the talk in the one it is in.
 - **A question beside an order** ("How many tests are red? And tell Lamp to go on.") is answered once the order went, also where the model looked it up in the same breath. Where nobody
   has said it, "Shall I ask Lamp?" is of that question alone: a yes sends it, and never the order again. Where the order is read back
-  first, the question is answered behind their yes.
+  first, the question is answered before that (`Turn.answer`, `brain/talk/says.ts`): "It closes at six. Should I ask Garden to publish the map?" The model's answer is waited for only where they asked something, for 2.5 s at most; what
+  its sources do not bear out, or what is of the order, is not said. Where a word of the order may have been heard wrong, it is answered behind their yes.
 - **An order that the model asks back about** ("Which one, web in shop or web in bakery?") is the model's to finish: it has their next words with the order that
   stood before them, and calls `tell` with both. Code reads of those words only whether they ask something of their own (`asksOwn` in `brain/plain.ts`): "How is the
   bakery?", "Tell me about the bakery", "And the bakery?". That is answered, the order goes to nobody, and no "yes" after it sends it.

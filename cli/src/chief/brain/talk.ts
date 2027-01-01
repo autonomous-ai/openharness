@@ -1254,11 +1254,16 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // Their words, or the rest of them, to a question: each is read once.
     if (reads) turn.reading = (d) => talk.readingOf(turn, d)
     turn.sinceAsked = (d) => sinceOwn(talk.since(turn, d), d.agent)
+    // While the model still writes: one question, and before it what they asked beside their order (says.ts finish).
+    const asks = (doing: () => Promise<void>): void => {
+      turn.isAsking = true
+      turn.asking = doing()
+      turn.asking.catch(() => { /* told where it is waited for */ })
+    }
     turn.onUnread = (d, goes, reading, to) => {
       if (turn.spoken || turn.asking) return
       turn.code.push(`a second reader takes their words for ${readingSaid(reading, d.options)}: nothing is sent, and they are asked`)
-      turn.asking = talk.askUnread(turn, d, goes, mostly(reading), to)
-      turn.asking.catch(() => { /* told where it is waited for */ })
+      asks(() => talk.askUnread(turn, d, goes, mostly(reading), to))
     }
     turn.onHeld = (how, { agents, decision, option, message, words }) => {
       if (turn.spoken || turn.asking) return
@@ -1266,12 +1271,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       turn.code.push(how === 'hold' ? 'they do not want it told now: nothing is sent, and it stays open' : how === 'later' ? 'they want it told another time: nothing is sent, and they are asked whether it is to go now' : 'nobody can tell whether they want that sent now: nothing is sent, and they are asked')
       const isShort = d && option !== undefined && tongueOf(d.options[option]!) === talk.tongue && bareOption(d.options[option]!).length <= BACK_LETTERS
       const order = message === undefined ? undefined : agents.length === 1 ? { offer: { agent: agents[0]!, words: message } } : { crowd: { agents, message, words } }
-      turn.asking = how === 'later' && order ? talk.finish(turn, tellNowSaid(who, message!, talk.tongue), { ...order, heardBySession: true })
+      asks(() => how === 'later' && order ? talk.finish(turn, tellNowSaid(who, message!, talk.tongue), { ...order, heardBySession: true })
         : how !== 'unsure' ? talk.finish(turn, notToldSaid(who, talk.tongue), { heardBySession: true })
           : isShort ? talk.finish(turn, sendsSaid(d.options[option]!, who, talk.tongue), { asks: d.id, put: { of: d.id, option, how: 'back' }, heardBySession: true })
             : agents.length === 1 ? talk.finish(turn, tellSaid(who[0]!, message ?? words, talk.tongue), { offer: { agent: agents[0]!, words: message ?? words, ...(d && { decision: d.id }) }, heardBySession: true })
-              : talk.finish(turn, crowdSaid(agents.length, message ?? words, talk.tongue), { crowd: { agents, message: message ?? words, words }, heardBySession: true })
-      turn.asking.catch(() => { /* told where it is waited for */ })
+              : talk.finish(turn, crowdSaid(agents.length, message ?? words, talk.tongue), { crowd: { agents, message: message ?? words, words }, heardBySession: true }))
     }
     turn.holdsOrder = () => talk.hasOrder(turn)
     turn.isAskedBack = (ids, message) => {
@@ -1289,27 +1293,23 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       if (turn.spoken || turn.asking) return
       // What is left of their words is an order to another: what waits is not put again for that, and the order had been gone.
       if (turn.orderToOne && its.every(({ agent }) => agent !== turn.orderToOne!.agent)) { turn.code.push('that is an order to another agent, and no answer: nothing is sent for it'); return }
-      turn.asking = talk.askWhichOpen(turn, its)
-      turn.asking.catch(() => { /* told where it is waited for */ })
+      asks(() => talk.askWhichOpen(turn, its))
     }
     turn.onEither = (d) => {
       if (turn.spoken || turn.asking) return
       turn.code.push('that may be to the question, or to what Chief had said that it would do: nothing is sent, and they are asked which')
-      turn.asking = talk.askOptions(turn, d, true)
-      turn.asking.catch(() => { /* told where it is waited for */ })
+      asks(() => talk.askOptions(turn, d, true))
     }
     turn.onAsked = (order, d) => {
       if (turn.spoken || turn.asking) return
       // "Ben has not paid yet." "Got it. Still open: …?" "Yes.": it was heard, so they need not say it all again: it is read back with that.
       const option = !order && d?.yes !== undefined && !isIdea(d) && turn.last && saysStillOpen(turn.before) ? d.yes : undefined, words = option === undefined ? undefined : d!.options[option]!
-      turn.asking = words !== undefined ? talk.askSecond(turn, { key: keyOf([d!.agent], words, d!.id), agents: [d!.agent], words, decision: d!.id, option }) : order ? talk.askHeld(turn, order, d) : talk.sayNotIn(turn, d)
-      turn.asking.catch(() => { /* told where it is waited for */ })
+      asks(() => words !== undefined ? talk.askSecond(turn, { key: keyOf([d!.agent], words, d!.id), agents: [d!.agent], words, decision: d!.id, option }) : order ? talk.askHeld(turn, order, d) : talk.sayNotIn(turn, d))
     }
     turn.onBroke = (d, why) => {
       if (turn.spoken || turn.asking) return
       turn.code.push(`${why}: nothing is sent, and they are asked it again`)
-      turn.asking = talk.finish(turn, d.spoken, { asks: d.id, heardBySession: true })
-      turn.asking.catch(() => { /* told where it is waited for */ })
+      asks(() => talk.finish(turn, d.spoken, { asks: d.id, heardBySession: true }))
     }
     /** What else they ordered in that breath goes meanwhile, and they hear of it before the question: behind that, nothing was said of it any more. */
     const othersFirst = async (): Promise<void> => {
@@ -1330,8 +1330,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       // One question at a time: that there is another is said with it, or it would be lost without a word.
       if (turn.asking) return void turn.onWaits?.(second)
       turn.seconds = { of: turn.calls, all: [second] }
-      turn.asking = othersFirst().then(() => talk.askSecond(turn, second))
-      turn.asking.catch(() => { /* told where it is waited for */ })
+      asks(() => othersFirst().then(() => talk.askSecond(turn, second)))
     }
     talk.current = turn
     talk.letBe()

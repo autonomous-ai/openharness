@@ -752,6 +752,14 @@ export function openByModel(talk: Talking): ByModel {
     const leaves = async (why: string): Promise<void> => {
       await talk.leave(turn, { as: 'room', why: `${why}: ${turn.clip ? 'the clip ends, and the talk with it' : 'nothing is said, and they are not listened to for longer'}`, ends: true })
     }
+    /** Those of [says] that are so by what it was told. */
+    const bearsOut = async (says: string[]): Promise<string[]> => (says.length && talk.bears ? await talk.bears({ asked: heard, told: [...talk.brief.sources(asked), written.join('\n'), ...turn.found ?? []], sentences: says }, signal) : [])
+    let isWritten: (text: string) => void = () => {}
+    const asksToo = asksWith(), writes = new Promise<string>((done) => { isWritten = done })
+    if (asksToo !== undefined) turn.answer = async () => {
+      const its = mentioned(talk.reader.agents(), heard).reduce((words, one) => words.replaceAll(one.heard, ' '), plain(sentences(heard).filter((one) => !asksToo.includes(one)).join(' ')))
+      return (await bearsOut(sentences(await writes).filter((one) => !one.endsWith('?') && !shares(one, its)))).join(' ')
+    }
     let reply: Awaited<ReturnType<typeof ask>>
     // Who wants to know something is answered from what stands before the model, with no tool: the first sentence is there within a second.
     turn.isPlain = turn.points !== undefined || wantsAnswer(heard, asked !== undefined) && !acting && !maybe && !turn.mayBeCall && !turn.earlier && !pastQuestion
@@ -763,6 +771,9 @@ export function openByModel(talk: Talking): ByModel {
       code.push('Claude Code ended in the middle: a new one was told everything, and asked again')
       reply = await ask(talk.brief.compose(turn, { ...talked(), unheard: talk.past.slice(-EXCHANGES) }).text)
     }
+    isWritten(reply.text)
+    // A question that code is making comes first: what the model wrote had gone out in its place, where an order of the same breath was sent on the way.
+    await turn.asking
     // What is not for Chief, or has its answer from code, has none here.
     early?.comes()
     // What is said only once it is whole has its voice made as well: they wait for the microphone, and not for that behind it.
@@ -858,8 +869,6 @@ export function openByModel(talk: Talking): ByModel {
     const isBesideIt = (text: string): boolean => !questionsIn(text) && !ASKS_HOW_IT_STANDS.test(plain(heard)) && !shares(text, mentioned(talk.reader.agents(), heard).reduce((words, one) => words.replaceAll(one.heard, ' '), plain(heard)))
     /** [text] asks about that order. What waits for them is no answer to it: they gave one to Shop, heard the question of Bakery once more, and Shop got nothing (2026-12-31). */
     const asksOfOrder = (text: string): boolean => { const asks = questionsIn(text); return asks !== '' && !asksTheirs(text) && talk.decisions.open().every((d) => !talk.isItsQuestion(d, asks) && !nearTo([d], asks, 2).length) && asks !== questionsIn(turn.before) }
-    /** Those of [says] that are so by what it was told. */
-    const bearsOut = async (says: string[]): Promise<string[]> => (says.length && talk.bears ? await talk.bears({ asked: heard, told: [...talk.brief.sources(asked), written.join('\n'), ...turn.found ?? []], sentences: says }, signal) : [])
     /** What they ordered beside their question: all they said, without a plain question at its end. One that names an agent, or asks for something to be done, stays. */
     const ordered = (): string => {
       const all = sentences(heard), isPlain = (one: string): boolean => one.endsWith('?') && !isOrder(one) && !asksNicely(one) && !mentioned(talk.reader.agents(), one).length
@@ -886,6 +895,7 @@ export function openByModel(talk: Talking): ByModel {
       code.push('one of several has not got what is for it: they are asked for that')
       // What cannot be read back as one is asked one after the other (askSecond).
       const agents = all === undefined ? left[0]!.agents : left.flatMap((one) => one.agents)
+      turn.isAsking = true
       await talk.askSecond(turn, { key: keyOf(agents, words_), agents, words: words_ })
       return true
     }
@@ -929,8 +939,6 @@ export function openByModel(talk: Talking): ByModel {
       await talk.finish(turn, said, { ...(agents.length === 1 ? { offer: { agent: agents[0]!, words: message, isLeft: true as const } } : { crowd: { agents, message, words: heard } }), heardBySession: true })
       return true
     }
-    // A question that code is making comes first: what the model wrote had gone out in its place, where an order of the same breath was sent on the way.
-    await turn.asking
     if (await asksOwed() || await asksLeft()) return
     // It hands over what it would have an agent told: code asks that. To an answer or an order of theirs that nothing was done with nothing else is said.
     // Beside an order that is found in their words it is of their question: it is asked for the order once more first, below.

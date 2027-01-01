@@ -1,0 +1,95 @@
+/** A question of theirs beside an order that code asks about first: they hear the answer, and then what code asks. It had been lost without a word. Made-up sentences. */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Book } from '../shared/book.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery, type Delivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import type { AskOptions, Calls } from './session.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, voices: number, clock: number, tells: Array<[to: string, message: string]>, writes: string, writesMs: number, isBorne: boolean, isSure: boolean, tookMs: number
+beforeEach(async () => {
+  clock = Date.now(); voices = 0; tells = []; writes = ''; writesMs = 0; isBorne = true; isSure = true
+  const now = (): number => clock, book = new Book(folder(), now)
+  reader = new FakeReader(now); devices = new FakeDevices()
+  for (const name of ['garden', 'bakery', 'docs']) reader.add(name)
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
+  delivery = openDelivery({ reader, decisions, devices, lasts: async ({ chosen }) => /publish|delete|đăng|xóa/iu.test(chosen), settles: async () => (isSure ? 'send' : 'unsure'), fits: async () => 'so' })
+  const ask = async (_: string, options?: AskOptions): Promise<{ text: string; tokens: number }> => {
+    const some = tells, text = writes
+    tells = []; writes = ''
+    if (some.length) {
+      const calls: Calls = { all: some.map(() => ({ name: 'tell', input: {} })), whole: Promise.resolve(), begun: 0 }
+      options?.onCalls?.(calls)
+      for (const [to, message] of some) { calls.begun++; await delivery.tell(talk.turn(), { agents: to.split(','), message, words: talk.turn()!.heard }); calls.over = (calls.over ?? 0) + 1; calls.onOver?.() }
+    }
+    if (writesMs) await new Promise((done) => setTimeout(done, writesMs))
+    return { text: `<say>${text}</say>`, tokens: 1 }
+  }
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, limits: { word: 4_000, known: 10_000, looks: 8_000, answer: 25_000, judged: 5_000, quick: 300, still: 6_000 }, log: () => {}, now, whom: async () => 4, session: { ask, close: async () => {} }, reads: async () => undefined, bears: async ({ sentences }) => (isBorne ? [...sentences] : []) })
+  talk.line({ touch: 'talk' })
+})
+afterEach(async () => { await talk.close(); decisions.stop() })
+const say = async (text: string): Promise<string> => {
+  const from = devices.clips.length, ends = devices.ends + devices.missed, last = devices.clips.at(-1)
+  if (last) talk.line({ said: { id: last.id!, ok: true } })
+  clock += 2_000
+  const at = performance.now()
+  talk.line({ heard: { id: `v${++voices}`, text } })
+  await devices.until(() => devices.clips.length > from || devices.ends + devices.missed > ends)
+  tookMs = performance.now() - at
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  return devices.clips.slice(from).map((clip) => clip.text.replace(/\[\w+\] ?/g, '')).join(' ')
+}
+const went = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]!}`).sort()
+
+const MAP: [string, string] = ['garden', 'Publish the trail map.'], MENU: [string, string] = ['bakery', 'Publish the muffin menu.'], SIX = 'It closes at six.'
+describe('an answer beside what code asks first', () => {
+  it.each([
+    ['When does the shop close? And tell garden to publish the trail map.', SIX], ['Tell garden to publish the trail map. And when does the shop close?', SIX],
+    ['What is the capital of Peru? And ask garden to publish the trail map, please.', 'Lima is the capital of Peru.'],
+  ].flatMap(([heard, answer]) => [`${answer} Shall I have garden publish the trail map?`, answer!].map((wrote) => [heard!, wrote, answer!] as const)))('%s, where the model writes "%s"', async (heard, wrote, answer) => {
+    tells = [MAP]; writes = wrote
+    const said = await say(heard)
+    expect([said, went()]).toEqual([`${answer} Should I ask garden to publish the trail map?`, []])
+    // They have heard it: their yes brings it no second time, also where the model would say it again.
+    writes = answer
+    const then = await say('Yes.')
+    expect([then, went()]).toEqual(['Told garden: publish the trail map.', ['garden: Publish the trail map.']])
+  })
+  it('in Vietnamese as well', async () => {
+    tells = [['garden', 'Đăng bản đồ.']]; writes = 'Sáu giờ đóng cửa.'
+    const said = await say('Mấy giờ tiệm đóng cửa? Với lại bảo garden đăng bản đồ.')
+    expect([said, went()]).toEqual(['Sáu giờ đóng cửa. Bảo garden đăng bản đồ, đúng không?', []])
+  })
+  it.each([[[]], [[MAP]]])('of two orders, where the model calls for %j alone', async (some) => {
+    tells = some as typeof tells; writes = `${SIX} Is that a yes to both?`
+    const said = await say('When does the shop close? And tell garden to publish the trail map and bakery to publish the muffin menu.')
+    expect([said, went()]).toEqual([`${SIX} Should I ask garden to publish the trail map, and bakery to publish the muffin menu?`, []])
+  })
+  it('of two orders both are in the question behind it', async () => {
+    tells = [MAP, MENU]; writes = SIX
+    const said = await say('When does the shop close? And tell garden to publish the trail map and bakery to publish the muffin menu.')
+    expect([said, went()]).toEqual([`${SIX} Should I ask garden to publish the trail map, and bakery to publish the muffin menu?`, []])
+  })
+  it('an everyday order that one judge is not sure of is asked behind it as well', async () => {
+    isSure = false; tells = [['garden', 'Print the trail map.']]; writes = SIX
+    const said = await say('When does the shop close? And tell garden to print the trail map.')
+    expect([said, said.startsWith(SIX), said.endsWith('?'), went()]).toEqual([said, true, true, []])
+  })
+  it('what nothing bears out is not said, and the question comes alone', async () => {
+    isBorne = false; tells = [MAP]; writes = SIX
+    expect(await say('When does the shop close? And tell garden to publish the trail map.')).toBe('Should I ask garden to publish the trail map?')
+  })
+  it('a model that takes too long holds up nothing', async () => {
+    writesMs = 1_500; tells = [MAP]; writes = SIX
+    const said = await say('When does the shop close? And tell garden to publish the trail map.')
+    expect([said, tookMs < 1_200]).toEqual(['Should I ask garden to publish the trail map?', true])
+  })
+  it('where they asked nothing beside it nobody waits for the model, and nothing of it is said', async () => {
+    writesMs = 250; tells = [MAP]; writes = SIX
+    const said = await say('Tell garden to publish the trail map.')
+    expect([said, tookMs < 200]).toEqual(['Should I ask garden to publish the trail map?', true])
+  })
+})

@@ -41,7 +41,7 @@ import { LIKELY } from '../toWhom.js'
 import { placeChosen } from '../readOut.js'
 import { restOf } from '../saidWhom.js'
 import { namesNoPart } from '../someStay.js'
-import { andKnowsSaid, INSIDE, bareOption, askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, alongSaid, besideSaid, wentSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, offersToDo, askingSaid, bothSaid, few, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat, withYes, sendItSaid, nothingWentSaid, list } from '../speech.js'
+import { andKnowsSaid, INSIDE, bareOption, askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, alongSaid, besideSaid, wentSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, offersToDo, askingSaid, bothSaid, few, FEW, MOST_WHOLE, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat, withYes, sendItSaid, nothingWentSaid, list } from '../speech.js'
 import { OF_THAT } from './asksBack.js'
 import { GOT, MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
@@ -677,8 +677,22 @@ export function openSays(talk: Talking): Says {
     const so = await talk.claims?.({ said: heard, sentences: says }, turn.signal).catch(() => [])
     return so !== undefined && so.length < says.length
   }
+  /** What [says] says, or nothing once that takes too long. */
+  const inQuick = (turn: Answering, says: Promise<string>): Promise<string> => new Promise((done) => {
+    const late = setTimeout(() => done(''), talk.limits.quick)
+    turn.release.push(() => clearTimeout(late))
+    void says.catch(() => '').then((its) => { clearTimeout(late); done(its) })
+  })
   const finish = async (turn: Answering, said_: string, { heardBySession = false, isModels = false, mark, view, goesOn, told: gone = [], isTold = false, ends, busy, notNow, quiet, knows, ...stands }: { /** Whom it offers to ask had been asked for that very thing. */ knows?: true; heardBySession?: boolean; isModels?: boolean; mark?: Marked; view?: boolean; goesOn?: true; told?: string[]; isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; /** They want none now, and named no time. */ notNow?: true; quiet?: number } & Stands = {}): Promise<void> => {
     if (turn.spoken || turn.signal.aborted) return
+    // "When does the shop close? And tell Garden to publish the map.": the answer, where it is there in time, and then the question. It had been lost without a word (2027-01-01).
+    const { answer } = turn
+    if (answer && turn.isAsking && !isModels && said_.endsWith('?')) {
+      turn.answer = undefined
+      const letters = (stands.second ? MOST_WHOLE : MOST_LETTERS) - said_.length - 1, its = letters > 0 ? few(await inQuick(turn, answer()), { ...FEW, letters, clip: letters }) : ''
+      if (turn.spoken || turn.signal.aborted) return
+      if (its && its.length <= letters) said_ = `${its} ${said_}`
+    }
     const whole = mark && mark !== 'broken' ? talk.lostIn(turn, mark) : undefined
     if (whole) return await whole()
     // Asked whether that is to go to the other one now: with their yes the one that asked is told all the same (byCode.ts closeInstead).

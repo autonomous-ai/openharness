@@ -160,6 +160,10 @@ export interface Answering extends Turn {
   refused?: Stands['offer']
   /** They are being asked what a second reader was not sure of. */
   asking?: Promise<void>
+  /** That question is code's own, made before the model is through. */
+  isAsking?: true
+  /** They asked something beside an order: what the model answers to that, once it is written, and nothing of the order in it. It is heard before what code asks of the order. */
+  answer?: () => Promise<string>
   /** What waits of all that the model ordered in one message: the first is asked about. */
   /** How they want otherwise what was read back for several, each its own: what the model makes of it has that in it. */
   mustHave?: string
