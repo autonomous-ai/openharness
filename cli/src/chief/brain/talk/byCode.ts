@@ -45,7 +45,7 @@ import { afterPutOff, asksWhatSaid, asksOfItself, asksWhatsNew, BUSY_MS, busyUnt
 import { couldDo, wantsOf } from '../could.js'
 import { inTime } from '../orders.js'
 import { answersThem, justOf, isForMore, notItsAsker, saidYesToWhom, saysAllDo, talkOfWhom } from '../saidWhom.js'
-import { givenTo, CHANGE_MS, namesOther, othersNamed, yesOrNoIn, ordersOther, whomTold, takesYesBack, isLimit, isMoreOfIt, isOfTheYes, isToOther, limitNaming, yesAnd, onlyOther, yesForOther, answeredLately, whoSaid } from '../other.js'
+import { givenTo, givesPlainly, isGraveVerb, CHANGE_MS, namesOther, othersNamed, yesOrNoIn, ordersOther, whomTold, takesYesBack, isLimit, isMoreOfIt, isOfTheYes, isToOther, limitNaming, yesAnd, onlyOther, yesForOther, answeredLately, whoSaid } from '../other.js'
 import { matterOf, noAhead, orderToOne, othersThan, withoutOrders } from '../orderToOne.js'
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stillOpenSaid, stuckSaid, topicIn, wantsTopic } from '../picking.js'
 import { asksOfWork, asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
@@ -1496,6 +1496,12 @@ export function openByCode(talk: Talking): ByCode {
       if (isForAnother && gives!.isNotClear) return did('they want another one to do something of it, and not plainly all of it: they are asked who is to do it', () => talk.finish(turn, whoDoesSaid(talk.nameOf(asked!.agent), talk.nameOf(other), talk.tongue), { asks: asked!.id }))
       if (isForAnother && content(whole_s).length > 1) {
         const words = insteadWith(whole_s, gives!.more ?? (ofIts && turn.stands.offer ? limitOf(turn.stands.offer.words) : undefined), talk.tongue)
+        // "Fix the typo?" "Let Lamp take care of it.": everyday, that goes at once. What cannot be taken back is said back first, and so is all that does not plainly hand it over: "no Docs" had sent it to Docs.
+        if (givesPlainly(turn.whole ?? heard, talk.reader.agents()) && !isGraveVerb(order) && lastingOf(words) === undefined && lastingIn(asked!, asked!.yes, talk.namesIn(heard)) === undefined && await talk.delivery.whole(turn, { agents: [other], words }) === undefined) {
+          const given = turn.signal.aborted ? undefined : await talk.delivery.tell(turn, { agents: [other], isById: true, message: words, words: heard, isSure: true })
+          if (turn.asking) { await turn.asking; return true }
+          if (given?.ok) { closeInstead(turn, { agent: other, words, instead: asked!.id }); return sentThen(turn, 'they want it done by another one than the one that asks: it goes to that one', turn.rest || undefined, did) }
+        }
         return did('they want it done by another one than the one that asks: that is read back for the one they named', () => talk.askSecond(turn, { key: keyOf([other], words), agents: [other], words, instead: asked!.id }))
       }
       // "Yes, ask them.", and Chief had offered it in words of its own, or not at all: "ask them" went to Docs as the answer (2026-12-31).

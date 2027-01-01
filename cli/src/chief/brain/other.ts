@@ -41,6 +41,8 @@ const SAME_VERBS = [/^(?:pay|settle|trả|đóng|thanh)$/u, /^(?:delete|remove|e
 const DOES_A = /^(?:do|does|handles?|makes?|manages?|làm|lo|xử lý) (?:(?:the|all|of|this|that|việc|vụ|chuyện|cái) )*/u
 const AS_THING: Array<[RegExp, string]> = [[/^(?:delet(?:ing|ion)|remov(?:ing|al)|erasing|clearing(?: (?:up|out))?|clean(?:ing)? ?(?:up|out)?)(?= |$)/u, 'delete'], [/^(?:pay(?:ing|ments?)|settling)(?= |$)/u, 'pay'], [/^(?:publish(?:ing)?|publication|posting|releas(?:e|ing)|sending|sharing)(?= |$)/u, 'publish'], [/^(?=(?:xóa|dọn|trả|thanh toán|thanh tóan|đăng|gửi)(?: |$))/u, '']]
 const asVerb = (act: string): string => { const thing = act.replace(DOES_A, ''), way = thing === act ? undefined : AS_THING.find(([how]) => how.test(thing)); return way ? thing.replace(way[0], way[1]).trim() : act }
+/** To pay, delete or publish, by the word [act] begins with: "Trả đi.", whatever it is that is paid. To open a thing may show it to others: "The beta is ready. Open it?". */
+export const isGraveVerb = (act: string): boolean => SAME_VERBS.some((same) => same.test(spelt(act).split(' ')[0]!))
 /** One spelling for both places of the tone. */
 const spelt = (words: string): string => plain(words).replace(/oá(?= |$)/gu, 'óa').replace(/oà(?= |$)/gu, 'òa').replaceAll('uỷ', 'ủy')
 /** "I want Harbor to pay it.", "That's for Harbor.", "Việc đó của Sóng." And "give it to Harbor", which may be the thing itself: only behind a no, and not where it is to be sent. */
@@ -52,6 +54,12 @@ const UNIT = '(?:euros?|dollars?|bucks|pounds?|đô|đồng|euro|k|nghìn|ngàn|
 /** So much, and no more: "60", "60 dollars", "500 nghìn", "at most 60", "half". */
 const SO_MUCH = new RegExp(`^(?:(?:only|just|chỉ) )?((?:(?:at most|up to|no more than|tối đa|nhiều nhất) )?\\d[\\d ]*(?: ${UNIT})*|(?:at most |up to )?half|một nửa|phân nửa)(?: (?:only|thôi))?$`, 'u')
 const SMALL = /^(?:the|a|an|all|of|for|us|me|my|our|cái|hết|cả|please|now|only|chỉ|thôi)$/u
+/** "Let Lamp take care of it.", "Lamp should fix it.", "Để Lamp lo.": that Lamp is to do it stands there. A name with a yes or a no alone is none of that, as the ear may have got it wrong, and nothing behind a no is sure. */
+const HANDS_OVER = /^(?:(?:let|have|get) @ (?!know )\S|(?:i|we) (?:want|need|d like|would like) @ to |@ (?:should|must|has to|needs to|ought to) \S|(?:để|nhờ|bảo|kêu) @ (?!(?:đi|nhé|nha|ạ|em|luôn)(?: |$))\S)/u
+export function givesPlainly(words: string, agents: ChiefAgent[]): boolean {
+  const said = namedOne(words, agents)?.said, lead = said === undefined ? '' : LEAD.exec(said)?.[0] ?? ''
+  return said !== undefined && !NO_LEAD.test(lead) && HANDS_OVER.test(said.slice(lead.length))
+}
 /** To "Pay them?" of another agent: "Yes, ask Harbor.", "No, let Harbor pay it." and "Harbor pays it." have that done by Harbor. [order]: what would be done; [its]: the question and the option, whose
  *  verb they may say as well; [asker]: the one that asks, whom they may say it is not for. [more]: the other sum, or the time, they say with it. [isNotClear]: that one is to do something, and code
  *  cannot tell that it is all of that. [isFirst]: the name stands first, as in an answer that tells of it. Undefined: they name nobody or several, or only have that one asked or told of it. */
