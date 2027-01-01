@@ -512,12 +512,12 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       }
       // "Which of the two is further along?" was asked back, or answered of one that nobody had spoken of.
       const spoken = byPlace(turn.heard) ? inOrderOf(agents, talkOfWhom(turn)) : []
-      const just = /(?:^| )(?:tell|ask|remind) (?:it|them|that one)(?= )/u.test(plain(turn.heard)) ? justOf(agents, { heard: turn.heard, ...talkOfWhom(turn) }) : undefined, one = agents.find(({ id }) => id === just)
+      const just = justOf(agents, { heard: turn.heard, ...talkOfWhom(turn) }), one = agents.find(({ id }) => id === just)
       if (one) text += `"It" and "them" are ${nameOf(one.id)}, the one that was just spoken of: do not ask which.\n`
       const are = whomTheyMean(agents, { heard: turn.heard, ...talkOfWhom(turn) }), isOpen_ = are.agents.length > are.n
       if (turn.remark !== undefined && are.agents.length === are.n && are.n > 1) text += `"${turn.heard}" is for ${are.agents.map(nameOf).join(' and ')}, whom they just named: do not ask.\n`
       // Of two that they had named a moment ago the model asked "these two, or all six?" (2027-01-01).
-      const those = turn.remark === undefined ? justThose(agents, { heard: turn.heard, ...talkOfWhom(turn) }) : []
+      const those = turn.remark === undefined && !one ? justThose(agents, { heard: turn.heard, ...talkOfWhom(turn) }) : []
       if (those.length > 1) text += `Those whom they mean in "${turn.heard}" are ${those.map(nameOf).join(' and ')}, just spoken of, and no others: do not ask which.\n`
       // Of three it went to the one that the model picked: "do not ask" is only for what can be one alone.
       if (spoken.length > 1) text += `The agents that this talk was about, in the order they came up: ${spoken.map(nameOf).join(', ')}. ${spoken.length === 2 && !isOpen_ ? '"The first one", "the other one" and "the two" are said of these, unless their words are about a question or its options: say which by its name, and do not ask.' : '"The first one" and "the last one" go by that order: say which by its name. Where "the other one", "the two" or "both" may be more than one of these, ask which, with their names, and pick none.'}\n`
