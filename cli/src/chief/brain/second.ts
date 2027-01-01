@@ -64,6 +64,14 @@ export function limitOf(heard: string): string | undefined {
   if (isYes(head)) return said === '' || CHATTER.test(said) || (stopsShort(all) && !/ only$/u.test(said)) ? undefined : inside(then)
   return isNo(head) && (LIMITS.test(said) || saysWhen(then)) && !/^(?:but |nhưng )?(?:not|đừng|không)(?= )/u.test(said) ? inside(then) : undefined
 }
+/** What closes a limit and says nothing of it: "without seeds then", "only the kitchen, please". */
+const CLOSES = /(?:[\s,]+(?:then|please|thanks|thank you|chief|i guess|i think|vậy|thế|đi|nhé|nha|ạ|em))+$/iu, ARTICLES = /(?<= )(?:the|a|an|any) /gu
+/** [limit] is what [option] says itself, and no limit to it: "Without seeds then.", to "With seeds, or without?" It was read back to them, though they had only chosen (2027-01-01).
+ *  "Without one" is so of the option that goes without. */
+export function isInOption(option: string, limit: string): boolean {
+  const bare = (text: string): string => ` ${plain(text)} `.replace(ARTICLES, ''), its = bare(option), said = bare(limit.replace(CLOSES, '')), [, leads] = /^ (without|except|only|just) (?:one|it|them|that|those|these) $/u.exec(said) ?? []
+  return its.includes(said) || (leads !== undefined && its.includes(` ${leads} `))
+}
 const LEADS_IN = /^(?:(?:and|but|only|just|yes|no|và|nhưng|mà|chỉ)(?: |$))*/u
 /** Behind these a whole sentence comes, or one of [SHORTLY]: "if possible". Behind [OF_TIME] a time or a thing may come as well: "after lunch". */
 const OF_SENTENCE = /^(?:when|whenever|if|once|unless|while|as long as|as soon as|provided|chừng nào|khi nào|khi|nếu|miễn là|miễn)(?= |$) ?/u
