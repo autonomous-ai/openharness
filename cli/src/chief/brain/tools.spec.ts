@@ -402,7 +402,7 @@ describe('Think', () => {
     const at = (text: string): string => `${text} (${stamp(Date.now())})`
     await use('think', 'write_page', { project: 'Gamma', text: [at('Berths are paid by card'), at('The calendar of free berths is being built'), at('The sign-in is broken for two skippers')].join('\n') })
     const { text } = await use('think', 'write_page', { project: 'gamma', text: [at('The calendar of free berths is done'), at('The sign-in works again for both skippers')].join('\n') })
-    expect(text).toBe(`Written. This stood there and is given no more:\n- ${at('Berths are paid by card')}\nWhere it still holds, write the project again with it beside the others.`)
+    expect(text).toBe(`Written. This stood there and is given no more:\n- ${at('Berths are paid by card')}\nWhere it still holds, write the project again with it beside the others, at most 6 in all.`)
     expect((await use('think', 'write_page', { project: 'Gamma', text: [at('The calendar of free berths is done'), at('The sign-in works again for both skippers')].join('\n') })).text).toBe('Written.')
     expect((await use('think', 'write_page', { project: 'Gamma', text: '' })).text).toBe('Written.')
   })
@@ -450,6 +450,15 @@ describe('Think', () => {
       expect((await shorter(2, at(news))).text).toBe('Written.')
       expect(points()).toEqual(gamma(at(card, 9), at(news), at(shortCrane), at(boat, 7)))
     })
+    it('and is numbered as it was given, also behind one that is no news, and once where it is there twice', async () => {
+      await write(at(card, 9), at(was, 8))
+      const { text } = await write(at('Stuck: nobody has talked to Mia, though the person asked for it'), at(card, 9), at(long), at(long))
+      expect(text).toContain('but for 1 of its lines')
+      expect(text).toContain('line 3 of')
+      expect(points()).toEqual(gamma(at(card, 9), at(was, 8)))
+      expect((await shorter(3, at(news))).text).toBe('Written.')
+      expect(points()).toEqual(gamma(at(card, 9), at(news)))
+    })
     it('and with its number goes one line alone', async () => {
       await write(at(card, 9), at(was, 8))
       await write(at(card, 9), at(long))
@@ -462,7 +471,7 @@ describe('Think', () => {
     it('and where another was left out too, all of it is asked for again', async () => {
       await write(at(card, 9), at(was, 8), at(crane, 7))
       const { text } = await write(at(card, 9), at(long))
-      expect(text).toContain(`given no more:\n- ${at(crane, 7)}\nWrite the project again: the others as they are, what was too long in fewer words, and that where it still holds.`)
+      expect(text).toContain(`given no more:\n- ${at(crane, 7)}\nWrite the project again: the others as they are, what was too long in fewer words, and that where it still holds, at most 6 in all.`)
       expect(text).not.toContain('as line')
       expect((await write(at(card, 9), at(news), at(crane, 7))).text).toBe('Written.')
       expect(points()).toEqual(gamma(at(card, 9), at(news), at(crane, 7)))
@@ -502,7 +511,7 @@ describe('Think', () => {
     const [card, calendar, boat, lamp] = ['Berths are paid by card', 'The calendar shows free places', 'A new boat came', 'The lamp on the pier is broken']
     await write(card, calendar, lamp)
     round = { over: [{ project: 'Gamma', line: `- ${at(lamp)}` }], named: new Set() }
-    expect(await write(boat)).toBe(`Written. This stood there and is given no more:\n- ${at(card)}\n- ${at(calendar)}\nWhere it still holds, write the project again with it beside the others.`)
+    expect(await write(boat)).toBe(`Written. This stood there and is given no more:\n- ${at(card)}\n- ${at(calendar)}\nWhere it still holds, write the project again with it beside the others, at most 6 in all.`)
     // It gives those alone: the other is named, once too, and then it is as Think has it.
     expect(await write(card, calendar)).toContain(`no more:\n- ${at(boat)}\nWhere`)
     expect([await write(boat), await write(card, calendar)]).toEqual(['Written.', 'Written.'])

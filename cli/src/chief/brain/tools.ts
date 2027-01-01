@@ -219,7 +219,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       },
       required: ['project', 'text'],
       async run(input) {
-        const all = linesOf(Array.isArray(input.text) ? input.text.map(text) : text(input.text)), said = all.filter((line) => !tellsUndone(line)), isCut = said.length < all.length
+        const all = [...new Set(linesOf(Array.isArray(input.text) ? input.text.map(text) : text(input.text)))], said = all.filter((line) => !tellsUndone(line)), isCut = said.length < all.length
         const cut = 'What the person ordered and nobody did is no news, and no fault of an agent\'s: the part of you that talks to them sees to it.'
         if (isCut && !said.length) return `Not written. ${cut}`
         const its = (one: Section): boolean => one.project.toLowerCase() === nameIn(text(input.project)).toLowerCase(), other = notes.unread().find(its)
@@ -245,12 +245,14 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         // give now these and now those.
         const gone = said.length && !it ? noMoreIn(stood, said).filter((line) => !named.has(line) && !isOver(line)) : []
         for (const line of gone) named.add(line)
+        // Numbered as it was given, with the lines that were left out of it.
+        if (!it) next.waits = next.waits.map((one) => ({ ...one, at: all.indexOf(one.text) + 1 }))
         waits.by.set(key, next.waits)
         const done = isCut ? `Written, but for ${all.length - said.length} of its lines. ${cut}` : 'Written.', left = gone.map((line) => `\n- ${line}`).join('')
-        if (!next.waits.length) return gone.length ? `${done} This stood there and is given no more:${left}\nWhere it still holds, write the project again with it beside the others.` : done
+        if (!next.waits.length) return gone.length ? `${done} This stood there and is given no more:${left}\nWhere it still holds, write the project again with it beside the others, at most ${SECTION_LINES} in all.` : done
         const long = `${done} Only what is longer than ${LINE_CHARS} letters is not: ${next.waits.map(({ at, text: line }) => `line ${at} of ${line.length} letters, "${line.slice(0, 60)}…"`).join(', ')}.${next.waits.some(({ was }) => was) ? ' What stood in its place stands there still.' : ''}`
-        // One thing to do, not two: all of it again has room for both.
-        if (gone.length) return `${long} This stood there too and is given no more:${left}\nWrite the project again: the others as they are, what was too long in fewer words, and that where it still holds.`
+        // One thing to do, not two.
+        if (gone.length) return `${long} This stood there too and is given no more:${left}\nWrite the project again: the others as they are, what was too long in fewer words, and that where it still holds, at most ${SECTION_LINES} in all.`
         return `${long} Give ${next.waits.length === 1 ? 'it' : 'each'} alone, in fewer words, with its number as line: the others stay as they are.`
       },
     },
