@@ -222,14 +222,24 @@ class OpenPipes {
   var _ended = false;
 
   /// Closes every connection, what was added to it sent first, and lets no
-  /// new one open: a connection that is lost dials again. Within [limit]
-  /// whatever the daemon does; false when one was still open by then.
+  /// new one open: a connection that is lost dials again. What still waits
+  /// for the daemon after half of [limit] is cancelled, a write too. False
+  /// when one was open all the same by its end.
   Future<bool> closeAll({Duration limit = const Duration(seconds: 1)}) async {
     _ended = true;
+    final closed = Future.wait([
+      for (final connection in [..._open]) connection._closeOnceOpen(),
+    ]);
     try {
-      await Future.wait([
-        for (final connection in [..._open]) connection._closeOnceOpen(),
-      ]).timeout(limit);
+      await closed.timeout(
+        limit ~/ 2,
+        onTimeout: () {
+          for (final connection in [..._open]) {
+            connection._cancelPending();
+          }
+          return closed.timeout(limit ~/ 2);
+        },
+      );
     } catch (_) {
       // Too late, or a cancel that failed: [_open] says what is left.
     }
@@ -452,10 +462,7 @@ class WindowsPipeConnection implements PipeStream {
         final id = _nextDrain++;
         final drained = _drains[id] = Completer<void>();
         port.send(('drain', id));
-        await drained.future.timeout(
-          _pipes._ended ? _settleAtQuit : _settle,
-          onTimeout: () {},
-        );
+        await drained.future.timeout(_settle, onTimeout: () {});
       }
       port.send(('stop',));
     }
@@ -506,9 +513,6 @@ class WindowsPipeConnection implements PipeStream {
   }
 
   static const _settle = Duration(seconds: 2);
-
-  /// Leaves time to cancel the read within [OpenPipes.closeAll]'s limit.
-  static const _settleAtQuit = Duration(milliseconds: 500);
 }
 
 /// The reader isolate: opens the pipe, says so, then reads until the end.

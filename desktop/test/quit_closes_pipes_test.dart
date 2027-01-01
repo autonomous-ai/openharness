@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' show AppExitResponse;
@@ -39,6 +40,7 @@ class _QuietDaemon implements PipeIo {
     while (!_file('cancel').existsSync()) {
       sleep(const Duration(milliseconds: 5));
     }
+    _file('ended').writeAsStringSync('yes');
     return (bytes: Uint8List(0), error: errorOperationAborted);
   }
 
@@ -70,15 +72,6 @@ PipeIo Function() _quiet(String root) =>
 void main() {
   late Directory dir;
   setUp(() => dir = Directory.systemTemp.createTempSync('hquit-'));
-  tearDown(() async {
-    // Lets a reader go that a red test left waiting.
-    for (final entry in dir.listSync().whereType<Directory>()) {
-      File('${entry.path}/cancel').writeAsStringSync('yes');
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    dir.deleteSync(recursive: true);
-  });
-
   String daemon(String name, {String? being}) {
     final root = (Directory('${dir.path}/$name')..createSync()).path;
     if (being != null) File('$root/$being').writeAsStringSync('yes');
@@ -92,6 +85,17 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
   }
+
+  tearDown(() async {
+    // Lets a reader go that a red test left waiting.
+    for (final entry in dir.listSync().whereType<Directory>()) {
+      File('${entry.path}/cancel').writeAsStringSync('yes');
+      if (File('${entry.path}/reading').existsSync()) {
+        await seen('${entry.path}/ended');
+      }
+    }
+    dir.deleteSync(recursive: true);
+  });
 
   // Windows: a reader that still waits for the daemon kept the process 11 to 14 seconds after
   // its window had closed (#6506). The app's own connections end here, so this is the one test of
@@ -129,21 +133,30 @@ void main() {
     app.dispose();
   });
 
-  test(
-    'a daemon that takes nothing in does not keep the read waiting',
-    () async {
-      final pipes = OpenPipes(), root = daemon('stuck', being: 'stuck');
-      final connection = await WindowsPipeConnection.open(
-        _path,
-        io: _quiet(root),
-        pipes: pipes,
-      );
+  test('a daemon that takes nothing in keeps no read waiting, also of a '
+      'connection that was closing already', () async {
+    final pipes = OpenPipes();
+    final roots = [
+      for (final n in ['a', 'b']) daemon(n, being: 'stuck'),
+    ];
+    final connections = [
+      for (final root in roots)
+        await WindowsPipeConnection.open(_path, io: _quiet(root), pipes: pipes),
+    ];
+    for (final connection in connections) {
       connection.add([1]);
+    }
+    for (final root in roots) {
       await seen('$root/writing');
-      expect(await pipes.closeAll(limit: const Duration(seconds: 15)), isTrue);
+    }
+    unawaited(connections.first.close());
+    // Less than the two seconds that a close by itself gives its last bytes.
+    const limit = Duration(milliseconds: 1800);
+    expect(await pipes.closeAll(limit: limit), isTrue);
+    for (final root in roots) {
       expect(File('$root/closed').existsSync(), isTrue);
-    },
-  );
+    }
+  });
 
   test(
     'a connection that is still opening is closed once it is open',
@@ -174,10 +187,11 @@ void main() {
     await seen('$root/closed');
   });
 
-  test(
-    'with nothing open, as on macOS and Linux, a quit waits for nothing',
-    () {
-      expect(OpenPipes().closeAll(), completion(isTrue));
-    },
-  );
+  testWidgets('with nothing open, as on macOS and Linux, a quit waits for '
+      'nothing', (tester) async {
+    bool? closed;
+    unawaited(OpenPipes().closeAll().then((all) => closed = all));
+    await tester.pump(); // no time goes by
+    expect(closed, isTrue);
+  });
 }
