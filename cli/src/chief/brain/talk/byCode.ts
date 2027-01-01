@@ -759,6 +759,16 @@ export function openByCode(talk: Talking): ByCode {
     // Before a sound of that it takes their order back, as Chief was saying nothing.
     return talk.soundAt !== undefined && talk.soundAt > orderedAt() && talk.soundAt <= turn.from ? 'sending' : undefined
   }
+  /** A delete, a payment or something published ran on for as long as they were asked whether it is to stop (2027-01-02): of what cannot be taken back nobody is asked. */
+  const lasts = ({ t, sent = [] }: Exchange): boolean => {
+    const words = sent.map(({ went = '' }) => went), of = talk.lastOrder?.t === t ? talk.lastOrder.of : []
+    return words.some((one) => lastingOf(one, talk.namesIn(one)) !== undefined) || of.some((id) => {
+      const d = talk.decisions.get(id), at = d ? d.options.findIndex((one) => words.some((its) => plain(its) === plain(one))) : -1
+      // "Keep them until Friday." to "Delete them?" lets nothing happen.
+      const isLeft = at < 0 && words.every((its) => isNo(plain(its).split(' ')[0]!) || isResting(its))
+      return d !== undefined && !isLeft && lastingIn(d, at < 0 ? d.yes : at) !== undefined
+    })
+  }
   /** "Stop.", "Yes, stop it." or "Stop Falcon." to "Stop Falcon?" is a yes to it: taken for "enough", it left Falcon at work (2027-01-02). */
   const saysToStop = ({ stands: { offer, crowd } }: Answering, heard: string): boolean => {
     const asks = offer ?? crowd
@@ -1906,7 +1916,7 @@ export function openByCode(talk: Talking): ByCode {
       const of = (is: (one: NonNullable<Exchange['sent']>[number]) => boolean | undefined): string[] => [...new Set(after.sent!.filter(is).map(({ agent }) => agent))]
       if (saysWait(whole)) return did('they say wait, right after something went: nothing goes, and Chief listens for what comes', () => talk.leave(turn, { as: 'heard' }))
       if (await howToStop(turn) === 'others') return isRooms(turn, did)
-      const gone = of((one) => one.ok), lost = of((one) => one.unknown || one.unwanted), isOnlyNo = !turn.isStop && onlyNo(whole), stop = gone.length && !isOnlyNo ? mayLeave(whole) || hushed ? askToStop(gone) : await stops(turn, gone, after.sent!.map(({ id }) => id)) : undefined
+      const gone = of((one) => one.ok), lost = of((one) => one.unknown || one.unwanted), isOnlyNo = !turn.isStop && onlyNo(whole), stop = gone.length && !isOnlyNo ? mayLeave(whole) || (hushed && !lasts(after)) ? askToStop(gone) : await stops(turn, gone, after.sent!.map(({ id }) => id)) : undefined
       const said = [lost.length ? sendingSaid('unknown', lost.map(talk.nameOf), talk.tongue) : '', stop?.said, isOnlyNo && gone.length ? arrivedSaid({ who: gone.map(talk.nameOf), how: after.sent!.every((one) => one.held) ? 'held' : 'has' }, talk.tongue) : ''].filter(Boolean).join(' ') || sendingSaid('not gone', '', talk.tongue)
       return did(isOnlyNo ? 'a no, right after something went: nothing goes by it, and they hear where that stands' : 'they want no more of what was just sent: who has it is told to stop, or they are asked', () => talk.finish(turn, said, stop?.stands ?? { went: true }))
     }

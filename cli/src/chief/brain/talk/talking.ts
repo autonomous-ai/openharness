@@ -473,7 +473,7 @@ export interface State {
   /** The last one that was cut off while something of it was on its way. */
   stillSending?: Answering
   /** The end of the words by which something went last, and when they were heard: what they say behind those is behind the order, however soon it comes. */
-  lastOrder?: { t: string; from: number }
+  lastOrder?: { t: string; from: number; /** What it answered: "Yes" does not say what it lets happen. */ of: string[] }
   /** The step of the question whose answer that turn was giving, or had given, as it was cut off: Chief had said nothing since, and it stood on.
    *  It has its answer: one "Yes.", made out a second time, gave an order twice (2026-12-31). */
   given?: string

@@ -469,7 +469,7 @@ export function openSays(talk: Talking): Says {
   const isDoubted = ({ heard, unsure, isWhose }: Answering): boolean => !isWhose && (isShaky(heard, unsure) || isAllDoubted(heard, unsure))
   const exchange = (turn: Answering, said: string): Exchange => {
     const rest = turn.missed?.length && turn.sent.length ? restOf(talk.reader.agents(), turn.whole ?? turn.heard, turn.missed, new Set(turn.sent.map(({ agent }) => agent)), questionsIn(said)) : undefined
-    if (turn.sent.length) talk.lastOrder = { t: talk.iso(turn.since), from: turn.from }
+    if (turn.sent.length) talk.lastOrder = { t: talk.iso(turn.since), from: turn.from, of: turn.sent.flatMap(({ decision }) => decision ?? []) }
     return {
       t: talk.iso(turn.since), heard: turn.saidAs ?? turn.whole ?? turn.heard, said, ...(turn.isMeasure && turn.loud !== undefined && { loud: turn.loud }), ...(turn.asked && { table: turn.asked.id }), ...(turn.wished && { wished: true }), ...(isDoubted(turn) && { isDoubted: true }), ...(turn.isFound && { isOrder: true }), ...(rest !== undefined && { rest }),
       ...(turn.sent.length && { sent: sentOf(turn.sent, turn.currentFact !== undefined) }), ...(turn.knows && { knows: sentOf(turn.knows.sent) }), ...(turn.instead && { instead: turn.instead }),

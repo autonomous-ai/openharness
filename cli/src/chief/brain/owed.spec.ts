@@ -217,6 +217,27 @@ describe('the answer to what Chief asked for them', () => {
     does = undefined; await heardAll(); await say(words)
     expect(devices.sends.slice(1).map(({ text }) => /stop that/.test(text))).toEqual(Array(n).fill(true))
   })
+  // It ran on until they had answered "Stop Falcon?" (2027-01-02).
+  it.each(['Delete the old maps.', 'Publish the map.', 'Pay the printer 40 dollars.'].flatMap((message) => ['Stop!', 'No, stop.', 'Dừng lại.'].flatMap((words) => [0, 600].map((cut) => [message, words, cut] as const))))('what cannot be taken back is stopped at once, and that is said: "%s" "%s" (cut after %d ms, 0: heard)', async (message, words, cut) => {
+    const order = `Tell Falcon to ${message[0]!.toLowerCase()}${message.slice(1)}`
+    says = ''; does = async () => { await delivery.tell(talk.turn()!, { agents: ['Falcon'], message, words: order }) }
+    await say(order)
+    if (!devices.sends.length) { does = undefined; await heardAll(); await say('Yes.') }
+    expect(devices.sends).toHaveLength(1)
+    does = undefined
+    if (cut) { const { id } = devices.clips.at(-1)!; talk.line({ speaks: { id, voice: 1, began: 1 } }); await pass(cut); talk.line({ said: { id, ok: false } }) } else { await heardAll(); await pass(1_000) }
+    expect(await say(words)).toMatch(/told Falcon to stop\.$|nhắn Falcon dừng lại\.$/)
+    expect(devices.sends).toHaveLength(2)
+  })
+  it.each([['Should I delete the old maps?', 'Delete them', /told Falcon to stop\.$/], ['Should I delete the old maps?', 'Yes', /told Falcon to stop\.$/], ['Should I print the map?', 'Print it', /^Stop Falcon\?$/], ['Should I delete the old maps?', 'Delete them', /^Stop Falcon\?$/, 'Keep them until Friday.']] as const)('and so is what went by their yes to its agent: "%s" "%s"', async (question, option, then, answer: string = 'Yes.') => {
+    decisions.add({ kind: 'ship', agent: falcon.id, message: reader.write(falcon, 'agent', question).n, question, options: [option, 'Keep them'], facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1 } as Parameters<Decisions['add']>[0])
+    talk.line({ touch: 'next', decision: decisions.open()[0]!.id }); await pass(50); await heardAll()
+    if (answer !== 'Yes.') does = async () => { await delivery.decide(talk.turn(), { decision: decisions.open()[0]!.id, words: answer, clear: true }) }
+    await say(answer); if (!devices.sends.length) { await heardAll(); await say('Yes.') }
+    expect(devices.sends).toHaveLength(1)
+    await heardAll(); await pass(1_000)
+    expect(await say('Stop!')).toMatch(then)
+  })
   it('"Wait." long after is no more to what Chief had said', async () => {
     says = 'Harbor is fine.'; await say('How is Harbor?'); await heardAll(); await pass(20_000)
     const asked = given.length
