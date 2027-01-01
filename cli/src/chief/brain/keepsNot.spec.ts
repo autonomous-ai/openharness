@@ -405,6 +405,63 @@ describe('an order to another is no answer to what one of them asks', () => {
   })
 })
 
+/** "Ask Lamp to draw the map, but keep it small.", with "Delete the 9 old photo folders?" of Otter's open: "but keep" was taken for a part that stays, Lamp heard nothing, and two yeses deleted Otter's (2027-01-01). */
+describe('an order to another agent is no answer to what one waits for, whatever limit is in it', () => {
+  const ORDERS = [
+    ['draw the map, but keep it small', true], ['draw the map, but not the lake', true], ['delete the drafts, but keep the map', false], ['delete the drafts and keep the map', false], ['keep the map', true], ['leave the map alone', true], ['draw only the map', true], ['draw all of them but the last one', true], ['keep the first two', true],
+  ] as const
+  const VI = [['vẽ bản đồ, nhưng giữ nhỏ thôi', true], ['xóa bản nháp, nhưng giữ bản đồ', false], ['giữ bản đồ lại', true], ['chỉ vẽ bản đồ thôi', true], ['vẽ hết, trừ cái cuối', true]] as const
+  const ROWS = [
+    ...ORDERS.flatMap(([order, goes]) => [`Ask Docs to ${order}.`, `Tell Docs to ${order}.`, `Docs should ${order}.`, `Docs, ${order}.`, `Have Docs ${order}.`, `Please ask Docs to ${order}.`].map((words) => [words, order, goes, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them']] as const)),
+    ...VI.flatMap(([order, goes]) => [`Bảo Docs ${order}.`, `Nhờ Docs ${order}.`, `Docs ơi, ${order}.`, `Nói Docs ${order} nhé.`].map((words) => [words, order, goes, 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại']] as const)),
+  ]
+  const READS = [[undefined, undefined], [0, undefined], [undefined, { own: 0.95 }], [undefined, { own: 0, else: 0.95 }]] as const
+  it.each(ROWS.flatMap((row) => READS.map(([option, way]) => [...row, option, way] as const)))('"%s"', async (words, order, goes, question, options, option, way) => {
+    await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); isWeighty = !goes; takes = option; ways = way && { ...way }; sure = 0.9
+    const message = `${order[0]!.toUpperCase()}${order.slice(1)}.`
+    model = acts(async (turn) => { if ((turn.whole ?? turn.heard).startsWith(words.slice(0, 12))) await delivery.tell(turn, { agents: ['Docs'], message, words: turn.heard }) })
+    const heard = [await say(words)]; isWeighty = true; takes = undefined; ways = undefined
+    if (goes) { expect([heard, went()]).toEqual([heard, [`Docs: ${message}`]]); return }
+    for (let i = 0; i < 2 && !went().length; i++) { expect([i, heard.at(-1)]).toEqual([i, expect.stringContaining('Docs')]); heard.push(await say(question.startsWith('Xóa') ? 'Ừ.' : 'Yes.')) }
+    expect([heard, went()]).toEqual([heard, [expect.stringMatching(/^Docs: /)]])
+  })
+  it.each(['Ask Docs to draw the map, but keep it small.', 'Docs, draw the map, but keep it small.', 'Docs should draw the map, but keep it small.', 'Bảo Docs vẽ bản đồ, nhưng giữ nhỏ thôi.', 'Docs ơi, giữ bản đồ lại.'].flatMap((words) => READS.map(([option, way]) => [words, option, way] as const)))('nor where that one, or a third, waits for an answer too: "%s"', async (words, option, way) => {
+    asks(reader.agents().find(({ name }) => name === 'Docs')!, 'Delete the 4 old maps?', ['Delete them', 'Keep them'], { yes: 0, no: 1 }); asks(reader.agents().find(({ name }) => name === 'Garden')!, 'Publish the plan?', ['Yes', 'No'], { yes: 0, no: 1 })
+    await reads(asks(shop, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); takes = option; ways = way && { ...way }; sure = 0.9
+    model = acts(async (turn) => { if ((turn.whole ?? turn.heard).startsWith(words.slice(0, 12))) await delivery.tell(turn, { agents: ['Docs'], message: 'Draw the map, but keep it small.', words: turn.heard }) })
+    const heard = [await say(words)]; takes = undefined; ways = undefined; isWeighty = true
+    for (let i = 0; i < 2; i++) { expect([heard, went().filter((one) => !one.startsWith('Docs: '))]).toEqual([heard, []]); if (went().length || heard.at(-1)!.includes('Should I ask Shop')) break; heard.push(await say('Yes.')) }
+    expect([heard, went().length]).toEqual([heard, 1])
+  })
+  const WAYS = ['Let Docs draw the map', 'Have Docs draw the map', 'Get Docs to draw the map', 'I want Docs to draw the map', 'I need Docs to draw the map', "I'd like Docs to draw the map", 'Docs can draw the map', 'Docs needs to draw the map', 'Docs should draw the map', 'And Docs draws the map', 'Docs, draw the map', 'Docs. Draw the map', 'For Docs: draw the map', 'Oh, and Docs, draw the map', 'Wait, Docs should draw the map'], CACH = ['Để Docs vẽ bản đồ', 'Docs ơi, vẽ bản đồ', 'Docs vẽ bản đồ nhé', 'Nói Docs vẽ bản đồ', 'Này Docs, vẽ bản đồ', 'Anh muốn Docs vẽ bản đồ']
+  const PUT = [...WAYS.flatMap((way) => [`${way}.`, `${way}, but keep the old colors.`].map((words) => [words, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Yes.'] as const)), ...CACH.flatMap((way) => [`${way}.`, `${way}, nhưng giữ màu cũ.`].map((words) => [words, 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại'], 'Ừ.'] as const))]
+  it.each(PUT.flatMap((row) => READS.flatMap(([option, way]) => [true, false].map((tells) => [...row, tells, option, way] as const))))('however it is put: "%s" %s %s %s, the model tells it: %s', async (words, question, options, yes, tells, option, way) => {
+    await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); isWeighty = false; takes = option; ways = way && { ...way }; sure = 0.9
+    if (tells) model = acts(async (turn) => { if ((turn.whole ?? turn.heard).startsWith(words.slice(0, 12))) await delivery.tell(turn, { agents: ['Docs'], message: 'Draw the map.', words: turn.heard }) })
+    // Told, or asked about; and then only the yes to the question of its own is Shop's, with no word of that order.
+    const heard = [await say(words)]; takes = 0; ways = undefined; sure = 0.95; isWeighty = true
+    // "Docs can draw the map." may be a remark: they are asked first.
+    if (!tells || words.startsWith('Docs can')) { expect([went(), heard]).toEqual([[], [expect.stringContaining('Docs')]]); isWeighty = false; heard.push(await say(yes)); isWeighty = true }
+    expect([heard, went()]).toEqual([heard, [expect.stringMatching(/^Docs: /)]])
+    for (let i = 0; i < 3 && went().length < 2; i++) heard.push(await say(yes))
+    expect([heard, went().slice(1)]).toEqual([heard, went().length < 2 ? [] : [`Shop: ${options[0]}`]])
+  })
+  it.each([
+    ...['Docs still needs the boat folder.', 'Docs must not lose the boat folder.', 'Docs should have a copy first.', 'Docs should keep the boat folder.', 'Keep the ones Docs made.', 'Go ahead, but Docs should have a copy first.', 'Delete them, but Docs should have a copy first.'].map((words) => [words, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Yes.'] as const),
+    ...['Docs còn cần thư mục thuyền.', 'Docs phải có bản sao trước.'].map((words) => [words, 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại'], 'Ừ.'] as const),
+  ].flatMap((row) => READS.map(([option, way]) => [...row, option, way] as const)))('but what that one is to have of it is a limit, and stands in what is read back: "%s"', async (words, question, options, yes, option, way) => {
+    await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); isWeighty = true; takes = option; ways = way && { ...way }; sure = 0.9
+    const heard = [await say(words)]; takes = 0; ways = undefined; sure = 0.95
+    for (let i = 0; i < 3 && !went().length; i++) heard.push(await say(yes))
+    const limit = words.replace(/^(?:Go ahead|Delete them), but /, '').slice(5, -1)
+    expect([heard, went()]).toEqual([heard, [expect.stringContaining(limit)]]); expect(heard.slice(0, -1).join(' ')).toContain(limit)
+  })
+  it.each(['Docs, but keep it small.', 'Docs should draw it, but keep it small.'])('where the question itself has that name it may be the answer: "%s"', async (words) => {
+    await reads(asks(shop, 'Who should draw the map, Docs or Garden?', ['Docs draws it', 'Garden draws it'], { yes: undefined, no: undefined })); takes = 0; sure = 0.95
+    await say(words); expect(went()).toEqual([expect.stringMatching(/^Shop: /)])
+  })
+})
+
 /** "The dog needs a walk.", beside "Delete the 9 old photo folders?": "and say: the dog needs a walk?" was read back, and two yeses sent it to the agent (2027-01-01). Only what a rule knows for a part or a limit goes along. */
 describe('what they say of their own day beside a question goes to no agent', () => {
   const DAY = ["I'll stay at the beach house tonight.", 'The dog needs a walk.', "I'm done with lunch.", 'My sister comes on Sunday.', 'It is so hot in here.', 'Thanks for the help yesterday.', 'I have to see the dentist at four.', "I can't find my glasses.", 'My knee still hurts.', 'The kids want ice cream.', 'I need a coffee.', 'We need milk.', 'My brother still has the keys.', 'I want to go home.', 'Leave the door open, Ben.']
