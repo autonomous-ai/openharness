@@ -797,7 +797,7 @@ describe('a yes or a no alone behind something small they had asked is never met
       expect(await then('Yes.')).toMatch(/^Should I tell Otter to delete the ones from May, and no others\?$|from May\?$/)
       expect(wentNow()).toEqual([])
     })
-    it.each([['Not the pictures.', /not the pictures\?$/], ['No pictures.', /no pictures\?$/], ['Without the pictures.', /without the pictures\?$/]])('"%s" stands beside what was read back, though no word of the question has it', async (words, back) => {
+    it.each([['Not the pictures.', /not the pictures\?$/], ['No pictures.', /no pictures\?$/], ['Without the pictures.', /without the pictures\?$/], ['No picture.', /no picture\?$/], ['No pictures, please.', /no pictures\?$/]])('"%s" stands beside what was read back, though no word of the question has it', async (words, back) => {
       await asked({ question: 'Publish the new post?', spoken: 'The new post is ready. Publish it?', options: ['Publish the post.', 'Leave the post as a draft.'], topic: 'New post' })
       await then('Yes, but only for members.')
       // It had asked "is that a no to publishing it?", and with their yes the post stayed a draft.
@@ -807,7 +807,49 @@ describe('a yes or a no alone behind something small they had asked is never met
       expect([heard, wentNow()]).toEqual([expect.stringMatching(back), []])
       expect(heard).toMatch(/only for members/)
       await then('Yes.')
-      expect(wentNow()).toEqual([expect.stringMatching(/members.*pictures/)])
+      expect(wentNow()).toEqual([expect.stringMatching(/members.*picture/)])
+    })
+    it.each(['No ads.', 'No photo.'])('"%s" is a limit to the whole as well, and to their yes', async (words) => {
+      const none = new RegExp(`${words.slice(0, -1).toLowerCase()}\\?$`)
+      await asked({ question: 'Publish the new post?', spoken: 'The new post is ready. Publish it?', options: ['Publish the post.', 'Leave the post as a draft.'], topic: 'New post' })
+      await then('Yes.')
+      says = ['So publish it, but without that?']
+      reading = reads
+      expect([await then(words), wentNow()]).toEqual([expect.stringMatching(none), []])
+      await then('Yes.')
+      expect(wentNow()).toEqual([expect.stringMatching(/post.*no (?:ads|photo)/)])
+    })
+    it('"Delete them, but keep the first two." is read back as they said it, and goes so', async () => {
+      await asked(DRAFTS)
+      says = ['All of them but the first two, then?']
+      reading = reads
+      await then('Delete them, but keep the first two.')
+      says = ['<offer to="Otter">Delete the 40 old drafts.</offer>']
+      for (let more = 0; more < 3 && wentNow().length === 0; more++) await then('Yes.')
+      expect(wentNow()).toEqual([expect.stringMatching(/^(?!.*only delete).*keep the first two/i)])
+    })
+    it.each(['Publish it, but no ads.', 'Yes, but no photo.', 'Yes, publish it, but no ads please.'])('said with the yes at once it goes with it: "%s"', async (words) => {
+      await asked({ question: 'Publish the new post?', spoken: 'The new post is ready. Publish it?', options: ['Publish the post.', 'Leave the post as a draft.'], topic: 'New post' })
+      says = ['So publish it, but without that?']
+      reading = reads
+      await then(words)
+      says = ['<offer to="Otter">Publish the post.</offer>']
+      for (let more = 0; more < 3 && wentNow().length === 0; more++) await then('Yes.')
+      expect(wentNow()).toEqual([expect.stringMatching(/no (?:ads|photo)/)])
+    })
+    it.each(['We should keep the first two.', 'My wife wants to keep the first two.', 'I think we should keep the first two.', "I'd like to keep the first two."])('"%s" stands beside an earlier limit, right behind it and with something small in between', async (words) => {
+      for (const isBetween of [false, true]) {
+        reading = undefined
+        await asked({ ...DRAFTS, topic: `Old drafts ${isBetween}` })
+        await then('Yes, but only the ones from May.')
+        if (isBetween) { says = ['Lamp is working on the guide.']; await say('What is Lamp doing?') }
+        const { length } = wentNow()
+        says = ['All right.']
+        reading = reads
+        expect([await then(words), wentNow().length]).toEqual([expect.stringMatching(/only the ones from May, keep the first two\?$/), length])
+        await then('Yes.')
+        expect(wentNow().slice(length)).toEqual([expect.stringMatching(/only the ones from May, keep the first two/)])
+      }
     })
     it.each(['No worries.', 'No, thanks.', 'Not the best day.', 'No problem.'])('and "%s" stands beside nothing', async (words) => {
       await asked({ question: 'Publish the new post?', spoken: 'The new post is ready. Publish it?', options: ['Publish the post.', 'Leave the post as a draft.'], topic: 'New post' })
