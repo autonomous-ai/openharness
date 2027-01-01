@@ -66,7 +66,7 @@ import { leavesAll, speaksOf } from '../standsWith.js'
 import { withChange } from '../withChange.js'
 import { yesWords } from '../ownOffer.js'
 import { tellsOfThemselves } from '../settled.js'
-import { lowered, behindAnswer, staysOf, sparesPart, keepsPart, insteadOf, insteadWith, goesOf, hasAll, insteadSaid, isHalfLimit, isInOption, isWrongOne, isOnlyNo, keyOf, limitOf, limitsIt, limitsNot, saysWhatStays, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst, yesInItsWords, yesWithMore, sendsIt } from '../second.js'
+import { lowered, behindAnswer, behindOrder, staysOf, sparesPart, keepsPart, insteadOf, insteadWith, goesOf, hasAll, insteadSaid, isHalfLimit, isInOption, isWrongOne, isOnlyNo, keyOf, limitOf, limitsIt, limitsNot, saysWhatStays, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst, yesInItsWords, yesWithMore, sendsIt } from '../second.js'
 import { dueSaid, asksDeadline, asksOnly, asksWho, deadlineSaid, namesDue, saidTimeOf, spokeOfTime, tooLateSaid } from '../deadline.js'
 import { againAt, offersToKeep, wantsTime } from '../time.js'
 import { namesTwoWays, questionOf } from '../sound.js'
@@ -1445,8 +1445,10 @@ export function openByCode(talk: Talking): ByCode {
         const words = withLimit(d_.options[d_.yes!]!, lowered(part))
         return did('a yes, and what they had said of a part stands with it: it is read back with that', () => talk.askSecond(turn, { key: keyOf([d_.agent], words, d_.id), agents: [d_.agent], words, decision: d_.id }))
       }
+      // "Delete them, but let Lamp keep the wedding.": the option in its own words, and a part that stays. Lamp's name in it had the bare question put to them again (2027-01-01).
+      const sparedBehind = (said: string): string | undefined => { const behind = isItsOwn && asked!.yes !== undefined ? behindOrder(asked!.options[asked!.yes]!, said) : undefined; return behind !== undefined && staysOf(behind, matterOf(asked!)) === 'part' ? behind : undefined }
       const isLastingYes = turn.second !== undefined || (isItsOwn && !turn.put && lasts(asked!.yes))
-      const limit = isLastingYes && !behindYes && !turn.also && turn.rest === undefined && !turn.isWhose && !turn.forRoom && !takenBack(heard, asked, turn.before) ? limitNaming(heard, talk.reader.agents(), its) ?? (both_ && !both ? limitOf(heard) : undefined) ?? notIn(heard, turn) : undefined
+      const limit = isLastingYes && !behindYes && !turn.also && turn.rest === undefined && !turn.isWhose && !turn.forRoom && !takenBack(heard, asked, turn.before) ? limitNaming(heard, talk.reader.agents(), its) ?? (both_ && !both ? limitOf(heard) : undefined) ?? sparedBehind(heard) ?? notIn(heard, turn) : undefined
       // "Okay, the one of Docs." to a question of its own may choose, and limits nothing.
       if (limit !== undefined && (turn.second || !/^(?:the ones?|cái|mấy cái) (?:of|from|của) \S+$/u.test(plain(limit)))) {
         const { offer, crowd } = turn.stands, agents = turn.second?.agents ?? [asked!.agent], lead = (crowd?.message ?? offer?.words)?.replace(/[.!…]+$/u, '') ?? asked?.options[turn.put?.option ?? asked.yes ?? -1], decision = offer ? offer.decision : crowd ? undefined : asked?.id

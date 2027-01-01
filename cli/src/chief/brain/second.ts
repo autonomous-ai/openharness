@@ -144,7 +144,13 @@ export function saysWhole(heard: string, before: string, who: string): boolean {
 /** A limit as it stands behind an order: no capital, but of a name. */
 export const lowered = (limit: string): string => limit.replace(/^(?:Not|Only|Just|Except|Keep|Leave|Skip|The|My|We|But|Everything|Giữ|Chừa|Trừ|Chỉ|Đừng|Cái|Mấy|Vợ|Anh|Em|Mình|Vẫn|Để|Nhưng)(?=\s)/u, (one) => one.toLowerCase())
 /** [was], and with it what they said beside their yes, as one. */
-export const withLimit = (was: string, limit: string): string => `${was.replace(/[.!…]+$/u, '')}${/^(?:and|và) /iu.test(limit) ? ' ' : ', '}${limit}`
+export const withLimit = (was: string, more: string): string => { const limit = behindOrder(was, more) ?? more; return `${was.replace(/[.!…]+$/u, '')}${/^(?:and|và) /iu.test(limit) ? ' ' : ', '}${limit}` }
+/** "but let Lamp keep the wedding" of "Delete them, but let Lamp keep the wedding.", where [order] is "Delete them": with the order in it once more, "Delete them, Delete them, but …" went (2027-01-01). */
+export function behindOrder(order: string, said: string): string | undefined {
+  const first = plain(behindAnswer(sentences(order).at(-1) ?? '')).split(' ').filter(Boolean), all = behindAnswer(said.trim()).replace(/^[\s,.;–-]+/u, ''), words = all.split(/\s+/u)
+  if (!first.length || words.length <= first.length || plain(words.slice(0, first.length).join(' ')) !== first.join(' ')) return undefined
+  return words.slice(first.length).join(' ').replace(/^[\s,.;–-]+/u, '').replace(/[\s.!…]+$/u, '') || undefined
+}
 /** [words] without the yes or the no before them. In "no more steps" and "không thêm nữa" that is no answer: without it they say the contrary. */
 export const behindAnswer = (words: string): string => (isLedByAnswer(words) ? afterYes(words) : words)
 /** What they say beside their yes. */
