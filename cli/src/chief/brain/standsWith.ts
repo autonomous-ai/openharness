@@ -5,7 +5,7 @@
 import type { Decision } from '../types.js'
 import { content, isOrder, isQuestion, isYesOrNo, plain, shares, within, type Tongue } from './heard.js'
 import { wantsAll } from './narrows.js'
-import { sentences } from './speech.js'
+import { asksThemAgain, sentences } from './speech.js'
 import { behindAnswer, isMore, limitsIt, REMOVES, staysOf } from './second.js'
 
 type Asked = Pick<Decision, 'question' | 'spoken' | 'options'>
@@ -33,9 +33,9 @@ export function standsWith(d: Asked, since: ReadonlyArray<{ heard: string; said:
     const one = behindAnswer(heard).trim().replace(/[\s.!…]+$/u, ''), stays = staysOf(heard, of)
     if (stays === 'all' || wantsAll(heard)) { words.length = 0; continue }
     if (!isMore(one) || isYesOrNo(heard) || isQuestion(heard) || within(one, of) || (stays === undefined && isOrder(one))) continue
-    // Where no rule knows it for a limit, Chief took it up in its own sentence.
+    // Where no rule knows it for a limit, Chief took it up in its own sentence, and not to have it said once more.
     const isNew = newIn(one, d), part = asPart(one, d, tongue)
-    if ((stays !== undefined || limitsIt(heard) || (isNew !== '' && shares(isNew, said))) && !words.some((had) => plain(had) === plain(part))) words.push(part)
+    if ((stays !== undefined || limitsIt(heard) || (isNew !== '' && !asksThemAgain(said) && shares(isNew, said))) && !words.some((had) => plain(had) === plain(part))) words.push(part)
   }
   return words.length ? words.join(', ') : undefined
 }
