@@ -336,11 +336,12 @@ describe('what came of it', () => {
     await pass(5 * MINUTE)
     expect(last()).toBe('Docs says: Each reminder comes within two seconds now.')
   })
-  it('after a no nothing is told later, and what an agent waits for comes at once', async () => {
+  it('after a no nothing is told later, and what an agent waits for, which Chief had not named, comes as they ask', async () => {
     const d = idea(), other = asks('Docs', 'Page order', 'Topics on the page?')
     await put(d)
-    expect(await say('No, we have that already.')).toMatch(/^I won't bring that one up again\. .*Topics on the page\?$/)
+    expect(await say('No, we have that already.')).toBe("I won't bring that one up again.")
     expect([sent(), decisions.get(d.id)!.how, decisions.get(other.id)!.how]).toEqual([[], 'said', undefined])
+    expect(await say('What else?')).toContain('Topics on the page?')
     await say('Yes.')
     expect(sent()).toEqual([expect.stringMatching(/^Docs: /)])
   })

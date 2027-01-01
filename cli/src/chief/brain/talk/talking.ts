@@ -429,6 +429,8 @@ export interface State {
   before?: Before
   /** What they picked and has not come yet: it goes on with the next by itself. */
   queue: string[]
+  /** What else Chief named as it began, where they said yes to that: the next comes once the one before it is through, as long as they stayed with it since [at]. */
+  after?: { ids: string[]; at: number }
   /** Of more they were asked a minute for so many: that these are done with is said after the last. */
   some?: number
   /** Those the session has not been told of: a new one, what code answered by itself, or what was said at another computer. */

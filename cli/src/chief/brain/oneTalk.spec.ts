@@ -225,7 +225,7 @@ it.each([['Are you coming for lunch?', 'Yes, I am coming.'], ['Đi ăn trưa kh�
 
 // Words that Chief had judged to be somebody else's kept the desk taken for ten more minutes, and it began again to who was not there (2027-01-01).
 describe('nobody touches the computer, and somebody talks on and on beside the Pro', () => {
-  const talksOn = async (odds: number | undefined, minutes = 45): Promise<number[]> => {
+  const talksOn = async (odds: number, minutes = 45): Promise<number[]> => {
     await talk.close()
     whom = async () => odds
     await start()
@@ -1493,27 +1493,97 @@ describe('Chief begins', () => {
       expect(await say('Yes.')).toBe(both[0].spoken)
       return both
     }
-    it.each(['Yes.', 'No.', 'Later.'])('not behind "%s", nor behind their thanks for it', async (words) => {
+    // "Two things need your attention." "Yes.": that is a yes to both (the product owner, 2027-01-01).
+    it.each([['Yes.', 'Told Site: yes, do it.'], ['No.', 'Leave it, sent to Site.']])('a yes to the opening has both: behind "%s" to the first comes the next, with who asks it', async (words, went) => {
+      const [, other] = await two()
+      expect(await say(words)).toBe(`${went} And Docs asks: the button edges are ready. Shall we take them?`)
+      const from = devices.sends.length
+      expect(await say('Yes.')).toBe('Told Docs: yes, do it.')
+      expect(devices.sends.length).toBe(from + 1)
+      expect(decisions.get(other.id)!.how).toBe('said')
+    })
+    it('one at a time, in one short sentence where it is one', async () => {
+      waits('Phone prices'); waits('Torch', { spoken: 'The torch, or the sleeping bag?', question: 'The torch, or the sleeping bag?', options: ['The torch', 'The sleeping bag'], yes: undefined, no: undefined })
+      const third = waits('Roof garden', { agent: agents[2]!.id, message: reader.write(agents[2]!, 'agent', 'Roof garden?').n })
+      await pass(20_100)
+      expect(last()).toMatch(/^Three things/)
+      await say('Yes.')
+      expect(await say('Yes.')).toBe('Told Site: yes, do it. And Docs asks: the torch, or the sleeping bag?')
+      expect(await say('The torch.')).toBe(`The torch, sent to Docs. And ${reader.agent(third.agent)!.name} asks: the roof garden are ready. Shall we take them?`)
+    })
+    it('also after questions about the first, which are about nothing else', async () => {
+      await two()
+      mind = () => '<say>[calm] They are on the page since Monday.</say>'
+      for (const words of ['Where are they now?', 'And since when?']) expect(await say(words)).not.toMatch(/button edges|Docs/i)
+      // So long after it was read they hear the question once more first.
+      expect(await say('Yes.')).toContain('phone prices')
+      expect(await say('Yes.')).toContain('And Docs asks:')
+    })
+    it.each(['What time is it?', 'How is Docs doing?', 'What is the weather like today?', 'Tell Docs to wait with the photos.'])('not once they went to something else: "%s"', async (words) => {
+      const [, other] = await two()
+      mind = () => '<say>[calm] It is nine.</say>'
+      await say(words); await say("What was Site's question?")
+      expect(await say('Yes.')).not.toMatch(/button edges/i)
+      for (const then of ['Thanks.', 'Okay.']) expect(await say(then)).not.toMatch(/button edges/i)
+      expect(await say('What else?')).toContain(other.spoken)
+    })
+    it.each(['Later.', "That's all.", 'Not now.', 'Enough for now.'])('nor after "%s", and not again in that talk', async (words) => {
+      await two()
+      expect(await say(words)).not.toMatch(/button edges|Docs asks/i)
+      expect(await say("What was Site's question?")).not.toMatch(/button edges|Docs asks/i)
+      expect(await say('Yes.')).not.toMatch(/button edges|Docs asks/i)
+    })
+    it('nor while the order has not reached its agent', async () => {
+      await two()
+      devices.send = async () => ({ ok: false, reason: 'offline' })
+      expect(await say('Yes.')).not.toMatch(/button edges|Docs asks/i)
+    })
+    it('one that they had put off before, and that Chief named again, comes as well', async () => {
+      const first = waits('Phone prices'), other = waits('Button edges')
+      await pass(20_100); await say('Yes.'); await say('Yes.'); expect(await say('Later.')).not.toBe(''); talk.line({ over: 'end' })
+      expect(decisions.get(other.id)!.how).toBe('later'); expect(decisions.get(first.id)!.how).toBe('said')
+      const again = waits('Roof garden', { agent: first.agent, message: reader.write(reader.agent(first.agent)!, 'agent', 'Roof garden?').n })
+      for (let n = 0; n < 90 && !/^Two things/.test(last()); n++) { reader.touches?.(); await pass(60_000) }
+      expect(last()).toMatch(/^Two things/)
+      const read = await say('Yes.'), [now, next] = read.includes(again.spoken) ? [again, other] : [other, again]
+      expect(read).toContain(now.spoken)
+      expect(await say('Yes.')).toMatch(new RegExp(`And ${reader.agent(next.agent)!.name} asks: the ${next.topic}`, 'i'))
+    })
+    it('nor one that there is no room for behind what went: it waits for their asking', async () => {
+      waits('Phone prices'); const other = waits('Button edges', { spoken: `The button edges of ${'the front page, the side page, '.repeat(6)}and the last page are ready. Shall we take them?` })
+      await pass(20_100); await say('Yes.')
+      expect(await say('Yes.')).toBe('Told Site: yes, do it.')
+      expect(await say('What else?')).toContain(other.spoken.slice(0, 30))
+    })
+    it('nor one that is settled by then, nor one that came since', async () => {
+      const [, other] = await two()
+      decisions.close(other.id, 'moved_on'); waits('Lunch menu')
+      expect(await say('Yes.')).toBe('Told Site: yes, do it.')
+    })
+    it.each(['Later.'])('not behind "%s", nor behind their thanks for it', async (words) => {
       const [, other] = await two()
       expect(await say(words)).not.toMatch(/button edges|Docs/i)
       for (const then of ['Thanks.', 'Okay.']) expect(await say(then)).not.toMatch(/button edges|Docs/i)
       expect(decisions.get(other.id)!.how).toBeUndefined()
     })
-    it.each(['All right.', 'Yeah, what is it?', 'Sure, go ahead.', 'Yes, tell me everything.', "Yes, everything's fine."])('a plain yes is to the one that was named, and not to both: "%s"', async (words) => {
+    it.each(['All right.', 'Yeah, what is it?', 'Sure, go ahead.', 'Yes, tell me everything.', "Yes, everything's fine."])('a plain yes has the one that was named first, and the other behind it: "%s"', async (words) => {
       const [first] = [waits('Phone prices'), waits('Button edges')]
       await pass(20_100)
       expect(await say(words)).toBe(first.spoken)
-      expect(await say('Yes.')).not.toMatch(/button edges|Docs/i)
+      expect(await say('Yes.')).toContain('And Docs asks: the button edges')
     })
     it('it has a talk of its own later', async () => {
-      await two(); await say('Yes.')
+      await two(); await say('What time is it?')
+      for (let n = 0; n < 2 && !devices.sends.length; n++) await say('Yes.')
       talk.line({ over: 'silence' })
       const from = devices.clips.length
       await pass(20 * 60_000)
       expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).toMatch(/Docs/)
     })
     it.each(['What else?', 'Next.'])('it comes as they ask: "%s"', async (words) => {
-      const [, other] = await two(); await say('Yes.')
+      const [, other] = await two(); mind = () => '<say>It is nine.</say>'; await say('What time is it?')
+      for (let n = 0; n < 2 && !devices.sends.length; n++) await say('Yes.')
+      expect(devices.sends.length).toBe(1)
       expect(await say(words)).toContain(other.spoken)
     })
     it.each(['Yes, both.', 'Yes, both of them.', 'Go through all of them.', 'Both.', 'All of them, please.', 'Both of them, one after the other.', 'Yes, both questions.', 'I want to hear both.', 'Go ahead, both.', 'Both questions, please.'])('and by itself where they had said they want them all: "%s"', async (words) => {
@@ -1528,7 +1598,7 @@ describe('Chief begins', () => {
       await pass(20_100)
       await say('Yes.')
       expect(await say('Yes.')).toContain(its.spoken)
-      expect(await say('Yes.')).toBe('Told Site: yes, do it.')
+      expect(await say('Yes.')).toContain(`Told Site: yes, do it. And ${reader.agent(other.agent)!.name} asks:`)
     })
     it('as quiet ends, the second of the same agent is read once', async () => {
       talk.line({ pro: true, quiet: true })
@@ -1573,20 +1643,27 @@ describe('Chief begins', () => {
       await pass(70 * 60_000)
       expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).toContain(reader.agent(named.agent)!.name)
     })
-    it('nor behind a yes to what Chief read back to them, after some turns on it', async () => {
+    // The talk of 09:59: the other one was of the day before, and they had been at something else in between.
+    it('nor behind a yes to what Chief read back to them, after some turns, one of them on something else', async () => {
       await two()
       mind = () => '<say>[calm] They are on the page since Monday.</say>'
-      for (const words of ['Where are they now?', 'And since when?']) expect(await say(words)).not.toMatch(/button edges|Docs/i)
+      for (const words of ['Where are they now?', 'How fast do you answer?', 'And since when?']) expect(await say(words)).not.toMatch(/button edges|Docs/i)
       expect(await say('No, scrap the whole project.')).toMatch(/\?$/)
       const from = devices.sends.length
       expect(await say('Yes.')).not.toMatch(/button edges|Docs/i)
       expect(devices.sends.length).toBe(from + 1)
       expect(await say('Thanks.')).not.toMatch(/button edges|Docs/i)
     })
-    it('nor behind the one they had read out to them', async () => {
+    it('a yes before "read me" is to both as well', async () => {
       const first = waits('Phone prices'); waits('Button edges')
       await pass(20_100)
       expect(await say("Yes, read me Site's question.")).toContain(first.spoken)
+      expect(await say('Yes.')).toContain('And Docs asks: the button edges')
+    })
+    it('nor where they want that one alone', async () => {
+      const first = waits('Phone prices'); waits('Button edges')
+      await pass(20_100)
+      expect(await say("Read me Site's question.")).toContain(first.spoken)
       expect(await say('Yes.')).not.toMatch(/button edges|Docs/i)
     })
     it('nor behind a no to an idea of Chief\'s own', async () => {
@@ -1597,9 +1674,9 @@ describe('Chief begins', () => {
       expect(await say('No.')).not.toMatch(/button edges|Site/i)
       expect(devices.sends).toEqual([])
     })
-    it('nor as they leave the one before them where it is', async () => {
+    it('leaving the first one is an answer too, and the next comes', async () => {
       await two()
-      expect(await say('Leave that one for now.')).not.toMatch(/button edges|Docs/i)
+      expect(await say('Leave that one for now.')).toMatch(/^Leave it, sent to Site\. And Docs asks:/)
     })
   })
 

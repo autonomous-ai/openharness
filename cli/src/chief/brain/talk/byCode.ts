@@ -403,8 +403,6 @@ export function openByCode(talk: Talking): ByCode {
   }
   /** All that they said since what is before them was put to them.  */
   const sinceAsked = (turn: Answering): Exchange[] => talk.past.filter((one) => one.heard !== '' && Date.parse(one.t) >= (turn.tableAt ?? 0))
-  /** What Chief asked with this was whether to tell others than the one that asks [d]. */
-  const isOfOthers = ({ offer, crowd, whose }: Stands, d: Decision): boolean => crowd !== undefined || whose !== undefined || (offer !== undefined && offer.agent !== d.agent)
   /** What [d] asks is what the talk is at: 'said', Chief said it last; 'near', they asked something, and nothing else came in between: an
    *  order to its very agent is about itself too ("Sent." "Correct." deleted the banner). */
   const isAt = (turn: Answering, d: Decision): 'said' | 'near' | undefined => {
@@ -413,13 +411,9 @@ export function openByCode(talk: Talking): ByCode {
     // All they said since, and not the last of it alone: an order for another agent, "what time is it", and "yes, do that" had sent the yes.
     const since = sinceAsked(turn)
     if (!since.length) return 'said'
-    const isElse = (last: Exchange): boolean => {
-      const topic = wantsTopic(talk.waits(), last.heard)
-      return isOfOthers(last.stands ?? {}, d) || last.sent?.some((to) => to.decision !== d.id) || (topic !== undefined && topic !== d.id) || asksPicture(last.heard) || asksElse(last.heard) || mentioned(talk.reader.agents(), last.heard).some((one) => one.score >= NAMED && one.agent.id !== d.agent)
-    }
     // Chief itself had asked something else since, and has answered what they said to that.
     const isAskedElse = since.slice(0, -1).some((last) => /\?\s*$/.test(asHeard(last.said, last.stands?.advice).text) && last.stands?.asks !== d.id)
-    return isAskedElse || since.some(isElse) || namedBeside(d, talk.reader.agents(), before).length ? undefined : before.endsWith('?') ? 'said' : 'near'
+    return isAskedElse || since.some((one) => talk.isElse(one, d)) || namedBeside(d, talk.reader.agents(), before).length ? undefined : before.endsWith('?') ? 'said' : 'near'
   }
   /** Chief ended in a question that code knows nothing of: none of a decision, no offer, nothing read back, and not "Once more?". What an agent wrote that is like it
    *  (`quote`) takes a yes, and nothing else they say to it. */
@@ -2265,7 +2259,7 @@ export function openByCode(talk: Talking): ByCode {
     }
     // Chief asked last whether to tell another agent, or many, or which, and they say neither yes nor no to that: "yes, but not in Europe" went to the
     // question before it, and so did "why not", as its yes. That one is answered by what names it.
-    if (asked && isOfOthers(turn.stands, asked) && !isExact && !namesIt) {
+    if (asked && talk.isOfOthers(turn.stands, asked) && !isExact && !namesIt) {
       Object.assign(turn, { asked: undefined, table: undefined })
       return await byCode(turn)
     }
