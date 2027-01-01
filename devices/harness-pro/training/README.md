@@ -170,7 +170,8 @@ all that came after, 230 with an option, which had no part in choosing how it is
 Most of what it gains is in what Chief brings them, 33 of 40 where the agent's own proposal has 27. Of what they write to an agent themselves it has 36 of 66 and the proposal 35, as most of that is that something
 is to be otherwise, and Opus foresees it no better (38).
 
-None of this gained or lost more than two of them: rules written from their past calls in front, what they had written to that agent before, the end of what the agent wrote.
+None of this gained more than two of them: rules written from their past calls in front, what they had written to that agent before, the end of what the agent wrote. Nor did this of the 230, where 149 are
+right as it is: the sentence of what they settled in each past call, in place of their own words (150) or behind them (146), or the mean of asking with and without past calls (142).
 
 What they want in place of the options is not guessed: options written by a model that knows their past calls held it in 39 of 168, those of one that knows nothing of them in 36 (2026-12-31).
 
