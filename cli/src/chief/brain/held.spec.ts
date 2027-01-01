@@ -387,6 +387,8 @@ describe('what Chief asks back is what their yes is to', () => {
     [FRAME, 'Let Shop do it, but not today.', 'Put a frame around the cover photo, but not today.'], [FRAME, 'Let Shop do it, but with a thin frame.', 'Put a frame around the cover photo, but with a thin frame.'],
     [FRAME, 'Let Shop do it but with a thin frame please.', 'Put a frame around the cover photo, but with a thin frame.'], [FRAME, 'Shop should do it once the title is done.', 'Put a frame around the cover photo, once the title is done.'],
     [FRAME, 'Let Shop do it. And make it blue.', 'Put a frame around the cover photo and make it blue.'], [FRAME, 'Let Shop do it. But not today.', 'Put a frame around the cover photo, but not today.'],
+    [FRAME, 'Let Shop do it, right away.', 'Put a frame around the cover photo, right away.'], [FRAME, 'Let Shop do it as soon as possible.', 'Put a frame around the cover photo, as soon as possible.'],
+    [FRAME, 'Let Shop do it, okay.', 'Put a frame around the cover photo.'], [FRAME, 'Let Shop do it instead of you.', 'Put a frame around the cover photo.'], [KHUNG, 'Để Shop làm, và báo anh khi xong.', 'Thêm khung cho ảnh bìa và báo anh khi xong.'],
     [FRAME, 'I want Shop to do it, without a shadow.', 'Put a frame around the cover photo, without a shadow.'], [FRAME, 'Have Shop do that only on the first page.', 'Put a frame around the cover photo, only on the first page.'],
     [KHUNG, 'Nhờ Shop làm sau bữa trưa nhé.', 'Thêm khung cho ảnh bìa, sau bữa trưa.'], [KHUNG, 'Để Shop làm, nhưng khung mỏng thôi.', 'Thêm khung cho ảnh bìa, nhưng khung mỏng thôi.'],
     [KHUNG, 'Để Shop làm việc đó, và cho nó màu xanh.', 'Thêm khung cho ảnh bìa và cho nó màu xanh.'],
@@ -398,6 +400,9 @@ describe('what Chief asks back is what their yes is to', () => {
     [FRAME, 'Let Shop do it, a thin one.', /frame around the cover photo, a thin one\?$/, 'Put a frame around the cover photo, a thin one.', 'Yes.'],
     [KHUNG, 'Để Shop làm, khung mỏng thôi.', /khung cho ảnh bìa, khung mỏng thôi, đúng không\?$/, 'Thêm khung cho ảnh bìa, khung mỏng thôi.', 'Ừ.'],
     [KHUNG, 'Để Shop làm, không phải hôm nay.', /khung cho ảnh bìa, không phải hôm nay, đúng không\?$/, 'Thêm khung cho ảnh bìa, không phải hôm nay.', 'Ừ.'],
+    ...['and let me know', "and tell me when it's done", 'but ask me first', 'and show me first', 'but check it first', 'and check the spelling', 'and compare it with the old one'].map((more) => [FRAME, `Let Shop do it, ${more}.`, new RegExp(`frame around the cover photo,? ${more}\\?$`), `Put a frame around the cover photo${more.startsWith('and') ? '' : ','} ${more}.`, 'Yes.'] as const),
+    [KHUNG, 'Để Shop làm, và kiểm tra lại lỗi chữ.', /khung cho ảnh bìa/, 'Thêm khung cho ảnh bìa và kiểm tra lại lỗi chữ.', 'Ừ.'],
+    [KHUNG, 'Để Shop làm, và cho anh biết.', /khung cho ảnh bìa/, 'Thêm khung cho ảnh bìa và cho anh biết.', 'Ừ.'],
     [FRAME, 'No, let Shop do it, and make it blue.', /frame around the cover photo and make it blue\?$/, 'Put a frame around the cover photo and make it blue.', 'Yes.'],
     [FRAME, 'Let Shop do it, and delete the old cover.', /frame around the cover photo and delete the old cover\?$/, 'Put a frame around the cover photo and delete the old cover.', 'Yes.'],
     [['Delete the 9 old photo folders?', 'Delete them'], 'Let Shop do it, but not the beach folder.', /9 old photo folders, but not the beach folder\?$/, 'Delete the 9 old photo folders, but not the beach folder.', 'Yes.'],
@@ -409,9 +414,15 @@ describe('what Chief asks back is what their yes is to', () => {
     await ask(spoken, yes); const heard = await say(words); expect([heard, sent(), toldSo()]).toEqual([expect.stringMatching(back), [], []])
     await say(then); expect([sent(), toldSo()]).toEqual([[goes], ['Docs']])
   })
-  it.each([['Để Shop làm không ổn.'], ['Nhờ Shop làm rồi mà.'], ['Để Shop làm rồi gửi luôn.'], ['Để Shop làm, rồi gửi luôn.'], ['Để Shop làm, anh muốn màu xanh.'], ['Để Shop làm, và gửi ảnh cho em.'], ['Để Shop làm, nhưng để anh hỏi sếp đã.']])('"%s": nothing goes at once', async (words) => {
+  it.each([['Để Shop làm không ổn.'], ['Nhờ Shop làm rồi mà.'], ['Để Shop làm rồi gửi luôn.'], ['Để Shop làm, rồi gửi luôn.'], ['Để Shop làm, anh muốn màu xanh.'], ['Để Shop làm, và gửi ảnh cho em.'], ['Để Shop làm, nhưng để anh hỏi sếp đã.'], ['Để Shop làm, và viết cho Anna.'], ['Để Shop làm, và nhắn Anna là xong rồi.']])('"%s": nothing goes at once', async (words) => {
     await ask(...KHUNG); await say(words); expect(sent()).toEqual([])
   })
+  // Said alone these are for Chief: behind an act for another agent they are no part of it (2027-01-01).
+  it.each(['and keep quiet for an hour', "and don't bother me", "and don't ask again", 'and stop asking', 'and next question', 'and skip the next one', 'and yes to the other one', 'and move on to the next one', 'and now the next question', 'now go on to the next one'].map((more) => [FRAME, `Let Shop do it, ${more}.`] as const).concat(
+    ['và im lặng đi', 'và đừng hỏi nữa', 'và câu tiếp'].map((more) => [KHUNG, `Để Shop làm, ${more}.`] as never)))('%j "%s": no agent gets that', async (question, words) => {
+    await ask(...question); await say(words); expect(sent()).toEqual([])
+  })
+  it('"and keep quiet for an hour" behind it: it is quiet', async () => { await ask(...FRAME); expect(await say('Let Shop do it, and keep quiet for an hour.')).toMatch(/quiet for an hour/iu) })
   it('a limit read back before stays beside what they say now, and both are read back', async () => {
     isWeighty = true; await ask('Delete the 9 old photo folders?', 'Delete them'); const first = await say('Yes, but not the beach folder.'), heard = await say('Let Shop do it, and keep a list.')
     expect([first, heard, sent()]).toEqual([expect.stringMatching(/not the beach folder/), expect.stringMatching(/Shop.*not the beach folder and keep a list\?$/), []])
@@ -423,7 +434,7 @@ describe('what Chief asks back is what their yes is to', () => {
   it.each([['Let Shop do it, or maybe not.'], ['Let Shop do it, no, wait.'], ['Let Shop do it, actually never mind.'], ['Did Shop do it, and make it blue?'], ["Shop can't do it, not today."], ['Shop did it, but with a thin frame.'], ['Let Shop do it, and make it blue. Or maybe not.'],
     ["Let Shop do it if you can't."], ['Let Shop do it, and read me the next one.'], ['Let Shop do it, and you can move on to the footer.'], ['Let Shop do it, and make it blue. My knee hurts.'], ['Let Shop do it, after deleting the old cover.'],
     ['Let Shop do it, and send it.'], ['Let Shop do it, and share it with the team.'], ['Let Shop do it, and pay for the font.'], ['Let Shop do it tomorrow, no, wait.'], ['Let Shop do it, but I have to ask my boss first.'], ["Let Shop do it, but I don't like it."], ["Let Shop do it, but it's too early."], ["Let Shop do it, but I'll do it myself."],
-    ['Let Shop do it, and upload it to the site.'], ['Let Shop do it, after throwing out the old cover.'], ['Let Shop do it, I want it blue.'], ['Let Shop do it, and I want it blue.']])('"%s": nothing goes', async (words) => {
+    ['Let Shop do it, and upload it to the site.'], ['Let Shop do it, and give it to Anna.'], ['Let Shop do it, and answer Anna.'], ["Let Shop do it, and tell Anna it's ready."], ['Let Shop do it, and let Anna know.'], ['Let Shop do it, after throwing out the old cover.'], ['Let Shop do it, I want it blue.'], ['Let Shop do it, and I want it blue.']])('"%s": nothing goes', async (words) => {
     await ask(...FRAME); await say(words); expect(sent()).toEqual([])
   })
   // They ask about the one that was told of it: what it heard is what Chief says (2027-01-01).
