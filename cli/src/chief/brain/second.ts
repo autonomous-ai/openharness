@@ -6,8 +6,9 @@ import { figures } from './when.js'
 import { within, afterYes, NO_LIMIT, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, saysWhen, stopsShort, type Tongue, isLedByAnswer } from './heard.js'
 import { saysInstead } from './instead.js'
 import { lastingOf } from './lasting.js'
-import { otherThing } from './otherThing.js'
+import { ALL_OF_IT, otherThing } from './otherThing.js'
 import { namesTwoWays, startOf } from './sound.js'
+import { A_NUMBER } from './withChange.js'
 import { bareOption, INSIDE, MOST_LETTERS, MOST_WHOLE, ORDERS, sayable, sentences, SAID, sendingSaid, startsDoing, partOf } from './speech.js'
 
 /** What waits for that yes. [key]: just this, to just these. */
@@ -62,6 +63,14 @@ export function limitOf(heard: string): string | undefined {
   // Behind a yes, whatever is no mere chatter is part of it: what was not understood is read back to them, and never left out.
   if (isYes(head)) return said === '' || CHATTER.test(said) || (stopsShort(all) && !/ only$/u.test(said)) ? undefined : inside(then)
   return isNo(head) && (LIMITS.test(said) || saysWhen(then)) && !/^(?:but |nhưng )?(?:not|đừng|không)(?= )/u.test(said) ? inside(then) : undefined
+}
+/** What closes a limit and says nothing of it: "without seeds then", "only the kitchen, please". */
+const CLOSES = /(?:[\s,]+(?:then|please|thanks|thank you|chief|i guess|i think|vậy|thế|đi|nhé|nha|ạ|em))+$/iu, ARTICLES = /(?<= )(?:the|a|an|any) /gu
+/** [limit] is what [option] says itself, and no limit to it: "Without the seeds then.", to "With seeds, or without seeds?" The agent was told "bake them without seeds, without the seeds" (2027-01-01).
+ *  "Without one" is so of the option that goes without. */
+export function isInOption(option: string, limit: string): boolean {
+  const bare = (text: string): string => ` ${plain(text)} `.replace(ARTICLES, ''), its = bare(option), said = bare(limit.replace(CLOSES, '')), [, leads] = /^ (without|except|only|just) (?:one|it|them|that|those|these) $/u.exec(said) ?? []
+  return its.includes(said) || (leads !== undefined && its.includes(` ${leads} `))
 }
 const LEADS_IN = /^(?:(?:and|but|only|just|yes|no|và|nhưng|mà|chỉ)(?: |$))*/u
 /** Behind these a whole sentence comes, or one of [SHORTLY]: "if possible". Behind [OF_TIME] a time or a thing may come as well: "after lunch". */
@@ -474,18 +483,43 @@ const LEADS_LIMIT = /^(?:but|only|except|unless|until|nhưng|chỉ|trừ|miễn)
 /** What is not to be, behind a yes: "no videos", "not the big ones", "không kèm video". */
 const LEADS_NOT = /^(?:(?:just|only|but|and|with|definitely|really|please|i said|i mean|go ahead|do it|mà|nhưng|thì|là) )*(?:without|except|no(?! one )|not(?! (?:needed|used|wanted) )|none|nothing|never|don t|do not|không(?! (?:ai|còn) )|đừng|chưa|chẳng(?! ai )|khỏi)(?= )/u
 /** What is to stay: "the videos stay", "keep the May ones", "ảnh tháng Năm thì để lại". */
-const STAYS = /(?:^| )(?:stays?|remains?|để lại|giữ lại|ở lại)$|^(?:but |nhưng |mà )?(?:(?:keep|leave|spare) (?!(?:me|us|up|on|in|going|an eye|at it)(?: |$)|(?:it|that|this|them|all) (?:to|with|up)(?: |$))|(?:giữ|chừa|để lại|để dành) (?!nguyên$))\S/u
+const STAYS = /(?:^| )(?:stays?(?: out(?: of it)?)?|remains?|để lại|giữ lại|ở lại)$|^(?:but |nhưng |mà )?(?:(?:keep|leave|spare) (?!(?:me|us|up|on|in|going|an eye|at it)(?: |$)|(?:it|that|this|them|all) (?:to|with|up)(?: |$))|(?:giữ|chừa|để lại|để dành) (?!nguyên$))\S/u
 /** And somebody wants it kept: "my wife wants to keep the soups", "anh muốn giữ món bánh". "We don't need to keep them" is a reason. */
 const WANTS_KEPT = /(?:^| )(?:(?:wants?|needs?|like|ought|have|has|prefers?) to|must|should|muốn|cần|phải|nên) (?:(?:keep|leave|spare) (?!(?:me|us|up|on|in|going|an eye|at it|it|that|this|them|all|these|those|now|soon|early|by|for|today|tomorrow|tonight)(?: |$))|(?:giữ|chừa|để lại|để dành) (?!(?:nó|chúng)(?: |$)|(?:nguyên|hết|lại)$))\S/u
 /** And somebody needs it: of what is taken away that is a limit, "they need the space" a reason. */
 const NEEDS = /(?:^| )(?:needs?|wants?|uses?|cần|dùng|xài) (?!(?:(?:it|them|that|this|these|those|nó|chúng)(?: |$)|(?:to|more|the|some|thêm) ?(?:space|room|chỗ)|space|room|chỗ|to ))\S/u, NO_NEED = /(?:^| )(?:don t|do not|doesn t|does not|not|nobody|no one|never|không|chẳng|chả|hết)(?= )/u
-const REMOVES = /(?:^| )(?:delete|remove|erase|clear|drop|throw|wipe|trash|clean|xóa|xoá|gỡ|bỏ|dọn)(?= |$)/u
+export const REMOVES = /(?:^| )(?:delete|remove|erase|clear|drop|throw|wipe|trash|clean|xóa|xoá|gỡ|bỏ|dọn)(?= |$)/u
 /** Behind a yes to what was read back in [question], what is to be left out of it. */
 export const saysWhatStays = (words: string, question: string): boolean => (limitOf(words) ?? words).split(/[,.;!?…]+/u).some((one) => { const said = plain(one); return STAYS.test(said) || (WANTS_KEPT.test(said) && !NO_NEED.test(said)) || (REMOVES.test(plain(question)) && NEEDS.test(said) && !NO_NEED.test(said)) })
 /** Words that keep something, and name nothing that is kept. */
 const KEEPING = 'yes no oh well actually just then please now rather still i we my it them that those these all want wants like need needs have has should must keep leave spare stay stays remain ừ không thôi cứ đi nhé nha anh em mình nó chúng hết lại muốn cần phải nên vẫn giữ chừa để'
 /** And what stays is a part of it, or something that [of], all that they were asked, has no word for: "I want to keep the soups.", to "Delete the old dishes, or keep them?", is none of the two. */
 export const keepsPart = (words: string, of: string): boolean => words.split(/[,.;!?…]+/u).some((one) => saysWhatStays(one, of) && !within(one, `${of} ${KEEPING}`))
+/** A sentence for the room, or a reason: "leave the door open", "Nora needs a minute". */
+const OF_ROOM = /^(?:please )?(?:leave|keep) .* (?:open|shut|closed|on|off|down|running)(?: please)?$|^(?:để|giữ) .* (?:mở|bật|tắt|đóng)(?: nhé| nha)?$|(?:^| )(?:needs?|wants?|cần) (?:(?:a|one|another|some|more|a few) )*(?:minutes?|moments?|seconds?|hours?|breaks?|time|help|hand|nap|phút|lúc|chút)(?= |$)/u
+/** All of it stays, by "it" and "them" and whatever stands behind: "leave them where they are", "giữ lại để sau". */
+const KEEPS_IT = /(?:^| )(?:keep|leave|spare) (?:it|them|(?:this|that|these|those|all|everything)(?= (?:alone|as|where|there|here|in|on|for|until|till|a|to|of|please|now|then|too)(?: |$)|$))(?= |$)|(?:^| )(?:giữ|để|chừa)(?: lại| nguyên)* (?:nó|chúng|hết|tất cả|toàn bộ)(?= |$)|^(?:(?:cứ|thôi|không|ừ|anh|em|mình|hãy|muốn|cần|phải|nên|vẫn|nó|chúng|tất cả|hết) )*(?:giữ lại|để lại|giữ nguyên|để nguyên)(?: (?:để|đến|tới|trong|ở|cho|đã|đó|đấy|đi|nhé|nha|thôi|như)(?: |$)|$)|^(?:they|these|those|it|that|all|everything) (?:\S+ ){0,3}(?:stays?|remains?)(?= |$)/u
+/** Behind a yes only these do: "yes, keep it simple" and "yes, leave it to Shop" are yeses. */
+const LEFT_ALONE = /(?:^| )(?:keep|leave) (?:it|them|those|these|that|this|all of (?:it|them)|everything) (?:alone|where (?:it|they)|as (?:it|they)|for (?:now|later)|(?:a (?:while|bit|little) )?longer|until|till)(?= |$)|(?:^| )(?:cứ )?(?:giữ nguyên|để nguyên|để đó|để yên)(?= |$)/u
+/** "The May ones": no word that means something elsewhere, and a name here. */
+const namesOnes = (said: string, of: string): boolean => { const one = /(?:^| )(?:the|those|these|my|our) (\S+) ones?(?= |$)/u.exec(said)?.[1]; return one !== undefined && !A_NUMBER.test(one) && !ALL_OF_IT.test(one) && !` ${plain(of)} `.includes(` ${one} `) }
+/** What [words] keep of what [of] takes away: a part that they name, all of it, or nobody can tell which of the two. Undefined where they keep nothing. */
+export function staysOf(words: string, of: string): 'part' | 'all' | 'unsure' | undefined {
+  if (isLedByAnswer(words) && !isNo(words)) return LEFT_ALONE.test(plain(words)) && REMOVES.test(plain(of)) ? 'all' : undefined
+  const count = (text: string): number[] => figures(text).flatMap(({ is }) => (is === undefined ? [] : [is])), nums = new Set(count(of))
+  const kinds = new Set(words.split(/[,.;!?…]+/u).flatMap((all): Array<'part' | 'all' | 'unsure'> => {
+    const one = all.trim().replace(/^(?:(?:just|please|oh|well|actually|no|then)\s+)+/iu, ''), said = plain(one)
+    if (OF_ROOM.test(said)) return []
+    if (KEEPS_IT.test(said) && !NO_NEED.test(said)) return ['all']
+    if (!saysWhatStays(one, of)) return []
+    if (namesOnes(said, of)) return ['part']
+    const isNamed = !within(said.split(' ').filter((word) => !ALL_OF_IT.test(word) && !A_NUMBER.test(word) && !/^(?:cái|con|tấm|bản|món|ones?|last|first|whole|entire|cuối|đầu)$/u.test(word)).join(' '), `${of} ${KEEPING}`)
+    const isAll = ALL_OF_IT.test(said) || count(said).some((n) => nums.has(n))
+    return [isAll ? (isNamed ? 'unsure' : 'all') : keepsPart(one, of) || /(?:^| )(?:last|first|cuối|đầu)(?= |$)/u.test(said) ? 'part' : 'all']
+  }))
+  // "Publish them, or keep them private?": to keep is no contrary of that, and may be one of its own answers.
+  return !REMOVES.test(plain(of)) ? (kinds.has('part') ? 'part' : undefined) : kinds.size > 1 ? 'unsure' : [...kinds][0]
+}
 /** A part of what the question takes away is to stay: that answers it, whatever else is read into it. Only the words that say so count: "Sure, delete it. Actually, keep it." keeps all. */
 export const sparesPart = (words: string, of: string): boolean => REMOVES.test(plain(of)) && !isQuestion(words) && (limitOf(words) ?? words).split(/[,.;!?…]+/u).some((one) => { const said = plain(one); return (STAYS.test(said) || (WANTS_KEPT.test(said) && !NO_NEED.test(said))) && keepsPart(one, of) })
 /** They said a yes, and a limit beside it that no option says: it has to stand in what they are asked back. "They only take up space" is none. */

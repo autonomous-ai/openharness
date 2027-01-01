@@ -2,10 +2,10 @@ import { afterYes, isNo, plain, type Tongue } from './heard.js'
 import { A_NUMBER, ARTICLE, PART, SMALL, STANDS_FOR, WHOM } from './withChange.js'
 
 /** What was read back and cannot be taken back, and another thing that they named with their yes: which of the two is asked, and only that goes. */
-export interface TwoThings { agents: string[]; decision?: string; /** As they stand in the question. */ names: [string, string]; /** The order with the first, the second, or both. */ orders: [string, string, string] }
+export interface TwoThings { agents: string[]; decision?: string; /** As they stand in the question. */ names: [string, string]; /** The order with the first, the second, or both. */ orders: [string, string, string]; /** The first is to do nothing, and so are both. */ isNone?: true }
 
 /** All of it, however they say it: "the whole lot", "cả lũ". */
-const ALL_OF_IT = /(?:^| )(?:lot|everything|every|each|both|works|gang|bunch|crew|set|batch|pile|heap|collection|shebang|caboodle|things?|same|usual|rest|cả|hết|tất|toàn bộ|nguyên|luôn)(?= |$)/u
+export const ALL_OF_IT = /(?:^| )(?:lot|everything|every|each|both|works|gang|bunch|crew|set|batch|pile|heap|collection|shebang|caboodle|things?|same|usual|rest|cả|hết|tất|toàn bộ|nguyên|luôn)(?= |$)/u
 /** It says something of it, and is no name of a thing: "the bus is here". */
 const SAYS = /(?:^| )(?:too|also|as well|cũng|nữa|thêm|is|are|was|were|s|has|have|will|can|looks?|and|or|of|not|only|just|but|please|guys|folks|kids|boss|thanks|chỉ|không|đừng|thôi|nhưng|và|là)(?= |$)/u
 const PEOPLE = /(?:^| )(?:staff|team|guests?|customers?|clients?|members?|subscribers?|people|parents|teachers?|students?|neighbou?rs?|khách(?: hàng)?|nhân viên|phụ huynh|học sinh|hội viên|hàng xóm)$/u
@@ -33,6 +33,8 @@ export function otherThing(was: string, limit: string, tongue: Tongue): Pick<Two
 }
 /** "The photos, or the videos?" */
 export const twoSaid = ([first, second]: [string, string], tongue: Tongue): string => (tongue === 'vi' ? `${first} hay ${second}?` : `${first}, or ${second}?`).replace(/^\p{Ll}/u, (one) => one.toUpperCase())
+/** All of it is to stay, or a part: read as the one, and said as the other. */
+export const noneOr = (words: string, tongue: Tongue): Pick<TwoThings, 'names' | 'orders' | 'isNone'> => ({ names: [tongue === 'vi' ? 'không làm gì cả' : 'none of it', words.replace(/^\p{Lu}(?=\p{Ll})/u, (one) => one.toLowerCase())], orders: ['', words, ''], isNone: true })
 /** The order they chose by their answer to that. Undefined where it says neither, or more than that. */
 export function thingChosen({ names, orders }: TwoThings, heard: string): string | undefined {
   const words = afterYes(heard).replace(/[\s.!…]+$/u, '').replace(TAIL, ''), said = plain(words), its = said.split(' ').filter((word) => !ARTICLE.test(word) && !/^(?:just|only|i|mean|meant|both|cả|hai|và|and|chỉ|thôi)$/u.test(word))

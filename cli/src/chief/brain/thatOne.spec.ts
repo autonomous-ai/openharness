@@ -7,7 +7,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
-import { takesOne } from './thatOne.js'
+import { takesOne, picksOf } from './thatOne.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, gives: string, asks: string[], voices = 0
 let garden: ChiefAgent, bakery: ChiefAgent, shop: ChiefAgent, delivery: ReturnType<typeof openDelivery>
@@ -56,8 +56,8 @@ describe('what they point at is what Chief said last, beside an old choice and o
     const { card } = await scene()
     expect(await say('What does garden need from me?', CARD)).toContain('white orchid close-up')
     expect(await say('Why that one?')).toBe('Do you mean the white orchid close-up, or the wide garden view?')
-    // What they name now is what they meant, and is chosen by nobody, whatever the model makes of it.
-    expect(await say('The wide garden view.', '[calm] It shows all four ponds.')).toBe('It shows all four ponds.')
+    // Asked of, it is chosen by nobody, whatever the model makes of it.
+    expect(await say('The wide garden view?', '[calm] It shows all four ponds.')).toBe('It shows all four ponds.')
     expect(asks.at(-1)).toMatch(/With this they mean "Wide garden view", of d3-/)
     expect(await say('And the other one?', '[calm] It is the calmer picture.')).toBe('It is the calmer picture.')
     expect(asks.at(-1)).toMatch(/With this they mean "White orchid close-up", of d3-/)
@@ -87,7 +87,7 @@ describe('what they point at is what Chief said last, beside an old choice and o
     expect(await say('Why that one?')).toMatch(/^Do you mean the white orchid close-up, or the wide garden view\?$/)
   })
   // Asked which they mean, "So the wide garden view." was only told of, and nobody could choose any more (2026-12-31).
-  it.each([['So the wide garden view.', 1], ['Then the wide garden view.', 1], ['So, the wide garden view?', 0], ['And the wide garden view?', 0], ['The wide garden view.', 0]])('and asked which they mean, "%s" chooses: %s', async (words, n) => {
+  it.each([['So the wide garden view.', 1], ['Then the wide garden view.', 1], ['So, the wide garden view?', 0], ['And the wide garden view?', 0], ['The wide garden view.', 1], ['Not the wide garden view.', 0]])('and asked which they mean, "%s" chooses: %s', async (words, n) => {
     await scene()
     await say('What does garden need from me?', CARD); await say('Why that one?')
     await say(words, '[calm] It shows all four ponds.')
@@ -114,14 +114,22 @@ describe('what they point at is what Chief said last, beside an old choice and o
     ["Okay, let's load them after the rain.", 'Load them after the rain'], ['Okay, let us load them after the rain.', 'Load them after the rain'], ["Let's shrink the tiles.", 'Shrink the tiles'], ['Go with shrink the tiles.', 'Shrink the tiles'],
     ['Then the second.', 'Load them after the rain'], ['Okay, load them after the rain.', 'Load them after the rain'], ["I'll take the second one.", 'Load them after the rain'], ['Alright, we shrink the tiles then.', 'Shrink the tiles'],
     ['Please load them after the rain.', 'Load them after the rain'], ["Chief, let's load them after the rain.", 'Load them after the rain'], ['Yes please, shrink the tiles.', 'Shrink the tiles'], ['Just load them after the rain.', 'Load them after the rain'], ["I'd go with the second one.", 'Load them after the rain'],
-    ['Fine, the rain one.', undefined], ['I would say load them after the rain.', undefined], ['I want to know more of load them after the rain.', undefined],
-    ['I mean load them after the rain.', undefined], ['Load them after the rain.', undefined], ['Sorry, load them after the rain.', undefined], ["Okay, let's load them after the rain?", undefined], ['Yes, load them after the rain.', undefined], ["Let's not shrink the tiles.", undefined],
+    ['Fine, the rain one.', 'Load them after the rain'], ['Load them after the rain.', 'Load them after the rain'], ['Sorry, load them after the rain.', 'Load them after the rain'], ['Yes, load them after the rain.', 'Load them after the rain'],
+    ['I would say load them after the rain.', undefined], ['I want to know more of load them after the rain.', undefined],
+    ['I mean load them after the rain.', undefined], ['No, load them after the rain.', undefined], ['Maybe load them after the rain.', undefined], ["Okay, let's load them after the rain?", undefined], ["Let's not shrink the tiles.", undefined],
   ])('and asked which they mean, "%s" sends: %s', async (words, sent) => {
     const d = await tiles('To shrink the tiles is less work, and to load them after the rain shows it sooner.')
     await say('Why that one?')
     await say(words, '[calm] The rain is there in under a second.')
     expect(devices.sends.map(({ text }) => text.split('\n')[0])).toEqual(sent ? [sent] : [])
     expect(decisions.get(d.id)?.how === undefined).toBe(sent === undefined)
+  })
+  // `within` passes over "not": that had sent "Shrink the tiles" for "Let's not shrink the tiles.".
+  it.each([
+    ['Shrink the tiles.', true], ['OK, shrink the tiles then.', true], ['Ừ, shrink the tiles nhé.', true], ['I mean shrink the tiles.', false], ['Maybe shrink the tiles.', false], ['No, shrink the tiles.', false],
+    ["Let's not shrink the tiles.", undefined], ["Don't shrink the tiles.", undefined], ['Never shrink the tiles.', undefined], ['Shrink the tiles, no.', false], ['Đừng shrink the tiles.', undefined], ['Show me more of shrink the tiles.', undefined], ['Shrink the tiles?', undefined], ['Shrink the tiles was nice.', undefined], ['Shrink the tiles sounds like fun.', undefined],
+  ])('a pick is the name and what may stand beside it: "%s" %s', (words, isSure) => {
+    expect(picksOf({ options: ['Shrink the tiles', 'Load them after the rain'] }, { heard: words, all: words }, 'garden')).toEqual(isSure === undefined ? undefined : { option: 0, isSure })
   })
   it('of the one it has just spoken of the other is known, and nothing is asked', async () => {
     await scene()

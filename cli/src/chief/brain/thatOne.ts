@@ -63,22 +63,21 @@ export function pointedAt(d: Pick<Decision, 'options'>, points: 'that' | 'other'
 }
 const ofTwo = (d: Pick<Decision, 'options'>, points: 'that' | 'other', one: number): number | 'which' => (points === 'that' ? one : d.options.length === 2 ? 1 - one : 'which')
 
-/** "Okay, let's load them after the rain.", "Go with the wide one.", "Then the second.", to "Do you mean the one, or the other?": that chooses. "The second", and "okay, the second", may only say
- *  which they mean: behind "okay", "please" or "just" it is the option's own verb that chooses, "Please load them after the rain.". */
-const SOFTLY = /^(?:(?:um|oh|well|right|yes|yeah|and|but|chief) )*((?:(?:ok|okay|oke|alright|all right|fine|sure|great|good|please|just|i ll|i will|we ll|we will|i d|i would|we|cứ|thôi) )*)/u
-const CHOOSES = /^(?:so|then|let s|lets|let us|(go with|go for|take|pick|choose|use|do|chọn|lấy|dùng|chốt|làm|xài)|(?:i|we) (?:choose|go with|go for|want)|vậy|thế|thì)(?= )/u
-const NAMES_ONLY = /(?:^| )(?:mean|means|meant|meaning|sorry|not|no|never|don|nor|wait|hold|see|hear|look|talk|tell|show|about|explain|know|more|understand|ý|nghĩa|xin lỗi|không|đừng|khoan|xem|nghe|kể|về|biết|hiểu)(?= |$)/u
-export function choosesIt(heard: string, options: readonly string[]): boolean {
-  const said = plain(heard), lead = SOFTLY.exec(said)!, rest = said.slice(lead[0].length), is = CHOOSES.exec(rest), starts = (verb: string): boolean => options.some((one) => plain(bareOption(one)).split(' ')[0] === verb)
-  if (isQuestion(heard) || /\?\s*$/u.test(heard) || NAMES_ONLY.test(said)) return false
-  // "Use the blue one", of "Use the blue sign": that is its name.
-  if (lead[1] !== '' && starts(rest.split(' ')[0]!)) return true
-  return is !== null && !(is[1] && starts(is[1].split(' ')[0]!))
-}
-/** Asked which of them they mean, they name one, and nothing beside it: that chooses nothing yet. */
+/** They name one of them, and nothing beside it. */
 export function meantOf(d: Pick<Decision, 'options'>, heard: string, name: string): number | undefined {
   const told = toldIn(d.options, heard, name)
-  return told.length === 1 && within(heard, `${d.options[told[0]!]} one mean meant please sorry cái`) ? told[0] : undefined
+  return told.length === 1 && within(heard, `${d.options[told[0]!]} one mean meant please sorry cái ý mình là`) ? told[0] : undefined
+}
+/** What may stand beside the name of the one they pick. By a list of what may, and none of what may not: "Let's not shrink the tiles." has the name of an option in it too. */
+const PICKING = new Set('the a an one ones it is then so and ok okay oke alright all right fine sure great good perfect please just um oh well yes yeah yep chief i ll d we will would let s lets us go with for take pick choose use want sorry ừ ừm vâng dạ rồi cái con tấm vậy thế thì đi nhé nha em mình chọn lấy dùng chốt theo cứ'.split(' '))
+/** They want none of it, or hear more of it first. */
+const NO_PICK = /(?:^| )(?:not|never|don|nor|wait|hold|see|hear|look|talk|tell|show|about|explain|know|more|understand|đừng|khoan|xem|nghe|kể|về|biết|hiểu)(?= |$)/u
+/** Asked "Do you mean the pouch, or the case?", "The pouch, then." is their pick. "The pouch?" only asks of it. "I mean the pouch." or "maybe the pouch" may be one: that is no sure one. */
+export function picksOf(d: Pick<Decision, 'options'>, { heard, all }: { heard: string; all: string }, name: string): { option: number; isSure: boolean } | undefined {
+  const option = isQuestion(all) || /\?\s*$/u.test(all) ? undefined : meantOf(d, heard, name)
+  if (option === undefined) return undefined
+  const its = new Set(plain(d.options[option]!).split(' ')), beside = plain(all).split(' ').filter((word) => !its.has(word))
+  return NO_PICK.test(beside.join(' ')) ? undefined : { option, isSure: beside.every((word) => PICKING.has(word)) }
 }
 /** "Tell Shop to take the lighthouse, please.", said to what [name] asked: which option that is. Undefined where more is in it. */
 export function takesOne(options: string[], heard: string, name: string): number | undefined {
@@ -107,11 +106,17 @@ export function twoIn(said: string): [string, string] | undefined {
 }
 /** So many words each of them has: more is no name of a thing. */
 const MOST_SIDE = 4
+/** "Do you mean the shrink the tiles?" (2027-01-01): what is done takes no "the". */
+const isDone = (one: string): boolean => /^\S+ (?:.* )?(?:the|a|an|it|them|this|that|these|those|my|our|your) /u.test(`${plain(one)} `)
+/** They picked [one] of two that no open question of an agent's has: it is asked whom that is for, and [words] go with their yes. */
+export function pickedSaid(one: string, who: string | undefined, tongue: Tongue): { text: string; words: string } {
+  const words = tongue === 'vi' || isDone(one) ? one.replace(/^\p{Ll}/u, (first) => first.toUpperCase()) : `The ${one.replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase())}`
+  return { words, text: `[curious] ${words}: ${tongue === 'vi' ? (who ? `nhắn ${who} nhé?` : 'nhắn cho ai đây?') : who ? `should I tell ${who}?` : 'who should I tell?'}` }
+}
 /** Two are possible, and both are named. */
 export function whichOneSaid(options: readonly string[], tongue: Tongue): string {
   const each = options.map((one) => bareOption(one).replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase()))
-  // "Do you mean the shrink the tiles?" (2027-01-01): what is done takes no "the".
-  if (tongue !== 'vi' && options.some((one) => /^\S+ (?:.* )?(?:the|a|an|it|them|this|that|these|those|my|our|your) /u.test(`${plain(one)} `))) return `[curious] Do you mean ${each.slice(0, -1).join(', ')}, or ${each.at(-1)}?`
+  if (tongue !== 'vi' && options.some(isDone)) return `[curious] Do you mean ${each.slice(0, -1).join(', ')}, or ${each.at(-1)}?`
   return tongue === 'vi' ? `[curious] Ý là ${each.slice(0, -1).join(', ')}, hay ${each.at(-1)}?` : `[curious] Do you mean the ${each.slice(0, -1).join(', the ')}, or the ${each.at(-1)}?`
 }
 /** "Why?", behind an order that went: nobody but they wanted it. */
