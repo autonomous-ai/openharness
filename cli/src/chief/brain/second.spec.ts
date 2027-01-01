@@ -899,6 +899,10 @@ describe('a payment is read back with its sum, and to whom it goes where that wa
     expect(back('The printer sent a bill of 80 dollars. Settle it?', 'Yes').match(/80 dollars/gu)).toHaveLength(1)
     expect(back('The printer sent a bill of 80 dollars. Pay it?', 'Pay the bill', 'Yes, but only 40 dollars.')).not.toContain('80 dollars')
   })
+  it.each([['Trả tiệm hoa 120 euro nhé?', 'Trả 120 euro', 'vi', 'Bảo Lamp trả tiệm hoa 120 euro, đúng không?'], ['Chuyển cho cô Lan 300 euro nhé?', 'Chuyển 300 euro', 'vi', 'Bảo Lamp chuyển cho cô Lan 300 euro, đúng không?'], ['Pay the flower shop 120 euros?', 'Pay 120 euros', 'en', 'Should I ask Lamp to pay the flower shop 120 euros?']] as const)('"%s" and "%s": to whom it goes is in it', (spoken, option, tongue, said) => {
+    const d = { question: spoken, spoken, options: [option, 'No'], yes: 0, no: 1 } as never
+    expect(wholeSaid('Lamp', { heard: option, d, option: 0 } as never, tongue)).toBe(said)
+  })
   // 260 letters are 17 seconds of voice.
   const LONG = 'The account at the bank by the station has 2,400 dollars in it today, after the wages, the power, the water and the phone went out of it this morning.'
   it.each([

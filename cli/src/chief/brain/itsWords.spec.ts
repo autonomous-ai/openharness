@@ -792,6 +792,23 @@ describe('a yes or a no alone behind something small they had asked is never met
       await then('Yes.')
       expect(wentNow().filter((one) => !/May/.test(one))).toEqual([])
     })
+    // The judge has them for somebody else's, by -5 (605fa9699f, 4 of 4): Chief was silent, and the next "Yes." sent without them.
+    it.each(['My wife wants to keep the first two.', 'My wife would like to keep the last one.', 'I want to keep the first two.'])('"%s" right behind a read-back is for Chief, whatever the judge says, and a yes never goes without it', async (words) => {
+      for (const first of ['Yes.', 'Yes, but only the ones from May.']) {
+        await asked({ ...DRAFTS, topic: `Old drafts ${first}` }); odds = 7
+        expect(await then(first)).toMatch(/\?$/)
+        says = ['All right.']; odds = -5; const { length } = wentNow()
+        expect(await then(words)).not.toBe(''); odds = 7
+        expect(wentNow().slice(length)).toEqual([])
+        await then('Yes.'); await then('Yes.')
+        expect(wentNow().slice(length).filter((one) => !/first two|last one/.test(one))).toEqual([])
+      }
+    })
+    it.each(['My wife took the last one.', 'They moved the desk over there.', 'Anna, keep the first two.', 'Did you lock the back door?'])('"%s" there is still for somebody else, and the judge is heard', async (words) => {
+      await asked(DRAFTS); odds = 7
+      await then('Yes, but only the ones from May.'); odds = -5
+      expect([await then(words), wentNow()]).toEqual(['', []])
+    })
     it.each([['Keep the last one.', /keep the last one\?$/], ['Not all of them.', /not all of them\?$/], ["Keep Dana's.", /keep Dana's\?$/], ['Not the last one.', /not the last one\?$/], ['Save the last one.', /save the last one\?$/], ['No, keep the last one.', /keep the last one\?$/], ['I want to keep the last one.', /keep the last one\?$/]])('"%s" behind the whole that was read back is no "Keep them."', async (words, back) => {
       await asked(DRAFTS)
       expect(await then('Yes.')).toMatch(/40 old drafts\?$/)

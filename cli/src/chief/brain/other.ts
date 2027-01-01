@@ -4,7 +4,7 @@
  * another of what waits, is not one to that question by itself, whatever it begins with: they are asked.
  */
 import type { ChiefAgent, Decision } from '../types.js'
-import { afterYes, clauses, content, isNo, isQuestion, isYes, passesOn, plain, saysNot, saysThanks, tellsWhat } from './heard.js'
+import { afterYes, clauses, content, isNo, isQuestion, isYes, passesOn, plain, saysNot, saysThanks, saysWhen, tellsWhat } from './heard.js'
 import { type Mention, mentioned, NAMED, SURE } from './names.js'
 import { sentences } from './speech.js'
 
@@ -15,8 +15,8 @@ export function whomTold(words: string, agents: ChiefAgent[]): string[] {
 }
 /** What may stand around a name where somebody is to do what was asked, and says nothing more of it. */
 const FILLS = /(?:^| )(?:please|just|to|do|doing|handle|take care of|it|that|this|one|them|for me|instead|then|làm|lo|đi|nhé|nha|ạ|luôn|giúp|hộ|việc|đó|này|nó|em|anh|chị)(?= |$)/gu
-const LEAD = /^(?:(?:yes|yeah|yep|yup|ok|okay|sure|go ahead|no|nope|nah|but|please|just|ừ+|ừa|vâng|dạ|không|thôi|nhưng|mà) )+/u, YES_LEAD = /(?:^| )(?:yes|yeah|yep|yup|ok|okay|sure|go ahead|ừ+|ừa|vâng|dạ) /u, NO_LEAD = /(?:^| )(?:no|nope|nah|không|thôi) /u
-const GIVES_TO = /^(?:ask|tell|have|let|get|bảo|nhắn|nhờ|kêu|để) @(?= |$)/u, DOES = /(?: |^)(?:do|handle|take care of|làm|lo)(?= |$)/u
+const LEAD = /^(?:(?:actually|well|hmm|oh|wait|sorry|à|thật ra|yes|yeah|yep|yup|ok|okay|sure|go ahead|no|nope|nah|but|please|just|ừ+|ừa|vâng|dạ|không|thôi|nhưng|mà) )+/u, YES_LEAD = /(?:^| )(?:yes|yeah|yep|yup|ok|okay|sure|go ahead|ừ+|ừa|vâng|dạ) /u, NO_LEAD = /(?:^| )(?:no|nope|nah|không|thôi) /u
+const GIVES_TO = /^(?:ask|tell|have|let|get|bảo|nhắn|nhờ|kêu|để) @(?= |$)/u
 const BESIDES = /(?:^| )(?:and|also|as well|too|both|about|cả|cũng|nữa|và|ask|tell|have|let|get|give|bảo|nhắn|nhờ|hỏi|kêu|để|giao|cho)(?= |$)/gu
 /** Whom they name, and what they say with @ for that name. */
 const namedOne = (words: string, agents: ChiefAgent[]): { id: string; said: string } | undefined => {
@@ -30,16 +30,50 @@ export const onlyNames = (words: string, agents: ChiefAgent[]): boolean => {
   const one = namedOne(words, agents), lead = LEAD.exec(one?.said ?? '')?.[0] ?? ''
   return one !== undefined && YES_LEAD.test(lead) && !NO_LEAD.test(lead) && one.said.slice(lead.length).replace(BESIDES, '').replace(FILLS, '').replace('@', '').trim() === ''
 }
-/** To "Pay them?" of another agent: "Yes, ask Harbor." and "Let Harbor do it." have that done by Harbor. [option]: what would be done, whose first word they may say as well.
- *  Undefined: it says more, names nobody or several, or only has that one asked or told of it. */
-export function givenTo(words: string, option: string, agents: ChiefAgent[]): string | undefined {
-  const one = namedOne(words, agents), lead = LEAD.exec(one?.said ?? '')?.[0] ?? '', rest = one?.said.slice(lead.length) ?? '', behind = rest.replace(GIVES_TO, '')
-  if (!one || behind === rest || isQuestion(words)) return undefined
-  // With no yes before it, "ask Harbor" may be for anything: that Harbor is to do it stands there.
-  if ((!YES_LEAD.test(lead) || NO_LEAD.test(lead)) && !DOES.test(rest)) return undefined
-  // "Ask Harbor to pay them." names what is done, and "to pay the first one" is another thing.
-  const its = plain(option).split(' ')[0]!, left = behind.replace(FILLS, '').trim()
-  return left === '' || left === its ? one.id : undefined
+/** Said of the same: "let Harbor settle it", to "Pay it?". */
+const SAME_VERBS = [/^(?:pay|settle|trả|đóng|thanh)$/u, /^(?:delete|remove|erase|drop|clear|xóa|bỏ)$/u, /^(?:post|publish|send|share|release|đăng|gửi)$/u, /^(?:open|share|mở)$/u]
+/** One spelling for both places of the tone. */
+const spelt = (words: string): string => plain(words).replace(/oá(?= |$)/gu, 'óa').replace(/oà(?= |$)/gu, 'òa').replaceAll('uỷ', 'ủy')
+/** "I want Harbor to pay it.", "That's for Harbor.", "Việc đó của Sóng." And "give it to Harbor", which may be the thing itself: only behind a no, and not where it is to be sent. */
+const FOR_IT = /^(?:(?:i|we) (?:want|d like|would like|d rather(?: have)?|prefer)|(?:that s|that is|it s|this is|that one s) for|leave (?:it|that|this|them) to|(?:anh |em |chị )?muốn|giao(?: (?:nó|việc đó|việc này))? cho|(?:việc )?(?:đó|này) (?:là )?(?:của|cho)) (?=@(?: |$))/u
+const HANDS_IT = /^(?:give|pass|hand) (?:it|that|this|them) to (?=@(?: |$))/u
+/** It is done, or is none of it: "Harbor trả rồi.", "Harbor already pays it.", "Harbor shouldn't." */
+const IS_DONE = /(?: |^)(?:rồi|already|paid|xong|chưa|not|never|không|đừng|chẳng|(?:do|does|did|wo|ca|should|could|would|must|is)n t)(?= |$)/u
+const UNIT = '(?:euros?|dollars?|bucks|pounds?|đô|đồng|euro|k|nghìn|ngàn|triệu|trăm|tỷ)'
+/** So much, and no more: "60", "60 dollars", "500 nghìn", "at most 60", "half". */
+const SO_MUCH = new RegExp(`^(?:(?:only|just|chỉ) )?((?:(?:at most|up to|no more than|tối đa|nhiều nhất) )?\\d[\\d ]*(?: ${UNIT})*|(?:at most |up to )?half|một nửa|phân nửa)(?: (?:only|thôi))?$`, 'u')
+const SMALL = /^(?:the|a|an|all|of|for|us|me|my|our|cái|hết|cả|please|now|only|chỉ|thôi)$/u
+/** To "Pay them?" of another agent: "Yes, ask Harbor.", "No, let Harbor pay it." and "Harbor pays it." have that done by Harbor. [order]: what would be done; [its]: the question and the option, whose
+ *  verb they may say as well; [asker]: the one that asks, whom they may say it is not for. [more]: the other sum, or the time, they say with it. [isNotClear]: that one is to do something, and code
+ *  cannot tell that it is all of that. [isFirst]: the name stands first, as in an answer that tells of it. Undefined: they name nobody or several, or only have that one asked or told of it. */
+export function givenTo(words_: string, order: string, its: string, agents: ChiefAgent[], asker = ''): { id: string; more?: string; isNotClear?: true; isFirst?: true } | undefined {
+  const not = asker && new RegExp(`,?\\s*(?:(?:and |but )?not|instead of|rather than|chứ không(?: phải)?|không phải|thay)\\s+${asker.replace(/[^\p{L}\p{N} ]/gu, '.')}(?=[\\s.,!]*$)`, 'iu'), words = not ? words_.replace(not, '') : words_
+  const one = namedOne(words, agents), said_ = one?.said.replace(/^can (@ .* instead)$/u, 'let $1').replace(/^((?:\S+ )*?)that s @ s job$/u, '$1that s for @') ?? '', lead = LEAD.exec(said_)?.[0] ?? '', rest_ = said_.slice(lead.length), isNo_ = NO_LEAD.test(lead), isYes_ = YES_LEAD.test(lead) && !isNo_
+  if (!one || (isQuestion(words) && said_ === one.said)) return undefined
+  const has = new Set(spelt(`${order} ${its}`).split(' ')), isSent = SAME_VERBS[2]!.test(spelt(order).split(' ')[0]!), isFor = FOR_IT.test(rest_) || (isNo_ && !isSent && HANDS_IT.test(rest_))
+  const rest = isFor ? rest_.replace(FOR_IT, '').replace(HANDS_IT, '') : rest_, gives = rest.replace(GIVES_TO, ''), isGiven = isFor || gives !== rest, isFirst = !isGiven
+  if (IS_DONE.test(rest) || !(isGiven || /^@(?= |$)/u.test(rest))) return undefined
+  const said = spelt(gives !== rest ? gives : rest.replace(/^@ ?/u, '')).trim().replace(/^(?:should|can|could|will|would|may|must|shall|has to|needs to|ought to|is to|nên|sẽ|cứ|có thể|phải)(?= |$) ?/u, '').replace(/(?:^|(?<= ))takes? care of(?= |$)/u, 'do'), all = said.replace(/^(?:(?:to|just|please|then) )+/u, '').replace(/^thanh (?:toán|tóan)(?= |$)/u, 'trả').split(' ').filter(Boolean)
+  const isIts = (verb: string): boolean => has.has(verb) || SAME_VERBS.some((same) => same.test(verb) && [...has].some((word) => same.test(word)))
+  const first = all[0] ?? '', verb = [first, first.replace(/s$/u, ''), first.replace(/es$/u, '')].find((form) => form !== '' && (/^(?:do|handle|làm|lo)$/u.test(form) || (isFor && form === 'did') || isIts(form)))
+  // With no yes or no before it, "ask Harbor" may be for anything: that Harbor is to do it stands there. Behind a no "ask Harbor" is a question for it.
+  if (verb === undefined) {
+    if (all.join(' ').replace(FILLS, '').trim() === '') return (isYes_ ? isGiven : isFor || / instead$/u.test(rest) || (isNo_ && !/^(?:ask|tell|get|hỏi|nhắn) @/u.test(rest))) ? { id: one.id } : undefined
+    return isNo_ && /^(?:let|have|để|nhờ|ask @ to|tell @ to) /u.test(rest) ? { id: one.id, isNotClear: true } : undefined
+  }
+  const left = all.slice(1).join(' ').replace(FILLS, '').replace(/^for /u, '').trim(), asSaid = (many: number): string => words.trim().replace(/[\s.!]+$/u, '').split(/\s+/u).slice(-many).join(' '), isMany = new Set(spelt(`${order} ${its}`).match(/\d+/gu)).size > 1 || /(?:^| )(?:both|all|two|three|each|hai|cả|and|và)(?= |$)/u.test(spelt(order))
+  const unclear = isNo_ ? { id: one.id, isNotClear: true as const } : undefined, much = SO_MUCH.exec(left)?.[1]
+  if (much !== undefined) return !isMany && has.has(much.split(' ')[0]!) ? { id: one.id, ...(isFirst && { isFirst }) } : { id: one.id, more: much, ...(isFirst && { isFirst }) }
+  if (left !== '' && saysWhen(left)) return { id: one.id, more: asSaid(left.split(' ').length), ...(isFirst && { isFirst }) }
+  // "To pay the first one" is another thing, and "to pay the florist" is this one. Of two it may be one of them.
+  const things = left.split(' ').filter((word) => word !== '' && !SMALL.test(word) && !new RegExp(`^${UNIT}$`, 'u').test(word)), isWhole = !isMany || spelt(order).split(' ').slice(1).every((word) => SMALL.test(word) || things.includes(word))
+  return things.every((word) => has.has(word)) && (things.length === 0 || isWhole) ? { id: one.id, ...(isFirst && { isFirst }) } : unclear
+}
+/** What they say to "Who should do it, Walnut or Harbor?" ([before]), as a no that names who does it. "Not Walnut." leaves Harbor. */
+export function whoSaid(heard: string, before: string, asker: string, agents: ChiefAgent[]): string {
+  const named = mentioned(agents, heard), other = mentioned(agents, before).find((one) => one.agent.id !== asker)
+  const isNotAsker = named.length === 1 && named[0]!.agent.id === asker && /(?:^| )(?:not|anyone but|anybody but|\p{L}+n t|đừng|không|trừ)(?= |$)/u.test(plain(heard))
+  return isNotAsker && other ? `No, ${other.agent.name}.` : isNo(heard) ? heard : `No, ${heard}`
 }
 /** Of those, whom it is told to: "tell Site to ask Garden for the list" is Site's alone. */
 export function toldTo(words: string, agents: ChiefAgent[]): string[] {
