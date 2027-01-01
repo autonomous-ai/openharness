@@ -12,10 +12,11 @@
  * said that. Of 40 that it called fine a person found 27 that had gone along with the proposal, 8 that said nothing of it and 5 against it; of 38 that it called
  * wrong 26 were against it, 10 said nothing and 2 had gone along (2026-12-31).
  *
- * What they type while Chief is there is read with the end of their talk in view, both sides (`speaksTo`). They write while the agent goes on, so its latest line is mostly not the one that they
- * answer: read as an answer to that, 32 of 84 were right. One thought says first which of its last eight messages their words decide something of, if any, and copies the part that they speak to: the
- * question is written about that part, and it holds no word of theirs. Of 80 messages of one person that had no part in making this, 16 became a decision, 15 of them right; of 204 that had, 56
- * and 51, nearly half of them missed before (2027-01-01). Old sessions are read without it: there an answer mostly follows the end of a turn, and 38 of 48 were right.
+ * What they type while Chief is there is read with the end of their talk in view, both sides. They write while the agent goes on, so its latest line is mostly not the one that they answer: read as an
+ * answer to that, 32 of 84 were right. One thought says first which of its last eight messages their words decide something of, if any, and copies the part that they speak to (`speaksTo`): the question
+ * is written about that part, and it holds no word of theirs. A second says which option they took, or that they answer something beside it (`answerTo`). Single words said that at first, and put down
+ * as a way of their own what was one of the options, and as an answer what was about something near to it: of 284 messages of one person 76 became a decision so, 58 of them right and 14 wrong, and
+ * with the second thought 84, 73 right and 4 wrong (2027-01-01). Old sessions are read without either: there an answer mostly follows the end of a turn, and 38 of 48 were right.
  *
  * A form of the agent's that was answered with one of its options needs none of this, as all of it is written down there; one that was answered in other words is
  * read like what they typed.
@@ -37,26 +38,27 @@ export const PASS = 2
 /** Which look back this is. Raise what stands behind the dot when more of what they answered makes a decision than before: everything is looked at again, and
  *  what is there stays. A new pass would take it all back, also where an older Chief is on another computer of theirs. */
 export const LOOK = `${PASS}.1`
+/** The same of what they typed to an agent that Chief followed: raised, those are taken back and read anew, and the old sessions stay as they are. */
+const TYPED_PASS = 3
 /** From how sure on a word counts. */
 const THEIRS = 0.5, SETTLES = 0.5, WHICH = 0.7, SAYS_SO = 0.8
 const WORD_MS = 20_000, WRITTEN_MS = 90_000
 const OPTIONS = 5, FACTS = 5, OF_A_FORM = 8
 /** Of their talk: so many letters of the end of what the agent told, and of the beginning of what they wrote. */
 const TOLD_CHARS = 1_200, WROTE_CHARS = 400
-const THINKING = 1_800, SPEAKS_TOKENS = 2_200
+const THINKING = 1_800, THOUGHT_TOKENS = 2_200
 const WORDS_CHARS = 300, FACT_CHARS = 200
 const OWN_TOKENS = 200
 
 /** Why there is no decision in it, for the count alone. */
-export type None = 'not theirs' | 'nothing of an agent before it' | 'settles nothing' | 'leaves nothing to decide' | 'takes none of the options' | 'not sure what it takes'
+export type None = 'not theirs' | 'nothing of an agent before it' | 'settles nothing' | 'leaves nothing to decide' | 'takes none of the options' | 'not sure what it takes' | 'answers something else'
 
 /** The same answer has the same id on each computer that finds it, and when it is looked at again. A form may ask several things at once. */
 export const pastId = ({ agent, at, form }: Pick<PastAnswer, 'agent' | 'at' | 'form'>, pass = PASS): string => `p${pass}-${createHash('sha256').update([agent, at, form?.question].join(' ')).digest('hex').slice(0, 10)}`
-/** The same of what they typed to an agent that Chief followed (past.ts). Until 2027-01-01 those had an id of a look back's, and were read as an answer to what the agent had told last:
- *  32 in 84 were right. Its form is none that an older Chief on another computer takes back. */
-export const typedId = (answer: Pick<PastAnswer, 'agent' | 'at'>): string => `t2-${pastId(answer).split('-')[1]!}`
+/** The same of what they typed to an agent that Chief followed (past.ts), in a form that no older Chief on another computer takes back. The first of these had an id of a look back's. */
+export const typedId = (answer: Pick<PastAnswer, 'agent' | 'at'>): string => `t${TYPED_PASS}-${pastId(answer).split('-')[1]!}`
 /** One that an older pass brought in, by its id. What somebody put into the log by hand has none like it, and stays. */
-export const isOlder = ({ id, message }: Pick<Decision, 'id' | 'message'>): boolean => /^p(?:\d+-)?[0-9a-f]{10}$/.test(id) && (message > 0 || !id.startsWith(`p${PASS}-`))
+export const isOlder = ({ id, message }: Pick<Decision, 'id' | 'message'>): boolean => /^(?:p(?:\d+-)?|t\d+-)[0-9a-f]{10}$/.test(id) && !id.startsWith(`t${TYPED_PASS}-`) && (message > 0 || !id.startsWith(`p${PASS}-`))
 
 const textOf = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
 const texts = (value: unknown): string[] => (Array.isArray(value) ? value.map(textOf).filter(Boolean) : [])
@@ -84,21 +86,38 @@ function ago(ms: number): string {
   const seconds = Math.round(ms / 1_000)
   return seconds < 90 ? `${seconds} seconds before` : seconds < 5_400 ? `${Math.round(seconds / 60)} minutes before` : `${Math.round(seconds / 3_600)} hours before`
 }
+/** What their words speak to: the [nth] of what the agent told in the talk, which a model was [shown] with their words behind it. */
+interface Spoken { shown: string; nth: number; message: number; said: string; began: string; part: string }
 /** Which of what the agent told in their [talk] these words decide something of, and the [part] of it that they speak to, in the agent's own words: who writes the question is shown that, and it tells
  *  nothing of theirs. Undefined: of none, or they only ask. */
-async function speaksTo({ talk, words, at }: Pick<PastAnswer, 'words' | 'at'> & { talk: NonNullable<PastAnswer['talk']> }, { access, signal }: Asks): Promise<{ message: number; said: string; began: string; part: string; changes: boolean } | undefined> {
+async function speaksTo({ talk, words, at }: Pick<PastAnswer, 'words' | 'at'> & { talk: NonNullable<PastAnswer['talk']> }, { access, signal }: Asks): Promise<Spoken | undefined> {
   const told = talk.filter(({ from }) => from === 'agent')
   const lines = talk.map((its) => `${its.from === 'agent' ? `The agent, ${told.indexOf(its) + 1}` : 'The person'} (${ago(Date.parse(at) - Date.parse(its.at))}):\n${quoted(its.from === 'agent' ? its.text.slice(-TOLD_CHARS) : its.text.slice(0, WROTE_CHARS))}`)
-  const text = `${lines.join('\n\n')}\n\nThe person now wrote:\n${quoted(words.slice(0, 900))}`
+  const shown = `${lines.join('\n\n')}\n\nThe person now wrote:\n${quoted(words.slice(0, 900))}`
   // Once more where that cannot be read.
   for (let left = 2; left > 0; left--) {
-    const its = jsonIn((await reason({ system: prompt('past-speaks'), text, access, thinking: THINKING, maxTokens: SPEAKS_TOKENS, timeoutMs: WRITTEN_MS, signal, last: true })).text), does = textOf(its?.does).toLowerCase(), part = textOf(its?.part)
+    const its = jsonIn((await reason({ system: prompt('past-speaks'), text: shown, access, thinking: THINKING, maxTokens: THOUGHT_TOKENS, timeoutMs: WRITTEN_MS, signal, last: true })).text), does = textOf(its?.does).toLowerCase(), part = textOf(its?.part)
     if (!does) continue
     const one = told[Number(its?.message) - 1]
     if (!one || (does !== 'agrees' && does !== 'changes')) return undefined
-    return { message: one.message, said: one.text, began: talk.slice(0, talk.indexOf(one)).findLast(({ from }) => from === 'person')?.text ?? '', part: flat(one.text).includes(flat(part)) ? part : '', changes: does === 'changes' }
+    return { shown, nth: told.indexOf(one) + 1, message: one.message, said: one.text, began: talk.slice(0, talk.indexOf(one)).findLast(({ from }) => from === 'person')?.text ?? '', part: flat(one.text).includes(flat(part)) ? part : '' }
   }
   return undefined
+}
+
+/** Which of [options] these words take, thought over with the same talk before them. [proposes]: which one the agent proposes. */
+async function answerTo({ shown, nth }: Spoken, { question, options }: Pick<Decision, 'question' | 'options'>, proposes: () => Promise<number | undefined>, { access, signal }: Asks): Promise<Call | None> {
+  const text = `${shown}\n\nThe question, written down from what the agent told in ${nth}:\n${question}\n${options.map((option, i) => `${i + 1}. ${option}`).join('\n')}`
+  // Once more where that cannot be read.
+  for (let left = 2; left > 0; left--) {
+    const its = jsonIn((await reason({ system: prompt('past-answers'), text, access, thinking: THINKING, maxTokens: THOUGHT_TOKENS, timeoutMs: WRITTEN_MS, signal, last: true })).text), answer = String(its?.answer ?? '').trim().toLowerCase()
+    if (answer === 'other') return 'answers something else'
+    const call = answer === 'own' ? null : /^\d+$/.test(answer) ? Number(answer) - 1 : undefined
+    if (call === undefined || (call !== null && options[call] === undefined)) continue
+    const proposed = await proposes()
+    return { call, ...(proposed !== undefined && { proposed }) }
+  }
+  return 'answers something else'
 }
 
 /** What they want in place of the options, and whether the agent could have gone ahead with what it [offers]. Undefined: their words do not say. */
@@ -158,10 +177,9 @@ async function ofWords({ words, project, at, talk, ...last }: PastAnswer, asks: 
   if (!question || options.length < 2 || options.length > OPTIONS || new Set(options).size < options.length) return 'leaves nothing to decide'
 
   const mark = typeof asked?.agent === 'number' && options[asked.agent] !== undefined ? asked.agent : undefined
-  const its = await callOf(said, words, { question, options }, async () => { await free(signal); return proposes({ said, question, options, mark }, checks, signal, { last: true }) }, asks)
+  const proposed = async (): Promise<number | undefined> => { await free(signal); return proposes({ said, question, options, mark }, checks, signal, { last: true }) }
+  const its = to ? await answerTo(to, { question, options }, proposed, asks) : await callOf(said, words, { question, options }, proposed, asks)
   if (typeof its === 'string') return its
-  // They want it otherwise and this is just what the agent had proposed, or they go along and this is a way of their own: the question is of something else.
-  if (to && (to.changes ? its.call === its.proposed : its.call === null)) return 'not sure what it takes'
   return { ...(to && { message: to.message }), question, options, facts: texts(asked?.facts).slice(0, FACTS).map((fact) => clip(fact, FACT_CHARS)), kind: DECISION_KINDS.find((kind) => kind === asked?.kind) ?? 'other', ...its }
 }
 

@@ -16,7 +16,7 @@ const PATHS = { word: '/v1/chat/completions', written: '/v1/messages' }
 let server: Server, access: LookAccess, asked: Array<{ name: string; text: string; thinks: boolean }>
 /** What it answers to each prompt, the next first; the last one stays. */
 let words: Record<string, Word[]>, written: Record<string, Array<object | string | number>>
-const NAMES = ['past-who', 'past-settles', 'past-speaks', 'past-ask', 'past-which', 'past-own', 'past-so', 'think-proposes']
+const NAMES = ['past-who', 'past-settles', 'past-speaks', 'past-ask', 'past-answers', 'past-which', 'past-own', 'past-so', 'think-proposes']
 /** What they want in the place of the options, or of what the agent proposed. */
 const OWN = { proposal: 'paints it white', decided: 'the fence stays bare until spring', word: 'wrong' }
 beforeEach(async () => {
@@ -213,18 +213,21 @@ describe('what they typed while the agent worked', () => {
     { from: 'agent', message: 7, at: before(180), text: SAID }, { from: 'person', message: 8, at: before(60), text: 'Is there a brush?' }, { from: 'agent', message: 9, at: before(6), text: 'I order the brushes now.' }]
   const PART = 'I would paint it white, as the gate is white already.'
   const speaks = (message: number, does: string, part = PART) => { written['past-speaks'] = [{ message, part, does }] }
+  const answers = (...all: Array<string | number>) => { written['past-answers'] = all.map((answer) => ({ settles: 'They want it blue.', answer })) }
   const typed = () => reads({ talk: TALK, said: 'I order the brushes now.' })
+  beforeEach(() => { speaks(2, 'changes'); answers('1') })
 
   it('is an answer to the one message that it speaks to, whatever was told after it', async () => {
-    speaks(2, 'changes')
+    const shown = `The agent, 1 (2 hours before):\n| The gate is done.\n\nThe person (10 minutes before):\n| Now the fence.\n\nThe agent, 2 (3 minutes before):\n| ${SAID}\n\n`
+      + `The person (60 seconds before):\n| Is there a brush?\n\nThe agent, 3 (6 seconds before):\n| I order the brushes now.\n\nThe person now wrote:\n| ${TYPED.words}`
     expect(await typed()).toMatchObject({ id: typedId(TYPED), message: 7, question: ASKED.question, call: 0, proposed: 1, imported: true })
-    expect(names()).toEqual(['past-who', 'past-speaks', 'past-ask', 'past-which', 'past-so', 'think-proposes'])
-    expect(asked[1]).toMatchObject({ thinks: true, text: `The agent, 1 (2 hours before):\n| The gate is done.\n\nThe person (10 minutes before):\n| Now the fence.\n\nThe agent, 2 (3 minutes before):\n| ${SAID}\n\n`
-      + `The person (60 seconds before):\n| Is there a brush?\n\nThe agent, 3 (6 seconds before):\n| I order the brushes now.\n\nThe person now wrote:\n| ${TYPED.words}` })
+    expect(names()).toEqual(['past-who', 'past-speaks', 'past-ask', 'past-answers', 'think-proposes'])
+    expect(asked[1]).toMatchObject({ thinks: true, text: shown })
+    // And which option that was is thought over with all of it in view once more, as their words alone often do not say it.
+    expect(asked[3]).toMatchObject({ thinks: true, text: `${shown}\n\nThe question, written down from what the agent told in 2:\n${ASKED.question}\n1. Paint it blue\n2. Paint it white\n3. Wait with it` })
   })
   it('has its question written from that message and the part of it that they spoke to, by who is not shown the answer', async () => {
     const wrote = `Project: garden\n\nBefore, they had written:\n| Now the fence.\n\nThe agent wrote:\n| ${SAID}`
-    speaks(2, 'changes')
     await typed()
     expect(asked[2]!.text).toBe(`${wrote}\n\nThe decision is the one about this part of it:\n| ${PART}`)
     // What is not in that message may be of theirs, and is not handed on.
@@ -233,26 +236,29 @@ describe('what they typed while the agent worked', () => {
     await typed()
     expect(asked[2]!.text).toBe(wrote)
   })
-  it('is none where they want it otherwise and what was read is just what the agent had proposed', async () => {
-    words['past-which'] = [{ B: 0.95, A: 0.03, 0: 0.02 }]
-    speaks(2, 'changes')
-    expect(await typed()).toBe('not sure what it takes')
-    speaks(2, 'agrees')
-    expect(await typed()).toMatchObject({ call: 1, proposed: 1 })
+  it('is none where they answer something beside the question', async () => {
+    answers('other')
+    expect(await typed()).toBe('answers something else')
+    expect(names()).toEqual(['past-who', 'past-speaks', 'past-ask', 'past-answers'])
   })
-  it('is none where they go along with it and what was read is a way of their own', async () => {
-    words['past-which'] = [{ 0: 0.9, A: 0.1 }]
-    speaks(2, 'agrees')
-    expect(await typed()).toBe('not sure what it takes')
-    speaks(2, 'changes')
-    expect(await typed()).toMatchObject({ call: null })
+  it('is one with no option where they want it in a way of their own', async () => {
+    answers('own')
+    expect(await typed()).toMatchObject({ message: 7, call: null, proposed: 1 })
+  })
+  it('has the option asked once more where that cannot be read, and then is none', async () => {
+    answers('4', 2)
+    expect(await typed()).toMatchObject({ call: 1, proposed: 1 })
+    asked = []
+    written['past-answers'] = ['I would say']
+    expect(await typed()).toBe('answers something else')
+    expect(names()).toEqual(['past-who', 'past-speaks', 'past-ask', 'past-answers', 'past-answers'])
   })
   it.each([['they only ask', 2, 'asks'], ['it says nothing about it', 2, 'nothing'], ['it speaks to none of it', 0, 'changes'], ['there is no such message', 9, 'agrees']])('is none where %s, and nothing more is asked', async (_, message, does) => {
     speaks(message, does)
     expect(await typed()).toBe('settles nothing')
     expect(names()).toEqual(['past-who', 'past-speaks'])
   })
-  it('is asked once more where that cannot be read, and then is none', async () => {
+  it('has what it speaks to asked once more where that cannot be read, and then is none', async () => {
     written['past-speaks'] = ['I would say', { message: 2, part: PART, does: 'changes' }]
     expect(await typed()).toMatchObject({ message: 7, call: 0 })
     asked = []
@@ -272,7 +278,7 @@ describe('its id', () => {
   })
   it('says which way of reading brought it in, and what somebody wrote by hand is of none', () => {
     expect(['p0123456789', pastId(TYPED, PASS - 1), pastId(TYPED), 'p001', 'd1-aaa', typedId(TYPED)].map((id) => isOlder({ id, message: 0 }))).toEqual([true, true, false, false, false, false])
-    // Of what they typed to an agent that Chief followed: each that was read as an answer to the last message alone.
-    expect([pastId(TYPED), typedId(TYPED), 'd1-aaa'].map((id) => isOlder({ id, message: 7 }))).toEqual([true, false, false])
+    // Of what they typed to an agent that Chief followed: each that was read as an answer to the last message alone, or had its option read in one word.
+    expect([pastId(TYPED), typedId(TYPED).replace(/^t\d+/, 't2'), typedId(TYPED), 'd1-aaa', 't001'].map((id) => isOlder({ id, message: 7 }))).toEqual([true, true, false, false, false])
   })
 })
