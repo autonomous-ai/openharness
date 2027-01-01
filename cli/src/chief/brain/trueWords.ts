@@ -64,7 +64,7 @@ export function tellsWhatWent(one: string, heard: string, all: readonly Went[]):
 }
 /** "Did you tell Site about the sign?": whether it was told, and of what. */
 const ASKS_WHETHER = /^(?:(?:so|and|but|ok|okay|well|wait|sorry) )*(?:did|have) (?:you|i|we) (?:already |really )?(?:tell|told|ask|asked) /u
-const HAS_IT = /^(?:yes,? )?(\p{L}[^,.:;]*?) (?:has|got) it(?: (?:already|now))?(?:[.!]?$|(?:,? and |: )(?:is|(?:it )?says (?:it is|it['’]s)) ((?:at it|on it|(?:still )?working|(?:still )?working on ([^,.:;]+?))(?: now| right now)?)[.!]?$)/iu
+const HAS_IT = /^(?:yes,? )?(\p{L}[^,.:;]*?) (?:has|got) it(?: (?:already|now))?(?:[.!]?$|(?:,? and |: )(?:is|(?:it )?says (?:it is|it['’]s)) ((?:at it|on it|(?:still )?working|(?:still )?(?:working on|at) ([^,.:;]+?))(?: now| right now)?)[.!]?$)/iu
 /** So long ago at most it went, for an agent that works to be at that. */
 const AT_IT_MS = 10 * 60_000
 /** "Site has it and is at it now.", to who asks whether Site was told of the very thing that reached it. [worksOn]: what an agent that is at work works on, by its name, and nothing where it rests.
