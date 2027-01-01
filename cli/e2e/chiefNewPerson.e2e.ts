@@ -34,29 +34,29 @@ describe.skipIf(!REAL_CLAUDE)('Somebody who has a sign-in and nothing else', () 
       trainer.picks = () => ({ option: 'Pine', sure: 0.8 })
       for (const { daemon } of [world.desk, second]) expect(existsSync(join(daemon.env.HOME!, '.config', 'harness', 'pro-relay.key'))).toBe(false)
       const from = Date.now() - 40 * DAY, here = new Shelf(world.daemon, from), there = new Shelf(second.daemon, from)
-      for (const n of [0, 1, 2]) here.claude(n + 1, range(80 * n + 1, 80 * n + 80), n + 1)
-      there.claude(4, range(241, 300), 5); there.codex(5, range(301, 360), 6)
+      for (const n of [0, 1, 2]) here.claude(n + 1, range(40 * n + 1, 40 * n + 40), n + 1)
+      there.claude(4, range(121, 180), 5); there.codex(5, range(181, 240), 6)
       const site = await world.agent('site')
       await second.daemon.stop()
 
       // They plug it in. It says who it is, by the voice of the sign-in, and reads what lies here.
       await world.plug()
-      await until('all that lies here to be read', () => past(world).length >= 240 || null, 240_000, 100)
+      await until('all that lies here to be read', () => past(world).length >= 120 || null, 240_000, 100)
       const first = await pickOf(world, story, site, 1_001)
       expect([first.pick, first.by === 'own', await onTheRow(1_001)]).toEqual([0, false, 'Oak'])
       expect(trainer.nights, 'it began while more was to come').toEqual([])
 
-      // The other computer is on. At three hundred it learns, by day, and does not wait for the rest.
+      // The other computer is on. With a hundred and fifty it learns, by day, and does not wait for the rest.
       await second.daemon.start()
       await world.reconnect(second)
       // It has nothing of Chief's to tell, and hears all of it.
       await until('the two to know of each other', () => /share: \d+ lines from another computer/.test(second.daemon.log()) || null, 90_000, 100)
       await goesOn(world, 'it to learn', () => trainer.nights.length > 0)
-      expect(ids(0).size).toBeGreaterThanOrEqual(300)
+      expect(ids(0).size).toBeGreaterThanOrEqual(150)
       expect(trainer.nights[0]!.calls.filter(({ call }) => call === null).map(({ words }) => words), 'what they wanted in a way of their own').toEqual([answered(NEITHER)])
       await until('its model to be there', () => trainer.isReady || null, 20_000, 50)
-      await until('all to be read', () => past(world).length >= 360 || null, 180_000, 100)
-      expect(ids(0).size, 'it waited for the last of them').toBeLessThan(360)
+      await until('all to be read', () => past(world).length >= 240 || null, 180_000, 100)
+      expect(ids(0).size, 'it waited for the last of them').toBeLessThan(240)
       await sleep(500)
       expect([await pickOf(world, story, site, 1_002), await onTheRow(1_002)]).toEqual([{ by: 'own', pick: 1 }, 'Pine'])
 
@@ -80,7 +80,7 @@ describe.skipIf(!REAL_CLAUDE)('Somebody who has a sign-in and nothing else', () 
       process.kill(world.chiefPids().chief[0]!, 'SIGKILL')
       await until('the night', () => trainer.nights.length > 1 || null, 90_000, 100)
       expect(new Date(trainer.nights[1]!.at + ahead).getHours()).toBe(3)
-      expect([ids(1).size >= 361, ids(1).has(its.id)]).toEqual([true, true])
+      expect([ids(1).size >= 241, ids(1).has(its.id)]).toEqual([true, true])
 
       // Nobody asked them for anything, or told them of a model. And the server's key is the only one that the relay ever saw.
       expect(pro.heard.map(({ text }) => text).filter((text) => /model|learn|train|\bkey\b|sign in|permission/i.test(text))).toEqual([])

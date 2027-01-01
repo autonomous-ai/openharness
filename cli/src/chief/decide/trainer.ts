@@ -24,9 +24,9 @@ import type { Decisions } from '../brain/decisions.js'
 import type { Past } from './past.js'
 import { known } from './recall.js'
 
-/** With fewer it learns nothing that holds (training/nightly.py). While Chief still looks back it waits for more: of one person's 1,007 it had 789 right
- *  having learned from 150, which is what their past calls beside the question give, 793 from 300, 805 from 600 and 807 from all 2,439. */
-const LEAST = 100, FIRST = 300
+/** With fewer it learns nothing that holds (training/nightly.py). While Chief still looks back it waits for more, and a computer of theirs that is away holds that up for a week: having
+ *  learned from 152 calls of one person it had 69 right of 106 that it had not seen, from 271 it had 68, and their past calls beside the question give 64 (2027-01-01). */
+const LEAST = 100, FIRST = 150
 /** With so many times what it had it learns again by day, however many that is: nothing they decided waits for a night while Chief reads on. */
 const MORE = 1.5
 /** So many new ones are worth a night. */

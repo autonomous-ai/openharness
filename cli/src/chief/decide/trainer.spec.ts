@@ -23,8 +23,8 @@ describe('when it learns', () => {
   const last = (hoursAgo: number, calls: number): Parameters<typeof isDue>[1] => ({ ready: true, learning: false, at: new Date(morning - hoursAgo * HOUR).toISOString(), calls, newest: at(calls - 1) })
   const never = { ready: false, learning: false }
   it.each<[string, Decision[], Parameters<typeof isDue>[1], boolean, boolean]>([
-    ['the first time, while Chief looks back: with enough to be better', many(300), never, false, true],
-    ['not before', many(299), never, false, false],
+    ['the first time, while Chief looks back: with enough to be better', many(150), never, false, true],
+    ['not before', many(149), never, false, false],
     ['and where there are no more, with what there is', many(100), never, true, true],
     ['but not with next to nothing', many(99), never, true, false],
     ['again with half as many more, by day too', many(450), last(2, 300), false, true],
@@ -176,7 +176,7 @@ describe('at work', () => {
     open(10_000)
     await until(() => asked.length === 1)
     expect(asked[0]).toEqual({ what: 'state' })
-    has(many(299))
+    has(many(149))
     await new Promise((done) => setTimeout(done, 30))
     expect(asked).toHaveLength(1)
     has(many(300))

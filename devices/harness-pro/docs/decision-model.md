@@ -116,7 +116,7 @@ what they type each day    ->   read minutes later, the same way ->  decisions.j
    Most of what they decide there it never opens, as they had answered before a look was through. What it opened itself, or gave
    the agent for them, is passed over, and one that came both ways is one call, its own (`known`): of the same agent, and to the same message or in the same words within half an hour.
    One round takes 21 ms beside a record of 40,000 messages, and nothing runs while nobody types. Whoever had Chief before has the days since then read at the first start.
-4. **Train** (`decide/trainer.ts` says when, `training/` does it). From every decision there is: none is too old, or one too many. First with 300, or with
+4. **Train** (`decide/trainer.ts` says when, `training/` does it). From every decision there is: none is too old, or one too many. First with 150, or with
    100 where there are no more to be had; again by day each time there are half as many more than Chief knew then, however many that is; and every night, at
    three, with 20 new ones or more: made since then, or read since then, as where all were read anew. The newest two fifths of those that they made without having heard Chief's pick judge it, a thousand at most, and all
    that is older teaches it. What they decided in a way of their own is learned from and held out like the rest, but which way is used is judged by those with an
