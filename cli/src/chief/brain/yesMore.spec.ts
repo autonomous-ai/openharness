@@ -5,8 +5,10 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
+import { plain } from './heard.js'
 import { openNotes } from './notes.js'
 import type { Calls } from './session.js'
+import { besideSaid } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
 import type { Answering } from './talk/talking.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
@@ -588,6 +590,25 @@ describe('a yes, and in the same breath an order for another', () => {
     isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9; isWeighty = false; const heard: string[] = []
     model = acts(async (turn) => { heard.push(turn.heard) }); await say(words); expect(heard.filter((one) => /^(?:I already|I'll|Garden|Tôi)/.test(one))).toEqual([])
   })
+  const LIMITS_OF_IT = ['Not the ones from Garden.', "Garden's stay.", 'Skip what Garden made.', 'Only the ones from Garden.', 'Keep what Garden wrote.', 'Garden still needs two of them.', "Leave Garden's list.", 'Giữ cái của Garden lại.', 'Chừa bản của Garden ra.']
+  it.each(LIMITS_OF_IT.flatMap((one) => [[`Yes. ${one}`, one], [`Yes, ${one.charAt(0).toLowerCase()}${one.slice(1)}`, one]]))('another agent named in what limits the yes to a delete: it is asked again with that, and never goes without: "%s"', async (words, limit) => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9; model = acts(async () => {})
+    const said = plain(limit)
+    expect(plain(await say(words))).toContain(said); expect(went()).toEqual([])
+    await say('Yes.'); expect(went().map(plain)).toEqual([expect.stringContaining(said)])
+  })
+  it('it is said as one sentence', async () => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9; model = acts(async () => {})
+    expect(await say('Yes. Not the ones from Garden.')).toBe('Should I ask Shop to delete the old drafts, not the ones from Garden?')
+  })
+  it.each(['Yes. Not the ones from Garden.', "Yes. Garden's stay.", 'Yes. Keep what Garden wrote.'])('and so to what an agent itself asked: "%s"', async (words) => {
+    isWeighty = true; await reads(asks(shop, 'There are forty old drafts. Delete them?', ['Yes, delete them', 'No, keep them'])); takes = 0; sure = 0.9; model = acts(async () => {})
+    expect(plain(await say(words))).toContain(plain(words.slice(5))); expect(went()).toEqual([])
+  })
+  it.each(['Yes, Garden told me.', 'Yes, as Garden said.', 'Yes, Garden already asked me that.', 'Yes, I asked Garden about it this morning.', 'Ừ, Garden nói với tôi rồi.'])('what another one told them limits nothing: "%s"', async (words) => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9; model = acts(async () => {})
+    await say(words); expect(went()).toEqual(['Shop: Delete the old drafts.'])
+  })
   it('"Ừ, để tối hẵng làm." limits it', async () => {
     isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9; isWeighty = false
     model = acts(async (turn) => { if (/Garden/.test(turn.heard)) await delivery.tell(turn, { agents: ['Garden'], message: 'Sửa chân trang.', words: turn.heard }) })
@@ -684,6 +705,11 @@ describe('a yes, and in the same breath an order for another', () => {
     await say(`Yes, and tell Garden to stop. ${more}`)
     expect(went().sort()).toEqual(['Garden: Stop.', 'Shop: Delete the old drafts.'])
   })
+  it.each([[true, /^Told Garden: stop\. Should I ask Shop to delete the old drafts, only the ones from May\?$/], [false, /^Nothing went to Garden yet\. Should I ask Shop to delete the old drafts, only the ones from May\?$/]] as const)('where the model only asks besides, they hear what went and what did not, and no "no answer" (sent: %s)', async (isSent, back) => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9; reply = 'Is that for Garden too?'; isWritten = true
+    model = acts(async (turn) => { if (isSent) await delivery.tell(turn, { agents: ['Garden'], message: 'Stop.', words: turn.heard }) })
+    expect(await say('Yes. Tell Garden to stop. Only the ones from May.')).toMatch(back)
+  })
   it.each(['I need a coffee.', 'What a day.', 'My train is here.', "You're doing great.", 'The kids are hungry.', 'Have a nice evening.', 'I only have a minute.', 'Hôm nay mệt quá.'])('a word of their own day is no part of what is asked again: "%s"', async (more) => {
     isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9
     expect(await say(`Yes. Tell Garden to stop. ${more}`)).toMatch(/delete the old drafts\?$/)
@@ -741,5 +767,36 @@ describe('a yes, and in the same breath an order for another', () => {
     model = acts(async (turn) => { if (/^Tell Shop/.test(turn.heard)) await delivery.tell(turn, { agents: ['Shop', 'Docs'], message: 'Delete the old drafts.', words: turn.heard }) })
     await say('Tell Shop and Docs to delete the old drafts.'); model = tells; takes = 0; sure = 0.9; await say(words)
     expect(went().map((one) => one.split(':')[0]).sort()).toEqual(['Docs', 'Garden', 'Shop'])
+  })
+})
+
+/** What they said beside the yes went as well: they hear that it did. */
+describe('what stood beside a yes is said with what went', () => {
+  const model_ = (send: (turn: NonNullable<ReturnType<Talk['turn']>>) => Promise<unknown>) => (model = async () => { const turn = talk.turn(); if (turn) await send(turn) })
+  it.each([
+    ['Yes and the ones from 2021 too.', 'Told Shop: keep the pictures from 2022, with “the ones from 2021 too”.'],
+    ['Yes, and I need them on Friday.', 'Told Shop: keep the pictures from 2022, with “I need them on Friday”.'],
+    ['Yes.', 'Told Shop: keep the pictures from 2022.'],
+    ['Yes, keep the pictures.', 'Told Shop: keep the pictures from 2022.'],
+    ['Yes and the ones from the spring and from the summer and from the long winter before that and all of the old ones from the harbor too.', 'Told Shop: keep the pictures from 2022, with all that you said behind it.'],
+  ])('an order: "%s"', async (words, said) => {
+    expect(besideSaid('Told Shop: keep the pictures from 2022.', `Keep the pictures from 2022.\n\nWhat I said aloud to Chief: "By the way, the pictures from 2022 are still needed. … ${words}"`, 'Keep the pictures from 2022.', 'en')).toBe(said)
+  })
+  it('in Vietnamese', () => {
+    expect(besideSaid('Đã nhắn Shop: giữ hình năm 2022.', 'Giữ hình năm 2022.\n\nWhat I said aloud to Chief: "Ừ, với cả hình năm 2021 nữa."', 'Giữ hình năm 2022.', 'vi')).toMatch(/^Đã nhắn Shop: giữ hình năm 2022, kèm “.*2021 nữa”\.$/)
+  })
+  it('a no has its reason in what goes, and is said as it was', () => {
+    expect(besideSaid('Told Shop: leave it.', 'Leave it.\n\nWhat I said aloud to Chief: "No, that is too many steps."', 'Leave it.', 'en')).toBe('Told Shop: leave it.')
+  })
+  it('a limit beside the order for another', async () => {
+    await reads(asks(shop, 'Shop has two sizes. Use the big one?', ['Yes, use the big one', 'No, the small one'])); takes = 0; sure = 0.9
+    model_((turn) => delivery.tell(turn, { agents: ['Garden'], message: 'Stop.', words: turn.heard }))
+    expect(await say('Yes, and tell Garden to stop. Not on phones.')).toMatch(/^Use the big one, sent to Shop, with “Not on phones”\. Told Garden: stop\./)
+  })
+  it('an answer', async () => {
+    const id = asks(shop, 'Should the search box move to the top of the page?', ['Yes, move it up', 'No, leave it'])
+    await reads(id); takes = 0; sure = 0.9; model_((turn) => delivery.decide(turn, { decision: id, option: 'Yes, move it up', words: turn.heard, clear: true }))
+    expect(await say('Yes yes move it and then start on the footer.')).toMatch(/^Move it up, sent to Shop, with “.*start on the footer”\./)
+    expect(went()).toEqual(['Shop: Yes, move it up'])
   })
 })
