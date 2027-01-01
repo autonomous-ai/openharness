@@ -411,6 +411,11 @@ const sameChoice = (d: Decision, text: string): boolean => {
   if (TURNS_IT.test(plain(d.question)) !== TURNS_IT.test(plain(text)) && !/(?:^| )(?:still|vẫn|waiting|đang chờ)(?= |$)/u.test(plain(text))) return false
   return ways.length > 1 && new Set(ways).size === ways.length && ways.every((way) => way !== '' && !isYesOrNo(way) && ` ${words.join(' ')} `.includes(` ${way} `)) && !/^(?:(?:so|and|ok|okay) )*(?:did|does|do|was|were|is|are|has|have|had|can|could|will) /u.test(words.join(' ')) && words.every((word) => known.has(word))
 }
+/** [d] took the place of [was], and asks for the very same: what they pick for the one is for the other. */
+export const asksAnew = (was: Decision, d: Decision): boolean => {
+  const ways = (one: Decision): string => one.options.map((option) => plain(bareOption(option))).sort().join('|')
+  return was.agent === d.agent && was.options.length > 1 && ways(was) === ways(d) && (asksSame(was.question, d.question) || sameChoice(was, d.question))
+}
 const ASKS: ReadonlySet<string | symbol> = new Set<keyof Turn>(['onUnread', 'onEither', 'onUnclear', 'onAsked', 'onSecond', 'onBroke', 'onUnheard', 'onOther', 'onShaky', 'onEnding', 'onCrowd', 'onWhich', 'onWhichOpen', 'onHeld'])
 /** Whom that is about, by what it was told: a decision, an order, or the agents. */
 const aboutWhom = (told: unknown[]): string[] => told.flatMap((one) => {

@@ -75,6 +75,12 @@ describe('a question about their own mind', () => {
     talk.line({ touch: 'next', decision: d.id }); await pass(1_000)
     const said = await say(words, answer); expect([said, sent(), ASKS.test(said)]).toEqual([expect.stringMatching(/Circles|hình tròn/), [], false])
   })
+  // Chief had said which, and offered to ask the agent that asked. What they chose then was read as words behind that offer: "Circles" was refused, and the agent got their question (2027-01-01).
+  const BADGES = (): ReturnType<typeof decisions.add> => { const spoken = 'The badges for the night walk are next. Squares or circles?'; return decisions.add({ kind: 'other', agent: falcon.id, message: reader.write(falcon, 'agent', spoken).n, question: 'Should the badges for the night walk be squares or circles?', spoken, options: ['Squares', 'Circles'], facts: [], pick: 1, why: '' }) }
+  it.each([['Which shape would work better at night?', 'Circles feel softer to me. Should I ask Falcon?'], ['Which shape would work better at night?', 'Circles feel softer to me, but nobody has said. Shall I ask Falcon which would work better?'], ['Hình nào hợp hơn vào ban đêm?', 'Em thấy hình tròn hợp hơn. Để em hỏi Falcon nhé?']])('"%s" "%s": Chief has said, and does not offer to ask there', async (words, answer) => {
+    const d = BADGES(); talk.line({ touch: 'next', decision: d.id }); await pass(1_000)
+    const said = await say(words, answer); expect([said, sent()]).toEqual([expect.not.stringMatching(/ask Falcon|hỏi Falcon/i), []]); expect(said).toMatch(/Circles|hình tròn/)
+  })
   // What only its agent can tell is still asked there.
   it.each([['Which badge works best on the old jacket?', "Nobody has said. Should I ask Falcon?"], ['How long should I bake them?', 'Falcon hasn\'t said how long. Should I ask Falcon?'], ['Which does Falcon think is better?', "Falcon hasn't said."], ['Which shape would work better at night?', "Good question. Falcon hasn't said which."], ['Which shape would work better at night?', "I can find out. Falcon hasn't said which."]])('"%s", and nobody has said: that is for its agent', async (words, answer) => {
     const spoken = 'The badges for the night walk are next. Squares or circles?', d = decisions.add({ kind: 'other', agent: falcon.id, message: reader.write(falcon, 'agent', spoken).n, question: 'Should the badges for the night walk be squares or circles?', spoken, options: ['Squares', 'Circles'], facts: [], pick: 1, why: '' })

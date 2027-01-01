@@ -21,7 +21,7 @@ import { asBehind, behindOf, forOther, goesOn, otherMeant, turnsRound } from '..
 import { isBreach, isIdea, isOpen } from '../check.js'
 import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
-import { isBareYes, asksBack, amends, isOnlyLimit, changesIt, isSureYes, isUnsure, type Again } from '../deliver.js'
+import { asksAnew, isBareYes, asksBack, amends, isOnlyLimit, changesIt, isSureYes, isUnsure, type Again } from '../deliver.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { freshFor, type Fresh, unknownStates } from '../fresh.js'
 import { everything, project, projectAsked, troubles } from '../going.js'
@@ -972,12 +972,14 @@ export function openByCode(talk: Talking): ByCode {
     const { heard, whole, stands: { offer, crowd } } = turn, words = offer?.words ?? crowd?.message
     if (words === undefined || turn.second || turn.forRoom || turn.isWhose || turn.mayBeCall || offer?.decision !== undefined || isQuestion(heard) || isYesOrNo(heard) || isShaky(heard, turn.unsure) || isUnsure(whole ?? heard) || /(?:[?…]|\.{2,})\s*$/u.test(heard) || mentioned(talk.reader.agents(), heard).length) return undefined
     // The newest question of an agent that was put to them in this talk.
-    const of = turn.asked?.id ?? talk.past.findLast((line) => Date.parse(line.t) >= (talk.talking?.at ?? 0) && line.stands?.asks !== undefined)?.stands?.asks, d = of === undefined ? undefined : talk.openOf([of])[0]
-    if (!d || isIdea(d) || isUntold(d) || d.options.length < 2) return undefined
+    const of = turn.asked?.id ?? talk.past.findLast((line) => Date.parse(line.t) >= (talk.talking?.at ?? 0) && line.stands?.asks !== undefined)?.stands?.asks, was = of === undefined ? undefined : talk.openOf([of])[0], old = of === undefined || was ? undefined : talk.decisions.get(of)
+    // "It's still your pick: a cricket, or rain?" had taken the place of what they had heard: "The cricket, then." was for nothing that they had been asked, and garden got what Chief had offered (2027-01-01).
+    const anew = old ? talk.decisions.open().filter((one) => one.agent === old.agent && !isIdea(one)) : [], d = was ?? (anew.length === 1 && asksAnew(old!, anew[0]!) ? anew[0] : undefined)
+    if (!d || isIdea(d) || (was && isUntold(d)) || d.options.length < 2) return undefined
     const its = (option: number): boolean => { const theirs = content(heard), offers = offer?.agent === d.agent && afterYes(heard) === heard ? [] : content(words); return content(bareOption(d.options[option]!)).some((word) => theirs.includes(word) && !offers.includes(word)) }
     if (!d.options.some((_, option) => its(option))) return undefined
     if (isNo(heard) || letsItBe(heard) || d.options.some((one, option) => its(option) && MAY_BE_EITHER.test(plain(one)))) return undefined
-    const plainly = [heard, afterYes(heard), heard.replace(/^(?:no|nope|nah|actually|không|thôi),\s*/iu, '')].map((one) => understood(d, one)).find((one) => typeof one === 'object' && one.sure && one.how !== 'other')
+    const plainly = [heard, afterYes(heard), heard.replace(/^(?:no|nope|nah|actually|không|thôi),\s*/iu, ''), heard.replace(/^(?:(?:okay|ok|then|well),?\s+)*(?:let['’]s|i['’]ll|i['’]d|we['’]ll)\s+(?:take|have|use|choose|pick)\s+/iu, '')].map((one) => understood(d, one)).find((one) => typeof one === 'object' && one.sure && one.how !== 'other')
     // "Make it flat." is no form that code knows: who reads what they say to a question reads it to that one.
     const read = typeof plainly === 'object' ? undefined : await talk.said({ ...turn, asked: d, table: d.id, stands: { ...onlyCameFor(turn.stands), asks: d.id } }, { q: d })
     const option = typeof plainly === 'object' ? plainly.option : read && !read.asks && typeof read.is === 'number' ? read.is : undefined

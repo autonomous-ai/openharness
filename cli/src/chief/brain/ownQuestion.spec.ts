@@ -21,16 +21,19 @@ let given: string
 let mind: string[]
 /** Nobody can tell whether an order is to go: they are asked. */
 let isHeld: boolean
+/** A reader takes what they say for words of their own on what Chief offered. */
+let isMisread: boolean
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 31, 14, 0) })
   const book = new Book(folder())
   reader = new FakeReader(); devices = new FakeDevices(); asked = 0; says = given = ''; mind = []; isStreamed = false; order = undefined
   falcon = reader.add('Falcon'); reader.add('Harbor')
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
-  isHeld = false
+  isHeld = isMisread = false
   delivery = openDelivery({ reader, decisions, devices, settles: async () => (isHeld ? 'unsure' : 'send') })
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {},
+    reads: async ({ d }) => (!isMisread ? undefined : d.options[0] === 'Yes, send it' ? { options: [0.1, 0.02], ways: { own: 0.76, later: 0.02, over: 0.02, else: 0.08 } } : undefined),
     session: { ask: async (text, options) => { asked++; given += text; says = mind.shift() ?? says; if (isStreamed) { options?.onText?.(`<say>${says}</say>`, false); await new Promise((done) => setTimeout(done, 400)) } if (order) { const message = order; order = undefined; await delivery.tell(talk.turn(), { agents: [falcon.id], isById: true, message, words: isHeld ? talk.turn()!.heard : message }) } return { text: written(says, text), tokens: 1 } }, close: async () => {} },
   })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
@@ -391,6 +394,37 @@ describe('a half question goes with what it hangs on', () => {
     await menu(); says = 'Nobody has said.'; order = 'Add a gold edge to the menu card.'; isHeld = true; expect(await say('And a gold edge too?')).toMatch(/(?:Should|Shall) I tell Falcon.*add a gold edge/i); isHeld = false; expect(sent()).toEqual([])
     expect(await say(words)).toBe("I'm asking Falcon."); expect(sent()).toEqual(['Falcon: About the menu card, folded or flat: a gold edge too?'])
     await say('Yes.'); expect(sent()).toHaveLength(1)
+  })
+  // What they name then is what it waits for: "The cricket, then." was read as words on the offer, and the agent got their question in its place (2027-01-01).
+  const PICKS = ['Flat.', 'Flat, then.', 'Flat, please.', "Let's go with flat.", 'Okay, flat.']
+  it.each(PICKS)('and behind an offer to ask it, one of the ways that it asked for is the pick: "%s"', async (words) => {
+    const d = await menu(); says = 'Nobody has said. Shall I ask Falcon?'; expect(await say('What about a gold edge?')).toMatch(/Shall I ask Falcon\?$/); says = 'Noted.'; isMisread = true; await say(words)
+    expect([sent(), decisions.get(d.id)?.how]).toEqual([[expect.stringMatching(/flat/i)], expect.any(String)]); expect(sent()[0]).not.toMatch(/gold/)
+  })
+  it.each(PICKS)('and where it has asked the same anew in between: "%s"', async (words) => {
+    const d = await menu(); says = 'Nobody has said. Shall I ask Falcon?'; await say('What about a gold edge?'); reader.write(falcon, 'agent', "It's still your pick: folded or flat?"); await pass(500); says = 'Noted.'; isMisread = true; await say(words)
+    expect([sent(), decisions.get(d.id)?.how]).toEqual([[expect.stringMatching(/flat/i)], expect.any(String)]); expect(sent()[0]).not.toMatch(/gold/)
+  })
+  it.each(PICKS)('and behind an offer to have it do more: "%s"', async (words) => {
+    const d = await menu(); says = 'Nobody has said.'; order = 'Add a gold edge to the menu card.'; isHeld = true; await say('And a gold edge too?'); isHeld = false; says = 'Noted.'; isMisread = true; await say(words)
+    expect([sent(), decisions.get(d.id)?.how]).toEqual([[expect.stringMatching(/flat/i)], expect.any(String)]); expect(sent()[0]).not.toMatch(/gold/)
+  })
+  const cricket = (question: string, spoken: string, options = ['A cricket', 'Rain']): Decision => decisions.add({ kind: 'design', agent: falcon.id, message: reader.write(falcon, 'agent', question).n, question, options, facts: [], spoken, topic: 'night walk', pick: 0, why: '' })
+  const PICKED = ['The cricket, then.', 'The cricket.', 'A cricket.', 'Cricket, then.', 'The cricket, please.', "Let's take the cricket.", "I'll have the cricket.", 'Okay, the cricket then.']
+  // [anew]: its second question took the place of the first, and nobody has told them that one yet.
+  it.each(PICKED.flatMap((words) => [[words, false], [words, true]] as const))('and behind Chief\'s own view and its offer: "%s", with a question anew: %s', async (words, anew) => {
+    const d = cricket('Which sound should it be: a cricket, or rain?', 'For the night walk: a cricket, or rain?'); talk.line({ touch: 'next', decision: d.id }); await pass(500); talk.line({ said: { id: devices.clips.at(-1)!.id!, ok: true } }); await pass(500)
+    says = 'Nobody has said. Shall I ask Falcon?'; expect(await say('What about a gold edge?')).toMatch(/Shall I ask Falcon\?$/); let its = d
+    if (anew) { decisions.close(d.id, 'moved_on', {}, 'it asks anew'); its = cricket("It's still your pick: a cricket, or rain?", 'A cricket, or rain?') } else reader.write(falcon, 'agent', "It's still your pick: a cricket, or rain?")
+    await pass(500); says = 'Noted.'; isMisread = true; await say(words); expect([sent(), decisions.get(its.id)?.how]).toEqual([[expect.stringMatching(/cricket/i)], expect.any(String)]); expect(sent()[0]).not.toMatch(/gold/)
+  })
+  it('but not where its new question has other ways', async () => {
+    const d = cricket('Which sound should it be: a cricket, or rain?', 'For the night walk: a cricket, or rain?'); talk.line({ touch: 'next', decision: d.id }); await pass(500); talk.line({ said: { id: devices.clips.at(-1)!.id!, ok: true } }); await pass(500)
+    says = 'Nobody has said. Shall I ask Falcon?'; await say('What about a gold edge?'); decisions.close(d.id, 'moved_on', {}, 'it asks anew'); const its = cricket('Should I drop a cricket or an owl?', 'Drop a cricket, or an owl?', ['A cricket', 'An owl'])
+    await pass(500); says = 'Noted.'; isMisread = true; await say('The cricket, then.'); expect(decisions.get(its.id)?.how).toBeUndefined(); expect(sent().filter((one) => /: a cricket/i.test(one))).toEqual([])
+  })
+  it.each(['Is flat any cheaper?', 'Flat or folded, I have no idea.'])('and no pick is made of it: "%s"', async (words) => {
+    const d = await menu(); says = 'Nobody has said. Shall I ask Falcon?'; await say('What about a gold edge?'); says = 'I see.'; await say(words); expect(decisions.get(d.id)?.how).toBeUndefined(); expect(sent().filter((one) => /: flat/i.test(one))).toEqual([])
   })
   it('and a plain yes to that offer is still the yes to it', async () => {
     await menu(); says = 'Nobody has said.'; order = 'Add a gold edge to the menu card.'; isHeld = true; expect(await say('And a gold edge too?')).toMatch(/(?:Should|Shall) I tell Falcon.*add a gold edge/i); isHeld = false

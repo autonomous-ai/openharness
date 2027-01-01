@@ -718,6 +718,11 @@ export function openSays(talk: Talking): Says {
     // Asked whether that is to go to the other one now: with their yes the one that asked is told all the same (byCode.ts closeInstead).
     if (stands.offer && stands.offer.decision === undefined && turn.instead?.agent === stands.offer.agent) stands = { ...stands, offer: { ...stands.offer, instead: turn.instead.of } }
     if (isModels) said_ = withoutOthers(turn, said_, { asks: stands.asks, isOffer: mark !== undefined })
+    // Asked which would be better it has said so: it does not offer to ask the one that asked them (2027-01-01).
+    const asksToo = isModels && gaveView(turn.heard, said_) ? questionsIn(said_) : ''
+    if (asksToo && said_.endsWith(asksToo) && sentences(asksToo).every((one) => offersToAsk(one) || talk.reader.agents().some(({ id }) => passesOn(one, talk.nameOf(id))))) {
+      said_ = withoutQuestions(said_); mark = undefined; stands = { ...stands, offer: undefined, crowd: undefined }
+    }
     // "Then put it up in the kitchen.", to a colleague, right after a question of Chief's: "What should I tell Shop?" (2026-12-31)
     if (turn.vague && !turn.sent.length && ![stands.leaves, stands.later, stands.again].some((one) => one !== undefined) && (!isQuestion(turn.heard) || (isModels && withoutQuestions(said_) === said_))
       && (said_.includes('?') || [notSentSaid(turn.whole ?? turn.heard, talk.tongue), SAID.cannot[talk.tongue]].includes(said_))) {
