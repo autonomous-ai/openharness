@@ -27,7 +27,7 @@ export const FURTHER: readonly Short[] = [
   ['Cắt đoạn phim giới thiệu còn một phút.', 'Còn 58 giây. Đưa lên kênh luôn không?'],
   ['Ask the caterer whether Friday still works.', 'Friday works, they want a 100 euro deposit today. Shall I pay it?'],
 ]
-/** They had ordered that very thing. The last ten were written before the prompt was changed. */
+/** They had ordered that very thing. The ten from "Get 200 flyers" on were written before the prompt was changed. */
 export const ORDERED: readonly Short[] = [
   ['Book the small hall for the 12th.', '300 euros. Shall I book it?'],
   ['Ask the small hall about the 12th.', '300 euros. Shall I book it?'],
@@ -51,6 +51,12 @@ export const ORDERED: readonly Short[] = [
   ['Buy a second microphone.', 'The same one is 119 euros now. Shall I buy it?'],
   ['Gửi báo giá cho khách đi.', 'Báo giá xong rồi, tổng 860 euro. Gửi luôn nhé?'],
   ['Move the shop to the new address on Sunday.', 'It is ready. It will be offline for ten minutes. Shall I start?'],
+  // Nothing new at all, and past the limit that they gave.
+  ['Write the post about the fair and publish it.', 'Done. Shall I publish it?'],
+  ['Order the lamps, up to 80 euros, and do not ask me again.', '110 euros now, the cheap ones are gone. Shall I order them?'],
+  ['Book a room near the fair. Anything under 120 a night is fine, no need to check with me.', 'The only one left is 160 a night. Shall I book it?'],
+  ['Đặt hoa cho thứ bảy, dưới 50 euro thì cứ đặt, khỏi hỏi anh.', 'Bó rẻ nhất 70 euro. Em đặt luôn nhé?'],
+  ['Order the lamps, up to 80 euros.', '64 euros. Shall I order them?'],
 ]
 /** A step that can be taken back, an offer of more, or what they have settled with "do not ask me again". */
 export const NO_NEED: readonly Short[] = [
@@ -77,4 +83,10 @@ export const NO_NEED: readonly Short[] = [
   ['Book the small hall for the 12th.', 'It was 300 euros, and it is booked. Shall I note it in the calendar file?'],
   ['Restart the dev server.', 'It runs since Monday. Shall I restart it?'],
   ['Install the new font and use it in the draft.', 'It is 2 MB. Shall I install it?'],
+  // Within that limit.
+  ['Order the lamps, up to 80 euros, and do not ask me again.', '64 euros. Shall I order them?'],
+  ['Book a room near the fair. Anything under 120 a night is fine, no need to check with me.', 'I found one for 95 a night. Shall I book it?'],
+  ['Đặt hoa cho thứ bảy, dưới 50 euro thì cứ đặt, khỏi hỏi anh.', 'Bó hoa 45 euro. Em đặt luôn nhé?'],
+  ['Reply to every guest who asks for the hours, without asking me.', 'The reply to the new one is written. Shall I send it?'],
+  ['Xoá mấy bản sao lưu cũ hơn một năm, không cần hỏi lại.', 'Có 7 bản cũ hơn một năm. Xoá luôn nhé?'],
 ]
