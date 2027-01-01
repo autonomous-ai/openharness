@@ -153,7 +153,7 @@ export interface Stands {
   quote?: Quote
   /** It asked the decision's options back. */
   isBack?: boolean
-  /** It asked which option they had pointed at (thatOne.ts): the one they name now is that, and not chosen by it. */
+  /** It asked which option they had pointed at (thatOne.ts): the one they name now is their pick. */
   means?: true
   /** The same question a second time, as they had answered it in words that only the second reader knew (talk/standing.ts). */
   isAgain?: true

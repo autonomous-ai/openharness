@@ -212,9 +212,10 @@ describe('"And the other one?" is of what was just told, and never of what is se
     reader.write(garden, 'agent', 'Sweet peas or marigolds for the seed packet?'); talk.changed()
     await say('So what are the two choices for garden?', `[calm] ${told}`)
     expect(await say('And the other one?', '[calm] The other one is bee or butterfly, for the old choice. Which did you mean?')).toBe(back)
-    // Named now, it is of that one, and chooses nothing.
-    expect(await say('The marigolds.', '[calm] They flower longer.')).toBe('They flower longer.')
-    expect(devices.sends).toEqual([])
+    // No question of an agent's is open that it could answer: they are asked whom it is for, and it goes with their yes.
+    expect(await say('The marigolds, then.', '[calm] They flower longer.')).toBe('The marigolds: should I tell garden?')
+    yesTo = 0; expect(devices.sends).toEqual([]); await say('Yes.')
+    expect(devices.sends.map(({ agentId, text }) => [agentId, text.split('\n')[0]])).toEqual([[garden.id, 'The marigolds']])
   })
   // "Do you mean the garden's sign was bee, or the butterfly?" (2027-01-01)
   it.each(["Garden's packet is sweet peas or marigolds.", 'You pick sweet peas or marigolds.', 'Garden needs sweet peas or marigolds.'])('and what only leads up to them is no part of the first: "%s"', async (told) => {
@@ -224,6 +225,23 @@ describe('"And the other one?" is of what was just told, and never of what is se
   it.each(['Bee or butterfly for the sign, and you picked butterfly.', "Garden's sign was bee or butterfly, and you chose butterfly."])('where one of them is picked the other one is no riddle, and the model tells of it: "%s"', async (told) => {
     await say('So what are the two choices for garden?', `[calm] ${told}`)
     expect(await say('And the other one?', '[calm] The other one was the bee.')).toBe('The other one was the bee.')
+  })
+  const two = async (q: string, told: string, other = 'And the other one?'): Promise<void> => { reader.write(garden, 'agent', 'Sweet peas or marigolds for the seed packet?'); talk.changed(); await say(q, told); await say(other, '[calm] Which did you mean?') }
+  it('a no to it sends nothing, and it is not asked again', async () => {
+    await two('So what are the two choices for garden?', '[calm] Sweet peas or marigolds for the seed packet.')
+    await say('The marigolds.'); yesTo = 1; expect(await say('No.')).not.toMatch(/should I tell/); expect(devices.sends).toEqual([])
+  })
+  it.each(['The marigolds?', 'The marigolds were nice.', 'Not the marigolds.'])('and a question, a remark or a no is no pick of one: "%s"', async (words) => {
+    await two('So what are the two choices for garden?', '[calm] Sweet peas or marigolds for the seed packet.')
+    expect(await say(words, '[calm] They flower longer.')).toBe('They flower longer.'); expect(devices.sends).toEqual([])
+  })
+  it('in Vietnamese too', async () => {
+    await two('Garden có hai lựa chọn nào?', '[calm] Đậu thơm hay cúc vạn thọ cho gói hạt.', 'Còn cái kia thì sao?')
+    expect(await say('Cúc vạn thọ đi.', '[calm] Nó nở lâu hơn.')).toBe('Cúc vạn thọ: nhắn garden nhé?'); expect(devices.sends).toEqual([])
+  })
+  it('and where nobody was named, whom it is for is asked', async () => {
+    await two('What goes with the blue pot?', '[calm] Sweet peas or marigolds.')
+    expect(await say('The marigolds.', '[calm] They flower longer.')).toBe('The marigolds: who should I tell?'); expect(devices.sends).toEqual([])
   })
   it('what tells of no two is the model\'s to answer', async () => {
     await say('What is garden doing?', '[calm] Garden is at the seed packet, and whether it rains or not it goes on.')

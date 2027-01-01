@@ -127,7 +127,7 @@ describe('what they point at is what Chief said last, beside an old choice and o
   // `within` passes over "not": that had sent "Shrink the tiles" for "Let's not shrink the tiles.".
   it.each([
     ['Shrink the tiles.', true], ['OK, shrink the tiles then.', true], ['Ừ, shrink the tiles nhé.', true], ['I mean shrink the tiles.', false], ['Maybe shrink the tiles.', false], ['No, shrink the tiles.', false],
-    ["Let's not shrink the tiles.", undefined], ["Don't shrink the tiles.", undefined], ['Never shrink the tiles.', undefined], ['Shrink the tiles, no.', false], ['Đừng shrink the tiles.', undefined], ['Show me more of shrink the tiles.', undefined], ['Shrink the tiles?', undefined],
+    ["Let's not shrink the tiles.", undefined], ["Don't shrink the tiles.", undefined], ['Never shrink the tiles.', undefined], ['Shrink the tiles, no.', false], ['Đừng shrink the tiles.', undefined], ['Show me more of shrink the tiles.', undefined], ['Shrink the tiles?', undefined], ['Shrink the tiles was nice.', undefined], ['Shrink the tiles sounds like fun.', undefined],
   ])('a pick is the name and what may stand beside it: "%s" %s', (words, isSure) => {
     expect(picksOf({ options: ['Shrink the tiles', 'Load them after the rain'] }, { heard: words, all: words }, 'garden')).toEqual(isSure === undefined ? undefined : { option: 0, isSure })
   })

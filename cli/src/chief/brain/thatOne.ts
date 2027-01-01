@@ -106,11 +106,17 @@ export function twoIn(said: string): [string, string] | undefined {
 }
 /** So many words each of them has: more is no name of a thing. */
 const MOST_SIDE = 4
+/** "Do you mean the shrink the tiles?" (2027-01-01): what is done takes no "the". */
+const isDone = (one: string): boolean => /^\S+ (?:.* )?(?:the|a|an|it|them|this|that|these|those|my|our|your) /u.test(`${plain(one)} `)
+/** They picked [one] of two that no open question of an agent's has: it is asked whom that is for, and [words] go with their yes. */
+export function pickedSaid(one: string, who: string | undefined, tongue: Tongue): { text: string; words: string } {
+  const words = tongue === 'vi' || isDone(one) ? one.replace(/^\p{Ll}/u, (first) => first.toUpperCase()) : `The ${one.replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase())}`
+  return { words, text: `[curious] ${words}: ${tongue === 'vi' ? (who ? `nhắn ${who} nhé?` : 'nhắn cho ai đây?') : who ? `should I tell ${who}?` : 'who should I tell?'}` }
+}
 /** Two are possible, and both are named. */
 export function whichOneSaid(options: readonly string[], tongue: Tongue): string {
   const each = options.map((one) => bareOption(one).replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase()))
-  // "Do you mean the shrink the tiles?" (2027-01-01): what is done takes no "the".
-  if (tongue !== 'vi' && options.some((one) => /^\S+ (?:.* )?(?:the|a|an|it|them|this|that|these|those|my|our|your) /u.test(`${plain(one)} `))) return `[curious] Do you mean ${each.slice(0, -1).join(', ')}, or ${each.at(-1)}?`
+  if (tongue !== 'vi' && options.some(isDone)) return `[curious] Do you mean ${each.slice(0, -1).join(', ')}, or ${each.at(-1)}?`
   return tongue === 'vi' ? `[curious] Ý là ${each.slice(0, -1).join(', ')}, hay ${each.at(-1)}?` : `[curious] Do you mean the ${each.slice(0, -1).join(', the ')}, or the ${each.at(-1)}?`
 }
 /** "Why?", behind an order that went: nobody but they wanted it. */
