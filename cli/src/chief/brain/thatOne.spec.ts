@@ -262,6 +262,8 @@ describe('how something was done is not how it stands now', () => {
 })
 it.each([
   ['Tell Shop to use the paper cones.', ['Paper cones, 12 cents each', 'Waffle cones, 30 cents each'], 0], ['Tell Shop to use the paper cones.', ['Waffle cones (30 cents)', 'Paper cones (12 cents)'], 1], ['Tell Shop to take the harbor.', ['The lighthouse', 'The harbor'], 1],
+  ['Tell Shop to use the family ticket.', ['A: one family ticket covering five guests', 'B: five single tickets'], 0], ['Tell Shop to use the single tickets.', ['1. The family ticket for five guests', '2. Single tickets for each guest'], 1], ['Bảo Shop lấy vé gia đình.', ['Vé gia đình cho năm khách', 'Năm vé lẻ'], 0],
+  ['Tell Shop to use the paper cones.', ['Paper cones with nuts', 'Paper cones with sprinkles'], undefined],
   ['Tell Shop to use the cones.', ['Paper cones, 12 cents each', 'Waffle cones, 30 cents each'], undefined], ['Tell Shop to use the harbor.', ['Skip the harbor', 'Keep both'], undefined], ['Tell Shop to use the old ones.', ['Delete the old ones', 'Keep them'], undefined],
   ['Tell Shop to use the harbor.', ['The harbor goes', 'The harbor stays'], undefined], ['Tell Shop to take it.', ['It can wait', 'Now'], undefined], ['Tell Shop not to use the paper cones.', ['Paper cones, 12 cents each', 'Waffle cones'], undefined],
 ])('an order to take one of its options: "%s" of %j is %s', (said, options, one) => { expect(takesOne(options, said, 'Shop')).toBe(one) })

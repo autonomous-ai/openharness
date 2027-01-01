@@ -55,7 +55,7 @@ import { holdLooks } from './reason.js'
 import { openReports } from './report.js'
 import { callsSomebody, forWhom, isCall, doubtedBeside, isChiefs, recognizerDoubts, orderBehind, orderBeside, withoutChiefs, withoutMachines, namesSomebody } from './room.js'
 import { SessionFailed } from './session.js'
-import { goesOf, keyOf, takesIt } from './second.js'
+import { saysWhatStays, goesOf, keyOf, takesIt } from './second.js'
 import { limitNow } from './limitNow.js'
 import { asksThemAgain, aloud, asksHalf, calledOffSaid, notYetSaid, sendingSaid, asksWhole, leaveSaid, questionsIn, restSaid, SAID, whatSaid, sentences, bareOption, crowdSaid, notToldSaid, sendsSaid, tellNowSaid, tellSaid } from './speech.js'
 import { untraced } from './steps.js'
@@ -757,7 +757,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** It says how what was just read back to them is to be: that has another limit with it. */
   const limitsReadBack = (turn: Answering): boolean => {
     const { asked, second, stands } = turn
-    return second !== undefined && !isYesOrNo(turn.heard) && limitNow(goesOf(turn) ?? 'Yes', withJoin(turn), `${turn.before} ${stands.offer?.words ?? ''} ${asked ? `${asked.question} ${asked.spoken} ${asked.options.join(' ')}` : ''}`, true) !== undefined
+    return second !== undefined && !isYesOrNo(turn.heard) && (saysWhatStays(turn.whole ?? turn.heard, turn.before) || limitNow(goesOf(turn) ?? 'Yes', withJoin(turn), `${turn.before} ${stands.offer?.words ?? ''} ${asked ? `${asked.question} ${asked.spoken} ${asked.options.join(' ')}` : ''}`, true) !== undefined)
   }
   const isForUs = async (turn: Answering): Promise<boolean> => {
     // What ends the quiet they asked for is for Chief, and no judge is asked: "She has gone, we can go on." reads as said to somebody else.
