@@ -1065,20 +1065,15 @@ describe('a yes or a no alone behind something small they had asked is never met
   })
 })
 describe('said again word for word, because they asked for it', () => {
-  it.each(['Could you repeat it word for word?', 'Could you repeat that, word for word, please?'])('"%s" is said by code, just as it was', async (heard) => {
-    reader.write(agent('Otter'), 'agent', 'Lift your colors, ride the wind!')
-    says = ['Otter wrote: Lift your colors, ride the wind!']
-    const first = await say('What did Otter write?'), model = asks
-    struck = /colors|crates/u
-    expect([await say(heard), asks]).toEqual([first, model])
-  })
-  it.each(['What did Otter write, word for word?', 'Otter viết nguyên văn là gì vậy?'])('"%s": what the agent wrote passes, and nothing else does', async (heard) => {
+  it.each(['What did Otter write, word for word?', 'Could you repeat it word for word?', 'Otter viết nguyên văn là gì vậy?'])('"%s": what the agent wrote passes, and nothing else does', async (heard) => {
     reader.write(agent('Otter'), 'agent', 'Lift your colors, ride the wind!')
     says = ['Otter wrote: Lift your colors, ride the wind!']
     expect(await say('What did Otter write?')).toContain('ride the wind')
-    struck = /colors|crates/u
-    says = ['Otter wrote: Lift your colors, ride the wind!']
+    struck = /colors|crates|told/u
+    says = ['"Lift your colors, ride the wind!"']
     expect(await say(heard)).toContain('Lift your colors, ride the wind!')
+    says = ['I told Ribbon: Lift your colors, ride the wind!', 'I told Ribbon: Lift your colors, ride the wind!']
+    expect(await say(heard)).not.toContain('I told')
     says = ['I have just sent the crates.', 'I have just sent the crates.']
     expect(await say(heard)).not.toContain('sent the crates')
   })

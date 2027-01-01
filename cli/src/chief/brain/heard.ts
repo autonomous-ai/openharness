@@ -1505,11 +1505,10 @@ const LET_BE = /(?:^| )(?:(?:let s |let us |can we |we can |could we |just |i d 
 /** They want what is before them left as it is, whatever they say before that: "Hm, hard to say. Skip that one for now." */
 export const letsItBe = (words: string): boolean => !isQuestion(words) && LET_BE.test(plain(words)) && !/^(?:please |chief )?(?:tell|ask|have|get|make|bảo|nhắn)(?= )/u.test(plain(words))
 /** They want the last thing said again, in as many ways as they ask for it: "Come again? What was that?" */
-/** "Could you repeat it word for word?" wants it said once more, just as it was: they heard "I have no answer to that." (2027-01-01). */
-const JUST_SO = /,?\s+(?:exactly|(?:exactly |just )?word for word|(?:y )?nguyên văn|(?:đúng )?từng chữ)(?:,?\s+please)?(?=[\s,.?!]|$)/giu
-/** "What did Docs write, word for word?", "Read me the exact words." */
-export const asksJustSo = (words: string): boolean => new RegExp(JUST_SO.source, 'iu').test(words) || /(?:^| )(?:exact words?|verbatim|nguyên câu)(?= |$)/u.test(plain(words))
-export const asksAgain = (words: string): boolean => { const all = parted(words.replace(JUST_SO, '')); return ONE_SOUND.test(words) || (all.length > 0 && all.every((one) => shortOf(one) === 'again' || AGAIN.test(plain(one))) && all.some((one) => shortOf(one) === 'again' || !/^(?:sorry|what|huh|excuse me)$/.test(plain(one)))) }
+const JUST_SO = /(?<![\p{L}])(?:exactly as (?:it|they|he|she) (?:said|wrote|put)|word for word|nguyên văn|từng chữ)(?![\p{L}])/iu
+/** "What did Docs write, word for word?", "Could you repeat it word for word?": what its agent wrote, and not how Chief told it. */
+export const asksJustSo = (words: string): boolean => JUST_SO.test(words) || /(?:^| )(?:exact words?|verbatim|nguyên câu)(?= |$)/u.test(plain(words))
+export const asksAgain = (words: string): boolean => { const all = parted(words); return ONE_SOUND.test(words) || (all.length > 0 && all.every((one) => shortOf(one) === 'again' || AGAIN.test(plain(one))) && all.some((one) => shortOf(one) === 'again' || !/^(?:sorry|what|huh|excuse me)$/.test(plain(one)))) }
 /** "Huh?" was a sound to code, and got nothing for good. */
 const ONE_SOUND = /^\W*(?:huh|hm+|eh|what|sorry|pardon|hả|hở|hử|gì)\s*\?+\s*$/iu
 // No sounds before it: "uh, huh?" would be every "uh-huh".
