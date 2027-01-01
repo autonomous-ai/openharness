@@ -5,7 +5,7 @@
  */
 import type { ChiefAgent } from '../types.js'
 import { handles, mentioned } from './names.js'
-import { JUST_BEFORE } from './thatOne.js'
+import { JUST_BEFORE, SAME_AS } from './thatOne.js'
 
 const lineFor = (name: string): string => `This is for you, ${name}. I said it aloud to Chief.`
 
@@ -16,4 +16,4 @@ export function forYou(text: string, words: string, agent: ChiefAgent, all: Chie
 }
 
 /** Whether [text] is [words] as they went to an agent, with that line or without it. */
-export const isAsSent = (text: string | undefined, words: string): boolean => text === words || ['This is for you, ', JUST_BEFORE].some((its) => text?.startsWith(`${words}\n\n${its}`))
+export const isAsSent = (text: string | undefined, words: string): boolean => text === words || ['This is for you, ', JUST_BEFORE, SAME_AS].some((its) => text?.startsWith(`${words}\n\n${its}`))

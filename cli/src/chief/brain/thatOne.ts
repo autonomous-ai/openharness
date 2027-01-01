@@ -3,6 +3,7 @@
  * pictures that Garden asks about had got the reason for a tea, as Bakery's question was still the last that was put to them; "And the other
  * one?" had got the list of all that waits, and once more where others were still to come behind that question (2026-12-31).
  */
+import { isOfThemselves } from './quickOne.js'
 import { bareOption, INSIDE, sentences } from './speech.js'
 import { hasAll } from './second.js'
 import { asksWhy, content, isOrder, isQuestion, isYesOrNo, plain, shares, tongueOf, within, type Tongue } from './heard.js'
@@ -223,6 +224,15 @@ const ANYWHERE = new Set(['today', 'tomorrow', 'now', 'done', 'work', 'works', '
 const SAID_LETTERS = 160
 /** What begins so below a message is no part of their order. */
 export const JUST_BEFORE = 'Just before that I said to Chief: "'
+const SAME = /(?:^| )the same(?: (\p{L}+))?(?= |$)(?! as(?: |$))/u
+/** What goes below "Use the same green.", to who was told it beside another: whose that is. */
+export const SAME_AS = 'The same as I told '
+/** "Tell Stage to paint the doors green, and Poster to use the same green.": Poster got "Use the same green." alone, and may not be told to paint doors (2027-01-01). [others]: what they told each of the
+ *  others, in the same breath or just before. */
+export function sameAs(order: string, others: ReadonlyArray<{ name: string; words: string }>): string | undefined {
+  const at = SAME.exec(plain(order)), of = at?.[1] === undefined ? undefined : others.find(({ words }) => content(words).includes(at[1]!))
+  return of && !isOfThemselves(of.words) && !/(?:^| )the same [^.]* as /u.test(plain(order)) ? `${SAME_AS}${of.name}: "${of.words.replace(/["“”]/gu, "'").replace(/[\s.!]+$/u, '')}."` : undefined
+}
 /** What they and Chief had said just before an order that points: it stands below the order, for whoever gets it. "How much is a ticket for a child?", "Five euros.", "Have Tickets make it six.": Tickets got
  *  "Make it six." and no word of what, one time in three (2027-01-01). Only where the two are surely of one thing, a sum behind a sum or a word in both: "Run it again.", behind the weather, is of that
  *  agent's own work, and nobody's blood test goes with "Make it shorter.". What Chief had asked is left out, and an answer that went to another agent: that is that one's. */

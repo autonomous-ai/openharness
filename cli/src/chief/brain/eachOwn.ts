@@ -185,11 +185,13 @@ export function isAnothersToo(agents: ChiefAgent[], { heard, asked }: { heard: s
   const every = is.each.map(({ words }) => new Set(content(words))), common = [...every[0]!].filter((word) => every.every((one) => one.has(word)))
   // "Garden to print the map, and Bakery the menu": to print is for both.
   const has = new Set([...common, ...is.each.flatMap(({ words }) => content(plain(words).split(' ')[0]!)), ...content(`${is.lead} ${own.map(({ words }) => words).join(' ')} ${is.all} ${now ? '' : heard}`)]), words = plain(message).split(' ')
+  // "Use the same green as the doors on the stage." only says whose green that is.
+  const its = message.replace(/(?<=\bthe same\b[^.,]*?)\sas\s(?:(?!\sand\s)[^.,])*/giu, '')
   const asksIt = namedIn(agents, message).some(({ id, heard: name }) => !to.includes(id) && [TELLS, OF_IT].some((some) => some.has(words[words.indexOf(name.split(' ')[0]!) - 1] ?? '')))
   // "Tell Site to draft an invitation, and Garden to hang it up.": what "it" is stands in the part for Site, and only what Site is to do with it is not for Garden.
-  const isOfIt = own.some((one) => POINTS.test(plain(one.words))), mine = new Set(own.flatMap(({ words: its }) => content(its)))
+  const isOfIt = own.some((one) => POINTS.test(plain(one.words))), mine = new Set(own.flatMap((one) => content(one.words)))
   const theirs = new Set(isOfIt ? others.flatMap((one) => content(one.words).slice(0, 1)).filter((word) => !mine.has(word)) : others.flatMap((one) => content(one.words)).filter((word) => !has.has(word)))
-  return !asksIt && content(message).some((word) => theirs.has(word)) ? is : undefined
+  return !asksIt && content(its).some((word) => theirs.has(word)) ? is : undefined
 }
 
 const order = (words: string): string => `${words.replace(/^not (?:to )?/iu, 'do not ').replace(/^\p{Ll}/u, (first) => first.toUpperCase())}.`
