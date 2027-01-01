@@ -26,7 +26,7 @@ import { withoutTags } from './offerMark.js'
 import { findAgent, handles, madeBy } from './names.js'
 import { foundWithoutKept, veiled, veiledFound, VEILED_BY, withoutKept } from './notAloud.js'
 import type { Notes } from './notes.js'
-import { LINE_CHARS, linesOf, nameIn, noMoreIn, SECTION_LINES, sectionsOf, stamp, standsIn, type Wait, withoutLong, withRest, writeSection, type Section } from './page.js'
+import { isLong, LINE_CHARS, linesOf, nameIn, noMoreIn, SECTION_LINES, sectionsOf, stamp, standsIn, type Wait, withLine, withoutLong, writeSection, type Section } from './page.js'
 import { readRule } from './rules.js'
 import { untraced } from './steps.js'
 import type { Mind } from './session.js'
@@ -215,6 +215,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       properties: {
         project: { type: 'string', description: 'The project\'s name.' },
         text: { type: 'string', description: 'Its lines, at most 6, one fact each in at most 200 letters, ending with the time of the message it is from, such as (29 Dec 14:05).' },
+        line: { type: 'integer', description: 'Only for a line that came back too long: its number. The text is then that line alone.' },
       },
       required: ['project', 'text'],
       async run(input) {
@@ -229,7 +230,11 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         if (twice) throw new Refused(`Not written: "${twice.line}" stands under ${twice.project}. Where this is the same work, write all of it there. Where it is another, leave out what stands there. To give it another name, take ${twice.project} off first.`)
         const run = round(), { over, named } = run ?? { over: [], named: new Set<string>() }, key = nameIn(text(input.project)).toLowerCase(), isOver = (line: string): boolean => over.some((one) => one.line === `- ${line}`)
         if (waits.of !== run) waits = { of: run, by: new Map() }
-        const rest = withRest(stood, waits.by.get(key) ?? [], said), next = rest ?? withoutLong(stood.filter((line) => !isOver(line)), said)
+        const waiting = waits.by.get(key) ?? [], it = waiting.find(({ at }) => at === Number(input.line))
+        if (input.line && !it) throw new Refused('Not written: no line of this project waits under that number. Leave line out, and give all of its lines.')
+        if (it && said.length !== 1) throw new Refused('Not written: with line goes that one line alone. Leave line out to give all of them.')
+        const isStill = it && isLong(said[0]!, stood), next = !it ? withoutLong(stood.filter((line) => !isOver(line)), said)
+          : { lines: isStill ? stood : withLine(stood, it, said[0]!), waits: waiting.flatMap((one) => (one !== it ? one : isStill ? { ...one, text: said[0]! } : [])) }
         // Nothing of it can stay: it is refused for what it is.
         const page = writeSection(notes.page(), text(input.project), (said.length <= SECTION_LINES && (next.lines.length || !next.waits.length) ? next.lines : said).join('\n'), now())
         if (!page.ok) throw new Refused(page.why)
@@ -238,14 +243,15 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         notes.give(sectionsOf(notes.page(), now()).filter(its))
         // It keeps nothing of the rounds before but the page: what it leaves out by writing of other news is known to nobody any more. Once a round, or it would
         // give now these and now those.
-        const gone = said.length && !rest ? noMoreIn(stood, said, next.lines.length).filter((line) => !named.has(line) && !isOver(line)) : []
+        const gone = said.length && !it ? noMoreIn(stood, said).filter((line) => !named.has(line) && !isOver(line)) : []
         for (const line of gone) named.add(line)
-        const long = next.waits.filter((wait) => wait.isLong), isOne = long.length === 1, done = isCut ? `Written, but for ${all.length - said.length} of its lines. ${cut}` : 'Written.'
-        // Those that are named may come back with the shorter one.
-        waits.by.set(key, long.length ? [...next.waits, ...gone.map((line) => ({ text: line }))] : [])
-        const left = gone.length ? ` This stood there and is given no more:\n${gone.map((line) => `- ${line}`).join('\n')}\nWhere it still holds, ${long.length ? `give it with ${isOne ? 'that one' : 'those'}` : 'write the project again with it beside the others'}.` : ''
-        if (!long.length) return `${done}${left}`
-        return `${isCut ? `${done} Nor written is` : 'Written, but for'} ${isOne ? 'one line' : `${long.length} lines`} of ${long.map(({ text: line }) => line.length).join(' and ')} letters, where ${LINE_CHARS} are the most: ${long.map(({ text: line }) => `"${line.slice(0, 60)}…"`).join(', ')}.${long.some(({ was }) => was) ? ` What stood in ${isOne ? 'its' : 'their'} place stands there still.` : ''} Give ${isOne ? 'that one' : 'those'} alone, in fewer words: the others stay as they are.${left}`
+        waits.by.set(key, next.waits)
+        const done = isCut ? `Written, but for ${all.length - said.length} of its lines. ${cut}` : 'Written.', left = gone.map((line) => `\n- ${line}`).join('')
+        if (!next.waits.length) return gone.length ? `${done} This stood there and is given no more:${left}\nWhere it still holds, write the project again with it beside the others.` : done
+        const long = `${done} Only what is longer than ${LINE_CHARS} letters is not: ${next.waits.map(({ at, text: line }) => `line ${at} of ${line.length} letters, "${line.slice(0, 60)}…"`).join(', ')}.${next.waits.some(({ was }) => was) ? ' What stood in its place stands there still.' : ''}`
+        // One thing to do, not two: all of it again has room for both.
+        if (gone.length) return `${long} This stood there too and is given no more:${left}\nWrite the project again: the others as they are, what was too long in fewer words, and that where it still holds.`
+        return `${long} Give ${next.waits.length === 1 ? 'it' : 'each'} alone, in fewer words, with its number as line: the others stay as they are.`
       },
     },
     {

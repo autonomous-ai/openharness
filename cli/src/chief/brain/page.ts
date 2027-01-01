@@ -207,9 +207,9 @@ export function writeSection(page: string, project: string, said: string | strin
   return { ok: true, page: fitted(next, now) }
 }
 
-/** Those of the points that stood there ([had]) of which none of [now] tells, where there is room for one more beside the [many] that are written. A point tells
- *  of one that stood there: of the one most like it, with at least half of its words. */
-export const noMoreIn = (had: readonly string[], now: readonly string[], many = now.length): string[] => (many >= SECTION_LINES ? [] : stoodFor(had, now).gone)
+/** Those of the points that stood there ([had]) of which none of [now] tells, where there is room for one more. A point tells of one that stood there: of the one
+ *  most like it, with at least half of its words. */
+export const noMoreIn = (had: readonly string[], now: readonly string[]): string[] => (now.length >= SECTION_LINES ? [] : stoodFor(had, now).gone)
 /** In place of which point of [had] each of [now] stands ([was]), and the points for which none does. */
 export function stoodFor(had: readonly string[], now: readonly string[]): { gone: string[]; was: Map<string, string> } {
   const was = new Map<string, string>(), gone = new Map(had.map((line) => [bare(line), line])), free = now.filter((line) => !gone.delete(bare(line))).map((line) => ({ line, words: new Set(content(bare(line))) }))
@@ -218,41 +218,21 @@ export function stoodFor(had: readonly string[], now: readonly string[]): { gone
   return { gone: [...gone.values()], was }
 }
 
-/** What is to come yet of a project: a line that was too long, or one that was left out ([text]), with what stood in its place, or else the line it stands behind: none for the first. */
-export interface Wait { text: string; was?: string; after?: string | null; isLong?: true }
-const isLong = (line: string, had: readonly string[]): boolean => line.length > LINE_CHARS && !had.includes(line)
+/** A line that was too long: its number among those it came with, and what stood in its place. */
+export interface Wait { at: number; text: string; was?: string }
+export const isLong = (line: string, had: readonly string[]): boolean => line.length > LINE_CHARS && !had.includes(line)
 
 /** [said] without what is too long. What stood in the place of that stays. */
 export function withoutLong(had: readonly string[], said: readonly string[]): { lines: string[]; waits: Wait[] } {
-  const { was } = stoodFor(had, said), lines: string[] = [], waits: Wait[] = []
-  for (const line of said) {
-    if (!isLong(line, had)) { lines.push(line); continue }
-    const its = was.get(line)
-    waits.push({ text: line, after: lines.at(-1) ?? null, ...(its !== undefined && { was: its }), isLong: true })
-    if (its !== undefined) lines.push(its)
-  }
-  return { lines, waits }
+  const { was } = stoodFor(had, said), waits = said.flatMap((text, i) => (isLong(text, had) ? { at: i + 1, text, ...(was.has(text) && { was: was.get(text)! }) } : []))
+  return { lines: said.flatMap((line) => (isLong(line, had) ? was.get(line) ?? [] : line)), waits }
 }
 
-/** The lines that stand there ([had]) with [said] in the places that wait for it, one or more for each: undefined where [said] is not that but the project anew, as a line of it stands
- *  there already, or is like none that waits. A shorter one has other words too: a third of its own are enough, and two at least. */
-export function withRest(had: readonly string[], waits: readonly Wait[], said: readonly string[]): { lines: string[]; waits: Wait[] } | undefined {
-  if (!waits.length || !said.length || said.some((line) => had.includes(line))) return undefined
-  const all = waits.map((wait) => ({ wait, words: new Set(content(bare(wait.text))), its: [] as string[] }))
-  for (const line of said) {
-    const own = content(bare(line)), [best] = all.map((one) => ({ one, like: own.filter((word) => one.words.has(word)).length })).sort((a, b) => b.like - a.like)
-    if (best!.like < Math.max(2, own.length / 3)) return undefined
-    best!.one.its.push(line)
-  }
-  const lines = [...had], open: Wait[] = []
-  for (const { wait, its } of all) {
-    const long = its.find((line) => isLong(line, had))
-    if (!its.length || long !== undefined) { open.push({ ...wait, ...(long !== undefined && { text: long }) }); continue }
-    const at = wait.was === undefined ? -1 : lines.indexOf(wait.was), behind = wait.after ? lines.indexOf(wait.after) : -1
-    if (at >= 0) lines.splice(at, 1, ...its)
-    else lines.splice(wait.after === null ? 0 : behind < 0 ? lines.length : behind + 1, 0, ...its)
-  }
-  return { lines, waits: open }
+/** The lines that stand there ([had]), and [line] in the place that waits for it. */
+export function withLine(had: readonly string[], wait: Wait, line: string): string[] {
+  const lines = [...had], at = wait.was === undefined ? -1 : lines.indexOf(wait.was)
+  lines.splice(at >= 0 ? at : wait.at - 1, at >= 0 ? 1 : 0, line)
+  return [...new Set(lines)]
 }
 
 /** The first of [lines] that stands in one of [sections] word for word, with the time of its fact, and the project there. */

@@ -412,84 +412,72 @@ describe('Think', () => {
     const points = (): string[] => sectionsIn(notes.page(), Date.now()).find(({ project }) => project === 'Gamma')?.lines ?? []
     const [card, boat, news] = ['Berths are paid by card', 'A new boat came', 'The calendar of free berths shows the whole summer now'], was = 'The calendar of free berths shows one week'
     const long = `The calendar of free berths shows the whole summer, ${'and every skipper sees at once which place is free, '.repeat(5)}on each phone`
+    const gamma = (...lines: string[]): string[] => lines.map((line) => `- ${line}`), shorter = async (line: number | string, text: string, project = 'Gamma') => await use('think', 'write_page', { project, line, text })
+    const crane = 'The crane lifts boats of ten tons', longCrane = `The crane lifts boats of twenty tons, ${'and whoever wants theirs lifted says so at the office a day before, '.repeat(4)}by phone`, shortCrane = 'The crane lifts boats of twenty tons now'
     it('has the others written, and what stood in its place stays until it comes shorter, alone', async () => {
       await write(at(card, 9), at(was, 8), at(boat, 7))
       const { refused, text } = await write(at(card, 9), at(long), at(boat, 7))
       expect(refused).toBe(false)
-      expect(text).toBe(`Written, but for one line of ${at(long).length} letters, where ${240} are the most: "${long.slice(0, 60)}…". What stood in its place stands there still. Give that one alone, in fewer words: the others stay as they are.`)
-      expect(points()).toEqual([at(card, 9), at(was, 8), at(boat, 7)].map((line) => `- ${line}`))
-      expect((await write(at(news))).text).toBe('Written.')
-      expect(points()).toEqual([at(card, 9), at(news), at(boat, 7)].map((line) => `- ${line}`))
-      // Behind that it is as ever: what is given is all there is.
-      await write(at(boat))
-      expect(points()).toEqual([`- ${at(boat)}`])
+      expect(text).toBe(`Written. Only what is longer than 240 letters is not: line 2 of ${at(long).length} letters, "${long.slice(0, 60)}…". What stood in its place stands there still. Give it alone, in fewer words, with its number as line: the others stay as they are.`)
+      expect(points()).toEqual(gamma(at(card, 9), at(was, 8), at(boat, 7)))
+      // Other words altogether, and another project in between.
+      await use('think', 'write_page', { project: 'Delta', text: at(crane) })
+      expect((await shorter(2, at('Free places can be seen until September'))).text).toBe('Written.')
+      expect(points()).toEqual(gamma(at(card, 9), at('Free places can be seen until September'), at(boat, 7)))
     })
-    it('has its own place where nothing stood in it, and is given no less with all the others again', async () => {
-      await write(at(card, 9))
-      expect((await write(at(card, 9), at(long), at(boat, 7))).text).toContain('Written, but for one line')
-      expect(points()).toEqual([at(card, 9), at(boat, 7)].map((line) => `- ${line}`))
-      await write(at(news))
-      expect(points()).toEqual([at(card, 9), at(news), at(boat, 7)].map((line) => `- ${line}`))
-      await write(at(card, 9), at(long), at(boat, 7))
-      expect((await write(at(card, 9), at(news), at(boat, 7))).text).toBe('Written.')
-      expect(points()).toEqual([at(card, 9), at(news), at(boat, 7)].map((line) => `- ${line}`))
-    })
-    it('and too long once more changes nothing; where it is all that is given, nothing is written', async () => {
+    it('without its number it is as ever: what is given is all there is', async () => {
       await write(at(card, 9), at(was, 8))
       await write(at(card, 9), at(long))
-      expect((await write(at(long))).text).toContain('but for one line')
-      expect(points()).toEqual([at(card, 9), at(was, 8)].map((line) => `- ${line}`))
-      expect((await write(at(news))).text).toBe('Written.')
-      expect(points()).toEqual([at(card, 9), at(news)].map((line) => `- ${line}`))
-      expect(await use('think', 'write_page', { project: 'Delta', text: at(long) })).toMatchObject({ refused: true })
-      expect(notes.page()).not.toContain('Delta')
+      expect((await write(at(news))).text).toContain(`given no more:\n- ${at(card, 9)}`)
+      expect(points()).toEqual(gamma(at(news)))
+      // That was all of it: nothing waits any more.
+      expect(await shorter(2, at(boat))).toMatchObject({ refused: true, text: expect.stringContaining('no line of this project waits under that number') })
+      expect(points()).toEqual(gamma(at(news)))
     })
-    const gamma = (...lines: string[]): string[] => lines.map((line) => `- ${line}`), petrol = 'Petrol is sold out at the south pier'
-    const crane = 'The crane lifts boats of ten tons', longCrane = `The crane lifts boats of twenty tons, ${'and whoever wants theirs lifted says so at the office a day before, '.repeat(4)}by phone`, shortCrane = 'The crane lifts boats of twenty tons now'
-    it('and waits for it also where another project was written in between, each for its own', async () => {
+    it('and may be what stood there before, or too long once more', async () => {
       await write(at(card, 9), at(was, 8), at(boat, 7))
       await write(at(card, 9), at(long), at(boat, 7))
-      await use('think', 'write_page', { project: 'Delta', text: `${at('The office has a new door', 3)}\n${at(longCrane)}` })
-      expect((await write(at(news))).text).toBe('Written.')
-      expect(points()).toEqual(gamma(at(card, 9), at(news), at(boat, 7)))
-      await use('think', 'write_page', { project: 'Delta', text: at(shortCrane) })
-      expect(sectionsIn(notes.page(), Date.now()).find(({ project }) => project === 'Delta')!.lines).toEqual(gamma(at('The office has a new door', 3), at(shortCrane)))
+      expect((await shorter(2, at(`${long} too`))).text).toContain(`line 2 of ${at(`${long} too`).length} letters`)
+      expect(points()).toEqual(gamma(at(card, 9), at(was, 8), at(boat, 7)))
+      expect((await shorter('2', at(was, 8))).text).toBe('Written.')
+      expect(points()).toEqual(gamma(at(card, 9), at(was, 8), at(boat, 7)))
     })
-    it('and takes for it only what tells of it: a line that stands there, or other news, is the project anew', async () => {
+    it('and of two each has its number, whichever comes first', async () => {
+      await write(at(card, 9), at(was, 8))
+      expect((await write(at(card, 9), at(long), at(longCrane), at(boat, 7))).text).toMatch(/line 2 of \d+ letters.*line 3 of \d+ letters.* Give each alone/)
+      expect((await shorter(3, at(shortCrane))).text).toContain('line 2 of')
+      expect(points()).toEqual(gamma(at(card, 9), at(was, 8), at(shortCrane), at(boat, 7)))
+      expect((await shorter(2, at(news))).text).toBe('Written.')
+      expect(points()).toEqual(gamma(at(card, 9), at(news), at(shortCrane), at(boat, 7)))
+    })
+    it('and with its number goes one line alone', async () => {
       await write(at(card, 9), at(was, 8))
       await write(at(card, 9), at(long))
-      expect((await write(at(card, 9))).text).toContain(`given no more:\n- ${at(was, 8)}`)
+      for (const text of [`${at(news)}\n${at(boat)}`, '']) expect(await shorter(2, text)).toMatchObject({ refused: true, text: expect.stringContaining('that one line alone') })
+      expect(points()).toEqual(gamma(at(card, 9), at(was, 8)))
+      // One that stands there already is not there twice.
+      await shorter(2, at(card, 9))
       expect(points()).toEqual(gamma(at(card, 9)))
-      await write(at(card, 9), at(long), at(boat, 7))
-      await write(at('The whole harbour is closed for good'))
-      expect(points()).toEqual(gamma(at('The whole harbour is closed for good')))
     })
-    it('and of two that are too long each has its place by its words, whichever comes first, in one line or in two', async () => {
+    it('and where another was left out too, all of it is asked for again', async () => {
       await write(at(card, 9), at(was, 8), at(crane, 7))
-      expect((await write(at(card, 9), at(long), at(longCrane))).text).toContain(`2 lines of ${at(long).length} and ${at(longCrane).length} letters`)
-      const { text } = await write(at(shortCrane))
-      expect(text).toContain(`"${long.slice(0, 60)}…"`)
-      expect(text).not.toContain(longCrane.slice(0, 60))
-      expect(points()).toEqual(gamma(at(card, 9), at(was, 8), at(shortCrane)))
-      const halves = [at('The calendar of free berths shows the summer'), at('Every skipper sees which place is free on each phone')]
-      expect((await write(...halves)).text).toBe('Written.')
-      expect(points()).toEqual(gamma(at(card, 9), ...halves, at(shortCrane)))
-    })
-    it('and one that was left out is named, also on a page of six, and may come back with it', async () => {
-      const piers = ['north', 'south', 'east', 'west', 'old'].map((pier, i) => at(`The ${pier} pier has ${i + 3} free berths`, 9))
-      await write(...piers, at(petrol, 8))
-      expect((await write(...piers, at(long))).text).toContain(`given no more:\n- ${at(petrol, 8)}\nWhere it still holds, give it with that one.`)
-      await write(...piers.slice(0, 3), at(was, 8), at(petrol, 8))
-      await write(...piers.slice(0, 3), at(long))
-      await write(at(news), at(petrol, 8))
-      expect(points()).toEqual(gamma(...piers.slice(0, 3), at(news), at(petrol, 8)))
+      const { text } = await write(at(card, 9), at(long))
+      expect(text).toContain(`given no more:\n- ${at(crane, 7)}\nWrite the project again: the others as they are, what was too long in fewer words, and that where it still holds.`)
+      expect(text).not.toContain('as line')
+      expect((await write(at(card, 9), at(news), at(crane, 7))).text).toBe('Written.')
+      expect(points()).toEqual(gamma(at(card, 9), at(news), at(crane, 7)))
     })
     it('and is put on the page as that stands by then, also where another computer wrote it', async () => {
+      const petrol = 'Petrol is sold out at the south pier'
       await write(at(card, 9), at(was, 8), at(boat, 7))
       await write(at(card, 9), at(long), at(boat, 7))
       notes.writePage(`## Gamma\n- ${at(was, 8)}\n- ${at(petrol, 1)}`)
-      for (const _ of [1, 2]) await write(at(news))
+      for (const _ of [1, 2]) await shorter(2, at(news))
       expect(points()).toEqual(gamma(at(news), at(petrol, 1)))
+    })
+    it('and where it is all that is given, nothing is written', async () => {
+      expect(await use('think', 'write_page', { project: 'Delta', text: at(long) })).toMatchObject({ refused: true })
+      expect(notes.page()).not.toContain('Delta')
     })
     it('and seven lines are refused for that, the long one among them', async () => {
       const piers = ['north', 'south', 'east', 'west', 'old', 'new'].map((pier) => at(`The ${pier} pier is open`, 9))
