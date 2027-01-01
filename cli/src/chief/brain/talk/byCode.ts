@@ -21,7 +21,7 @@ import { asBehind, behindOf, forOther, goesOn, otherMeant, turnsRound } from '..
 import { isBreach, isIdea, isOpen } from '../check.js'
 import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
-import { isBareYes, amends, isOnlyLimit, changesIt, isSureYes, isUnsure, type Again } from '../deliver.js'
+import { isBareYes, asksBack, amends, isOnlyLimit, changesIt, isSureYes, isUnsure, type Again } from '../deliver.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { freshFor, type Fresh, unknownStates } from '../fresh.js'
 import { everything, project, projectAsked, troubles } from '../going.js'
@@ -94,7 +94,7 @@ const HANGS = /^(?:(?:if|when|once|after|before|without|nếu|khi|sau khi|sau|tr
 /** Less of it than was asked for. */
 const RIGHT_BEHIND_MS = 30_000
 /** What Chief reads back ends so, whatever stands in it: 'To "All 12, or only the 2 oldest?" should I tell Lamp: only the 2 oldest?' names two ways and asks for a yes all the same (2027-01-01). */
-const READS_BACK = /(?:^|[\s"])(?:should|shall) i (?:tell|ask|have) [^?]*\?$|, đúng không\?$/iu, IT_IS = /^đúng(?: (?:rồi|vậy|thế))?$/u
+const READS_BACK = /(?:^|[\s"])(?:should|shall) i (?:tell|ask|have) [^?]*\?$|, đúng không\?$/iu, IT_IS = /^(?:(?:ừ|vâng|dạ) )?đúng(?: (?:rồi|vậy|thế))?$/u
 /** How long, how many, when, where, who: what is told then is a fact, and argues for nothing. */
 const ASKS_A_FACT = /^(?!.*(?: |^)(?:should|was|were|did|nên)(?: |$))(?:(?:and|so|okay|ok|but|và|thế) )*(?:how (?:long|much|many|big|old|far|often|soon|wide|high|heavy)|when|where|who|by when|what (?:does|would|will) (?:it|that|this) cost|mất bao lâu|bao lâu|bao nhiêu|mấy|khi nào|ở đâu|ai)(?= |$)/u
 /** A yes, with no more than "okay" before it: "okay" alone may be a nod. */
@@ -1007,7 +1007,7 @@ export function openByCode(talk: Talking): ByCode {
     // "Ừ." to "Bảo Thông xoá mấy bản nháp cũ, đúng không?" was read as no answer eight times of nine, and they heard it once more (2027-01-01).
     // Nor does a bare yes or no to the one thing Chief offers: taken for no answer, the same offer was all they got for it, again (2026-12-31).
     // To what cannot be taken back that is a yes and its full stop, said right behind it and surely to Chief: all else is the reader's.
-    const isYesToIt = (isPlainYes(turn.heard) || IT_IS.test(plain(turn.heard))) && /^[\p{L}\s]+[.!]?$/u.test(turn.heard.trim()) && talk.now() - (talk.before?.at ?? 0) <= RIGHT_BEHIND_MS && ((await talk.oddsOf(turn)) ?? 0) > 0
+    const isYesToIt = (isPlainYes(turn.heard) || IT_IS.test(plain(turn.heard))) && /^[\p{L}\s]+(?:, [\p{L}\s]+)?[.!]?$/u.test(turn.heard.trim()) && talk.now() - (talk.before?.at ?? 0) <= RIGHT_BEHIND_MS && ((await talk.oddsOf(turn)) ?? 0) > 0
     const offers = it.own && (turn.second ? isYesToIt : turn.stands.offer) ? questionsIn(turn.before) : '', isBare = offers !== '' && (takesYes(offers) || (turn.second !== undefined && READS_BACK.test(turn.before.trim()))) && (isYesOrNo(turn.heard) || /^(?:thôi|khỏi)(?: (?:khỏi|đi|nhé|nha))*$/u.test(plain(turn.heard))) && !isShaky(turn.heard, turn.unsure) && !isBareHum(turn.heard) && !/(?:…|\.{2,})\s*$/u.test(turn.heard)
     // "Print the poster tonight?" "How long would that take?" "Three hours." "Okay, yes.": read as no answer two times of three, it was asked again (2027-01-01). What cannot be taken back is the reader's.
     const isBehindIts = !it.own && asked && !isIdea(asked) && asked.yes !== undefined && OKAY_YES.test(turn.heard.trim()) && isAt(turn, asked) === 'near' && !isAside(turn, asked) && sinceAsked(turn).every((one) => one.said !== '' && ASKS_A_FACT.test(plain(one.heard)) && !argues(one.said))
@@ -1094,6 +1094,7 @@ export function openByCode(talk: Talking): ByCode {
     if (parts && (!said || (said !== 'back' && (said.is === 'else' || said.is === 'later')))) {
       looks(all); turn.rest = undefined
     }
+    if (!said && turn.second && it.own && isBareHum(turn.heard)) return await askAnew(turn, did)
     if (!said) return undefined
     if (said === 'back') return did('they took it back in the same breath: nothing is sent', () => setAside(turn, SAID.unsaid[talk.tongue]))
     // "Don't cut it yet, finish the text first." wants time for the thing and not for themselves: that is a word to its agent, and had been put off here.
@@ -1242,6 +1243,12 @@ export function openByCode(talk: Talking): ByCode {
     return typeof one === 'number' ? [one] : one ?? (isMore || (points === 'other' && before.endsWith('?')) ? undefined : 'last')
   }
   /** "The cloth pouch for the kite kit, to Shop?" */
+  /** No plain yes to what cannot be taken back, as a hum that no reader has a word for, or "Yes?": it is asked once more, and a second time of that nothing goes. */
+  const askAnew = (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<true> => {
+    turn.early?.drop()
+    if (talk.past.at(-2)?.said === talk.past.at(-1)?.said) return did('that is no plain yes, once more: nothing goes', () => talk.finish(turn, SAID.unsure[talk.tongue], {}))
+    return did('that is no plain yes: what was read back is asked once more', () => talk.finish(turn, turn.before, { ...turn.stands, second: turn.second, ...(turn.put && { put: turn.put }), ...(turn.asked && { asks: turn.asked.id }) }))
+  }
   const askShort = (turn: Answering, d: Decision, at: number): Promise<unknown> => {
     const option = d.options[at]!, agents = [d.agent]
     // What cannot be taken back is read back whole at once: short first, and whole at their yes, they were asked twice (2027-01-01).
@@ -1362,6 +1369,7 @@ export function openByCode(talk: Talking): ByCode {
     }
     // The model tells whose that is, and code sends nothing for it.
     if (turn.mayBeCall) return false
+    if (turn.second && asksBack(turn.whole ?? turn.heard)) return await askAnew(turn, did)
     if (!turn.isCall && !turn.isRooms) {
       // What cannot be taken back was read back for more of them than they say yes for: it is read back for these. With the bare names of these it goes to them, and the others wait.
       if (turn.only && turn.second && isYesOrNo(heard)) {

@@ -290,7 +290,7 @@ describe('a bare yes to two ways picks neither', () => {
   // Real models, 2027-01-01: a bare yes to what Chief had just read back, with the question in it, was taken for a no one time in three.
   const short = (of: Asked, options: string[]): Asked => ({ ...of, options }), KE2 = short(CUT, ['Xóa cả 12', 'Chỉ 2 cái cũ nhất']), EN2 = short(CUT_EN, ['All 12', 'Only the 2 oldest'])
   const NOT_TWO = { topic: 'Bản nháp', spoken: 'Xóa mấy bản nháp cũ nhé?', options: ['Xóa mấy bản nháp cũ', 'Giữ lại'], yes: 0, no: 1 } as Asked
-  const YES_VI = ['Ừ.', 'Ừ', 'Có.', 'Đúng.', 'Đúng rồi.', 'Vâng.', 'Dạ.'], YES_EN = ['Yes.', 'Yeah.', 'Yep.', 'yes']
+  const YES_VI = ['Ừ.', 'Ừ', 'Có.', 'Đúng.', 'Đúng rồi.', 'Ừ đúng rồi.', 'Ừ, đúng rồi.', 'Vâng.', 'Dạ.'], YES_EN = ['Yes.', 'Yeah.', 'Yep.', 'yes']
   const BACKS = [...YES_VI.flatMap((words) => [[words, KE2, 'Chỉ 2 cái cũ nhất.', 1], [words, CUT, 'Chỉ 2 cái cũ nhất.', 1], [words, NOT_TWO, 'Xóa mấy bản nháp cũ.', 0]] as const), ...YES_EN.flatMap((words) => [[words, EN2, 'Only the two oldest.', 1], [words, CUT_EN, 'Only the two oldest.', 1]] as const)] as const
   const readBack = async (of: Asked, way: string): Promise<string> => { await talk.close(); decisions.stop(); await opens(async () => true); odds = 7; await read(add({ ...of, kind: 'delete' } as Asked)); await say(way); return devices.clips.at(-1)!.text }
   it.each(BACKS)('"%s" to what was read back is a yes, whatever the reader makes of it: %#', async (words, of, way, is) => {
@@ -299,6 +299,26 @@ describe('a bare yes to two ways picks neither', () => {
     reads = { options: [0.28, 0.72], ways: { own: 0, later: 0, over: 0, else: 0 } }
     await say(words)
     expect([back, sent()]).toEqual([back, [of.options[is]]])
+  })
+  // "Right?" asks back: nine folders went at it, with the reader at 0.28.
+  it.each([['Right?', EN2], ['Yes?', EN2], ['Correct?', EN2], ['Is that right?', EN2], ['Đúng không?', KE2], ['Ừ?', KE2], ['Đúng?', KE2]].flatMap(([words, of]) => [0.28, 0.9, 0.99].map((yes) => [words, of, yes] as [string, Asked, number])))('"%s" to what cannot be taken back sends nothing: %#', async (words, of, yes) => {
+    await readBack(of, of === KE2 ? 'Chỉ 2 cái cũ nhất.' : 'Only the two oldest.')
+    reads = { options: [yes, 0], ways: { own: 0, later: 0, over: 0, else: 1 - yes } }
+    await say(words)
+    expect(sent()).toEqual([])
+  })
+  // Where the reader has no answer only the plain yes words count: a hum, or a yes with a question mark, had sent a delete (2027-01-01).
+  const NO_WORD = (['Uh-huh.', 'Mm-hm.', 'Mhmm.', 'Yes?', 'Yeah?', 'Right?'].map((words) => [words, EN2, 'Yes.'] as const) as Array<readonly [string, Asked, string]>).concat(['Ừm.', 'Ờ.', 'Ừ?', 'Có?', 'Uh-huh.'].map((words) => [words, KE2, 'Ừ.'] as const))
+  it.each(NO_WORD)('"%s", with no answer of the reader: nothing goes, it is asked once more, and a yes to that sends it: %#', async (words, of, yes) => {
+    const back = await readBack(of, of === KE2 ? 'Chỉ 2 cái cũ nhất.' : 'Only the two oldest.'), said = await say(words)
+    expect([said, sent()]).toEqual([back.replace(/^\[\w+\] /, ''), []])
+    await say(yes)
+    expect(sent()).toEqual([of.options[1]])
+  })
+  it.each([['Uh-huh.', EN2, 'Only the two oldest.'], ['Yes?', EN2, 'Only the two oldest.'], ['Ờ.', KE2, 'Chỉ 2 cái cũ nhất.']] as const)('"%s" a second time: nothing goes, and it is not asked for ever', async (words, of, way) => {
+    const back = (await readBack(of, way)).replace(/^\[\w+\] /, '')
+    await say(words)
+    expect([await say(words), sent()]).toEqual([expect.not.stringContaining(back), []])
   })
   // What is no bare yes, or surely not to Chief, is the reader's as before.
   it.each([['Ừ', KE2, -4], ['Ừm.', KE2, 7], ['Ờ.', KE2, 7], ['Uh.', EN2, 7], ['Không.', KE2, 7], ['No.', EN2, 7]] as const)('"%s" is no such yes: %#', async (words, of, is) => {
