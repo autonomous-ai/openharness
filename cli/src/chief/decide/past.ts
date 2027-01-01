@@ -253,9 +253,14 @@ export function openPast({ book, reader, decisions, access, checks = access, log
 
   const lookBack = async (): Promise<void> => {
     const older = decisions.past().filter(isOlder)
-    for (const { id } of older) decisions.takeBack(id)
-    // Of what they typed since: it is all read once more.
+    // Of what they typed since: it is all read once more, also where this is stopped before the last of them.
     if (older.some(({ message }) => message)) { is.typed = {}; save() }
+    // Each is written down by itself, in 6 ms: while 1,605 went at once nobody who spoke was heard for 9 s (2027-01-01).
+    for (const { id } of older) {
+      await others()
+      if (stop.signal.aborted) return
+      decisions.takeBack(id)
+    }
     if (older.length) log(`[chief] past: ${older.length} of an older pass are taken back`)
     if (is.isAll || !reader.past) return
     const left = (): Array<{ id: string; reachable: boolean }> => reader.machines().filter(({ id }) => is.machines[id] !== ALL)

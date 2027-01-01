@@ -281,6 +281,24 @@ it('takes back what an older way of reading brought in, and looks at all of it a
   await past!.close()
   expect(seen).toHaveLength(before)
 })
+
+it('takes them back one by one: what else Chief does has its turn in between, and one that is stopped on the way loses none', async () => {
+  kept = numbers(30, 1).map((n) => ({ ...decided(typed(n)), id: older(pastId(typed(n)), 'p2-') }))
+  // One of them was typed since Chief is there.
+  kept[0] = { ...kept[0]!, message: 4 }
+  writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: '2.1', began: at(0), looked: 3, machines: { desk: 'all', laptop: 'all' }, isAll: true, typed: { s30: 4 }, from: at(0) }))
+  isOff = new Set(['desk', 'laptop'])
+  open()
+  let turns = 0
+  while (tookBack.length < 20) { turns++; await new Promise((go) => setImmediate(go)) }
+  expect(turns).toBeGreaterThan(15)
+  await past!.close()
+  expect(tookBack.length).toBeLessThan(30)
+  expect(JSON.parse(readFileSync(join(folder, 'past.json'), 'utf8')).typed, 'all that was typed is read once more').toEqual({})
+  open()
+  await vi.waitFor(() => { expect(new Set(tookBack).size).toBe(30) })
+  expect(tookBack).toHaveLength(30)
+})
 it('goes back from where what they type is read since, where that is earlier than the first that it saw itself', async () => {
   writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: '2.1', began: at(0), looked: 3, machines: { desk: 'all', laptop: 'all' }, isAll: true, typed: {}, from: at(30) }))
   own = [{ ...decided(typed(35)), id: 'd1-aaa' }]
