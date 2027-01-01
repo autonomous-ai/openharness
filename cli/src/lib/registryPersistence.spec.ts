@@ -669,6 +669,45 @@ describe('a rename over the registry that is refused (#6500)', () => {
     expect(renames).toBe(2)
   })
 
+  const temporaries = () => readdirSync(directory).filter(name => name.endsWith('.tmp'))
+
+  it('renames the newest image, written again only when it differs, the older one gone', async () => {
+    const prepared = await prepareRegistryImage(file, '[1]', deadline())
+    let written = 0
+    interleave.phase = async (_path, at) => { if (at === 'write') written++ }
+    await prepared.rewrite('[1]')
+    expect(written).toBe(0)
+    await prepared.rewrite('[2]')
+    expect(written).toBe(1)
+    expect(temporaries()).toHaveLength(1)
+    expect(prepared.publish()).toBe(true)
+    expect(readFileSync(file, 'utf8')).toBe('[2]')
+    expect(temporaries()).toEqual([])
+  })
+
+  it('has one count of tries however often its image is written again', async () => {
+    const prepared = await prepareRegistryImage(file, '[0]', deadline())
+    refuse('EPERM')
+    on('win32')
+    for (let tried = 1; tried < RENAME_TRIES; tried++) {
+      expect(prepared.publish()).toBe(false)
+      // Windows' folder checks are not this test's.
+      on(platform.value)
+      await prepared.rewrite(`[${tried}]`)
+      on('win32')
+    }
+    expect(() => prepared.publish()).toThrow(expect.objectContaining({ code: 'EPERM' }))
+    expect(renames).toBe(RENAME_TRIES)
+  })
+
+  it('an image that cannot be written again fails by its own error, and none is left behind', async () => {
+    const prepared = await prepareRegistryImage(file, '[1]', deadline())
+    interleave.phase = async (_path, at) => { if (at === 'write') throw Object.assign(new Error('full'), { code: 'ENOSPC' }) }
+    await expect(prepared.rewrite('[2]')).rejects.toMatchObject({ code: 'ENOSPC' })
+    await prepared.discard()
+    expect(temporaries()).toEqual([])
+  })
+
   it.each([['darwin', 'EPERM'], ['linux', 'EBUSY'], ['win32', 'EIO']] as const)('on %s a refusal with %s is final', async (platform, code) => {
     const prepared = await prepareRegistryImage(file, '[]', deadline())
     refuse(code)

@@ -589,6 +589,8 @@ describe('a registry Windows refuses to replace for a moment', () => {
 
   it('records a new agent once the registry is let go, and the event loop runs meanwhile', async () => {
     const blocked = vi.spyOn(Atomics, 'wait')
+    let images = 0
+    io.prepare = async () => { images++ }
     refuse(2)
     const pending = track(registry!.openProcessAgent(opening))
     for (const nth of [1, 2]) {
@@ -602,6 +604,8 @@ describe('a registry Windows refuses to replace for a moment', () => {
     expect(row(disk(), 'cost-agent-c')).toEqual(opened!.entry)
     expect(registry!.byAgent('cost-agent-c')).toEqual(opened!.entry)
     expect(io.renames).toBe(3)
+    // Nothing changed during the waits, so the record was not written again.
+    expect(images).toBe(1)
     expect(blocked).not.toHaveBeenCalled()
   })
 
@@ -637,17 +641,125 @@ describe('a registry Windows refuses to replace for a moment', () => {
     expect(io.durable.every(image => !Object.hasOwn(row(image), 'closePlan'))).toBe(true)
   })
 
-  it('keeps a change made to another agent during the wait', async () => {
+  const temporaries = () => readdirSync(join(root, 'data')).filter(name => name.startsWith('registry.json.') && name.endsWith('.tmp'))
+
+  it('records a change made to another agent during the wait, and saves after it one made as the record is written again', async () => {
     refuse(1)
     const closing = track(registry!.setClosePlan(A, plan))
     await waiting(closing)
     registry!.byAgent(B)!.launchArgs = ['--during']
+    const held = holdPreparation()
     timers.fire(RENAME_WAIT_MS)
+    await held.entered()
+    registry!.byAgent(B)!.launchArgs!.push('--later')
+    held.release()
     expect((await closing)?.closePlan).toEqual(plan)
     await registry!.flush()
-    expect(registry!.byAgent(B)!.launchArgs).toEqual(['--during'])
-    expect(row(disk(), B).launchArgs).toEqual(['--during'])
+    expect(row(io.durable[0]!)).toMatchObject({ closePlan: plan })
+    expect(row(io.durable[0]!, B).launchArgs).toEqual(['--during'])
+    expect(registry!.byAgent(B)!.launchArgs).toEqual(['--during', '--later'])
+    expect(row(disk(), B).launchArgs).toEqual(['--during', '--later'])
+    expect(temporaries()).toEqual([])
+  })
+
+  it('keeps an agent it removes removed, though something was said of it during the wait, and records who took its pane', async () => {
+    refuse(1)
+    const removing = track(registry!.confirmEngineExit(A, 'remove'))
+    await waiting(removing)
+    registry!.byAgent(A)!.cliVersion = '1.2.3'
+    registry!.updateRuntimes(B, [{ backend: 'tmux', paneId: '%1' }])
+    timers.fire(RENAME_WAIT_MS)
+    expect(await removing).toEqual({ state: 'confirmed', entry: null })
+    expect(io.durable[0]!.map(saved => [saved.agentId, saved.tmuxPane])).toEqual([[B, '%1']])
+    expect(registry!.byAgent(A)).toBeUndefined()
+  })
+
+  /** A discovery pass that has changed some of its rows, [first], and waits; ended, it changes the others, [rest]. */
+  const openPass = (first: () => void, rest = () => {}) => {
+    let go!: () => void
+    const gate = new Promise<void>(resolve => { go = resolve })
+    release = go
+    const done = track(registry!.transaction(async () => { first(); await gate; rest() }))
+    return { end: () => { go(); return done } }
+  }
+  const batch = () => openPass(() => { registry!.setCwd(B, '/fixture/batch') }, () => { registry!.byAgent(B)!.launchArgs = ['--batch'] })
+
+  it('lands while a pass opened during the wait is unfinished, with nothing of that pass on disk before it ends', async () => {
+    const before = row(disk(), B)
+    refuse(1)
+    const closing = track(registry!.setClosePlan(A, plan))
+    await waiting(closing)
+    const pass = batch()
+    timers.fire(RENAME_WAIT_MS)
+    expect((await closing)?.closePlan).toEqual(plan)
     expect(row(disk()).closePlan).toEqual(plan)
+    expect(row(disk(), B)).toEqual(before)
+    await pass.end()
+    expect(row(disk(), B)).toMatchObject({ cwd: '/fixture/batch', launchArgs: ['--batch'] })
+    expect(row(disk()).closePlan).toEqual(plan)
+  })
+
+  it('takes in a pass that has ended by the next try', async () => {
+    refuse(2)
+    const closing = track(registry!.setClosePlan(A, plan))
+    await waiting(closing)
+    const pass = batch()
+    timers.fire(RENAME_WAIT_MS)
+    await waiting(closing, 2)
+    const ended = pass.end()
+    await new Promise(resolve => setImmediate(resolve))
+    timers.fire(RENAME_WAIT_MS)
+    await closing
+    await ended
+    expect(row(io.durable[0]!)).toMatchObject({ closePlan: plan })
+    expect(row(io.durable[0]!, B)).toMatchObject({ cwd: '/fixture/batch', launchArgs: ['--batch'] })
+  })
+
+  it('a launch records the rows of an open pass that are whole', async () => {
+    refuse(1)
+    const pending = track(registry!.openProcessAgent(opening))
+    await waiting(pending)
+    const pass = batch()
+    timers.fire(RENAME_WAIT_MS)
+    expect((await pending)?.entry.agentId).toBe('cost-agent-c')
+    expect(row(disk(), 'cost-agent-c')).toBeDefined()
+    expect(row(disk(), B).cwd).toBe('/fixture/batch')
+    await pass.end()
+    expect(row(disk(), B).launchArgs).toEqual(['--batch'])
+  })
+
+  // One pane named by two rows: merged, one of them would be dropped and the half swap would look whole.
+  it('a launch records nothing of a pane swap an open pass has half made', async () => {
+    const before = [row(disk()), row(disk(), B)]
+    refuse(1)
+    const pending = track(registry!.openProcessAgent(opening))
+    await waiting(pending)
+    const pass = openPass(() => { registry!.updateRuntimes(B, [{ backend: 'tmux', paneId: '%1' }]) })
+    expect(registry!.byAgent(B)!.tmuxPane).toBe('%1')
+    timers.fire(RENAME_WAIT_MS)
+    expect((await pending)?.entry.agentId).toBe('cost-agent-c')
+    expect(io.durable[0]!.slice(0, 2)).toEqual(before)
+    expect(row(io.durable[0]!, 'cost-agent-c')).toBeDefined()
+    await pass.end()
+  })
+
+  it.each([false, true])('renames nothing over a record another writer replaced during the wait (written again=%s)', async again => {
+    refuse(1)
+    const closing = track(registry!.setClosePlan(A, plan))
+    await waiting(closing)
+    if (again) registry!.byAgent(A)!.launchArgs = ['--during']
+    const peer = disk()
+    row(peer, B).cwd = '/fixture/peer'
+    writeFileSync(io.file, JSON.stringify(peer, null, 2))
+    timers.fire(RENAME_WAIT_MS)
+    await expect(closing).rejects.toThrow('the durable owner changed')
+    expect(disk()).toEqual(peer)
+    expect(io.renames).toBe(1)
+    expect(temporaries()).toEqual([])
+    await registry!.flush()
+    expect(registry!.byAgent(B)!.cwd).toBe('/fixture/peer')
+    expect(row(disk(), B).cwd).toBe('/fixture/peer')
+    expect(row(disk()).launchArgs).toEqual([again ? '--during' : '--before'])
   })
 
   it('publishes nothing once another process has the lock', async () => {
@@ -676,6 +788,6 @@ describe('a registry Windows refuses to replace for a moment', () => {
       message: 'Registry persistence unavailable: registry storage access was refused' })
     expect(io.renames).toBe(RENAME_TRIES)
     expect(readFileSync(io.file, 'utf8')).toBe(before)
-    expect(readdirSync(join(root, 'data')).filter(name => name.startsWith('registry.json.') && name.endsWith('.tmp'))).toEqual([])
+    expect(temporaries()).toEqual([])
   })
 })
