@@ -460,9 +460,9 @@ export function openAsksBack(talk: Talking): AsksBack {
     const isOfIts = (heard: string): boolean => orderToOne(heard, others, ofIt_) === undefined && !isNoWithAnother(heard, others, ofIt_) && (!isToAnother(heard, d) || (mentioned(others, heard).length > 0 && saysWhatStays(heard, ofIt_) && !whomTold(heard, others).length))
     // "Louder", "Lamp, use only the first two." and "The rest tomorrow." are of something else, and half a limit is none. So is "sorry, white", put to them for the one who got the last answer.
     const partsOf = (all: Exchange[]): string | undefined => standsWith(d, all.filter((one) => (one.stands === undefined || isToIts(one.stands, d)) && one.stands?.later === undefined && one.stands?.rest === undefined && !setsLoudness(one.heard) && !asksRest(one.said) && isOfIts(one.heard) && !isHalfLimit(behindAnswer(one.heard), talk.reader.agents().map(({ name }) => name))).map((one) => ({ ...one, heard: withoutOrders(one.heard, talk.reader.agents(), d) })), talk.tongue)
-    // What Chief gave no answer to is there too: "Ben needs Christmas." was taken for half a sentence, and two yeses deleted all nine (2027-01-01). Behind the read-back, which has the rest, only that brings it up once more.
-    const since = talk.past.slice(at + 1), after = (one: Exchange): Exchange[] => talk.unanswered.filter(({ t }) => t > one.t), back = since.findLast((one) => isReadBack(one, d))
-    return back && partsOf(after(back)) === undefined ? undefined : partsOf([...since, ...after(talk.past[at]!)].sort((a, b) => (a.t < b.t ? -1 : 1)))
+    // What Chief gave no answer to is there too: "Ben needs Christmas." was taken for half a sentence, and two yeses deleted all nine (2027-01-01). Behind the read-back, which has the rest, only what was said since brings it up once more.
+    const since = [...talk.past.slice(at + 1), ...talk.unanswered.filter(({ t }) => t > talk.past[at]!.t)].sort((a, b) => (a.t < b.t ? -1 : 1)), back = since.findLastIndex((one) => isReadBack(one, d))
+    return back >= 0 && partsOf(since.slice(back + 1)) === undefined ? undefined : partsOf(since)
   }
   const asBefore: AsksBack['asBefore'] = (turn, d, words) => {
     const held = heldOf(d)
@@ -518,7 +518,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     const of = `${lead} ${turn.before} ${turn.asked ? `${turn.asked.question} ${turn.asked.options.join(' ')}` : ''}`, stays = staysOf(d && !isIdea(d) ? withoutOrders(said, talk.reader.agents(), d) : said, of)
     if (stays === 'all' && (!d || second.option === d.yes)) return 'unsure'
     // What they said of a part before stands with the question, until it is settled (standsWith.ts).
-    const stood = d && second.option === d.yes && !turn.second && isYesOrNo(said) ? stoodFor(d) : undefined
+    const stood = d && second.option === d.yes && isYesOrNo(said) ? stoodFor(d) : undefined
     // "Leave all nine for now?" "Yes." is a yes to no part of the order.
     if (stood !== undefined) return leavesAll(d!, turn.before) ? 'unsure' : withPart(second, lead, stood)
     // Picked by the model, behind a yes that is said and sent beside it, and "get rid of them" is that very order. "The page has waited a whole week" is why, where nothing is taken away.

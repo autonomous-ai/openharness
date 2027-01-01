@@ -118,6 +118,12 @@ export function isNoToIt(heard: string, before: string, other = ''): boolean {
   const words = said.split(' ').filter((word) => word !== '' && !THAT.test(word)), elses = new Set(plain(other).split(' '))
   return words.every((word) => known.has(word)) && !words.some((word) => elses.has(word))
 }
+/** "Not the ski trip.", "Don't delete Christmas.", to [of], "Delete the 9 old photo folders?": a no with words of its own in it is none to the whole, and names what stays. "Not the right time." and "Never mind." name nothing. */
+export function notThose(heard: string, of: string): boolean {
+  const all = plain(heard).replace(/^(?:(?:but|and|nhưng|mà) )+/u, ''), said = all.replace(NOES, '').replace(NOT_IT, ''), no = all.slice(0, all.length - said.length), known = new Set(plain(of).split(' '))
+  if (!/\?/.test(heard) && (/(?:^| )(?:don t|do not|dont|never|not|đừng)(?= |$)/u.test(no) || (/(?:^| )không /u.test(no) && REMOVES.test(said)))) return !/^(?:(?:the|a|my) )?(?:right |best |good )?(?:time|moment|day|point|problem|case|mind|worry|rush|lo|vội)(?= |$)/u.test(said) && (/^(?:all|every|tất cả|hết)(?= |$)/u.test(said) && !REMOVES.test(all) || said.split(' ').some((word) => word !== '' && !THAT.test(word) && !known.has(word)))
+  return false
+}
 /** What they say to an idea beside giving it on: "on Monday" of "do it on Monday", "but only the big ones" of "give it to Docs, but only the big ones". */
 export function limitToIdea(heard: string, names: string[]): string | undefined {
   const limit = limitOf(heard)
@@ -505,8 +511,6 @@ const needsIts = (said: string, question: string): boolean => {
 }
 /** What one eats, drinks or does, and what they carry. A closed list: by any other word it may be what is there, and a silly word too many is heard in the read-back, where a part that is missing is not. */
 const OWN_DAY = new RegExp(String.raw`^(?:(?:(?:an?|some|more|another|one more) )?(?:(?:hot|cold|warm|little|quick|short|glass of|cup of|bit of|bottle of) )*(?:walk|nap|rest|sleep|break|bath|shower|ride|lift|hug|haircut|doctor|dentist|vet|hand|help|time|minute|moment|second|air|milk|coffee|tea|water|juice|beer|wine|bread|food|sugar|ice cream|snack|breakfast|lunch|dinner|supper|pizza|money|gas|petrol|(?:new )?(?:shoes|clothes)|operation|surgery)|(?:my|his|her|their) (?:glasses|keys|pills|medicine|phone|coat|jacket|shoes|breakfast|lunch|dinner))(?: (?:now|too|today|tonight|soon|again|(?:and|for|before|after) .+|at (?:noon|home|work|night|\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)))?$|^(?:phải )?(?:đi (?:dạo|chợ|ngủ|tắm|vệ sinh|làm|học|về|khám|nha sĩ|bác sĩ)|uống|ăn|ngủ|nghỉ|tắm|mổ|đổ xăng|tiền|xăng|(?:giày|quần áo)(?: mới)?$|(?:(?:một|ít|chút) )*(?:sữa|cà phê|trà|cơm|thuốc|ly|cốc|chai|phút|lát))(?= |$)`, 'u')
-/** "Not the ski trip.", to "Delete the 9 old photo folders?". */
-export const notThose = (words: string): boolean => /^(?:(?:no|just|but|please) )*not (?:the|those|these|my|her|his|our|their) (?!(?:right |best |good )?(?:time|moment|day|point|problem|case)(?= |$))\S/u.test(plain(words))
 /** "I need to print a few first", "Anna wants to see them first", "we need them for the calendar", "mẹ muốn in ảnh cưới": something is still to be done with it. */
 const HAS_USE = /(?:^| )(?:(?:needs?|wants?) to (?:print|copy|save|scan|show|see|look at|look through|go through|check|sort|use|pick|choose|send|share|finish)|(?:cần|muốn) (?:in|chép|lưu|gửi|xem|chọn|lọc|dùng|chia sẻ)) \S|(?:^| )(?:needs?|wants?|uses?) (?:it|them|these|those|this|that) (?:for|first|before|until|till|when|in|on|at|tomorrow|tonight|today|again|later)(?= |$)/u
 /** "Docs should have a copy first", "she must not lose the boat folder". */

@@ -504,6 +504,7 @@ describe('what they say of their own day beside a question goes to no agent', ()
     heard.push(await say('Yes.'))
     expect([heard, went()]).toEqual([[heard[0], expect.stringMatching(new RegExp(`delete.*${words.slice(1, -1)}`, 'u'))], []])
   })
+  const NOT = ["Don't delete Christmas.", 'Not Christmas.', 'Just not Paris.', "Don't touch Rome.", 'Never delete the wedding.', "Please don't delete Paris.", 'Đừng xóa Tết.', 'Không xóa Tết nhé.']
   const UNANSWERED = ['the model writes nothing', 'it is read as broken off'] as const
   const nobody = async (words: string, how: (typeof UNANSWERED)[number]): Promise<string> => {
     reply = how === 'the model writes nothing' ? '' : 'I see.'; isBroken = how === 'it is read as broken off'; ways = { own: 0, else: 0.95 }; takes = undefined
@@ -511,17 +512,35 @@ describe('what they say of their own day beside a question goes to no agent', ()
     reply = 'I see.'; isBroken = false; ways = undefined; takes = 0; sure = 0.95
     return said
   }
-  it.each([...WANTED, 'Not the ski trip.', 'My wife wants the beach ones.', 'The school wants last year.'].flatMap((words) => UNANSWERED.map((how) => [words, how] as const)))('nor does what Chief gave no answer to: "%s", %s', async (words, how) => {
+  it.each([...WANTED, ...NOT, 'Not the ski trip.', 'My wife wants the beach ones.', 'The school wants last year.'].flatMap((words) => UNANSWERED.map((how) => [words, how] as const)))('nor does what Chief gave no answer to: "%s", %s', async (words, how) => {
     await reads(asks(shop, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true
     const heard = [await nobody(words, how)]
     for (let i = 0; i < 3 && !went().length; i++) heard.push(await say('Yes.'))
     expect([heard, went()]).toEqual([heard, [expect.stringContaining(words.slice(1, -1))]])
   })
-  it.each([...WANTED.slice(0, 8), 'Not the ski trip.'].flatMap((words) => UNANSWERED.map((how) => [words, how] as const)))('nor behind the read-back: "%s", %s', async (words, how) => {
+  it.each([...WANTED.slice(0, 8), ...NOT, 'Not the ski trip.'].flatMap((words) => UNANSWERED.map((how) => [words, how] as const)))('nor behind the read-back: "%s", %s', async (words, how) => {
     await reads(asks(shop, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true; takes = 0; sure = 0.95
     const heard = [await say('Yes.'), await nobody(words, how)]
     for (let i = 0; i < 3 && !went().length; i++) heard.push(await say('Yes.'))
     expect([heard, went()]).toEqual([heard, [expect.stringContaining(words.slice(1, -1))]])
+  })
+  it.each([['Ben needs Christmas.', 'Anna wants Paris.'], ["Don't delete Christmas.", 'Not Paris.'], ['We need at least two.', "Don't touch Rome."]].flatMap(([one, two]) => UNANSWERED.flatMap((how) => [true, false].map((isBehind) => [one, two, how, isBehind] as [string, string, (typeof UNANSWERED)[number], boolean]))))('and of two parts both stand: "%s" "%s", %s, the second behind the read-back: %s', async (one, two, how, isBehind) => {
+    await reads(asks(shop, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true
+    const heard = [await nobody(one, how)]; if (isBehind) heard.push(await say('Yes.')); heard.push(await nobody(two, how))
+    for (let i = 0; i < 3 && !went().length; i++) heard.push(await say('Yes.'))
+    expect([heard, went()]).toEqual([heard, [expect.stringContaining(one.slice(1, -1))]]); expect(went()[0]).toContain(two.slice(1, -1))
+  })
+  it.each(['No, not all of them. Let Docs print the map.', 'No, just the ski trip. And let Docs print the map.', 'No, not the beach ones. Let Docs print the map.'].flatMap((words) => [undefined, { own: 0, else: 0.95 }].map((way) => [words, way] as const)))('and so does what stands between a no and an order to another: "%s" %j', async (words, way) => {
+    await reads(asks(shop, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true; takes = undefined; ways = way && { ...way }
+    const heard = [await say(words)], part = /(?:not|just) [^.]+/u.exec(words)![0]; ways = undefined; takes = 0; sure = 0.95
+    for (let i = 0; i < 3 && !went().some((one) => one.startsWith('Shop')); i++) heard.push(await say('Yes.'))
+    expect([heard, went().filter((one) => one.startsWith('Shop'))]).toEqual([heard, [expect.stringContaining(part)]])
+  })
+  it.each(['Not now.', 'Not the right time.', 'Never mind.', "Don't worry.", 'Đừng lo.'])('a no that names nothing stands for no part: "%s"', async (words) => {
+    await reads(asks(shop, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true
+    const heard = [await nobody(words, 'it is read as broken off')]
+    for (let i = 0; i < 3 && !went().length; i++) heard.push(await say('Yes.'))
+    expect(went().filter((one) => one.includes(words.slice(1, -1)))).toEqual([])
   })
   it.each(['I need a coffee.', 'The dog needs a walk.', 'It is so hot in here.'].flatMap((words) => UNANSWERED.map((how) => [words, how] as const)))('but their own day stays out of it then too: "%s", %s', async (words, how) => {
     await reads(asks(shop, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true
