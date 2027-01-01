@@ -1200,9 +1200,11 @@ const AS_WRITTEN = new RegExp(`^(?:(?:ok|okay|so|and|yes|please|now|can you|coul
 ].join('|')})(?: (?:please|now|again|đi|nhé|nha|giúp|với|xem|nào))*$`, 'u')
 /** They ask for the question as its agent wrote it, and not as Chief says it. */
 export const asksAsWritten = (text: string): boolean => AS_WRITTEN.test(plain(text))
+const BOTH = /(?<=^| )(?:they (?:both|all)|(?:both|all)(?: (?:of them|agents))?|cả hai(?: (?:bên|đứa|nó))?|hai (?:bên|đứa|nó))(?= |$)/u
 /** They ask whether their own last word arrived. [names]: how agents were named in it, as it was heard ("did sight get it"). */
 export function asksSent(text: string, names: string[]): { of?: string } | undefined {
-  const said = plain(text)
+  // "Did both of them get that?" went to the model, and "both are at work on it" came of it, where neither had said a word (2027-01-01).
+  const said = plain(text).replace(BOTH, (one) => (/^(?:cả|hai)/u.test(one) ? 'nó' : 'they')).replace(/^do (?=they )/u, 'did ')
   if (SENT.test(said)) return {}
   for (const name of names) {
     const its = ` ${plain(name)} `
@@ -1503,6 +1505,9 @@ const LET_BE = /(?:^| )(?:(?:let s |let us |can we |we can |could we |just |i d 
 /** They want what is before them left as it is, whatever they say before that: "Hm, hard to say. Skip that one for now." */
 export const letsItBe = (words: string): boolean => !isQuestion(words) && LET_BE.test(plain(words)) && !/^(?:please |chief )?(?:tell|ask|have|get|make|bảo|nhắn)(?= )/u.test(plain(words))
 /** They want the last thing said again, in as many ways as they ask for it: "Come again? What was that?" */
+const JUST_SO = /(?<![\p{L}])(?:exactly as (?:it|they|he|she) (?:said|wrote|put)|word for word|nguyên văn|từng chữ)(?![\p{L}])/iu
+/** "What did Docs write, word for word?", "Could you repeat it word for word?": what its agent wrote, and not how Chief told it. */
+export const asksJustSo = (words: string): boolean => JUST_SO.test(words) || /(?:^| )(?:exact words?|verbatim|nguyên câu)(?= |$)/u.test(plain(words))
 export const asksAgain = (words: string): boolean => { const all = parted(words); return ONE_SOUND.test(words) || (all.length > 0 && all.every((one) => shortOf(one) === 'again' || AGAIN.test(plain(one))) && all.some((one) => shortOf(one) === 'again' || !/^(?:sorry|what|huh|excuse me)$/.test(plain(one)))) }
 /** "Huh?" was a sound to code, and got nothing for good. */
 const ONE_SOUND = /^\W*(?:huh|hm+|eh|what|sorry|pardon|hả|hở|hử|gì)\s*\?+\s*$/iu

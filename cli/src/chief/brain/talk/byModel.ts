@@ -10,6 +10,7 @@ import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LAST_WORDS, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
 import { alike, isBreach, isIdea } from '../check.js'
 import { asksTheQuestion, asksNamed, clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, promisesEach, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, asksAgain, asksOfIt, asksOptions, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, asksHowOneIs, asksWhether, asksNicely, saysTheOther } from '../heard.js'
+import { asksJustSo } from '../heard.js'
 import { callsChief, asSaid, withJoin } from '../lead.js'
 import { hasLeftOut, saysKept, veiled, VEILED_BY } from '../notAloud.js'
 import { mentioned, NAMED } from '../names.js'
@@ -94,6 +95,8 @@ const SAME_AGAIN = 0.7
 /** What is known of one sentence of its: nothing before the word is there. */
 interface Read { isSo?: boolean; word: Promise<boolean> }
 /** A question that asks one thing and no more. "I've told Shop, anything else?" says something as well. */
+/** What is left of "Could you ask Docs to …?" once the order is out of it asks nothing: "I have not seen anything about that." came behind "Told Docs: …" (2027-01-01). */
+const ONLY_BIDS = /^(?:(?:hey|hi|so|and|ok|okay|please|chief|em|ơi|à|này) )*(?:(?:can|could|would|will) (?:you|u|we|i)(?: (?:please|just|maybe|quickly|also|mind|like to))*|do you mind|(?:em )?(?:có thể|làm ơn|giúp|nhờ em)|(?:được|có được) (?:không|hông|ko)(?: (?:em|vậy|nhỉ))?)(?: please)?$/u
 const ONLY_ASKS = /^(?:(?![,;:] | [–—-] ).)*\?$/u
 /** So many letters take a second and a half to say, and the voice of what comes behind them is there by then. */
 const BEGINS_LETTERS = 24
@@ -174,7 +177,7 @@ export function openByModel(talk: Talking): ByModel {
     /** What they said beside [words], which were the order. */
     const besideIt = (words: string): string => {
       const at = heard.indexOf(words), after = heard.slice(at + words.length), other = (after.length >= at ? after : heard.slice(0, at)).replace(/^[\s,.;–-]*(?:and|then|also|và|rồi|còn)?\s+/iu, '').replace(/[\s,.;–-]+(?:(?:and|then|và|rồi)\s*)?$/iu, '')
-      return /[\p{L}\p{N}]/u.test(other) ? other : ''
+      return /[\p{L}\p{N}]/u.test(other) && !ONLY_BIDS.test(plain(other)) ? other : ''
     }
     /** The question that stands in a sentence of its own beside an order, where the words that were copied for the order took it in, or something is left between: "How many are red? Also, tell Site …" */
     const asksWith = (): string | undefined => {
@@ -468,9 +471,16 @@ export function openByModel(talk: Talking): ByModel {
       }))
       return [...new Set([...shown.slice(-QUOTED_LINES).map((one) => outward(one, { most: QUOTED_LETTERS, flat: true })), ...wrote_.flat()])]
     }
+    /** They asked for it word for word, and so it stands in what the model was shown or Chief has just said: true words were struck for what they tell of (2027-01-01). "I told Ribbon: …" says more
+     *  than that, and is read as ever. */
+    const isJustSo = (sentence: string): boolean => {
+      if (acting || maybe || turn.sent.length || !asksJustSo(heard)) return false
+      const said = plain(sentence.replace(/\[\w+\]\s*/g, '')), lead = names_().map((name) => new RegExp(`^${plain(name)} (?:wrote|said|says|viết|nói) `, 'u').exec(said)?.[0]).find(Boolean) ?? '', one = said.slice(lead.length)
+      return one.split(' ').length >= 2 && [...written, ...wrote, ...turn.found ?? [], ...talk.past.slice(-3).map(({ said }) => said)].some((its) => ` ${plain(its.replace(/\[\w+\]\s*/g, ''))} `.includes(` ${one} `))
+    }
     /** Whether each sentence is so: of what went, and of what it has an agent say. */
     const readOf = (sentence: string): Read => {
-      const its = claimOf(sentence), one = sentence.replace(/\[\w+\]\s*/g, '').trim(), who = talk.wroteSo === undefined || did() ? [] : quotedIn(one, names_())
+      const its = isJustSo(sentence) ? IS_SO : claimOf(sentence), one = sentence.replace(/\[\w+\]\s*/g, '').trim(), who = talk.wroteSo === undefined || did() ? [] : quotedIn(one, names_())
       if (!who.length) return its
       const had = quotes.get(one)
       if (had) return had

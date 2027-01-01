@@ -57,6 +57,11 @@ describe('behind an order that went', () => {
     const said = await say('Tell Wren to use the old font again. What was that font called?')
     expect(said.replace(/\[\w+\] /g, '')).toBe(`Told Wren: use the old font again. ${left || 'I have no answer to that.'}`)
   })
+  it.each([['Could you ask Wren to think of a name for the kite?', 'ask Wren to think of a name for the kite?'], ['Can you please tell Wren to think of a name for the kite?', 'tell Wren to think of a name for the kite'], ['Bảo Wren nghĩ tên cho con diều được không?', 'Bảo Wren nghĩ tên cho con diều']])('"%s" asks nothing beside the order', async (heard, words) => {
+    tells = heard.startsWith('B') ? 'Nghĩ tên cho con diều.' : 'Think of a name for the kite.'; order = words; says = ''
+    const said = await say(heard)
+    expect(said.replace(/\[\w+\] /g, '')).toMatch(/^(?:Told Wren: think of a name for the kite|(?:Đã )?(?:[Nn]hắn|[Bb]áo|[Nn]ói).*Wren.*[Nn]ghĩ tên cho con diều)\.$/)
+  })
   it.each(['Do you mean Harbor?', 'Should Harbor wait as well?'])('"%s" asks about somebody who got nothing: it is asked', async (reply) => {
     tells = 'Use the old font again.'; says = reply
     expect(await say('Tell Wren to use the old font again, and the other one to wait.')).toContain(reply)

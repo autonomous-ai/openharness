@@ -285,13 +285,20 @@ describe('behind "Do you mean A, or B?" the name of one is the pick', () => {
     yesTo = 0; expect(devices.sends).toEqual([]); await say('Yes.')
     expect(devices.sends).toHaveLength(1)
   })
+  it('what was only read back has not gone, in the same talk as an order that did', async () => {
+    await say('Tell shop to reserve the red trailer.'); expect(devices.sends).toHaveLength(1)
+    await which(); await say('I mean the cloth pouch.', '[calm] It fits the budget.')
+    expect(await say('Did Shop get that?')).toMatch(/^shop doesn't have that yet\. Cloth pouch.*to shop\?$/i); expect(devices.sends).toHaveLength(1)
+    yesTo = 0; await say('Yes.')
+    expect(devices.sends.map(({ text }) => text.split('\n')[0]).slice(1)).toEqual([expect.stringContaining('Cloth pouch')])
+  })
   // "Did Shop get that?", "Shop has it.": what Shop had was an order of twelve minutes before, in another talk.
-  it('"Did Shop get that?" is of this talk, where nothing went in it', async () => {
+  it('"Did Shop get that?" is of this talk, where nothing went in it: they are asked whether it is to go', async () => {
     await say('Tell shop to reserve the red trailer.'); expect(devices.sends).toHaveLength(1)
     talk.line({ over: 'silence' }); await pass(12 * 60_000); talk.line({ touch: 'talk' }); await pass(50)
     await which(); await say('The cloth pouch?', '[calm] It fits the budget.')
     const said = await say('Did Shop get that?')
-    expect(said).toMatch(/^Nothing to shop in this talk\. The last was .*red trailer/)
+    expect(said).toMatch(/^shop doesn't have that yet\. Cloth pouch for.*to shop\?$/)
   })
 })
 describe('a question that Chief told of in its own words, while they talk of it, is the one they answer', () => {

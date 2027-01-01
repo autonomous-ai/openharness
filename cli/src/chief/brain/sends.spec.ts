@@ -522,7 +522,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
     // Whether it has it, and did it, is what was sent and what it wrote since: no model is asked.
     const n = asked
     expect(await say('did Mail stop')).toMatch(/Mail/)
-    expect(await say('did Pumps get it')).toBe('Pumps has it.')
+    expect(await say('did Pumps get it')).toBe('Pumps has it: wait until tomorrow.')
     expect(await say('did Pumps wait')).toBe("Not that I know. Pumps has your word, and hasn't written since.")
     expect(asked).toBe(n)
   })

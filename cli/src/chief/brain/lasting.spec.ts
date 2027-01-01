@@ -272,3 +272,8 @@ describe('to get what is sold is to buy it', () => {
     'Did you get the tickets?', 'Did Otter get the tickets?', "Don't get the tickets.", 'Once you get the tickets, tell me.', 'How do people get tickets?', 'I got the tickets.', 'Get rid of the seat icons in the header.',
     'Lấy danh sách vé.', 'Lấy vé trong bảng ra xem.', 'Lấy vé đang mở.', 'Lấy bảng giá.', 'Lấy tên phòng.', 'Lấy vé của sprint này.', 'Lấy vé 31.', 'Lấy vé chưa?', 'Lấy số vé.', 'Lấy bàn phím mới tối nay.', 'Get ticket 31 first.', 'Get me the tickets in progress.', 'Đừng lấy vé.', 'Lấy bàn cũ trong hình ra.'])('and this is not: "%s"', (words) => { expect(lastingOf(words, ['Otter'])).not.toBe('pay') })
 })
+
+describe('a paper that is sent in goes to somebody outside, though nobody is named', () => {
+  it.each(['Send the form in.', 'Send in the form.', 'Hand the application in today.', 'Turn in the paperwork.', 'Send our claim off by Friday.', 'Send the tax return in, please.', 'Nộp đơn đi.', 'Nộp hồ sơ nhé.'])('"%s"', (words) => { expect(lastingOf(words)).toBe('write') })
+  it.each(['Send the form in the chat.', 'Send the form in an email to me.', 'Send the form in English.', 'Send the form in blue.', 'Put the form in the middle.', 'Turn the form into a table.', 'Send in your numbers.', 'Put in a form for the address.', 'Make the form shorter.', 'Send the form to Otter.', 'File the papers by date.', 'Turn off the form check.'])('"%s" stays inside', (words) => { expect(lastingOf(words, ['Otter'])).toBeUndefined() })
+})

@@ -1410,7 +1410,7 @@ describe('what the person says', () => {
     took()
     while (decisions.get(beta.id)!.how !== 'said') await new Promise((done) => setImmediate(done))
     await new Promise((done) => setImmediate(done))
-    expect((await say('did Site get my answer')).text).toBe('Site has it.')
+    expect((await say('did Site get my answer')).text).toBe('Site has your yes.')
     mind = () => 'Fine.'
     await say('how is Docs')
     expect(asked[0]).toContain('They: "Yes" You: "Told Site: yes."')
@@ -1580,9 +1580,9 @@ describe('the questions a chief of staff is asked', () => {
     open(site, 'Open the beta to the testers tonight?')
     await tap()
     await say('yes')
-    for (const words of ['did you send it?', 'did you send it yet', 'did it get it', 'has it been sent', 'did Site get it', 'was it delivered']) expect((await say(words)).text, words).toBe('Site has it.')
-    for (const words of ['đã gửi chưa', 'gửi chưa', 'Site nhận được chưa']) expect((await say(words)).text, words).toBe('Site nhận được rồi.')
-    expect((await say('did Docs get it')).text).toBe('Nothing was sent lately.')
+    for (const words of ['did you send it?', 'did you send it yet', 'did it get it', 'has it been sent', 'did Site get it', 'was it delivered']) expect((await say(words)).text, words).toBe('Site has your yes.')
+    for (const words of ['đã gửi chưa', 'gửi chưa', 'Site nhận được chưa']) expect((await say(words)).text, words).toBe('Site nhận được câu trả lời rồi: có.')
+    expect((await say('did Docs get it')).text).toBe('That went to Site, not to Docs.')
     // Held, it has it only once it is in its conversation.
     devices.taking = async () => ({ ok: true, held: true })
     mind = async () => { await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Wait.', words: 'tell Docs to wait' }); return '-' }
@@ -1590,7 +1590,7 @@ describe('the questions a chief of staff is asked', () => {
     expect((await say('did you send it')).text).toBe('Docs is busy, and gets it when it finishes.')
     await new Promise((done) => setTimeout(done, 2))
     reader.write(docs, 'person', 'Wait.')
-    expect((await say('did you send it')).text).toBe('Docs has it.')
+    expect((await say('did you send it')).text).toBe('Docs has it: wait.')
     devices.taking = async () => ({ ok: false, reason: 'It has stopped.' })
     await say('tell Docs to wait')
     expect((await say('did you send it')).text).toBe('It did not reach Docs.')
@@ -3265,7 +3265,7 @@ describe('the name of an agent', () => {
     mind = async () => { await delivery.tell(talk.turn(), { agents: ['chief cable'], message: 'Wait.', words: 'chip cable should wait' }); return '-' }
     expect((await say('chip cable should wait')).text).toMatch(wentTo('chief cable'))
     expect(devices.sends.at(-1)!.agentId).toBe(cable.id)
-    expect((await say('did chip cable get it')).text).toBe('chief cable has it.')
+    expect((await say('did chip cable get it')).text).toBe('chief cable has it: wait.')
   })
 })
 
