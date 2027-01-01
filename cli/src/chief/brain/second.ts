@@ -259,7 +259,9 @@ export function insteadOf(d: Pick<Decision, 'question' | 'spoken' | 'options' | 
   const isAll = pays?.all !== undefined && isAllOf(pays.does, pays.all), goes = isAll ? pays!.all! : does
   const all = its.filter((one) => !/\?\s*$/u.test(one)).join(' ').trim(), told = pays?.told ?? (!isAll && (IT.test(does) || onlyDoes(does)) && all.length <= MOST_BEFORE ? all : '')
   // "Delete the 9 old folders?", "Delete them": what is meant stands in the question alone. Without it nobody else could be told, and the one they named never was (2027-01-01).
-  if (!told && !isAll && (IT.test(does) || onlyDoes(does))) return order(actOf(d) ?? does)
+  // "Sửa lỗi chữ nhé?", "Sửa đi": the question begins with that very act.
+  const asks = inside(its.at(-1) ?? '').replace(ENDS_VI, ''), isIts = plain(asks).split(' ')[0] === plain(does).split(' ')[0]
+  if (!told && !isAll && (IT.test(does) || onlyDoes(does))) return order(actOf(d) ?? (isIts ? asks : does))
   if (!told) return order(goes)
   // To the other one "I" is the person.
   return `${/(?<!\p{L})(?:I|my|mine|we|our|em|mình|tôi|tụi em)(?!\p{L})/iu.test(told) ? `${who} ${tongue === 'vi' ? 'nói' : 'says'}: ` : ''}${told} ${order(goes)}`

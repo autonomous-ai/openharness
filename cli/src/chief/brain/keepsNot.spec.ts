@@ -631,6 +631,27 @@ describe('a no and an order for another in one breath: the no is the answer, and
     for (let i = 0; i < 3; i++) heard.push(await say(yes))
     for (const one of devices.sends.map(({ text }) => text)) expect([heard, one]).toEqual([heard, expect.not.stringMatching(/ổ đĩa|disk|Docs/)])
   })
+  // What can be taken back goes to that one at once, with the thing in it: to ask first is for what cannot.
+  it.each([
+    ...['Let Docs take care of it.', 'Let Docs handle it.', 'Yes, let Docs do it.', 'Docs should fix it.', 'I want Docs to do it.'].map((words) => [words, 'Fix the typo in the intro?', ['Fix it', 'Leave it'], 'Fix the typo in the intro.'] as const),
+    ...['Let Docs do it.'].map((words) => [words, 'Shall I make the header darker?', ['Make the header darker', 'Leave it'], 'Make the header darker.'] as const),
+    ...['Để Docs lo.', 'Ừ, để Docs làm đi.', 'Nhờ Docs làm nhé.'].map((words) => [words, 'Sửa lỗi chữ ở phần mở đầu nhé?', ['Sửa đi', 'Để nguyên'], 'Sửa lỗi chữ ở phần mở đầu.'] as const),
+  ].flatMap((row) => ['no', 'else', 'nobody'].map((how) => [...row, how] as const)))('an everyday act by another goes at once: "%s" %s %s %s, read as %s', async (words, question, options, act, how) => {
+    const id = decisions.open().length; await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); const d = decisions.open()[id]!
+    takes = how === 'no' ? 1 : undefined; sure = 0.95; ways = how === 'else' ? { own: 0, else: 0.95 } : undefined
+    const heard = [await say(words)]
+    expect([heard, went(), decisions.get(d.id)!.how]).toEqual([heard, [`Docs: ${act}`], 'moved_on']); expect(heard[0]).toMatch(/Docs/)
+  })
+  // A name with a yes or a no alone may be heard wrong, and behind a no nothing is sure: "no Docs" had sent it to Docs (2027-01-01). To open a thing to others is no everyday act.
+  it.each([
+    ...['No, let Docs do it.', 'No, Docs should fix it.', 'Docs can do it.', 'okay, Docs can do it', 'Docs yes', 'no Docs', 'No, that is for Docs.', 'Docs, fix it.', 'Yes, ask Docs.', 'Let Docs.'].map((words) => [words, 'Fix the typo in the intro?', ['Fix it', 'Leave it']] as const),
+    ...['Không, để Docs làm.', 'ừ, Docs làm đi', 'Không, Docs.'].map((words) => [words, 'Sửa lỗi chữ ở phần mở đầu nhé?', ['Sửa đi', 'Để nguyên']] as const),
+    ...['Let Docs do it.', 'Docs should open it.'].map((words) => [words, 'The beta is ready. Open it?', ['Open it', 'Wait']] as const),
+  ].flatMap((row) => ['no', 'else', 'nobody'].map((how) => [...row, how] as const)))('what does not plainly hand it over sends nobody anything: "%s" %s %s, read as %s', async (words, question, options, how) => {
+    await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); takes = how === 'no' ? 1 : undefined; sure = 0.95; ways = how === 'else' ? { own: 0, else: 0.95 } : undefined
+    const heard = [await say(words)]
+    expect([heard, went().filter((one) => one.startsWith('Docs'))]).toEqual([heard, []])
+  })
   // "No, let Lamp do the deleting." went to Lamp at once, as "do the deleting": it is that very act, and is read back whole for Lamp, whoever judges those words.
   it.each([
     ...['No, let Docs do the deleting.', 'No, Docs can do the deletion.', 'No, let Docs handle the deletion.', 'No, let Docs take care of it.', 'No, let Docs take care of the folders.', 'No, let Docs do the cleaning up.', 'Not now, let Docs do the deleting.', 'No, let Docs delete them.', 'No, let Docs do it.', 'No I want Docs to do the deleting.'].map((words) => [words, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Delete the 9 old photo folders.'] as const),
