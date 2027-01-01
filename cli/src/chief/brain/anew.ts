@@ -18,18 +18,26 @@ const SAYS_YES = /^(?:yes|yep|yup|yeah|okay|ok|sure|có|ừ)(?= )/u
 const PLAIN_YES = /^(?:yes|yeah|yep|yup|có|ừ+|ừa|vâng|dạ)(?: (?:yes|yeah|yep|vâng|ừ|dạ|ạ|nhé|nha|em|please))*$/u
 /** A yes and no word beside it. */
 export const isPlainYes = (words: string): boolean => PLAIN_YES.test(plain(words))
-const WHILE = '(?:$|for (?:now|today|tonight|the moment|a while)|until|till|then|first|as (?:it|they)|where (?:it|they)|untouched|alone|be$|put$|here$|too$)'
+const WHILE = '(?:$|for (?:now|today|tonight|the moment|a while)|until|till|then|first|as (?:it|they)|where (?:it|they)|untouched|alone|be$|put$|here$|too$|for later)'
 /** "The recipes stay for now", "the recipes can wait", "I'll leave them for now", "nothing gets deleted for now", and "they stay in the bin for a month" is none. */
 const LEFT = [
   new RegExp(`(?:^| )(?:stays?|remains?) ?${WHILE}`, 'u'), /(?:^| )(?:can|could|will|may|ll|should) (?:all |just |still )?wait(?! for (?:you|your)(?: |$))(?= |$)/u, new RegExp(`(?:^| )(?:(?:i|we)(?: ll| will)?|let s) (?:just )?(?:leave|keep) (?:\\S+ ){0,4}?\\S+ ?${WHILE}`, 'u'),
   /(?:^| )(?:nothing|none|not|no|won t|don t|isn t|aren t) .*(?:delet|remov|eras|clear|drop|thr[eo]w|wip|trash|clean|paid|pay|sent|send|publish)\S* (?:.* )?(?:for now|until|till|today|tonight|first)(?= |$)/u,
-  /(?:^| )(?:cứ|tạm|vẫn|hãy|thì) (?:\S+ )?(?:để (?:đó|lại|yên|nguyên)|giữ)(?= |$)|(?:^| )(?:để (?:đó|lại|yên)|giữ (?:lại|nguyên)) (?:.* )?(?:đã|cái đã|hẵng|trước mắt)$|(?:^| )(?:chưa|không|khoan|đừng) (?:vội )?(?:xóa|xoá|gỡ|bỏ|dọn|gửi|trả|đăng)(?= ).*(?: cả| đã| vội| hết| đâu)$/u,
+  /(?:^| )(?:cứ|tạm|vẫn|hãy|thì) (?:\S+ )?(?:để (?:đó|lại|yên|nguyên)|giữ)(?= |$)|(?:^| )(?:để (?:đó|lại|yên)|giữ (?:lại|nguyên)) (?:.* )?(?:đã|cái đã|hẵng|trước mắt|mai|tối|chiều|sáng|tuần sau)$|(?:^| )(?:chưa|không|khoan|đừng) (?:vội )?(?:xóa|xoá|gỡ|bỏ|dọn|gửi|trả|đăng)(?= ).*(?: cả| đã| vội| hết| đâu)$/u,
 ]
-const NAMES_IT = /(?:^| )(?:they|them|it|that|those|these|everything|nothing|none|nó|chúng|tất cả|(?:mấy cái|việc|chuyện|cái) (?:đó|này))(?= |$)/u
+/** "Nothing gets deleted until you say so." asks for just that yes. "I'll keep it short", "I'll leave that to you" and "Nothing was paid today" tell of no rest: a yes to them had put the question off for an hour (2027-01-02).
+ *  What Chief says has lost its "anh" by then. */
+const NO_REST = new RegExp(`(?:^| )(?:${[
+  '(?:until|till|unless|before|without) (?:you (?:say|tell|decide|want|agree|approve|confirm|okay|ok|answer|let me know|ask|give|change)|you ve|your (?:yes|ok|okay|word|answer|go|say|approval|decision)|i hear from you)', '(?:keep|leave) (?:\\S+ ){0,3}?(?:short|brief|simple|quick|an eye|track|posted|in mind|on my list|(?:up )?to (?:you|me))', 'wait for (?:it|that|you|your)', '(?:nothing|none|not) (?:\\S+ ){0,3}?(?:was|were|been)',
+  '(?:đến|tới) khi (?:(?:anh|chị|em|bạn|mình) )?(?:nói|bảo|quyết|chốt|muốn|đồng ý|ừ|gật)', 'chưa (?:nói|bảo|ừ|gật|đồng ý)', '(?:nói|bảo|ừ|gật|đồng ý) thì mới', '(?:chờ|đợi) (?:anh|chị|em|bạn|mình|trả lời|quyết)(?! về)', '(?:chờ|đợi)$',
+].join('|')})(?= |$)`, 'u')
+/** And so does the whole sentence, whatever its first half says: "Chưa xóa đâu, anh ừ thì mới xóa.", "Nothing gets deleted, not until you say so." */
+const ON_THEIR_YES = /(?:^| )(?:(?:nói|bảo|ừ|gật|đồng ý) thì mới|not until you (?:say|tell|decide|agree|approve|confirm))(?= |$)/u
+const NAMES_IT = /(?:^| )(?:they|them|it|that|those|these|everything|nothing|none|nó|chúng|tất cả|(?:mấy cái|việc|chuyện|cái) (?:đó|này)|cái nào)(?= |$)|^(?:vậy|thế|thôi) (?:thì )?(?:cứ )?để (?:đó|yên|lại)(?= |$)/u
 /** Chief [said] last that what [open] asks to do is left as it is for now. Where staying is what its yes does ("Keep the shop open?") that is its yes. */
 export const leavesAsIs = (said: string, open: Open & { spoken: string }): boolean => {
-  const its = `${open.question} ${open.spoken} ${open.options.join(' ')}`, left = (one: string): boolean => LEFT.some((form) => form.test(one))
-  return !said.includes('?') && !/(?:^| )(?:stay|keep|leave|remain|wait|giữ|để lại|chờ|đợi)(?= |$)/u.test(plain(`${open.question} ${open.options[open.yes ?? 0] ?? ''}`)) && sentences(said).flatMap((one) => one.split(/[,;:]\s+/u)).map(plain).some((one) => left(one) && (NAMES_IT.test(one) || shares(one, its)))
+  const its = `${open.question} ${open.spoken} ${open.options.join(' ')}`, left = (one: string): boolean => !NO_REST.test(one) && LEFT.some((form) => form.test(one))
+  return !said.includes('?') && !/(?:^| )(?:stay|keep|leave|remain|wait|giữ|để lại|chờ|đợi)(?= |$)/u.test(plain(`${open.question} ${open.options[open.yes ?? 0] ?? ''}`)) && sentences(said).filter((one) => !ON_THEIR_YES.test(plain(one))).flatMap((one) => one.split(/[,;:]\s+/u)).map(plain).some((one) => left(one) && (NAMES_IT.test(one) || shares(one, its)))
 }
 type Told = { past: ReadonlyArray<{ t: string; sent?: ReadonlyArray<{ ok: boolean; decision?: string; went?: string }> }>; nodded?: string }
 type Open = { id: string; question: string; options: string[]; yes?: number }
