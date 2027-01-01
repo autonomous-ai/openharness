@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util'
 import { tongueOf } from '../heard.js'
 import { reason } from '../reason.js'
 import { command, rehearsalModel } from './rehearse.js'
-import { askingIn, REPORT, reportSaid, writeReport } from '../report.js'
+import { answerIn, REPORT, reportSaid, writeReport } from '../report.js'
 
 /** [says]: each has to be in what is said; none: nothing may be said. */
 interface Ending { who: string; heard: string; given: string; wrote: string; /** Its app sent it on, and it wrote this. */ then?: string; says?: RegExp[]; /** The same words went to these too. */ others?: string[]; /** None of these may be in what is said. */ not?: RegExp }
@@ -55,8 +55,8 @@ async function main(): Promise<void> {
   let right = 0, own = 0, all = 0
   for (let run = 0; run < Number(values.runs); run++) {
     const found = await Promise.all(ENDINGS.map(async ({ who, heard, given, wrote, then, says, others, not }) => {
-      const logs: string[] = [], from = performance.now(), all = [wrote, ...(then ? [then] : [])], last = all.join('\n')
-      const { news } = await writeReport({ who, heard, given, since: all, last, asks: askingIn(last, all.at(-1)!), tongue: tongueOf(heard), ...(others && { others }) }, { signal: new AbortController().signal, log: (line) => logs.push(line), reason: (asked) => reason({ ...asked, ...REPORT, access }) })
+      const logs: string[] = [], from = performance.now(), behind = [{ from: 'agent' as const, text: wrote }, ...(then ? [{ from: 'harness' as const, text: 'Continuing: Harness: if your question needs the person, ring their dial.' }, { from: 'agent' as const, text: then }] : [])]
+      const { news } = await writeReport({ who, heard, given, since: [wrote, ...(then ? [then] : [])], wrote: answerIn(behind), tongue: tongueOf(heard), ...(others && { others }) }, { signal: new AbortController().signal, log: (line) => logs.push(line), reason: (asked) => reason({ ...asked, ...REPORT, access }) })
       const said = news && reportSaid([{ agent: who, news }], new Map([[who, who]]), tongueOf(heard))
       return { isRight: says ? said !== undefined && says.every((one) => one.test(said)) && !not?.test(said) : said === undefined, isOwn: said !== undefined && logs.length > 0, line: `${Math.round(performance.now() - from)} ms  ${said ?? '(nothing)'}${logs.length ? `  [${logs.join('; ')}]` : ''}` }
     }))

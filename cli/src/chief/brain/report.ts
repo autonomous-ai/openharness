@@ -99,7 +99,7 @@ export interface Reports {
 const MORE: Record<Tongue, string> = { en: 'More on its screen.', vi: 'Phần còn lại ở trên màn hình.' }
 
 /** It says itself that more is to come. That it waits for them is no such thing. */
-const WAITS = /\b(?:(?:is|are|still|now) running(?: in the background)?|in the background|in progress|kicked off|(?:I|we)(?:['’]ll| will) (?:report|update|let you know|check|continue|follow up|come back|keep|wait|be back)|waiting (?:for|on)(?! you\b)|still (?:building|testing|uploading|going)|(?:once|when|after|until) (?:it|they|that|this|the [\w ]{2,30}) (?:is|are|has|have|finish(?:es)?|completes?|ends?|comes?)\b[^.]{0,40}(?:I|we)(?:['’]ll| will)?)\b|(?:đang chạy|đang đợi|đang chờ|còn chạy|sẽ báo|xong sẽ|chờ kết quả)/iu
+const WAITS = /\b(?:(?:is|are|still|now) running(?: in the background)?|in the background|in progress|kicked off|(?:I|we)(?:['’]ll| will) (?:report|update|let you know|check|continue|follow up|come back|keep|wait|be back)|waiting (?:for|on)(?! you)|still (?:building|testing|uploading|going)|(?:once|when|after|until) (?:it|they|that|this|the [\w ]{2,30}) (?:is|are|has|have|finish(?:es)?|completes?|ends?|comes?)\b[^.]{0,40}(?:I|we)(?:['’]ll| will)?)\b|(?:đang chạy|đang (?:đợi|chờ)(?! (?:anh|chị|bạn|em)(?!\p{L}))|còn chạy|sẽ báo|xong sẽ|chờ kết quả)/iu
 /** Or that something was left undone. */
 const LEFT = /\b(?:could ?n['’]?o?t|can ?n['’]?o?t|unable to|did ?n['’]?o?t (?:manage|work|finish|get|find|reach|fit|include)|not (?:yet )?(?:done|finished|able|possible|included|covered)|still (?:missing|open|broken|fails?|failing)|only part(?:ly|ially)?|partially|partly|left out|no way to)\b|(?:chưa (?:được|xong|làm)|không (?:được|thể|làm được)|còn thiếu|mới xong một phần)/iu
 /** What asks nothing: "let me know if you would like it bigger". */
@@ -119,14 +119,24 @@ const NOT = /\b(?:not|no|but|except|still|only|without|\w+n['’]t)\b|(?:chưa|k
 const ENDED: Partial<Record<string, News['how']>> = { yes: 'done', part: 'part', cannot: 'cannot' }
 const inside = (text: string): string => text.replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase())
 
-/** [words], which they asked for, as they can be said: undefined where the agent did not write them so, or nobody could listen to them. */
-function wholeWords(words: string, its: string): string | undefined {
-  const all = sayable(words, WORDS_LETTERS).replace(/^["“”]+|["“”]+$/gu, '')
-  return all && all.length <= ASKED_LETTERS && withoutHoles(all) === all && !unsayable(all) && !FILE.test(all) && ` ${plain(sayable(its, Infinity))} `.includes(` ${plain(all)} `) ? all : undefined
+/** Marks, line ends and little pictures: what stands between two of them stands by itself. */
+const MARKS = /[\n*_`"“”#>|~\p{Extended_Pictographic}\u{FE0F}\u{200D}]+/gu
+const SILENT = /[*_`#>|~\p{Extended_Pictographic}\u{FE0F}\u{200D}]+/gu
+/** [words], which they asked for, as they can be said, and what the agent wrote beside them. Undefined where they do not stand by themselves in [its], as in "Early Heron
+ *  or Low Tide", or where nobody could listen to them or something of them would not be heard. */
+function wholeWords(words: string, its: string): { said: string; rest: string } | undefined {
+  const marked = (text: string): string => text.replaceAll('’', "'").replace(MARKS, ' ¦ ')
+  const one = marked(words).split(/[\s¦]+/u).filter(Boolean).map((word) => word.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&')).join('[\\s¦]+').replace(/(?:\\\.|…)+$/u, '')
+  const found = one && new RegExp(`(?:^|[¦.!?:…]|(?:^|\\s)[–—-]\\s)\\s*(${one})(?=\\s*(?:$|[¦.!?…(–—]|-\\s))`, 'u').exec(marked(its))
+  const said = words.replace(SILENT, '').replace(/(?<![\p{P}\s])\s*\n\s*/gu, ', ').replace(/\s+/g, ' ').trim().replace(/^["“”]+|["“”]+$/gu, '')
+  if (!found || said.length > ASKED_LETTERS || sayable(said, Infinity) !== said || withoutHoles(said) !== said || unsayable(said) || FILE.test(said)) return undefined
+  return { said, rest: marked(its).replace(found[1]!, ' ') }
 }
+/** Whether what stands first or last in a long text speaks to them: a letter may ask and refuse what it likes, and "Shall I send it?" behind it is no part of it. */
+const speaksToThem = (text: string): boolean => { const all = text.split('\n').filter((line) => line.trim()); return [all[0] ?? '', all.at(-1) ?? ''].some((line) => LEFT.test(line) || WAITS.test(line) || asks(line.replace(COURTESY, ' '))) }
 
 /** What the model wrote, or why that is not said. [words]: the agent's own since the order. */
-export function readReport(written: string, { order, words, all: every = words, asksToo = false, tongue }: { order: string; words: string; /** With what it wrote before them. */ all?: string; /** There is a question in the last of them. */ asksToo?: boolean; tongue: Tongue }): News | { not: 'not done' | 'nothing' | 'unreadable'; why: string } | { not: 'unsayable'; why: string; is: News['how'] } {
+export function readReport(written: string, { order, words, after = '', all: every = `${words}\n${after}`, only, tongue }: { order: string; words: string; /** What it wrote behind them as its own app sent it on. */ after?: string; /** With what it wrote before them. */ all?: string; /** Why nothing but words that they asked for may be told of it. */ only?: string; tongue: Tongue }): News | { not: 'not done' | 'nothing' | 'unreadable'; why: string } | { not: 'unsayable'; why: string; is: News['how'] } {
   const found = jsonIn(written)
   if (!found) return { not: 'unreadable', why: 'what it wrote is not in the form it was asked for' }
   if (found.done === 'no') return { not: 'not done', why: 'by the agent\'s words it is not done' }
@@ -134,14 +144,14 @@ export function readReport(written: string, { order, words, all: every = words, 
   const how = ENDED[String(found.done)]
   if (!how) return { not: 'unreadable', why: 'it did not say whether it is done' }
   const no = (why: string): { not: 'unsayable'; why: string; is: News['how'] } => ({ not: 'unsayable', why, is: how })
-  const asked = typeof found.words === 'string' && how === 'done' ? found.words.trim() : '', its = asked && asked !== 'long' ? wholeWords(asked, every) : undefined
-  // What the joke itself says cannot be done is nothing that was left undone.
-  if (its && !LEFT.test(sayable(words, WORDS_LETTERS).replace(its, ' '))) return { how, what: its, words: 'whole' }
-  const isLong = asked === 'long' || asked.length > ASKED_LETTERS
-  if (asksToo && !isLong) return no('it asks something too, and that is a decision\'s')
-  const all = typeof found.said === 'string' ? found.said.replace(/\s+/g, ' ').trim() : '', whole = withoutHoles(all), own = whole.replace(/^[^:.!?]{0,60}?(?: is (?:partly )?done| could not do it| xong(?: rồi| một phần)?| không làm được):\s*/iu, '')
+  const asked = typeof found.words === 'string' && how === 'done' ? found.words.trim() : '', whole = asked && asked !== 'long' ? wholeWords(asked, every) : undefined
+  // What a joke says cannot be done is nothing that was left undone.
+  if (whole && !LEFT.test(whole.rest)) return { how, what: whole.said, words: 'whole' }
+  const isLong = (asked === 'long' || asked.length > ASKED_LETTERS) && words.length > ASKED_LETTERS && !speaksToThem(words) && !after.includes('?') && !LEFT.test(after)
+  if (only && !isLong) return no(only)
+  const all = typeof found.said === 'string' ? found.said.replace(/\s+/g, ' ').trim() : '', heard = withoutHoles(all), own = heard.replace(/^[^:.!?]{0,60}?(?: is (?:partly )?done| could not do it| xong(?: rồi| một phần)?| không làm được):\s*/iu, '')
   const what = inside(sayable(own, SAID_LETTERS)).replace(/[.!\s]+$/, ''), source = `${every}\n${order}`
-  if (all && !whole) return no('it would be heard with a hole where a value it cannot say stood')
+  if (all && !heard) return no('it would be heard with a hole where a value it cannot say stood')
   if (!what) return no('it gave no sentence')
   if (own.length > SAID_LETTERS || what.endsWith('…')) return no('too long to say in one breath')
   if (what.includes('?')) return no('it asks instead of telling')
@@ -154,8 +164,8 @@ export function readReport(written: string, { order, words, all: every = words, 
   const name = (what.match(/(?<=\S\s)\p{Lu}[\p{L}\p{N}]+/gu) ?? []).find((one) => !plain(source).split(' ').includes(plain(one)))
   if (name) return no(`it names ${name}, which is in none of the agent's words`)
   // In another language than the agent's no program can hold them side by side.
-  if (!isLong && !wrongTongue(words, tongue) && !factHolds(what, { text: source, at: new Date(0).toISOString() })) return no('the agent has not said that')
-  if (how === 'done' && !isLong && LEFT.test(words) && !NOT.test(what)) return no('it hides that something was left undone')
+  if (!wrongTongue(words, tongue) && !factHolds(what, { text: source, at: new Date(0).toISOString() })) return no('the agent has not said that')
+  if (how === 'done' && !isLong && LEFT.test(every) && !NOT.test(what)) return no('it hides that something was left undone')
   return { how, what, ...(isLong && { words: 'heart' as const }) }
 }
 
@@ -177,25 +187,26 @@ export function ownAnswer({ order, words, tongue }: { order: string; words: stri
 /** Without the questions in what it was given, where it says them once more: "Shall I have Timer end that?" was Chief's, and they have said yes to it. */
 const unquoted = (text: string, given: string): string => (given.match(/[^.!?\n"]+\?/g) ?? []).map((one) => one.trim()).filter((one) => one.includes(' ')).reduce((left, one) => left.split(one).join(''), text)
 
-/** What is read of what stands behind an order: the last that its agent wrote, and what stood before its own app sent it on ("Continuing: …"). What it
- *  writes to that is no answer to the order: "No question is waiting on you" stood behind a joke, and the joke was told to nobody (2027-01-01). */
-export function lastWords(behind: ChiefMessage[]): string[] {
-  let at = behind.findLastIndex(({ from }) => from === 'agent')
-  const all = at < 0 ? [] : [behind[at]!]
-  while (at > 1 && behind[at - 1]!.from === 'harness' && /^Continuing(?::|$)/.test(behind[at - 1]!.text) && behind[at - 2]!.from === 'agent') all.unshift(behind[at -= 2]!)
-  return all.map(({ text }) => text)
+/** What an agent wrote of an order. */
+export interface Wrote { words: string; /** What it wrote behind them as Harness sent it on. */ after: string; /** Why nothing but words that they asked for may be told of it: it asks them something, or more is to come. Code only guesses, and a joke may
+ *  hold both. */ only?: string }
+/** What stands behind an order, in which the last that its agent wrote is its answer. Not where Harness had sent it on, to ask whether its question needs them: "No question is waiting on you" stood behind a
+ *  joke then, and the joke was told to nobody (2027-01-01). Any other note may have had it mend what it had left. */
+export function answerIn(behind: ReadonlyArray<Pick<ChiefMessage, 'from' | 'text'>>, clean = (text: string): string => text): Wrote {
+  const note = behind.findLastIndex(({ from, text }) => from === 'harness' && text.startsWith('Continuing: Harness: ')), its = (all: typeof behind): string[] => all.filter(({ from }) => from === 'agent').map(({ text }) => clean(text))
+  const later = its(behind.slice(note + 1)), isSentOn = note > 0 && behind[note - 1]!.from === 'agent' && later.length > 0
+  const words = isSentOn ? clean(behind[note - 1]!.text) : its(behind).at(-1) ?? '', after = isSentOn ? later.join('\n') : ''
+  const only = asks(words.replace(COURTESY, ' ')) || after.replace(COURTESY, ' ').includes('?') ? 'it asks something too, and that is a decision\'s' : WAITS.test(words) || WAITS.test(after) ? 'more is to come of it' : undefined
+  return { words, after, ...(only && { only }) }
 }
 
-/** Whether [words] may ask them something, of which [last] came last. Code only guesses: what it is the model tells. */
-export const askingIn = (words: string, last: string): Ended['asks'] => (!asks(words.replace(COURTESY, ' ')) ? undefined : last.replace(COURTESY, ' ').includes('?') ? 'too' : 'perhaps')
-
 /** An order, and what its agent wrote since, the newest last. [given]: the order as the agent got it. */
-export interface Ended { who: string; heard: string; given: string; since: string[]; /** Those of them that are its answer, where that is not the last alone. */ last?: string; /** `perhaps`: it may ask them something (still.ts), and without the model nothing of it is told. `too`: there is a question in the last of it. */ asks?: 'perhaps' | 'too'; tongue: Tongue; /** The other agents that the same words went to: each is judged by its own part. */ others?: string[] }
+export interface Ended { who: string; heard: string; given: string; since: string[]; /** What of it is read: left out, the last of it. */ wrote?: Wrote; tongue: Tongue; /** The other agents that the same words went to: each is judged by its own part. */ others?: string[] }
 /** What came of it, by the model or in the agent's own words. [isLater]: neither has any, and the model may have some later. */
-export async function writeReport({ who, heard, given, since, last: its, asks: asking, tongue, others = [] }: Ended, { reason, signal, log, agent, trace = untraced, isAsked }: { reason?: Reason; signal: AbortSignal; log: Log; agent?: string; trace?: Trace; /** They ask for it now, and what it wrote may be of something else (askedFor.ts). */ isAsked?: true }): Promise<{ news?: News; step?: string; isLater?: boolean; /** What it said where there is no sentence that can be said. */ not?: 'not done' | 'nothing' | News['how'] }> {
-  const last = since.at(-1) ?? '', about = { order: /^I said yes to this idea of Chief's: "(.*)"$/u.exec(given.split('\n')[0]!)?.[1] ?? given.split('\n')[0], words: its ?? last, asksToo: asking === 'too', ...(isAsked && { all: since.join('\n') }), tongue }, name = isAsked ? 'asked-for' : 'report'
+export async function writeReport({ who, heard, given, since, wrote, tongue, others = [] }: Ended, { reason, signal, log, agent, trace = untraced, isAsked }: { reason?: Reason; signal: AbortSignal; log: Log; agent?: string; trace?: Trace; /** They ask for it now, and what it wrote may be of something else (askedFor.ts). */ isAsked?: true }): Promise<{ news?: News; step?: string; isLater?: boolean; /** What it said where there is no sentence that can be said. */ not?: 'not done' | 'nothing' | News['how'] }> {
+  const last = since.at(-1) ?? '', about = { order: /^I said yes to this idea of Chief's: "(.*)"$/u.exec(given.split('\n')[0]!)?.[1] ?? given.split('\n')[0], ...(wrote ?? { words: last }), ...(isAsked && { all: since.join('\n') }), tongue }, name = isAsked ? 'asked-for' : 'report'
   const text = [`They said to ${who}, through you: "${heard}"`, `It was given:\n${quoted(given.slice(0, 1_200))}`, ...(others.length ? [`It went to ${others.join(', ')} too, which ${others.length > 1 ? 'do their' : 'does its'} own part. Only what ${who} was given is judged here.`] : []), `It wrote since:\n\n${since.map((one) => quoted(one.slice(one === last ? -WORDS_LETTERS : -WORDS_LETTERS / MESSAGES))).join('\n\n')}`, `Write "said" in ${tongue === 'vi' ? 'Vietnamese' : 'English'}.`].join('\n\n')
-  const ownOf = (): News | undefined => (asking ? undefined : ownReport(about))
+  const ownOf = (): News | undefined => (about.only ? undefined : ownReport(about))
   if (!reason) return { news: ownOf() }
   const from = Date.now(), step = trace({ kind: 'check', title: `What came of it: ${heard}`, ...(agent && { agent }), prompt: name, in: text })
   /** Its end, for whoever watches. */
@@ -213,7 +224,7 @@ export async function writeReport({ who, heard, given, since, last: its, asks: a
     if (read.not === 'not done' || read.not === 'nothing') return { ...over(undefined, read.why, run), not: read.not }
     if (isAsked) return { ...over(undefined, `${read.why}: its own words may be of something else, so none are said`, run), ...(read.not === 'unsayable' && { not: read.is }) }
     const own = ownOf()
-    return { ...over(own, `${read.why}: ${own ? 'so the agent\'s own are said' : 'nor can the agent\'s own be said'}`, run), isLater: !own }
+    return { ...over(own, `${read.why}: ${own ? 'so the agent\'s own are said' : 'nor can the agent\'s own be said'}`, run), isLater: !own && !about.only }
   } catch (error) {
     const failed = error instanceof LookFailed ? error.kind : errorKind(error)
     if (!signal.aborted) log(`report: no sentence of the model's: ${failed}`)
@@ -294,11 +305,9 @@ export function openReports({ reader, waits, reason, log, now = Date.now, trace,
     const behind = all.slice(at + 1), next = behind.findIndex(({ from }) => from === 'person'), its = next < 0 ? behind : behind.slice(0, next), since = its.filter(({ from }) => from === 'agent').slice(-MESSAGES), last = since.at(-1)
     if (!last || last.n === mine.n || (next < 0 && !over(agent))) return
     mine.n = last.n
-    const clean = (text: string): string => unquoted(withoutOrders(text), all[at]!.text), words = lastWords(its).map(clean).join('\n'), asking = askingIn(words, clean(last.text))
-    // That it will look is no answer yet.
-    if (next < 0 && WAITS.test(clean(last.text))) return
-    const own = asking ? undefined : ownAnswer({ order: order.asks!, words, tongue: order.tongue })
-    const { news, step, isLater } = own ? { news: own, step: undefined, isLater: false } : await writeReport({ who: handles(reader.agents()).get(agent) ?? 'It', heard: order.heard, given: all[at]!.text, since: since.map(({ text }) => withoutOrders(text)), last: words, asks: asking, tongue: order.tongue }, { reason, signal, log, agent, trace })
+    const wrote = answerIn(its, (text) => unquoted(withoutOrders(text), all[at]!.text))
+    const own = wrote.only ? undefined : ownAnswer({ order: order.asks!, words: wrote.words, tongue: order.tongue })
+    const { news, step, isLater } = own ? { news: own, step: undefined, isLater: false } : await writeReport({ who: handles(reader.agents()).get(agent) ?? 'It', heard: order.heard, given: all[at]!.text, since: since.map(({ text }) => withoutOrders(text)), wrote, tongue: order.tongue }, { reason, signal, log, agent, trace })
     if (signal.aborted) return
     if (!news) {
       if (isLater && ++mine.tries < TRIES) { mine.n = 0; mine.timer = setTimeout(() => { answered(mine) }, LOOK_MS) }
@@ -328,15 +337,15 @@ export function openReports({ reader, waits, reason, log, now = Date.now, trace,
     if (!order || owed.has(order.id) || HALTS.test(plain(asked.text.split('\n')[0]))) return
     const behind = (await reader.read(id, { before: agent.last + 1, limit: 4 * MESSAGES })).filter(({ n }) => n > agent.person), since = behind.filter(({ from }) => from === 'agent').slice(-MESSAGES), last = since.at(-1)
     if (signal.aborted || !last || now() - Date.parse(last.at) > LATELY_MS) return
-    const clean = (text: string): string => unquoted(withoutOrders(text), asked.text), words = lastWords(behind).map(clean).join('\n')
+    const wrote = answerIn(behind, (text) => unquoted(withoutOrders(text), asked.text))
     /** Its own question is a decision's. */
     const isAsking = (): boolean => waits().some((d) => d.agent === id && d.message > agent.person)
-    if (WAITS.test(clean(last.text)) || isAsking()) return
+    if (isAsking()) return
     const isNew = now() - Date.parse(last.at) < RUNS_MS
     if (isNew && (helps(agent) || !await isQuiet(reader, agent))) return again(LOOK_MS)
     if (signal.aborted) return
     const given = asked.text.split('\n')[0]
-    const names = handles(reader.agents()), { news, step, isLater } = await writeReport({ who: names.get(id) ?? 'It', others: order.others.flatMap((one) => names.get(one) ?? []), heard: order.heard, given: asked.text, since: since.map(({ text }) => withoutOrders(text)), last: words, asks: askingIn(words, clean(last.text)), tongue: order.tongue }, { reason, signal, log, agent: id, trace })
+    const names = handles(reader.agents()), { news, step, isLater } = await writeReport({ who: names.get(id) ?? 'It', others: order.others.flatMap((one) => names.get(one) ?? []), heard: order.heard, given: asked.text, since: since.map(({ text }) => withoutOrders(text)), wrote, tongue: order.tongue }, { reason, signal, log, agent: id, trace })
     if (signal.aborted || isAsking()) return
     if (!news) return isLater && ++mine.tries < TRIES ? again(LOOK_MS) : undefined
     // "Yes" is no order: what it stood for is.

@@ -183,6 +183,15 @@ describe('the answer to what Chief asked for them', () => {
     reader.write(harbor, 'agent', 'The sign is blue now.', { state: 'idle' }); talk.line({ speaking: true }); await pass(12_000)
     expect(clips(from)).toBe(`Falcon is done: ${words} | Harbor is done: the sign is blue.`)
   })
+  it('not over a question that Chief asks behind what it tells', async () => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    const did = 'Harbor printed the menu.', d = decisions.add({ kind: 'yesno', agent: harbor.id, message: 1, question: did, spoken: did, options: [], pick: -1, why: '', facts: [], warning: { did, against: 'Do not print the menu yet.' } } as never)
+    talk.line({ touch: 'decision', decision: d.id } as Parameters<Talk['line']>[0]); await pass(1_000); await heardAll()
+    expect(devices.clips.at(-1)!.text).toMatch(/\?$/)
+    const from = devices.clips.length
+    answers(ROWS[0].answer); talk.line({ speaking: true }); await pass(15_000)
+    expect(clips(from)).toBe('')
+  })
   it('that it will look is no answer yet', async () => {
     await asks(ROWS[0].question, ROWS[0].first); await heardAll()
     const from = devices.clips.length

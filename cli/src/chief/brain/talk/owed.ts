@@ -5,7 +5,7 @@ import { tellable } from '../names.js'
 import { reportSaid, type Report } from '../report.js'
 import type { Exchange } from '../brief.js'
 import type { Clip } from '../voice.js'
-import type { Talking } from './talking.js'
+import { standsOf, type Talking } from './talking.js'
 
 export interface OwedAnswers {
   /** Those that they were not told yet. */
@@ -40,7 +40,7 @@ export function openOwed(talk: Talking): OwedAnswers {
     if (isAtIt || talk.closed || !talk.talking || talk.isQuiet() || talk.current || (talk.speaking && !talk.speaking.isStill) || talk.guess || talk.voice.under()) return
     if (since && since.speaking === talk.speaking && since.newest === talk.newest) return
     // What Chief has just asked them is answered first. A riddle that it told them is no question of its own.
-    if (talk.before?.text?.trimEnd().endsWith('?') && !(talk.before.tells && !talk.before.asks)) return
+    if (talk.before?.text?.trimEnd().endsWith('?') && Object.keys(standsOf(talk.before)).join() !== 'tells') return
     // One that Chief has begun a talk with is said, also while nobody has spoken a word to it.
     const rows = owedNow().filter(({ id }) => !talk.begun.raised.has(id))
     if (!rows.length) return

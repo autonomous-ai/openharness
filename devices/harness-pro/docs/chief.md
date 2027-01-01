@@ -477,12 +477,13 @@ terminal to see.
 
 - Words that they asked for, a name, a title, a line, a label, a joke, a riddle, are what they want to hear, and not that they are there: up to three short sentences are said
   whole, as the agent wrote them, "Shelf is done: Why did the ladder quit? It was tired of being walked on." Of longer ones they hear the heart: "Shelf is done: a letter that thanks
-  the guests. More on its screen." / "… Phần còn lại ở trên màn hình." The model copies them, and code says them only where they stand so in the agent's own words.
+  the guests. More on its screen." / "… Phần còn lại ở trên màn hình." The model copies them, and code says them only
+  where they stand by themselves in the agent's own words and nothing of them would go unheard.
 - Once the agent's turn is over, its newest order is that one, and nothing it started still runs: no command (one that is
   left on, a server, holds it back for ten minutes) and no agent of its own at work. Of one in another app nobody can tell what still
   runs: there the end of its turn is the end (`still.ts` `isQuiet`). Never of a failed turn or a question of
-  the agent's own, which are decisions: a question in what they asked for, a riddle's, is none of these, and the model tells which it is. What the agent writes when its own app
-  sends it on ("Continuing: …"), "No question is waiting on you", takes no place of the answer before it. Nor where it says that more is to come, nor of "stop" and "wait". What they typed
+  the agent's own, which are decisions, but where the question is in what they asked for, as in a riddle. Harness asks an agent whether its question needs them: what it writes
+  to that, "No question is waiting on you", does not take the place of its answer. Nor where it says that more is to come, nor of "stop" and "wait". What they typed
   themselves they are looking at: that stays for "Welcome back". A newer order to the same agent takes its place.
 - **What came of something they asked for is owed to them** (`brain/talk/owed.ts`), an order as well as a question that Chief asked an agent for them, and is no cutting in: it is said by
   itself, "Falcon says: It has 40 pages.", at the next pause of a talk, and else in one of its own as soon as their hands rest. An open microphone that nobody has spoken into for 2 s is such a pause; where they begin just then the Pro

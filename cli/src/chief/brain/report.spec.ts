@@ -477,7 +477,56 @@ describe('what they asked for is words', () => {
 
   it('so is any news that stood before such a note', async () => {
     mind = () => done('the launch photo is on the first page')
-    expect(await comesOf('tell Shelf to use the photo from the launch', 'The launch photo is on the first page. Which one was there before? The old one from May.', 'Nothing else is waiting on you.')).toEqual(['Shelf is done: the launch photo is on the first page.'])
+    expect(await comesOf('tell Shelf to use the photo from the launch', 'The launch photo is on the first page, and the old one is kept.', 'Nothing else is waiting on you.')).toEqual(['Shelf is done: the launch photo is on the first page.'])
+  })
+
+  it.each(['Nothing is waiting for your answer.', 'Không có câu hỏi nào đang chờ anh.', 'That was no question to you.'])('whatever it writes to that: "%s"', async (then) => {
+    mind = () => gives('Why did the ladder quit? It was tired of being walked on.')
+    expect(await comesOf('tell Shelf to write a joke about a ladder', 'Why did the ladder quit? It was tired of being walked on.', then)).toEqual(['Shelf is done: Why did the ladder quit? It was tired of being walked on.'])
+  })
+
+  // A hook of their own sent it on, and it mended what it had left: only the last is so.
+  it('but not after any other note: there the last that it wrote is what counts', async () => {
+    const shelf = reader.add('Shelf')
+    mind = () => { throw new LookFailed('unreachable') }
+    order(shelf, 'tell Shelf to use the photo from the launch')
+    ends(shelf, 'I could not put the launch photo on the page.')
+    reader.write(shelf, 'harness', 'Continuing: the page has no photo', { state: 'working' })
+    ends(shelf, 'Found it. The launch photo is on the first page now.')
+    await pass(10_000)
+    expect(said()).toEqual(['Shelf says: The launch photo is on the first page now.'])
+  })
+
+  it.each([
+    ['one of two that it offers', 'Two fit: Early Heron or Low Tide. Which one do you want?', gives('Early Heron', 'two names fit')],
+    ['what it took back', 'Not Early Heron. I am still looking.', gives('Early Heron', '')],
+    ['a request with no question mark', 'The new photo is on the first page. Tell me which one you want on the second page.', done('the new photo is on the first page')],
+    ['work that is said to be words', 'The new photo is on the first page. Tell me which one you want on the second page.', gives('long', 'the new photo is on the first page')],
+    ['nothing done, said to be words', 'I did not touch the photo.', gives('long', 'the launch photo is on the first page')],
+    ['a letter that waits for a yes', `Dear guests, thank you for coming. ${'It was a joy to see all of you in the garden. '.repeat(5)}\n\nShall I send it to all forty?`, gives('long', 'a letter that thanks the guests for coming to the garden')],
+    ['a letter that did not go out', `Dear guests, thank you for coming. ${'It was a joy to see all of you in the garden. '.repeat(5)}\n\nI could not send it: the mail server refused.`, gives('long', 'a letter that thanks the guests for coming to the garden')],
+  ])('but never as done: %s', async (_, wrote, written) => {
+    mind = () => written
+    expect((await comesOf('tell Shelf to write a name and use the photo', wrote)).filter((one) => one.startsWith('Shelf is done'))).toEqual([])
+  })
+  it('nor where it rang them about a question of its own', async () => {
+    mind = () => done('the photo is on the first page')
+    expect(await comesOf('tell Shelf to use the photo from the launch', 'The photo is on the first page. Should I delete the old one?', 'I rang your dial about the old photo.')).toEqual([])
+  })
+
+  it.each([
+    ['with an offer behind them', 'Why did the ladder quit? It was tired of being walked on.\n\nWant another one?', 'Why did the ladder quit? It was tired of being walked on.', 'Why did the ladder quit? It was tired of being walked on.'],
+    ['in a block of their own', '```text\nEarly Heron\n```', 'Early Heron', 'Early Heron.'],
+    ['that promise something', '**We’ll keep your coffee warm.**', 'We’ll keep your coffee warm.', 'We’ll keep your coffee warm.'],
+    ['in lines', 'Snow on the old gate\na blackbird waits for the sun\nnobody comes by', 'Snow on the old gate\na blackbird waits for the sun\nnobody comes by', 'Snow on the old gate, a blackbird waits for the sun, nobody comes by.'],
+    ['with a smile', 'The ladder was tired. 😄', 'The ladder was tired. 😄', 'The ladder was tired.'],
+  ])('and they are said as they stand there: %s', async (_, wrote, words, whole) => {
+    mind = () => gives(words)
+    expect(await comesOf('tell Shelf to write a line', wrote)).toEqual([`Shelf is done: ${whole}`])
+  })
+  it.each(['Call 5551234567 for a table.', 'Book at https://example.com/t today.'])('and never with a hole: "%s"', async (words) => {
+    mind = () => gives(words, 'there is a line on how to book a table')
+    expect((await comesOf('tell Shelf to write a line on how to book a table', words)).join()).not.toMatch(/Call for|Book at today/)
   })
 
   it('but a question of its own stays a decision, whatever the model makes of it', async () => {
@@ -506,7 +555,7 @@ describe('what they asked for is words', () => {
     mind = () => gives('Why did the scarecrow stay home? He could not find his hat.')
     expect(await comesOf('tell Shelf to write a joke about a scarecrow', '**Why did the scarecrow stay home?** He could not find his hat.')).toEqual(['Shelf is done: Why did the scarecrow stay home? He could not find his hat.'])
     mind = () => gives('long', 'a poem about a winter that never ends')
-    expect(await comesOf('tell Shelf to write a poem about the winter', 'The lake is still, the path is white,\nwe cannot see the gate at night.\n\nThe frost has come and will not go,\nand all the garden sleeps in snow.')).toContain('Shelf is done: a poem about a winter that never ends. More on its screen.')
+    expect(await comesOf('tell Shelf to write a poem about the winter', 'The lake is still, the path is white,\nwe cannot see the gate at night.\n\nThe frost has come and will not go,\nand all the garden sleeps in snow.\n\nThe winter has no end this year,\nand still we hope that spring is near.')).toContain('Shelf is done: a poem about a winter that never ends. More on its screen.')
     // Beside them it does count.
     mind = () => gives('Early Heron')
     expect(await comesOf('tell Shelf to name both boats', 'Early Heron. I could not find a name for the second one.')).toEqual(['Shelf says: I could not find a name for the second one.'])
