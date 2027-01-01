@@ -13,7 +13,7 @@
  */
 import { byItsName, inOrderOf, namesTwo, othersCame } from './saidWhom.js'
 import { refused } from './refused.js'
-import { actOf, besideName, isAskedOf, isOther, isOwnWord, meantBy, nearIn, ofTalk, toStranger, withName } from './nearName.js'
+import { actOf, besideName, isOfWhatWent, isOnlyAsked, isOther, isOwnWord, meantBy, nearIn, ofTalk, toStranger, withName } from './nearName.js'
 import { openTopics } from './topics.js'
 import { ALONE_MS, openMoment } from './moment.js'
 import { asksMode } from '../decide/mode.js'
@@ -1133,6 +1133,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (isOwnWord(talk.reader.agents(), near, [...talk.past, ...(turn.before ? [{ heard: '', said: turn.before }] : [])])) return await asksWhom(turn)
     // Of the talk it is that one, and an order to it goes at once.
     const inTalk = [...spokenBeside(word, turn.talk ?? [], turn.before), ...(turn.asked ? [turn.asked.agent] : [])], here = near.agents.filter((id) => inTalk.includes(id)), meant = here.length === 1 ? here[0] : undefined
+    // A question sends nothing: the one it is near to is taken for it, and the answer says its name.
+    const isAsked = isOnlyAsked(near), takes = (id: string): void => { hears(turn, withName(near, talk.nameOf(id))); turn.misheard = { as: near.word, agent: id } }
+    if (near.agents.length === 1 && isOfWhatWent(near)) {
+      turn.code.push('they ask what went to one whose name nobody has, and it sounds like one of theirs: that one is meant')
+      takes(near.agents[0]!)
+      return false
+    }
     // "Đọc xong chưa?" is no question about Docs. Where nobody could say in time, nobody is asked for.
     const act = near.agents.length === 1 ? actOf(near) : undefined, all = act ?? (near.agents.length === 1 ? actOf(near, true) : undefined), { asked } = turn, { lasts } = talk.delivery
     // "Two is fine. Let me ask Khoi first, don't send it.", to a question of an agent's: that is no word for one who sounds like it.
@@ -1142,7 +1149,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (!is) return await asksWhom(turn)
     if (meant !== undefined) {
       turn.code.push('a name that nobody has sounds like one of theirs, of whom they speak: that one is meant')
-      hears(turn, withName(near, talk.nameOf(meant)))
+      if (isAsked) takes(meant)
+      else hears(turn, withName(near, talk.nameOf(meant)))
+      return false
+    }
+    if (isAsked) {
+      turn.code.push('a name that nobody has sounds like one of theirs, and they only ask of it: that one is meant')
+      takes(near.agents[0]!)
       return false
     }
     talking.maybeNames = [...talking.maybeNames ?? [], word].slice(-MOST_MAYBE)
@@ -1255,6 +1268,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isThing = asksOtherThing(whole ?? heard) && talk.waits().some(({ id }) => saidHere().some(({ began }) => began?.includes(id)))
     const ofPick = asked || isNext || isThing ? undefined : leftOf(whole ?? heard, saidHere(), (of) => talk.decisions.get(of), nameOf)
     const turn: Answering = {
+      ...(its && { misheard: { as: its.word, agent: its.agents[0]! } }),
       id, heard, ...(ofPick && { ofPick }), ...(isThing && { isThing }), ...(talk.isQuiet() && { isOnQuiet: true }), theirs: [...talk.past.slice(-EXCHANGES).map((one) => one.heard), whole ?? heard].filter(Boolean).join('\n'), ...((last?.broke || (asked && talk.table?.broke && !own && !last?.second && !putsOwn(last))) && { broke: last?.broke ?? true }), ...(whole && { whole }), ...(unsure?.length && { unsure }), since: talk.now(), from: talk.now() - (ms ?? 0), over: new AbortController(), tongueWas, ...looks, isOurs: looks.isOurs || isFresh || isCalled, isSure: (looks.isSure && (!isToEm || looks.isNamed)) || isFresh || isCalled, ...(isCalled && { isHome: undefined }), ...(loud !== undefined && { loud }), ...(isFresh && { isFresh }), ...(isAfterTouch && { isAfterTouch }), ...(isAfterStop && { isAfterStop }), ...(isRecalled ? { isRecalled } : (last?.second || waits !== undefined) && { waits: waits ?? last!.text }), ...(isGiven && { isGiven }), before: last?.text ?? '', ...(own && { question: own }), ...(asked && last?.isBack && { isBack: true }), stands: last ? standsOf(last) : onlyCameFor(stood ?? {}), ...(own && talk.past.at(-1)?.heard && { wish: talk.past.at(-1)!.heard }), about: spokenOf(last, asked), ...(isBareYes(heard) && { last: lastReply(asked) }), ...(earlier && { earlier, ...(earlierDoubted(earlier) && { isEarlierDoubted: true as const }) }), ...(asked && { asked, table: asked.id, tableAt: talk.table?.at ?? last?.at ?? talk.now() }), putAt: (id) => { const put = talk.past.findLast((one) => one.stands?.asks === id); return put && Date.parse(put.t) }, ...(asked && last?.put && { put: last.put }), ...(last?.second && { second: last.second }),
       // As much of it as the model has before it: they may tap again to answer what was asked a moment ago.
       // An order that waits on whom Chief asked for is of those in that question.

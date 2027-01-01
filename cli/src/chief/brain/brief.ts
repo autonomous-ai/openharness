@@ -585,6 +585,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       if (asksHow(turn.heard) && !turn.before.includes('?')) text += 'They ask how that was done, what you told them last, and not how it stands now: say what was done for it, in the words that were written. Only where nothing of the kind was written has nobody said how.\n'
       if (isPast) text += 'They ask of days that are over, and the page has no more of those: call look_back once, with the words that matter and the days they mean. Say the day with what you tell, and nothing of it as if it were so now.\n'
       if (turn.means?.length) text += `By "${turn.means.length > 1 ? 'they' : 'it'}" they mean ${turn.means.map(nameOf).join(' and ')}: do not ask whether they do, and say the name.\n`
+      if (turn.misheard) text += `"${turn.misheard.as}" was heard, and ${nameOf(turn.misheard.agent)} is meant, one of your agents. Do not ask whether it is. Your answer says its name, ${nameOf(turn.misheard.agent)}.\n`
       const maybe = mayName(reader.agents(), turn.heard)
       if (maybe) text += `${maybe}\n`
       const thing = thingLine(turn, reader.agents(), needs.flatMap((d) => sides(d)), (id) => nameOf(id))

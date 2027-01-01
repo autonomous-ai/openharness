@@ -22,6 +22,7 @@ let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: De
 const reading = (one: Heard): Reading => {
   // What they want asked of somebody is an answer in words of its own.
   if (/^ask /iu.test(one.heard)) return { options: one.d.options.map(() => 0.005), ways: { own: 0.97, later: 0.005, over: 0.005, else: 0.005 } }
+  if (/^what did /iu.test(one.heard)) return { options: one.d.options.map(() => 0.005), ways: { own: 0.005, later: 0.005, over: 0.005, else: 0.97 } }
   const is = /^(?:no|không)\b/iu.test(one.heard) ? 1 : 0
   return { options: one.d.options.map((_, i) => (i === is ? 0.97 : 0.005)), ways: { own: 0.005, later: 0.005, over: 0.005, else: 0.005 } }
 }
@@ -133,6 +134,7 @@ describe('an order for a name that is none here, and sounds like one', () => {
     it.each([['What did you just tell Shaw?', 'What did you just tell Shop?'], ['How is Shah doing?', 'How is Shop doing?'], ["What's Shaw waiting for?", "What's Shop waiting for?"], ["Read me Mishap's question.", "Read me Shop's question."], ['And what about Shaw?', 'And what about Shop?']])('"%s" asks nobody "Shop?"', async (heard, is_) => {
       await about(); expect(await say(heard)).not.toBe('Shop?')
       expect(judged).toEqual([]); if (seen.length) expect(seen.at(-1)).toContain(is_)
+      if (seen.length) expect(seen.at(-1)).toContain('Your answer says its name, Shop.')
     })
     it.each(['Tell Shaw to hang the sign.', 'Ask Shah to hang the sign.', 'Can you ask Shaw to hang the sign?'])('an order goes there at once: "%s"', async (heard) => {
       await about(); wrote = '<say></say>'; picks = ['Shop']; order = 'Hang the sign.'
@@ -146,7 +148,42 @@ describe('an order for a name that is none here, and sounds like one', () => {
       await say('What did Shaw say?')
       expect(seen.at(-1)).toContain('What did Shaw say?')
     })
-    it('and with nobody spoken of before, it is asked', async () => { await four(); expect(await say('What is Shaw doing?')).toBe('Shop?') })
+    // "What was my last message to Shaw?" was answered with an older one, or with "Shop?" (2027-01-01).
+    it.each([['What is Shaw doing?', 'What is Shop doing?'], ['Is Shah done?', 'Is Shop done?'], ["What's Shaw waiting for?", "What's Shop waiting for?"], ['So what did Shaw do today?', 'what did Shop do today?'], ['Okay. And what did Shaw ask for?', 'what did Shop ask for?']])('and with nobody spoken of before, a question is about that one too, and the answer is to name it: "%s"', async (heard, meant) => {
+      await four(); wrote = '<say>Shop has the list.</say>'
+      expect(await say(heard)).toBe('Shop has the list.')
+      expect(judged).toHaveLength(1); expect(seen.at(-1)).toContain(meant); expect(seen.at(-1)).toMatch(/Your answer says its name, Shop/u)
+    })
+    it.each(['What was my last message to Shaw?', 'What was the last thing I told Shah?', "What's the latest message I sent to Shaw?", 'What did I last ask Shaw to do?', 'Tin nhắn cuối của tôi cho Shaw là gì?'])('what went to one is told from the record, with its name, and no model looks at the word: "%s"', async (heard) => {
+      for (const isOver of [false, true]) {
+        await four(); wrote = '<say></say>'
+        for (const message of ['Hang the sign.', 'Count the chairs.']) { picks = ['Shop']; order = message; await say(`Tell Shop to ${message[0]!.toLowerCase()}${message.slice(1)}`) }
+        if (isOver) { talk.line({ over: 'silence' }); clock += 600_000; talk.line({ touch: 'talk' }) }
+        judged = []; seen = []; wrote = '<say>I have no idea.</say>'
+        expect(await say(heard)).toMatch(/Shop.*count the chairs/iu)
+        expect([judged, seen]).toEqual([[], []])
+      }
+    })
+    // An order behind a question, or a word about telling somebody, is no question alone: with the name put in, the order would go by sound.
+    it.each([
+      "What's next? Tell Shaw to hang the sign.", 'Is Shaw done? Tell him to hang the sign.', 'Did you ask Shaw to hang the sign? If not, do it.', "Why don't you ask Shaw to hang the sign?", 'Is Shaw done, and if so have it hang the sign?', 'Is Shaw done, tell him to hang the sign.', 'Is Shaw done, and can it hang the sign?', 'Is Shaw done and can it hang the sign?',
+      'Did you tell Shaw about dinner?', 'Shaw làm xong chưa? Xong thì bảo nó treo bảng lên.',
+    ])('and where more than a question may be in it, the name is asked for: "%s"', async (heard) => {
+      await four(); wrote = '<say></say>'; picks = ['Shop']; order = 'Hang the sign.'
+      expect([await say(heard), devices.sends]).toEqual(['Shop?', []])
+    })
+    it('and where its question is before them, the answer is to name it too', async () => {
+      await four(); wrote = '<say>Shop has the list.</say>'
+      const shop = all[1]!, question = 'Hang the sign on the left?'
+      const d = decisions.add({ kind: 'ship', agent: shop.id, message: reader.write(shop, 'agent', question).n, question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1 } as Parameters<Decisions['add']>[0])
+      talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > 0)
+      seen = []; await say('What did Shaw say about the chairs?')
+      expect(seen.at(-1)).toContain('Your answer says its name, Shop.')
+    })
+    it.each(['Send my last message to Shaw.', 'Tell Shaw what my last message was.'])('and an order is taken for that one no sooner than before: "%s"', async (heard) => {
+      await four(); wrote = '<say></say>'; await say(heard)
+      expect(devices.sends).toEqual([])
+    })
   })
   // "Tell Shop to draft a sign." was asked back, as the recognizer had a doubt about "Shop".
   it('a name that is written right is not asked back for a doubt about it, and any other word is', async () => {
@@ -200,10 +237,9 @@ describe('an order for a name that is none here, and sounds like one', () => {
   })
 })
 describe('a question about a name that is none here, and sounds like one', () => {
-  it.each([['Rốp nhận được tin chưa?', 'Docs'], ['What did Jorge say?', 'Docs'], ['Xót đang làm gì vậy?', 'Shop'], ['Ga đơn cần thêm gì?', 'Garden'], ['Bay Keri vừa nói gì?', 'Bakery'], ['Is shock done?', 'Shop']])('"%s" with nobody spoken of is asked for as %s, and answered after a yes', async (heard, name) => {
-    await four(); expect(await say(heard)).toBe(`${name}?`)
-    seen = []; wrote = '<say>It has it since nine.</say>'
-    const said = await say(/[ăâđêôơưàảãáạ]/iu.test(heard) ? 'Ừ.' : 'Yes.')
+  it.each([['Rốp nhận được tin chưa?', 'Docs'], ['What did Jorge say?', 'Docs'], ['Xót đang làm gì vậy?', 'Shop'], ['Ga đơn cần thêm gì?', 'Garden'], ['Bay Keri vừa nói gì?', 'Bakery'], ['Is shock done?', 'Shop']])('"%s" with nobody spoken of is about %s, and answered at once', async (heard, name) => {
+    await four(); seen = []; wrote = '<say>It has it since nine.</say>'
+    const said = await say(heard)
     expect(said).not.toMatch(/\?|no agent/u); expect(said).toMatch(/\S/u); expect(got()).toEqual([])
     if (said === 'It has it since nine.') expect(seen.some((one) => one.includes(heard.replace(/Rốp|Jorge|Xót|Ga đơn|Bay Keri|shock/u, name)))).toBe(true)
   })

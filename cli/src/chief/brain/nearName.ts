@@ -2,11 +2,11 @@
  * A name that the recognizer wrote as something else: "Jorge", "Rốp" and "do" of Docs, "sót" of Shop, "ga đơn" of Garden, above all an English name in a sentence of Vietnamese. Chief said
  * that nobody is called so, or told of something else (2026-12-31). The recognizer was told the names, and wrote 3 of 42 right in Vietnamese with them as without. So where an agent's name
  * stands, code holds what is there against each name by its sound; whether it is that name or a word of its own ("bảo đọc lại") the talk's own model says, asked for one word; and
- * Chief asks "Docs?" and keeps what they had said: with a yes it is as if they had said it with that name. Nothing goes, and nothing is answered, by the sound alone.
+ * Chief asks "Docs?" and keeps what they had said: with a yes it is as if they had said it with that name. Nothing goes by the sound alone. What they only ask is answered at once, as of that one, with its name in the answer.
  */
 import { redact } from '../listen/redact.js'
 import type { ChiefAgent } from '../types.js'
-import { afterYes, asksToHear, isLedByAnswer, isNo, isOrder, isQuestion, isYes, isYesOrNo, plain, shares } from './heard.js'
+import { afterYes, asksToHear, asksTold, isLedByAnswer, isNo, isOrder, isQuestion, isYes, isYesOrNo, plain, shares } from './heard.js'
 import { whenIn } from './opening.js'
 import { holdsLimit } from './second.js'
 import { isItsName, mentioned, NAMED, namesOf, soundsLike, SURE } from './names.js'
@@ -98,6 +98,8 @@ const TOLD = [
 ]
 const ENGLISH = [
   ...TOLD,
+  // Only as a question: "Send my last message to Mia" is for whoever that is.
+  ...at(`^(?:(?:[Aa]nd|[Ss]o|[Oo]kay|[Cc]hief),? )?[Ww]hat(?:['’]s| is| was) (?:my|your|our|the) (?:very )?(?:last|latest|most recent) [a-z]+ (?:(?:that )?(?:I|you|we) (?:have |had )?[a-z]+ )?(?:to|for) `, LAST),
   // Not "send the list to Mia and Jo": who stands in an order is whom the agent shall write to.
   ...at(`^(?:[Aa]nd |[Ss]o )?(?:[Ww]hat about|[Hh]ow about|[Aa]ny(?:thing| [a-z]+)? from) `, LAST),
   ...at(START, `(?:['’]s|s) (?:questions?|messages?|answers?|news|work|report)${END}`),
@@ -106,6 +108,7 @@ const ENGLISH = [
 const NHO = at(`${START}(?:[Nn]hờ|[Bb]ảo|[Nn]hắn|[Nn]hắc|[Hh]ỏi|[Kk]êu|[Dd]ặn)(?: cho| với)? `, ',? ')
 const VIETNAMESE = [
   ...NHO,
+  ...at(`(?:cuối|cuối cùng|gần nhất|mới nhất|sau cùng)(?: (?:của )?[\\p{L}\\p{M}]+)?(?: (?:gửi|nhắn|đưa|bảo|dặn))? (?:cho|với|tới|đến) `, ` là gì${END}`),
   ...at('^(?:[Cc]hief,? )?', ` (?:đang|vừa|nhận được|nói|cần|hỏi|trả lời|viết|làm|xong|còn|có|chưa)${END}`),
 ]
 /** What in [heard] stands where a name does, is none, and sounds like one of theirs. */
@@ -211,6 +214,16 @@ export function actOf({ heard, word }: Pick<Near, 'heard' | 'word'>, isMore = fa
 /** They ask Chief about that one, and have it told and asked nothing: "What did you just tell Gordon?", and no "Ask Gordon whether it is done." */
 const OPENS_ASKING = /^(?:(?:and|so|okay|chief|but),? )?(?:what|when|where|which|who|why|how|did|does|do|is|are|was|were|has|any)(?: |['’])/iu
 export const isAskedOf = ({ heard, word }: Pick<Near, 'heard' | 'word'>): boolean => isQuestion(heard) && !isOrder(heard) && (OPENS_ASKING.test(heard.trim()) || ![...TOLD, ...NHO].some((way) => way.exec(heard)?.slice(1).some((one) => one.split(/ (?:and|or|và|hay|hoặc) /u).includes(word))))
+/** How a question is led in, and what may be an order behind it or beside it: "Is Shaw done, tell him to …" */
+const LED_IN = /^(?:(?:and|so|okay|ok|well|but|chief|vậy|thế|còn)[,.!]?\s+)+/iu, MORE = /[,.;:?!…]\s+\S|\s(?:and|then|so|if|but|rồi|thì|còn|nếu|và)\s/iu
+/** They ask of that one and no more, and nobody is told anything in it: with the name put in, no order can go by it. */
+export const isOnlyAsked = (near: Near): boolean => near.agents.length === 1 && !near.isTold && isQuestion(near.heard) && isAskedOf(near) && !MORE.test(near.heard.trim().replace(LED_IN, ''))
+  && ![...TOLD, ...NHO].some((way) => way.exec(near.heard)?.slice(1).some((one) => one.split(/ (?:and|or|và|hay|hoặc) /u).includes(near.word)))
+/** They ask what went to that one: an agent, as nobody else is told anything by Chief, and no look at the word is needed. */
+export function isOfWhatWent({ heard, word, isTold }: Near): boolean {
+  const told = asksTold(heard, [word])
+  return !isTold && told?.of !== undefined && !told.isHalfHeard
+}
 /** An order to one name, which nobody here has: "Tell George to water the pots." With nobody it is near to for sure they are asked whom to tell. "Tell Mia that the soup is hot" is no order to an agent. */
 const TO_STRANGER = ['[Tt]ell|[Aa]sk|[Rr]emind|[Gg]et', '[Nn]hờ|[Bb]ảo|[Nn]hắn|[Nn]hắc|[Kk]êu|[Dd]ặn'].map((verbs, i) => new RegExp(`^(?:(?:[Aa]nd|[Ss]o|[Tt]hen|[Oo]kay|[Pp]lease|[Cc]an you|[Cc]ould you),? )*(?:${verbs}) (\\p{Lu}[\\p{L}\\p{M}]+)${i ? ' (?!(?:là|rằng) )' : ',? to '}`, 'u'))
 export function toStranger(agents: ChiefAgent[], heard: string): Near | undefined {

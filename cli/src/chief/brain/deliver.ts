@@ -275,6 +275,8 @@ export interface Turn {
   toldNow?: Settled
   /** The model was told that a message of its held what they had put right. */
   putRight?: true
+  /** A name that nobody has in what they asked, and the agent it was taken for: the answer says whom it is about. */
+  misheard?: { as: string; agent: string }
   /** Their order as the model first wrote it, which said no more than "them" of what another agent had: it is asked for the thing by its name. */
   lacks?: { of: string; to: string[] }
   /** What the reader made of their words to a question of Chief's own, where it had said nothing in time before. */
