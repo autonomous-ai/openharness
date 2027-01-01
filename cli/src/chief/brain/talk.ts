@@ -37,10 +37,11 @@ import { newCode } from './offerMark.js'
 import { isBareYes, isUnsure, type Again, type Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
 import { handsTo } from './hands.js'
-import { asksThem, afterYes, clauses, isShaky, sendsOff, thinksAloud, asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, beginsNo, breaksOff, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isBareHum, isHum, isNo, isNoRetry, isNoise, isNote, isOrder, isQuestion, isRetry, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, type Tongue, tongueOf, wantsMore, wantsQuiet, namesAThing, asksForIt, stopsShort, saysStop, leavesAsIs } from './heard.js'
+import { asksThem, afterYes, clauses, isShaky, sendsOff, thinksAloud, asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, beginsNo, breaksOff, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isBareHum, isHum, isNo, isNoRetry, isNoise, isNote, isOrder, isQuestion, isRetry, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, type Tongue, tongueOf, wantsMore, wantsQuiet, namesAThing, asksForIt, stopsShort, saysStop, leavesAsIs, saysTheOther } from './heard.js'
 import { asSaid, bareWords, callsChief, callsEm, withJoin } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn, onlyNames as isOnlyOf, yourComputer } from './names.js'
+import { picksOne } from './choice.js'
 import { matterOf } from './matter.js'
 import { pointsAt } from './thatOne.js'
 import { asksOwn } from './plain.js'
@@ -1044,7 +1045,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       asked = lapsed.asks === undefined ? undefined : stillOpen
     }
     // "The other one?" is of what is being talked of: another question that Chief had put in behind its answer lies there no more (matter.ts).
-    const ofIts = !isSince && pointsAt(whole ?? heard) ? talk.matterOf({ heard, whole })?.decision : undefined
+    const words_ = whole ?? heard, points = pointsAt(words_) !== undefined, mayBe = points || (!last?.second && (asksView(words_) || saysTheOther(words_) || !isQuestion(words_))), its_ = !isSince && mayBe ? talk.matterOf({ heard, whole })?.decision : undefined
+    // So is what they pick of it, or would have Chief pick: told only in Chief's own words it was never the one asked, and "The dice then." went nowhere (2027-01-01).
+    const open_ = its_ === undefined || points || asksView(words_) || saysTheOther(words_) ? undefined : talk.decisions.get(its_), ofIts = open_ && (!picksOne(open_, words_) || (asked !== undefined && picksOne(asked, words_))) ? undefined : its_
     if (ofIts !== undefined && ofIts !== asked?.id && !putsOwn(last)) {
       talk.table = { id: ofIts, at: talk.now() }
       asked = talk.onTable()

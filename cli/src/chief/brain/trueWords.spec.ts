@@ -6,7 +6,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, readsSent } from './testing/fakes.js'
-import { givesView, hasItNow, tellsWhatWent, type Went } from './trueWords.js'
+import { givesView, hasItNow, tellsWhatWent, type Went, settlesOn } from './trueWords.js'
 
 const AT = new Date(2027, 0, 1, 10, 5).getTime(), TICKETS = ['One family ticket covering five guests.', 'A wristband per guest.']
 const went = (who: string, words: string, after = 0, isThere = true): Went => ({ who, went: words, at: AT + after * 60_000, ago: 5 * 60_000, isThere })
@@ -135,4 +135,10 @@ describe('in the talk, where the judge takes all of it for a claim', () => {
     asks = 0; says = [HAS, 'Something else.']
     expect(await say(OF_BOOK)).not.toContain(HAS)
   })
+})
+
+describe('a sentence that settles an open question sounds as if its agent had it', () => {
+  const OPTIONS = ['The tall ladder', 'The dice close up', 'Ảnh cận hoa lan']
+  it.each(['The dice close up it is.', 'The dice it is!', 'Going with the dice.', "We'll go with the tall ladder.", 'Okay, the dice.', 'The ladder, then.', 'Great, the tall ladder then.', 'Vậy là ảnh hoa lan.', 'Chốt ảnh cận hoa lan.', 'Được, ảnh hoa lan nhé.'])('"%s"', (one) => { expect(settlesOn(one, OPTIONS)).toBe(true) })
+  it.each(['The dice close up is sharper.', 'The dice, then?', 'The dice close up.', 'Tomorrow it is.', 'Okay.', 'It is the ladder that costs more.', 'Window asks about the dice.', 'Then it waits for you.', 'Ảnh hoa lan nét hơn.'])('not "%s"', (one) => { expect(settlesOn(one, OPTIONS)).toBe(false) })
 })

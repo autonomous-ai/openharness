@@ -147,7 +147,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    ("Yes, read me Shop's question."), and what they picked themselves ("both", "all of them") still come behind it.
    Only that an agent goes against their own word comes behind the first answer. "And the other one?" is then of what was spoken of (`isOfAnswer` in `brain/talk/byList.ts`).
    What is being talked of is known in one place (`matterOf` in `brain/matter.ts`): whose it is, and which question of theirs, with a card or without one, from their words and what
-   they were answered, and never from what Chief put in by itself. "That deadline", "it" and "the other one" are read from there. While a matter is talked of, which agent they mean is asked only of an order (`asksOnlyWhom` in `brain/speech.ts`).
+   they were answered, and never from what Chief put in by itself. "That deadline", "it" and "the other one" are read from there. Where they pick one of its options (`picksOne` in `brain/choice.ts`), or ask which one Chief would take, that question is the one they were asked, though Chief had told of it in its own words only. While a matter is talked of, which agent they mean is asked only of an order (`asksOnlyWhom` in `brain/speech.ts`).
    Beside a question stands all that the agent it is of wrote last (`lastOf` in `brain/beside.ts`), so that Chief does not say that it has not said what is there. Before it says so in any words,
    code looks in what that agent wrote before (`further`). Where they want to hear the question of an agent that has no card, or none yet, what it asked them lately stands there with all
    that was said since (`askedBy`), and what they answered already is told as answered: of two things it had asked its last word was of the first, and they heard that it had asked nothing.
@@ -1767,7 +1767,7 @@ An answer goes to the question it was given to, or nowhere. It never goes into a
   it.", "I'd rather Shop wrote it" as "I'd rather you wrote it.", once the judge of orders has said that it is one. "Can Garden read Spanish?" is a question.
 - **What is asked back names both** (`saidBackTo` in `brain/speech.ts`): what the answer is for, and whom it goes to: "Navy for the night train cover, to Shop?"
 - **Nothing sounds as if it had gone before it has** (`soundsGone` in `brain/talk/says.ts`): where Chief's own question to send is open and the model says "Docs it
-  is: a lunch invitation.", they hear "Shall I send it to Docs?" in its place, and a yes to that sends it. The second time it is "Nothing went to Docs yet."
+  is: a lunch invitation.", they hear "Shall I send it to Docs?" in its place, and a yes to that sends it. The second time it is "Nothing went to Docs yet." "The dice it is.", "Going with the dice." and "Okay, the dice." (`settlesOn` in `brain/trueWords.ts`) are never said while nothing went: they are asked whether to tell the agent.
 - **A question that has its answer** is not read out as if it waited, for an hour: "Bakery has your answer: oat cookies."
 - **Where it is held to it:** on the agent's own computer, right before a key is typed (`cable/chiefAnswer.ts`), with its agents, its
   conversation and its screen read again there. That computer needs no Pro, no dial and no open window: its devices process starts as the

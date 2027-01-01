@@ -86,6 +86,12 @@ const isPartOf = (told: string, went: string): boolean => { const [says, its] = 
 const ASKS_WHICH = /^(?:(?:so|and|but|ok|okay|well) )*(?:which (?:\p{L}+ )?(?:would|(?:is|s|looks|sounds|works|feels|seems) (?:\p{L}+ )?(?:better|best|\p{L}{2,}(?<!ev|nev|oth|und|aft|ov)er)|(?:do|would|should) (?:you|i|we) (?:prefer|recommend|suggest|take|pick|choose))|what (?:would|do) you (?:take|pick|do|choose|recommend|suggest|prefer|think)|what (?:would|s|is) (?:be )?(?:better|best|easier|cheaper|nicer|simpler|faster|safer))(?= |$)/u
 /** "Green it is.", "The painter one, then.", "The fence goes blue.", "It is booked.": that sounds as if it was taken. */
 const TAKEN = /(?:^| )(?:then|it is|it s|noted|done|ok|okay|set|made|put|sent|told|paid|chosen|taken|took|(?:has|have|had)(?! to )|live|out|they|under way|in place|on order|used|it will be|is in|on it|on its way|on the way|starts?|stops?|stays?|goes?|going|gone|getting|now|i|we|let|lets|ve|ll|\p{L}{3,}(?:ed|ing))(?= |$)/u
+const SETTLES = /(?:^| )(?:it is|then|goes|(?:going|go|we go|ll go|ll take|ll use|taking|using) (?:with|for)?|settled|chosen|chốt|lấy|chọn|theo|dùng|vậy (?:là|thì)|thế (?:là|thì)|nhé|nha)(?= |$)|^(?:ok|okay|alright|all right|right|sure|got it|great|perfect|good|được|vâng|dạ|rồi|ừ)(?= )/u
+/** "The dice it is.", "Going with the dice.", "Okay, the dice.": an open question is settled with one of its [options], and nothing else is said. It sounds as if the agent had it. */
+export const settlesOn = (one: string, options: readonly string[]): boolean => {
+  const said = plain(one), its = content(said.replace(new RegExp(SETTLES.source, 'gu'), ' '))
+  return !one.trim().endsWith('?') && SETTLES.test(said) && its.length > 0 && options.some((option) => { const own = new Set(content(option)); return its.every((word) => own.has(word)) })
+}
 /** [one] is the pick, with its reason or without, to who asks which would be better: no word of it is that it was taken. [names]: the agents'. */
 export const givesView = (one: string, heard: string, options: readonly string[], names: readonly string[]): boolean => {
   const said = plain(one), its = new Set(content(one.split(/[,;]? (?:since|because|as|so|for) /iu)[0]!))
