@@ -577,6 +577,8 @@ export interface Turns {
   ofOrder(turn: Answering, d: Decision): string[] | undefined
   /** Whom Chief has just told something, where nothing was asked since and these words name nobody: they are of that first, and not of what waits. */
   justTold(turn: Answering): string[] | undefined
+  /** [words] only stop, right behind what went and cannot be taken back, and the question of another that came with it is not about a stop: they are to what went. */
+  stopsForGood(turn: Answering, words: string): boolean
   /** They are asked whether it is for those. */
   askBehind(turn: Answering, agents: string[]): Promise<void>
   stayOn(): void

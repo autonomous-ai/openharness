@@ -19,13 +19,17 @@ beforeEach(async () => {
   falcon = reader.add('Falcon'); harbor = reader.add('Harbor')
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices })
+  await open(book)
+})
+/** [whom]: the judge of whom they speak to. */
+const open = async (book: Book, whom?: () => Promise<number>): Promise<void> => {
   talk = openTalk({
-    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {},
+    ...(whom && { whom }), book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {},
     session: { ask: async (text) => { given.push(text); const doing = does; does = undefined; await doing?.(); return { text: written(says, text), tokens: 1 } }, close: async () => {} },
     report: async () => { if (readsMs) await new Promise((done) => setTimeout(done, readsMs)); return { text: wrote ?? '{"done":"no","said":""}', ms: 1 } },
   })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
-})
+}
 afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
 let voices = 0
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
@@ -237,6 +241,53 @@ describe('the answer to what Chief asked for them', () => {
     expect(devices.sends).toHaveLength(1)
     await heardAll(); await pass(1_000)
     expect(await say('Stop!')).toMatch(then)
+  })
+  /** Falcon got their yes to [question], and Harbor's question came behind it in one breath. */
+  const wentAndAsked = async (question: string, option: string, next = 'Should I print the menu?', options = ['Print it', 'Wait with it']): Promise<void> => {
+    for (const [agent, asks, all] of [[falcon, question, [option, 'Keep them']], [harbor, next, options]] as const) {
+      decisions.add({ kind: 'ship', agent: agent.id, message: reader.write(agent, 'agent', asks).n, question: asks, options: [...all], facts: [], spoken: asks, pick: 0, why: '', yes: 0, no: 1 } as Parameters<Decisions['add']>[0])
+    }
+    const first = decisions.open().find((d) => d.agent === falcon.id)!
+    talk.line({ touch: 'next', decision: first.id }); await pass(50); await heardAll()
+    await say('Yes.'); if (!devices.sends.length) { await heardAll(); await say('Yes.') }
+    expect(devices.sends).toHaveLength(1)
+    await heardAll(); await pass(1_000)
+    if (!devices.clips.at(-1)!.text.includes(next)) { talk.line({ touch: 'next', decision: decisions.open()[0]!.id }); await pass(50); await heardAll(); await pass(1_000) }
+    expect(devices.clips.at(-1)!.text).toContain(next)
+  }
+  // "Shall I tell Falcon: stop?", and the delete ran on (2027-01-02).
+  it.each(['Stop!', 'No, stop.', 'Stop it!', 'Dừng lại.'].flatMap((words) => [undefined, 6, -3.7].map((odds) => [words, odds] as const)))('"%s" stops what cannot be taken back with the question of another before them too, and that one is asked again (the judge: %s)', async (words, odds) => {
+    if (odds !== undefined) { await talk.close(); await open(new Book(folder()), async () => (devices.sends.length === 1 ? odds : 6)) }
+    await wentAndAsked('Should I delete the old maps?', 'Delete them')
+    const from = devices.clips.length
+    await say(words); await heardAll(); await pass(3_000)
+    expect(devices.sends.map(({ agentId }) => agentId)).toEqual([falcon.id, falcon.id])
+    expect(clips(from)).toMatch(/(?:told Falcon to stop|nhắn Falcon dừng lại)\..*Should I print the menu\?/)
+    await say('Yes.')
+    expect(devices.sends.at(-1)!.agentId).toBe(harbor.id)
+  })
+  it('but not one that went long before the question was put', async () => {
+    await wentAndAsked('Should I delete the old maps?', 'Delete them')
+    await over(); await pass(40 * 60_000)
+    talk.line({ touch: 'next', decision: decisions.open()[0]!.id }); await pass(50); await heardAll(); await pass(1_000)
+    expect(await say('Stop!')).not.toContain('Falcon')
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('where they are asked first, the question behind it comes again too, and their yes to that goes', async () => {
+    await wentAndAsked('Should I delete the old maps?', 'Delete them')
+    talk.line({ heard: { id: 'shaky', text: 'Stop!', unsure: ['Stop!'] } }); await pass(1_000)
+    expect(devices.clips.at(-1)!.text).toMatch(/Stop Falcon\?$/)
+    // Of words made out unsurely it may be read back once more.
+    let then = ''
+    for (let n = 0; n < 2 && devices.sends.length < 2; n++) { await heardAll(); then = await say('Yes.') }
+    expect(then).toContain('Should I print the menu?')
+    await heardAll(); await say('Yes.')
+    expect(devices.sends.map(({ agentId }) => agentId)).toEqual([falcon.id, falcon.id, harbor.id])
+  })
+  it.each([['an everyday act', 'Should I print the map?', 'Print it', undefined, undefined], ['it is an answer to that question', 'Should I delete the old maps?', 'Delete them', 'Should I stop the press?', ['Stop it', 'Let it run']]] as const)('and not where it is for that question: %s', async (_, question, option, next, options) => {
+    await wentAndAsked(question, option, next, options && [...options])
+    await say('Stop!')
+    expect(devices.sends.filter(({ agentId }) => agentId === falcon.id)).toHaveLength(1)
   })
   it('"Wait." long after is no more to what Chief had said', async () => {
     says = 'Harbor is fine.'; await say('How is Harbor?'); await heardAll(); await pass(20_000)

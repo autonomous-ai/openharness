@@ -198,6 +198,7 @@ const TELLS_NONE = /^(?:(?:no|oh|wait|actually|please|không|khoan|thôi) )*(?:d
 export interface ByCode {
   ofOrder: Talking['ofOrder']
   justTold: Talking['justTold']
+  stopsForGood: Talking['stopsForGood']
   askBehind: Talking['askBehind']
   /** What of Chief's last words they point at (thatOne.ts). */
   pointsOf(turn: Answering): number[] | 'last' | 'which' | 'went' | undefined
@@ -768,6 +769,16 @@ export function openByCode(talk: Talking): ByCode {
       const isLeft = at < 0 && words.every((its) => isNo(plain(its).split(' ')[0]!) || isResting(its))
       return d !== undefined && !isLeft && lastingIn(d, at < 0 ? d.yes : at) !== undefined
     })
+  }
+  /** What went by the last that they said themselves: a question that Chief puts behind it is an exchange of its own. */
+  const wentLast = (): Exchange | undefined => byTime().findLast(({ heard }) => heard !== '')
+  const stopsForGood: Talking['stopsForGood'] = (turn, words) => {
+    const { asked, stands: { offer, crowd, opens, later, leaves } } = turn, last = wentLast()
+    if (!asked || turn.second || offer || crowd || opens || later || leaves || talk.saidLast?.isNews || !stopsThat(words) || !last?.sent?.length || !lasts(last)) return false
+    // "Should I stop the press?" is answered by it.
+    if (optionOf(asked.options, words) !== undefined || [asked.question, asked.spoken, ...asked.options].some((one) => /(?:^| )(?:stop|dừng|ngừng)/u.test(plain(one)))) return false
+    // The question may take a while to be heard out. Put to them later, by itself, it is the one they stop.
+    return turn.from - Math.max(orderedAt(), talk.saidLast?.at ?? 0) < STOP_MS && turn.from - orderedAt() < 3 * STOP_MS
   }
   /** "Stop.", "Yes, stop it." or "Stop Falcon." to "Stop Falcon?" is a yes to it: taken for "enough", it left Falcon at work (2027-01-02). */
   const saysToStop = ({ stands: { offer, crowd } }: Answering, heard: string): boolean => {
@@ -1907,6 +1918,16 @@ export function openByCode(talk: Talking): ByCode {
       turn.whole = whole
       turn.heard = 'Yes.'
       return await byCode(turn)
+    }
+    if (isTheirs && asked && stopsForGood(turn, whole)) {
+      const { sent } = wentLast()!, gone = [...new Set(sent!.filter((one) => one.ok).map(({ agent }) => agent))]
+      turn.isStop = true
+      if (await howToStop(turn) === 'others') return isRooms(turn, did)
+      const stop = gone.length ? await stops(turn, gone, sent!.map(({ id }) => id)) : undefined
+      if (stop) {
+        if (!stop.stands) talk.queue = [asked.id, ...talk.queue.filter((id) => id !== asked.id)]
+        return did('they stop what cannot be taken back, and the question behind it is asked again', () => talk.finish(turn, stop.said, { ...stop.stands, ...(stop.stands && { asks: asked.id }), ...(stop.stands?.offer && { offer: { ...stop.stands.offer, goesOn: true as const } }), goesOn: true }))
+      }
     }
     const hushed = isTheirs ? hushes(turn, whole) : undefined
     // "Wait." to what Chief is saying: the model had it, and might have passed it on.
@@ -3176,5 +3197,5 @@ export function openByCode(talk: Talking): ByCode {
     return text === undefined ? undefined : { text }
   }
 
-  return { likely, isTheirAnswer, apart, answersBehind, known, isAt, pointsOf, saidOfOne, thenElse, pageSays, freshOf, whoWaits, whatDecided, wantsMode, whoseWish, ofOrder, justTold, askBehind, byCode }
+  return { likely, isTheirAnswer, apart, answersBehind, known, isAt, pointsOf, saidOfOne, thenElse, pageSays, freshOf, whoWaits, whatDecided, wantsMode, whoseWish, ofOrder, justTold, stopsForGood, askBehind, byCode }
 }
