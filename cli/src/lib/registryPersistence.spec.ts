@@ -84,7 +84,7 @@ vi.mock('node:fs/promises', async original => {
 })
 
 import { RegistryWriteQueue, prepareRegistryImage, registryFileLock } from './registryPersistence.js'
-import { RENAME_TRIES } from './secureState.js'
+import { RENAME_TRIES, RENAME_WAIT_MS } from './secureState.js'
 let directory: string, lock: string, owner: string
 const deferred = () => {
   let resolve!: () => void
@@ -640,10 +640,80 @@ describe('an image whose temporary Windows still holds', () => {
 
   it('a discard after a refused publish leaves the publish\'s error the one thrown', async () => {
     const prepared = await prepareRegistryImage(file(), '[]', deadline())
-    interleave.rename = from => { if (imageTemporary(from)) throw refused() }
+    // Not one Windows answers for a moment, which a publish there is asked again after.
+    interleave.rename = from => { if (imageTemporary(from)) throw Object.assign(new Error('refused'), { code: 'EIO' }) }
     // As registry.ts saves: a failed publish discards the image, then throws what failed it.
     const save = async () => { try { prepared.publish() } catch (error) { await prepared.discard(); throw error } }
-    await expect(save()).rejects.toMatchObject({ code: 'EACCES' })
+    await expect(save()).rejects.toMatchObject({ code: 'EIO' })
     expect(temporaries()).toHaveLength(1)
+  })
+})
+
+describe('a rename over the registry that is refused (#6500)', () => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  const on = (value: NodeJS.Platform) => { Object.defineProperty(process, 'platform', { ...platform, value }) }
+  let file: string, renames: number
+  const refuse = (code: string) => {
+    interleave.rename = (_from, to) => { if (to === file) { renames++; throw Object.assign(new Error('held'), { code }) } }
+  }
+  beforeEach(() => { file = join(directory, 'registry.json'); renames = 0 })
+  afterEach(() => { Object.defineProperty(process, 'platform', platform) })
+
+  it('on Windows asks for another try only while one can end before the deadline, then throws the refusal', async () => {
+    const limit = deadline(), prepared = await prepareRegistryImage(file, '[]', limit)
+    refuse('EPERM')
+    on('win32')
+    expect(prepared.publish()).toBe(false)
+    vi.spyOn(performance, 'now').mockReturnValue(limit.expires - RENAME_WAIT_MS)
+    expect(() => prepared.publish()).toThrow(expect.objectContaining({ code: 'EPERM' }))
+    expect(renames).toBe(2)
+  })
+
+  const temporaries = () => readdirSync(directory).filter(name => name.endsWith('.tmp'))
+
+  it('renames the newest image, written again only when it differs, the older one gone', async () => {
+    const prepared = await prepareRegistryImage(file, '[1]', deadline())
+    let written = 0
+    interleave.phase = async (_path, at) => { if (at === 'write') written++ }
+    await prepared.rewrite('[1]')
+    expect(written).toBe(0)
+    await prepared.rewrite('[2]')
+    expect(written).toBe(1)
+    expect(temporaries()).toHaveLength(1)
+    expect(prepared.publish()).toBe(true)
+    expect(readFileSync(file, 'utf8')).toBe('[2]')
+    expect(temporaries()).toEqual([])
+  })
+
+  it('has one count of tries however often its image is written again', async () => {
+    // Ten flushed images: how fast this machine's disk is never ends them.
+    const prepared = await prepareRegistryImage(file, '[0]', deadline(Infinity))
+    refuse('EPERM')
+    on('win32')
+    for (let tried = 1; tried < RENAME_TRIES; tried++) {
+      expect(prepared.publish()).toBe(false)
+      // Windows' folder checks are not this test's.
+      on(platform.value)
+      await prepared.rewrite(`[${tried}]`)
+      on('win32')
+    }
+    expect(() => prepared.publish()).toThrow(expect.objectContaining({ code: 'EPERM' }))
+    expect(renames).toBe(RENAME_TRIES)
+  })
+
+  it('an image that cannot be written again fails by its own error, and none is left behind', async () => {
+    const prepared = await prepareRegistryImage(file, '[1]', deadline())
+    interleave.phase = async (_path, at) => { if (at === 'write') throw Object.assign(new Error('full'), { code: 'ENOSPC' }) }
+    await expect(prepared.rewrite('[2]')).rejects.toMatchObject({ code: 'ENOSPC' })
+    await prepared.discard()
+    expect(temporaries()).toEqual([])
+  })
+
+  it.each([['darwin', 'EPERM'], ['linux', 'EBUSY'], ['win32', 'EIO']] as const)('on %s a refusal with %s is final', async (platform, code) => {
+    const prepared = await prepareRegistryImage(file, '[]', deadline())
+    refuse(code)
+    on(platform)
+    expect(() => prepared.publish()).toThrow(expect.objectContaining({ code }))
+    expect(renames).toBe(1)
   })
 })

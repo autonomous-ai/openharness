@@ -4,14 +4,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { registry as Registry } from './registry.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+import { RENAME_WAIT_MS } from './secureState.js'
 
-const io = vi.hoisted(() => ({ file: '', namesPublished: false, failDirectorySync: false,
+const io = vi.hoisted(() => ({ file: '', namesPublished: false, failDirectorySync: false, refuse: undefined as undefined | (() => void),
   publications: [] as string[], read: undefined as undefined | (() => Promise<void>),
   prepare: undefined as undefined | (() => Promise<void>) }))
 vi.mock('node:fs', async original => {
   const actual = await original<typeof import('node:fs')>()
   return { ...actual,
     renameSync: (...args: Parameters<typeof actual.renameSync>) => {
+      if (String(args[1]) === io.file) io.refuse?.()
       actual.renameSync(...args)
       if (String(args[1]) === io.file) {
         io.publications.push(actual.readFileSync(io.file, 'utf8'))
@@ -199,4 +201,66 @@ it('still refuses malformed names when no local rename is pending', async () => 
     expect(String(failure)).not.toContain(invalid)
     expect(io.publications).toEqual([])
   } finally { writeFileSync(io.file, before) }
+})
+
+/** [write], whose first rename over the names file Windows refuses, another program holding it: [during] runs in its wait. */
+async function refusedOnce<T>(write: () => Promise<T>, during: () => void): Promise<T> {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  const timers = deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS, { hold: [RENAME_WAIT_MS] })
+  const refused = new Promise<void>(resolve => {
+    io.refuse = () => {
+      io.refuse = undefined
+      resolve()
+      throw Object.assign(new Error('EBUSY: fixture, rename'), { code: 'EBUSY' })
+    }
+  })
+  Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+  try {
+    const pending = track(write())
+    // By the next turn of the event loop the write waits; one that failed instead throws here.
+    await within(Promise.race([pending, refused.then(() => new Promise(resolve => setImmediate(resolve)))]), 'refused names rename')
+    expect(io.publications).toEqual([])
+    during()
+    timers.fire(RENAME_WAIT_MS)
+    // Only that wait was the test's: a refusal by this machine's own scanner waits on the host's clock.
+    deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS)
+    return await pending
+  } finally { Object.defineProperty(process, 'platform', platform); io.refuse = undefined }
+}
+
+// Windows refuses a rename over a file another program holds, for a moment (#6500).
+it('saves a name once the names file is let go', async () => {
+  expect(await refusedOnce(() => registry!.rename(ID, 'Second name'), () => {})).not.toBeNull()
+  expect(names()).toEqual({ [ID]: 'Second name' })
+  expect(io.publications).toHaveLength(1)
+})
+
+it('saves once a name and another that came while the names file was held', async () => {
+  await refusedOnce(() => registry!.rename(ID, 'Second name'), () => registry!.inheritName(ID, 'next-session'))
+  await registry!.flush()
+  expect(names()).toEqual({ [ID]: 'Second name', 'next-session': CHOSEN })
+  expect(io.publications).toHaveLength(1)
+})
+
+it('refuses a name whose authority ended while the names file was held', async () => {
+  let current = true
+  await expect(refusedOnce(() => registry!.rename(ID, 'Second name', { current: () => current }), () => { current = false })).rejects.toThrow('owner')
+  expect(names()).toEqual({ [ID]: CHOSEN })
+  expect(io.publications).toEqual([])
+})
+
+it.each<[string, () => void, Record<string, string>]>([
+  ['a name inherited', () => registry!.inheritName(ID, 'next-session'), { [ID]: 'Second name', peer: 'Peer name', 'next-session': CHOSEN }],
+  ['another name deleted', () => { void track(registry!.deleteSavedNames(['peer'])) }, { [ID]: 'Second name' }],
+  // The later word: the rename must not bring the name back.
+  ['the same name deleted', () => { void track(registry!.deleteSavedNames([ID])) }, { peer: 'Peer name' }],
+  // The names have no lock: another process writes its own over them at any time.
+  ['a name another process saved', () => writeFileSync(io.file, JSON.stringify({ [ID]: CHOSEN, peer: 'Peer name', other: 'Other name' }, null, 2)),
+    { [ID]: 'Second name', peer: 'Peer name', other: 'Other name' }],
+])('%s while the names file was held is in the file renamed over it', async (_what, during, want) => {
+  writeFileSync(io.file, JSON.stringify({ [ID]: CHOSEN, peer: 'Peer name' }, null, 2))
+  await refusedOnce(() => registry!.rename(ID, 'Second name'), during)
+  expect(JSON.parse(io.publications[0]!)).toEqual(want)
+  await registry!.flush()
+  expect(names()).toEqual(want)
 })
