@@ -368,6 +368,72 @@ describe('between Talk and the model', () => {
         expect(logged).toEqual([])
       })
 
+      it('each call has one line of numbers, also the one whose answer nobody hears', async () => {
+        const calls: string[] = [], at = (server: Server): string => `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+        const told = await openDoor({ baseUrl: at(model), instead: { baseUrl: at(ours), model: 'our own' }, isPlain: () => false, log: () => {}, calls: (line) => calls.push(line), lateMs: 400, besideMs: 100 })
+        const say = async (): Promise<string> => (await fetch(`${told.url}/v1/messages`, { method: 'POST', headers: { [PASS]: told.pass }, body: JSON.stringify(asked) })).text()
+        const used = (kept: number, anew: number): string => event('message_delta', { delta: { stop_reason: 'end_turn' }, usage: { cache_read_input_tokens: kept, input_tokens: anew, cache_creation_input_tokens: 2, output_tokens: 9 } }) + event('message_stop')
+        ours.removeAllListeners('request')
+        // It is stopped once its first sentence is there, and so before it tells of its tokens.
+        ours.on('request', (request, response) => { request.resume(); response.writeHead(200, STREAM); response.write(event('message_start', { message: { usage: { input_tokens: 0, output_tokens: 0 } } }) + TEXT + says('<say>Ours. It')) })
+        const all = BEGINS + TEXT + says('<say>The lamp is on.</say>') + used(20_000, 498)
+        answers = (_, response) => { response.writeHead(200, STREAM); for (let n = 0; n < all.length; n += 40) response.write(all.slice(n, n + 40)); response.end() }
+        expect(await say()).toBe(all)
+        await expect.poll(() => calls.length).toBe(2)
+        const shape = (): string[] => calls.map((line) => line.replace(/(first|ms)=\d+/g, '$1=N')).sort()
+        expect(shape()).toEqual(['door: call server=first first=N kept=20000 anew=500 written=9 ms=N done', 'door: call server=second first=N kept=- anew=- written=- ms=N stopped'])
+        // Slow, it is stopped with no word; and one that refuses has its line too.
+        calls.length = 0
+        answers = () => {}
+        ours.removeAllListeners('request')
+        ours.on('request', (request, response) => { request.resume(); response.writeHead(200, STREAM).end(BEGINS + TEXT + says('<say>Ours.</say>') + used(0, 26_998)) })
+        expect(await say()).toContain('Ours.')
+        await expect.poll(() => calls.length).toBe(2)
+        expect(shape()).toEqual(['door: call server=first first=- kept=- anew=- written=- ms=N stopped', 'door: call server=second first=N kept=0 anew=27000 written=9 ms=N done'])
+        calls.length = 0
+        answers = (_, response) => { response.writeHead(503).end('The lamp is off.') }
+        await say()
+        await expect.poll(() => calls.length).toBe(2)
+        expect(shape()[0]).toBe('door: call server=first first=- kept=- anew=- written=- ms=N failed')
+        expect(calls.join()).not.toMatch(/lamp|Ours/)
+        await told.close()
+      })
+
+      const START = event('message_start', { message: { usage: { input_tokens: 27_000, cache_read_input_tokens: 0, output_tokens: 1 } } }), SAID = TEXT + says('<say>Yes.</say>')
+      const last = (usage: object): string => event('message_delta', { delta: { stop_reason: 'end_turn' }, usage })
+      it.each<[string, number, string, string]>([
+        ['ends whole', 200, START + SAID + last({ cache_read_input_tokens: 26_000, input_tokens: 1_000, output_tokens: 4 }) + event('message_stop'), 'first=N kept=26000 anew=1000 written=4 ms=N done'],
+        ['tells its tokens at the start, and nothing in their place at the end', 200, START + SAID + last({ cache_read_input_tokens: null, output_tokens: 4 }) + event('message_stop'), 'first=N kept=0 anew=27000 written=4 ms=N done'],
+        ['says nothing of what it kept', 200, BEGINS + SAID + last({ input_tokens: 27_000, output_tokens: 4 }) + event('message_stop'), 'first=N kept=- anew=27000 written=4 ms=N done'],
+        ['breaks off behind its first sentence', 200, START + SAID, 'first=N kept=- anew=- written=- ms=N failed'],
+        ['fails behind its first sentence', 200, START + SAID + event('error', { error: { type: 'overloaded_error' } }), 'first=N kept=- anew=- written=- ms=N failed'],
+        ['fails before its first word', 200, START + event('error', { error: { type: 'overloaded_error' } }), 'first=- kept=- anew=- written=- ms=N failed'],
+        ['has nothing in it', 200, '', 'first=- kept=- anew=- written=- ms=N failed'],
+        ['is refused', 529, event('error', { error: { type: 'overloaded_error' } }), 'first=- kept=- anew=- written=- ms=N failed'],
+      ])('the line of a call that %s', async (_, status, text, line) => {
+        const calls: string[] = [], told = await openDoor({ baseUrl: `http://127.0.0.1:${(model.address() as AddressInfo).port}`, isPlain: () => false, log: () => {}, calls: (its) => calls.push(its) })
+        answers = (_request, response) => { response.writeHead(status, STREAM).end(text) }
+        await fetch(`${told.url}/v1/messages`, { method: 'POST', headers: { [PASS]: told.pass }, body: JSON.stringify(asked) }).then((its) => its.text()).catch(() => {})
+        await expect.poll(() => calls.length).toBe(1)
+        expect(calls[0]!.replace(/(first|ms)=\d+/g, '$1=N')).toBe(`door: call server=first ${line}`)
+        await told.close()
+      })
+
+      it('a call has its line too where they go on speaking and nobody reads its answer any more', async () => {
+        const calls: string[] = [], at = (server: Server): string => `http://127.0.0.1:${(server.address() as AddressInfo).port}`, over = new AbortController()
+        const told = await openDoor({ baseUrl: at(model), instead: { baseUrl: at(ours), model: 'our own' }, isPlain: () => false, log: () => {}, calls: (its) => calls.push(its), lateMs: 2_000, besideMs: 1_000 })
+        let isThere = false
+        ours.removeAllListeners('request')
+        ours.on('request', (request, response) => { request.resume(); response.writeHead(200, STREAM); response.write(BEGINS + TEXT + says('<say>Ours. It'), () => { isThere = true }) })
+        const said = fetch(`${told.url}/v1/messages`, { method: 'POST', headers: { [PASS]: told.pass }, body: JSON.stringify(asked), signal: over.signal }).catch(() => 'stopped')
+        await expect.poll(() => isThere && late.length).toBe(1)
+        await new Promise((done) => setTimeout(done, 50))
+        over.abort()
+        expect(await said).toBe('stopped')
+        await expect.poll(() => calls.map((its) => its.replace(/(first|ms)=\d+/g, '$1=N')).sort()).toEqual(['door: call server=first first=- kept=- anew=- written=- ms=N stopped', 'door: call server=second first=N kept=- anew=- written=- ms=N stopped'])
+        await told.close()
+      })
+
       it('nobody else counts once its first word is there', async () => {
         answers = (_, response) => { response.writeHead(200, STREAM); response.write(BEGINS + TEXT + says('<say>The lamp')); setTimeout(() => response.end(says(' is on.</say>') + ENDS), 250) }
         expect(await ask()).toBe(BEGINS + TEXT + says('<say>The lamp') + says(' is on.</say>') + ENDS)
