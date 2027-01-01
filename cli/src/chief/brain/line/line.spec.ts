@@ -878,6 +878,11 @@ describe('what is news', () => {
       await press(site); await tells(site, 'What is the guest wifi password?'); has(site, 'What is the guest wifi password?'); await writesTo(site, 'It is Amber-Kettle-58.')
       expect(await hear(site)).toBe("It's ready, on my screen.")
     })
+    it('nor of one that they asked for at the computer, as it is made longer', async () => {
+      await press(site); await tells(site, 'Make it longer.')
+      has(site, 'Make me a password for the guest wifi.'); reader.write(site, 'agent', 'Here it is: Amber-Kettle-58'); has(site, 'Make it longer.'); await writesTo(site, 'It is Amber-Kettle-Cloud-58.')
+      expect(await hear(site)).not.toContain('Kettle')
+    })
     it('is told behind that, where they have not heard that yet, and then all of it is heard', async () => {
       await answers()
       await writesTo(site, 'The brushes are clean too.')

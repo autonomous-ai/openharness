@@ -7,8 +7,9 @@ import type { ChiefAgent, ChiefMessage, Decision, Log, Reader, Trace } from '../
 import { withoutOrders } from './describe.js'
 import { content, isBare, isQuestion, isYesOrNo, plain, shares, tongueOf, type Tongue } from './heard.js'
 import { handles, mentioned, NAMED } from './names.js'
+import { wantsKey } from './notAloud.js'
 import { countSaid } from './picking.js'
-import { exchangeIn, HALTS, HOW, keptSaid, type News, writeReport } from './report.js'
+import { HALTS, HOW, keptSaid, type News, writeReport } from './report.js'
 import type { Reason } from './reason.js'
 import { namesSaid } from './second.js'
 import { MOST_LETTERS } from './speech.js'
@@ -113,11 +114,11 @@ export function openAskedFor({ reader, waits, reason, log, trace, now }: { reade
     const key = `${agent.id} ${message.n} ${last.n} ${tongue}`, had = read.get(key)
     if (had) return had
     const about = `${what} ${message.text}`, given = [...since.slice(0, -1).filter(({ text }) => shares(text, about)).slice(-GIVEN), last]
-    const before = exchangeIn(await reader.read(agent.id, { before: message.n, limit: READ }))
+    const isOfKey = wantsKey(await reader.read(agent.id, { before: message.n + 1, limit: READ }))
     let late: NodeJS.Timeout | undefined
     const stop = new AbortController(), gone = new Promise<undefined>((done) => { late = setTimeout(() => { stop.abort(); done(undefined) }, READS_MS) })
     try {
-      const its = reason && await Promise.race([gone, writeReport({ who: handles(reader.agents()).get(agent.id) ?? agent.name ?? 'It', heard: firstLine(message.text), given: message.text, since: given.map(({ text }) => withoutOrders(text)), before, tongue }, { reason, signal: AbortSignal.any([signal, stop.signal]), log, agent: agent.id, trace, isAsked: true })])
+      const its = reason && await Promise.race([gone, writeReport({ who: handles(reader.agents()).get(agent.id) ?? agent.name ?? 'It', heard: firstLine(message.text), given: message.text, since: given.map(({ text }) => withoutOrders(text)), isOfKey, tongue }, { reason, signal: AbortSignal.any([signal, stop.signal]), log, agent: agent.id, trace, isAsked: true })])
       const of: Pick<Part, 'how' | 'what' | 'isKept'> | undefined = its?.news?.isKept ? { how: its.news.how, isKept: true } : its?.news ? { how: its.news.how, what: its.news.what } : its?.not === 'not done' ? { how: 'not yet' } : its?.not === 'nothing' ? { how: 'nothing' } : its?.not === 'part' || its?.not === 'cannot' ? { how: its.not } : its?.not ? { how: 'unclear' } : undefined
       if (!of) return { how: 'unread' }
       if (read.size >= KEPT) read.delete(read.keys().next().value!)

@@ -242,6 +242,21 @@ describe('what opens something, and was asked for', () => {
     answers('Amber-Kettle-58'); await pass(3_000); await heardAll(); says = 'It wrote one.'
     expect(await say(then)).not.toContain('Kettle')
   })
+  it('an order about it is sent, though one is there', async () => {
+    await asks('What is the guest wifi password?', "Falcon hasn't said."); await heardAll()
+    answers('Amber-Kettle-58'); await pass(3_000); await heardAll(); says = ''
+    const from = devices.sends.length
+    does = () => delivery.tell(talk.turn(), { agents: ['Falcon'], message: 'Change the wifi password.', words: talk.turn()!.heard })
+    expect(await say('Tell Falcon to change the wifi password.')).toBe('Should I ask Falcon to change the wifi password?')
+    await heardAll(); await say('Yes.')
+    expect(devices.sends.slice(from).map(({ text }) => text.split('\n')[0])).toEqual(['Change the wifi password.'])
+  })
+  it('that it does not know is said, and not that it is there', async () => {
+    await asks('What is the guest wifi password?', "Falcon hasn't said."); await heardAll()
+    const from = devices.clips.length
+    answers("I don't know."); await pass(3_000)
+    expect(clips(from)).toBe("Falcon says: I don't know.")
+  })
   it('what an agent writes of anything else is told as it was', async () => {
     await asks('Which colour has the door of the barn?', "Falcon hasn't said."); await heardAll()
     answers('The door of the barn is green.'); await pass(3_000)

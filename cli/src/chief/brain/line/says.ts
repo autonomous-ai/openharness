@@ -6,7 +6,7 @@ import type { ChiefAgent, Over } from '../../types.js'
 import { unsayable } from '../check.js'
 import { tongueOf, type Tongue } from '../heard.js'
 import { CODE_LEFT_OUT, outward } from '../outward.js'
-import { veiled } from '../notAloud.js'
+import { givesKey } from '../notAloud.js'
 import { prompt } from '../prompts.js'
 import { BLOCKED } from '../../blocked.js'
 import { reason, type LookAccess } from '../reason.js'
@@ -42,7 +42,7 @@ export function byCode(text: string): string {
 /** [text] of an agent, to be heard in [tongue]. [asked]: what they had said to it. [failure]: what it stopped on. '' where it tells nothing yet. */
 export async function saysOf({ text, asked, failure, tongue, isSoon }: { text: string; asked?: string; failure?: string; tongue: Tongue; /** Nobody waits for it yet. */ isSoon?: boolean }, access: LookAccess, signal: AbortSignal): Promise<string> {
   if (failure === undefined && saysNothingYet(text)) return ''
-  if (failure === undefined && veiled([{ from: 'agent', text }], asked)[0]!.text !== text) return OWN.kept[tongue]
+  if (failure === undefined && givesKey(asked ?? '', false, text)) return OWN.kept[tongue]
   if (failure === undefined && isPlain(text) && tongueOf(text, tongue) === tongue) return sayable(text, MOST_LETTERS)
   // That model is one of others: no code goes there, and there is none to say.
   const words = outward(text, { most: Infinity }).replaceAll(CODE_LEFT_OUT, '').trim()
