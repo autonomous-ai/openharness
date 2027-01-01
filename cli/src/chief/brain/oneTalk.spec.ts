@@ -4905,6 +4905,38 @@ describe('"leave it", to a question that offers just that', () => {
   })
 })
 
+// "The pinwheel, then." was made out as "The pinwheel. Then": the microphone stayed open 15 seconds for more, and the talk ended with their choice lost (2027-01-01).
+describe('a choice, and a last word that was set apart from it', () => {
+  const puts = async (): Promise<Decision> => { const sign = waits('Kite sign', { options: ['A pinwheel', 'A sunburst'], spoken: 'The kite festival sign needs a symbol. A pinwheel, or a sunburst?' }); await pass(50); talk.line({ touch: 'next', decision: sign.id }); await pass(50); return sign }
+  const LOOSE = ['Then', 'Then.', 'Please', 'So', 'Okay.', 'Thanks.']
+  it.each(LOOSE)('"The pinwheel. %s" is the choice, and goes', async (last) => {
+    await puts(); await breaksOff(`The pinwheel. ${last}`); await pass(6_000)
+    expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/pinwheel/i) }])
+  })
+  it.each(['The pinwheel. And', 'The pinwheel. And the', 'The pinwheel. Because I'])('"%s", and nothing more came: it is answered as it stands', async (words) => {
+    await puts(); const from = devices.clips.length
+    await breaksOff(words); await pass(6_000)
+    expect(devices.sends.length + devices.clips.slice(from).filter(({ text }) => text !== '').length).toBeGreaterThan(0)
+  })
+  it('"The first one. Then" is one too', async () => {
+    await puts(); await breaksOff('The first one. Then'); await pass(6_000)
+    expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/pinwheel/i) }])
+  })
+  it('"The pinwheel. Or" is not sure of it: they are asked for the rest', async () => {
+    await puts(); expect(await breaksOff('The pinwheel. Or')).toMatch(/Or… what\?/i); expect(devices.sends).toEqual([])
+  })
+  it('and who was told that it takes a moment is answered, though it was half a sentence', async () => {
+    await talk.close(); reads = async () => { await new Promise((done) => setTimeout(done, 9_000)); return undefined }; await start()
+    await puts(); const from = devices.clips.length
+    await breaksOff('I thought that Site and the'); await pass(20_000);
+    expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).toMatch(/^(?:One moment|Just a second|Let me)[^.]*\. \S/)
+  })
+  it.each(['The pinwheel. Let me think', 'Let me think. The'])('"%s" wants time, and is left that', async (words) => {
+    await puts(); await breaksOff(words); await pass(3_000)
+    expect(devices.sends).toEqual([])
+  })
+})
+
 describe('half a sentence, and what they say after it', () => {
   const sent = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]}`)
   beforeEach(() => { talk.line({ touch: 'talk' }) })

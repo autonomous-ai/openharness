@@ -38,7 +38,7 @@ import { isBareYes, isUnsure, type Again, type Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
 import { handsTo } from './hands.js'
 import { addsToIt, asksThem, afterYes, clauses, isShaky, sendsOff, thinksAloud, asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, beginsNo, breaksOff, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isBareHum, isHum, isNo, isNoRetry, isNoise, isNote, isOrder, isQuestion, isRetry, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, type Tongue, tongueOf, wantsMore, wantsQuiet, namesAThing, asksForIt, stopsShort, saysStop, leavesAsIs } from './heard.js'
-import { asSaid, bareWords, callsChief, callsEm, withJoin } from './lead.js'
+import { withLoose, asSaid, bareWords, callsChief, callsEm, withJoin } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn, onlyNames as isOnlyOf, yourComputer } from './names.js'
 import { picksOne } from './choice.js'
@@ -174,6 +174,8 @@ const AGAIN_MS = 45_000
 const VOICES = 10
 /** Words can be made out so long after they were said. */
 const LATE_MS = 5_000
+/** "The pinwheel. Or": they are not sure of it, and are asked for the rest. */
+const DOUBTS_IT = /^(?:or|if|unless|hay|hoặc|nếu)(?![\p{L}\p{N}])/iu
 /** The judge is clearly against it: of nineteen that they said again themselves in 18 made-up days, none was to send anything. */
 const AGAINST = -2
 const WENT_ON = 'they went on, so this is not answered any more'
@@ -458,6 +460,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return undefined
   }
 
+  /** One of what Chief has just asked about, and no yes, no or order: "The pinwheel", to "A pinwheel, or a sunburst?". */
+  const isChoice = (heard: string): boolean => {
+    const last = talk.before, d = talk.onTable(), its = content(heard)
+    if (last && questionsIn(last.text) && /^(?:the )?(?:first|second|third|last|other|former|latter)(?: one)?$|^(?:cái|con|đứa) (?:đầu(?: tiên)?|thứ \S+|cuối|kia|sau)$/u.test(plain(heard))) return true
+    if (!last || !its.length || isYesOrNo(heard) || isOrder(heard)) return false
+    const of = new Set(content(`${questionsIn(last.text)} ${d && !isIdea(d) ? d.options.join(' ') : ''}`))
+    return its.every((word) => of.has(word))
+  }
   /** To "Which one?" a name alone is all of it: "cho Docs" reads as half of something. */
   const isPickAlone = (heard: string): boolean => {
     const its = mentioned(talk.reader.agents(), heard).filter(({ score }) => score >= NAMED), known = new Set(its.flatMap(({ agent, heard: word }) => content(`${word} ${agent.name}`)))
@@ -739,6 +749,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const { silent, signal } = turn, isBegun = stopsShort(turn.whole ?? turn.heard), may = maySaySoLittle({
       isAnswered: turn.isAnswered === true || turn.words !== '', ...(silent && { silent }), isCut: signal.aborted || turn.isWithNext === true, isOver: talk.closed || !talk.talking || talk.talking !== its || talk.isQuiet() || talk.isOut(),
       isUnderway: turn.sent.length > 0 || !!turn.underway || turn.outlasts === true, isNobody: turn.isCall === true || turn.isChiefs === true, isBegun, isTheirs: turn.isToChief === true || (turn.isMine === true && !turn.isRooms),
+      isPromised: turn.clip !== undefined && turn.clip.text === turn.held,
     })
     if (may === undefined) return await saysSo(turn)
     if (!silent) return
@@ -1241,6 +1252,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const { heard, asked, reading } = turn, [order, read] = await Promise.all([talk.hasOrder(turn), asked && reading?.(asked)]), what = read && mostly(read)
     return (order ?? isOrder(heard)) || typeof what === 'number' || what === 'own' || (what === 'later' && what)
   }
+  /** What they broke off behind a whole sentence: "And", of "The pinwheel. And". */
+  const behindWhole = (words: string): string | undefined => { const [, head, rest] = /^([^]*\S[.!?])\s+(\S[^.!?]*)$/u.exec(words) ?? []; return head !== undefined && content(head).length > 0 && !isHum(head) && !stopsShort(head) && !isWait(head) ? rest : undefined }
   /** "Tell the cook to… what?", as anybody would ask. What they say to that is put behind it. False: it is no half of anything, and is answered as it stands. */
   const asksRest = async (turn: Answering): Promise<boolean> => {
     // One word that nobody could make out is asked for again as it is.
@@ -1259,8 +1272,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (is !== true && /\?\s*$/u.test(words) && !hasWait && !(words.includes(' ') && stopsShort(words.replace(/\?\s*$/u, '')))) return stands()
     // "And for the evening texts as well.", right behind an order that went, met silence (2027-01-01).
     if (is !== true && /[.!]\s*$/u.test(words) && addsToIt(words) && saidHere().at(-1)?.sent?.some(({ ok }) => ok) && !wantsTime(words.replace(/^(?:and|also|plus|và)[\s,]+/iu, ''), { options: [], spoken: '', yes: 0, no: 0 }) && !thinksAloud(words) && !stopsShort(words) && !hasWait) return stands()
+    // Nothing more came behind what stands whole, or they had been told that it takes a moment: that is answered as it stands. It was dropped without a word (2027-01-01).
+    const isAloud = is === 'later' || hasWait || thinksAloud(words) || (turn.asked !== undefined && wantsTime(words, turn.asked)), behind = isAloud ? undefined : behindWhole(words)
+    if (is !== true && (turn.clip !== undefined || (behind !== undefined && !DOUBTS_IT.test(behind)))) return stands()
     // "Give me a moment… what?" was heard by who only wanted that (2026-12-31).
-    if (is !== true) {
+    if (is !== true && behind === undefined) {
       talk.short = is === 'later' || !talk.short ? undefined : { ...talk.short, at: talk.now(), to: saidTo(), isAloud: true }
       await talk.leave(turn, { as: 'heard', why: 'it stops in the middle, and is no order and no answer: they think aloud, or want time, and are listened to' })
       return true
@@ -2090,7 +2106,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         tapped = undefined
         go(lead())
       } else if ('perhaps' in line) {
-        const its = redact(line.perhaps.text.trim()), said = withoutMachines(its), heard = bareWords(said, afterWhat()), open = stillOpen()
+        const its = withLoose(redact(line.perhaps.text.trim()), isChoice), said = withoutMachines(its), heard = bareWords(said, afterWhat()), open = stillOpen()
         const stood = talk.isOut() ? undefined : pause.at(line.perhaps.id, { said: withBegun(its), talk: { ...saidBefore(), ...(open && { open }) } }, line.perhaps.silentMs)
         talk.drop()
         // A lamp, a sound or another Chief: nobody will need an answer.
@@ -2108,7 +2124,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         if (!talk.isOut()) pause.aside(line.aside)
       } else if ('heard' in line) {
         // What another Chief said in the same breath is none of theirs, and whose the rest of it is nobody can be sure of.
-        const its = redact(line.heard.text.trim()), text = withoutMachines(its), left = withoutChiefs(text, room.hasChief()), isAnother = left === '', said = left || text, heard = bareWords(said, afterWhat())
+        const its = withLoose(redact(line.heard.text.trim()), isChoice), text = withoutMachines(its), left = withoutChiefs(text, room.hasChief()), isAnother = left === '', said = left || text, heard = bareWords(said, afterWhat())
         const isHalf = pause.isHalf(withBegun(its))
         const beside = left ? doubtedBeside(text, left, line.heard.unsure, talk.reader.agents()) : undefined, unsure = beside ? beside.unsure : line.heard.unsure
         whyDoubted = unsure?.length ? { id: line.heard.id, why: beside?.why ?? recognizerDoubts(unsure) } : undefined
