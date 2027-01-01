@@ -15,6 +15,7 @@ import { asksLimits } from '../limits.js'
 import { mentioned, NAMED } from '../names.js'
 import { asksOfItself, asksWhatsNew, isGreeting, isWait, wantsIt } from '../opening.js'
 import { pick } from '../picking.js'
+import { plainOrder } from '../plainOrder.js'
 import { asksOfWork } from '../askedFor.js'
 import { mostly } from '../reads.js'
 import { asksDone, asksReady } from '../plain.js'
@@ -177,6 +178,9 @@ export function openEarly(talk: Talking): Early {
     // Code waits for that before it does anything (byCode.ts). Asked only once they were through, it came too late for every other one (2026-12-31).
     if (couldDo(heard, talk.reader.agents()) || wantsOf(heard, talk.reader.agents()) || saysAllDo(talk.reader.agents(), heard)) void hasOrder(turn)
     void forPerson(turn)
+    // And what is asked of a plain order before it goes, for no message of the model's to be waited for first.
+    const order = plainOrder(heard, talk.reader.agents())
+    if (order) talk.delivery.ahead(turn, { ...order, words: turn.whole ?? heard })
     // Whether it answers what stands before them is asked of a question too, before code does anything: asked only once they were through, it took 0.4 s more (2026-12-31).
     const stands = talk.putTo(turn)
     if (stands && talk.isToRead(turn, stands)) {

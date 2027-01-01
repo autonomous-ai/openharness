@@ -157,9 +157,9 @@ export class VoiceLevel {
     return sounds >= TAIL_MS ? upTo * 20 > fromMs : beyond < TAIL_MS && toMs - last * 20 <= SOFT_MS
   }
 
-  /** The most ms that somebody may have spoken in it: all that stands over the room, be it ever so low, and all that is loud beside its loudest. A voice below 300 has
+  /** The most ms that somebody may have spoken in it, from [fromMs] to [toMs]: all that stands over the room, be it ever so low, and all that is loud beside its loudest. A voice below 300 has
    *  nothing of the one, and one in a loud room, or with no quiet around it, nothing of the other: of true sentences 95 % and 60 % were taken for nothing (2026-12-30). */
-  mayHaveSpoken(): number { return this.over(this.lowBar(), 0) }
+  mayHaveSpoken(fromMs = 0, toMs = Infinity): number { return this.over(this.lowBar(), fromMs, undefined, toMs) }
 
   /** Nothing stood over the room from [fromMs] on, be it ever so low: a voice that has turned away is far below the one before it. */
   isStillFrom(fromMs: number): boolean { return this.over(OVER_ROOM * this.room(), fromMs) === 0 }

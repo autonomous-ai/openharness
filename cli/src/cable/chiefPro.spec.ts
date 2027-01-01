@@ -64,6 +64,8 @@ class FakePro {
   /** The end of its sound is as loud as their voice. */
   isLoud = false
   isNear = true
+  /** For how many ms of it somebody may have spoken from there on. */
+  voiced = (_from: number, _to?: number): number => Infinity
   /** What its microphone heard, where the test plays that. */
   hears: VoiceLevel | undefined
   /** Where in the sound the first near voice is. */
@@ -80,6 +82,7 @@ class FakePro {
     speaks: () => this.isLoud,
     isNear: (from: number, to = Infinity) => this.hears ? this.hears.isNear(from, to) : to < this.nearFromMs ? false : this.isNear,
     isNearAnew: (from: number) => this.hears ? this.hears.isNearAnew(from) : this.port.isNear(from),
+    mayHaveSpoken: (from, to) => this.voiced(from, to),
     isOneBreath: (from: number, to: number) => this.hears?.isOneBreath(from, to) ?? false,
     loud: () => this.loud,
     hasSpeech: () => this.hasSpeech,
@@ -2769,6 +2772,25 @@ describe('how long they are waited for as they stop', () => {
     expect(over(pro, at)[0]).toBeGreaterThanOrEqual(1_950)
     expect(over(pro, at)[0]).toBeLessThanOrEqual(most)
   })
+  it('and the log has when his answer was there, when the microphone was told to close, and the last sound: how long it was, and how much of a voice may be in it', async () => {
+    const { desk, lines, pro } = recording(), at = await stops(pro, 'Tell the shop to paint the sign.'), wait = (ms: number) => pass(at + ms - performance.now())
+    pro.voiced = () => 120
+    desk.through(perhaps(lines)[0]!.id, { chance: 1 })
+    await wait(1_000)
+    desk.through(perhaps(lines)[0]!.id, { ready: true })
+    await wait(2_100)
+    pro.pro.recorded(true)
+    expect(pro.logged.at(-1)).toMatch(/ready=1000ms told=19\d\dms sounds=0$/)
+    const other = recording(), again = await stops(other.pro, 'Tell the shop to paint the sign.')
+    other.pro.voiced = () => 120
+    other.desk.through(perhaps(other.lines)[0]!.id, { chance: 1, ready: true })
+    await pass(again + 1_200 - performance.now())
+    sounds(other.pro, 'resume')
+    await pass(600)
+    sounds(other.pro, 'pause')
+    other.pro.pro.recorded(true)
+    expect(other.pro.logged.at(-1)).toMatch(/told=- sounds=1 last=1200ms long=150ms voiced=120ms$/)
+  })
   it('and where one of them was their voice, its first word is waited for', async () => {
     const { desk, lines, pro } = recording(), at = await stops(pro, 'Tell the shop to paint the sign.'), look = (text = pro.words!.text) => { pro.words = { ...pro.words!, text, behindMs: 250, listenedMs: performance.now() - 250 }; pro.pro.listened() }
     desk.through(perhaps(lines)[0]!.id, { chance: 1, ready: true })
@@ -2876,6 +2898,7 @@ describe('how long they are waited for as they stop', () => {
 
   it('and the log has how likely it was, how long that took and how long they were waited for, and none of their words', async () => {
     const { desk, lines, pro } = recording()
+    pro.voiced = () => 90
     await stops(pro, HALF)
     await pass(300)
     desk.through(perhaps(lines)[0]!.id, { chance: 0.125 })
@@ -2884,7 +2907,7 @@ describe('how long they are waited for as they stop', () => {
     const at = await stops(pro, `${HALF} I can look at it?`)
     await pass(600 - (performance.now() - at - 450))
     pro.pro.recorded(true)
-    expect(pro.logged.filter((line) => line.includes('through'))).toEqual(['chief: paused · through=0.13 read=1 silent=0.5s ready=- · went on after 2000ms', 'chief: paused · through=- read=0 silent=- ready=- · over after 1050ms'])
+    expect(pro.logged.filter((line) => line.includes('through'))).toEqual(['chief: paused · through=0.13 read=1 silent=0.5s ready=- · went on after 2000ms · ready=- told=- sounds=1 last=2000ms long=- voiced=90ms', 'chief: paused · through=- read=0 silent=- ready=- · over after 1050ms · ready=- told=- sounds=0'])
     expect(pro.logged.join()).not.toMatch(/shop|photo/)
   })
 })

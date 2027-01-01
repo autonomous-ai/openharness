@@ -121,7 +121,10 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    recognizer is of it; anything else that is left there is doubted, and the step says why (`doubtedBeside` in `brain/room.ts`). What stands whole goes six
    seconds behind it, or behind the last farther words that Chief told to be theirs, and after fifteen at most, however long others talk on
    (`STOOD_MS` in `cable/chiefPro.ts`). Farther words that nobody could tell are not theirs by then; those that were taken for theirs
-   and made a half of it are left out, and the order is read back first. Once they speak on near the Pro, nothing of that holds.
+   and made a half of it are left out, and the order is read back first. Once they speak on near the Pro, nothing of that holds. Where the
+   order and what came behind it are judged as one for the room all the same, what had stood whole before is judged by itself
+   (`standsAlone` in `brain/talk.ts`), in the words it has at the end, and is read back first with a limit or a no that stands right
+   behind it. What names none of theirs has to be surely for Chief there.
    One word right behind Chief's last, not much softer than theirs are, is theirs whatever the judge makes of it, with others about too: "Why?" is
    made out as "Wow." or "Mom.". They are asked for it once more, once, and nothing goes by it. An answer ends there: a question they
    heard within the last ten minutes is not read whole again behind it, by the model or by code, and stands before them all the same.
@@ -1308,6 +1311,8 @@ Chief to devices:
   eight lines of the talk and what went to whom then: it is so, says more than they did, is against it, is an order from before, or says nothing to do. It goes where that is likely enough (`LEAST`).
   What stands word for word in the order that they give now is none from before, whatever the word. Else nothing goes, and the model hears why; with no word in 2 s it is read back to them ("Three minds"). Of a word that only code can count, a number that nobody said, no model is asked: it does not go. What they
   said stands beneath the message, and before it the line in which they gave the order, where what they say now has none of its words.
+- **What is asked of an order before it goes is asked as they pause** (`brain/plainOrder.ts`), where they say it plainly, "Tell Walnut to use the short title.": code makes the message of their words, which the model nearly always
+  writes the same. It counts for that very message, to the same agents, alone. Where the model writes another that one is asked about as ever, and nothing goes by it. From the closed microphone to the first word it was 0.4 to 0.6 s in the middle, and is 0.1 s.
 - **In Vietnamese Chief has no word for "I" and none for "you"** (`brain/pronouns.ts`): "Chief chỉ nói được với các agent thôi.", also to who calls themselves anh, chị, em, tao or mình. A reply with one is
   asked for once more without, and where it still has one, code leaves it out. So it does with all else that is said aloud, whichever model wrote it: what an agent asks, what is told by itself, what is read back, an agent on LIVE (`asHeard`, at the voice).
   What stands in quotes of an agent is said as it wrote it, and people who are spoken of keep theirs ("chị Loan", "anh ấy").

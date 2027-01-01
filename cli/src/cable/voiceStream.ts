@@ -385,7 +385,7 @@ export class VoiceStream implements VoiceRecording {
   isOneBreath(fromMs: number, toMs: number): boolean { return this.heardIn.isOneBreath(fromMs, toMs) }
 
   spokenFrom(fromMs: number, wordMs?: number): number { return this.heardIn.spokenFrom(fromMs, wordMs) }
-  mayHaveSpoken(): number { return this.heardIn.mayHaveSpoken() }
+  mayHaveSpoken(fromMs?: number, toMs?: number): number { return this.heardIn.mayHaveSpoken(fromMs, toMs) }
 
   private soundMs(): number { return this.bytes / 2 / this.rate * 1_000 }
 

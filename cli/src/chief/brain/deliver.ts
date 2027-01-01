@@ -1318,11 +1318,14 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       let isLost = false
       const asks: Needs | undefined = needs && ((over, signal) => needs(over, signal).catch((error: unknown) => { isLost = true; throw error }))
       const going = orderGoes(message, partFor(reader.agents(), words, to), partFor(reader.agents(), aloud, to))
-      before.set(key, {
+      const its: Checks = {
         of: keyOfGoing(going), says: lasts ? lasts(going[0]!, turn.signal).catch(() => undefined) : Promise.resolve(undefined),
         shown: shownTo({ message, words, to }, [turn.earlier, turn.heard], asks, turn.signal).then((shown) => (isLost ? undefined : shown)),
         weighed: weigh(turn, to, message, isPointed(turn, to.map(({ id }) => id))),
-      })
+      }
+      before.set(key, its)
+      // Nobody could tell, and there is time still: it is asked once more as it goes, and they are not asked for that.
+      if (turn.isGuess) void its.weighed.how.then((how) => { if (how === undefined && turn.isGuess && before.get(key) === its) before.delete(key) })
       // Kept with the turn by what is asked: the same question is not asked again, and another is.
       if (!isAlone(turn)) void settledIn(turn, to.map(({ id }) => id), { message: orderIn(message) })
     },

@@ -119,7 +119,7 @@ export class VoiceEars implements VoiceRecording {
   // Both have the same sound.
   level(): RecordingLevel { return this.own.level() }
   spokenFrom(fromMs: number, wordMs?: number): number { return this.own.spokenFrom(fromMs, wordMs) }
-  mayHaveSpoken(): number { return this.own.mayHaveSpoken() }
+  mayHaveSpoken(fromMs?: number, toMs?: number): number { return this.own.mayHaveSpoken(fromMs, toMs) }
   counts(): SegmentCounts { return this.own.counts() }
   speaks(wordMs: number): boolean { return this.own.speaks(wordMs) }
   isNear(fromMs: number, toMs?: number): boolean { return this.own.isNear(fromMs, toMs) }

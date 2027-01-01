@@ -248,6 +248,10 @@ export interface Answering extends Turn {
   unsent?: string
   /** All they said, where a part of it is done already and [heard] is the rest. */
   whole?: string
+  /** What had stood whole at the pauses of the same recording, where more was heard behind it: the longest first. */
+  stood?: string[]
+  /** Nobody else was heard in this talk, and it names an agent of theirs: the judge's no was not heard for that. */
+  isNamedHere?: true
   /** It stopped in the middle, and nothing more came of it. */
   isHalf?: true
   /** They asked something beside a wish for quiet: that is answered, and then it is quiet until this. */

@@ -10,16 +10,16 @@ import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 const QUESTION = 'The market sign is ready: should it show a fish or a crab?'
-let devices: FakeDevices, decisions: Decisions, talk: Talk, gives: string, odds: number | undefined, isOrder: boolean | undefined, shop: ChiefAgent, steps: string[], hears: number, told: boolean[], through: number | undefined, isSo: boolean
+let devices: FakeDevices, decisions: Decisions, talk: Talk, gives: string, odds: number | undefined, judges: ((heard: string) => number) | undefined, isOrder: boolean | undefined, shop: ChiefAgent, steps: string[], hears: number, told: boolean[], through: number | undefined, isSo: boolean
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
-  devices = new FakeDevices(); steps = []; told = []; hears = 0; gives = '<say></say>'; odds = 4; isOrder = through = undefined; isSo = false
+  devices = new FakeDevices(); steps = []; told = []; hears = 0; gives = '<say></say>'; odds = 4; isOrder = through = judges = undefined; isSo = false
   const book = new Book(folder()), its = new FakeReader(), notes = await openNotes({ book, log: () => {} })
   shop = ['Site', 'Garden', 'Bakery'].map((name) => its.add(name))[2]!
   decisions = await openDecisions({ book, reader: its, model: 'm', log: () => {} })
   talk = openTalk({
     book, reader: its, decisions, notes, delivery: openDelivery({ reader: its, decisions, devices }), devices, session: { ask: async () => ({ text: gives, tokens: 1 }), close: async () => {} }, log: () => {},
-    whom: async (asked) => { told.push(asked.isAlone === true); return asked.heard.includes('Greta') ? -5 : odds }, orders: async () => isOrder, through: async () => (through === undefined ? undefined : { through, telling: 0 }), claims: async ({ sentences }) => sentences.filter((one) => isSo || one.startsWith('Nobody has said how many')), trace: (step) => { steps.push(...step.code ?? []); return step.id ?? `t${++hears}` },
+    whom: async (asked) => { told.push(asked.isAlone === true); return judges?.(asked.heard) ?? (asked.heard.includes('Greta') ? -5 : odds) }, orders: async () => isOrder, through: async () => (through === undefined ? undefined : { through, telling: 0 }), claims: async ({ sentences }) => sentences.filter((one) => isSo || one.startsWith('Nobody has said how many')), trace: (step) => { steps.push(...step.code ?? []); return step.id ?? `t${++hears}` },
   })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
@@ -290,6 +290,89 @@ describe('an order behind a word to somebody else', () => {
   it.each(['Greta, one second. Tell Garden it is raining, will you, when you go out.', 'Greta, one second. The roses need water.', 'Greta, tell Peter to water the roses.'])('and what is all for them is let be: "%s"', async (words) => {
     talk.line({ touch: 'talk' }); await pass(100); odds = 4; isOrder = false; gives = '<say></say>'
     await say(words)
+    expect(devices.sends).toEqual([])
+  })
+})
+
+// An order that had stood whole was judged as one with what strangers said behind it in the same recording, "for the room", and went with that (2027-01-01).
+describe('an order with others talking behind it', () => {
+  const ORDER = 'Tell Site to print the menu.', REST = 'so Greta is out there and then they all went up because it was late'
+  /** They say [words] in one recording, with a pause behind each; [last] is what was made out of all of it. */
+  const inOne = async (words: string[], last: string, reads = 1): Promise<string> => {
+    const from = devices.clips.length, began = Date.now()
+    talk.line({ speaking: true })
+    through = reads
+    for (const text of words) { talk.line({ perhaps: { id: randomUUID(), text } }); await pass(3_000); through = 0.02 }
+    talk.line({ heard: { id: randomUUID(), text: last, ms: Date.now() - began, unsure: last.split(' ').slice(6) } }); await pass(9_000)
+    return devices.clips.slice(from).map((one) => one.text).join(' ')
+  }
+  const opensIt = async (isMany: boolean): Promise<void> => { if (isMany) await wasMany(); talk.line({ touch: 'talk' }); await pass(100) }
+  it.each([[ORDER, true], ['Tell Site to print a menu.', true], [ORDER, false]])('is judged by itself, and read back: made out as "%s" by then, others heard here before: %s', async (order, isMany) => {
+    await opensIt(isMany); await say('What is there?'); isOrder = true
+    const said = await inOne([ORDER, `${order} so Greta`], `${order} ${REST}`)
+    expect(said).toMatch(/Site/)
+    expect(said).toMatch(/print (?:the|a) menu/)
+    expect(said).not.toContain('Greta')
+    expect(devices.sends).toEqual([])
+    await say('Yes.')
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('also where it ends as half of something', async () => {
+    await opensIt(true); await say('What is there?'); isOrder = true
+    expect(await inOne([ORDER, `${ORDER} so Greta and the`], `${ORDER} so Greta and the`)).toMatch(/print the menu/)
+  })
+  it.each([true, false])('the last words of it count, and not those at its pause; others heard here before: %s', async (isMany) => {
+    await opensIt(isMany); await say('What is there?'); isOrder = true
+    expect(await inOne(['Tell Garden to print the menu.'], `Tell Site to print the menu. ${REST}`)).toMatch(/Site(?!.*Garden)/)
+    expect(await inOne([ORDER], `Tell Site not to print the menu. ${REST}`)).toMatch(/not to print|don.t print|hold/i)
+    expect(devices.sends).toEqual([])
+  })
+  it.each([['Tell Site to print the menu.', 'Tell Site to print the venue.', /venue/], ['Tell Site to print twenty five.', 'Tell Site to print 25.', /25/], ['Tell Site to fix the homepage.', 'Tell Site to fix the home page.', /home page/]])('nor is it lost where its last word is another by then: "%s", "%s"', async (stood, last, says) => {
+    await opensIt(true); await say('What is there?'); isOrder = true
+    const said = await inOne([stood], `${last} ${REST}`)
+    expect(said).toMatch(says)
+    expect(said).not.toContain('Greta')
+    expect(devices.sends).toEqual([])
+  })
+  it('what they say on by themselves is read back with it, where nobody else was heard', async () => {
+    await opensIt(false); await say('What is there?'); isOrder = true
+    judges = (heard) => (heard.includes('menu') && heard.includes('pizza') ? -2 : 4)
+    expect(await inOne([ORDER], `${ORDER} And put the pizza on top, please.`)).toMatch(/pizza/)
+  })
+  it.each([true, false])('a limit is not lost either with a sentence before it; others heard here before: %s', async (isMany) => {
+    await opensIt(isMany); await say('What is there?'); isOrder = true
+    expect(await inOne([ORDER], `${ORDER} In green. But not before nine. ${REST}`)).toMatch(/not before nine/)
+  })
+  it.each([true, false])('nor is a limit right behind it lost, or a no; others heard here before: %s', async (isMany) => {
+    await opensIt(isMany); await say('What is there?'); isOrder = true
+    expect(await inOne([ORDER], `${ORDER} But not before nine, Greta says. They all went up.`)).toMatch(/not before nine/)
+    await say('No.')
+    expect(await inOne([ORDER], `${ORDER} No, leave it. Greta is coming over now.`)).not.toMatch(/Should I tell Site to print the menu\?$/)
+    expect(devices.sends).toEqual([])
+  })
+  it.each([true, false])('where what the others said reads as whole too, the first is heard all the same; others heard here before: %s', async (isMany) => {
+    await opensIt(isMany); await say('What is there?'); isOrder = true
+    const from = devices.clips.length, began = Date.now(), all = `${ORDER} so Greta is out there.`
+    through = 1
+    talk.line({ speaking: true })
+    for (const text of [ORDER, all]) { talk.line({ perhaps: { id: randomUUID(), text } }); await pass(3_000) }
+    talk.line({ heard: { id: randomUUID(), text: `${all} And then they went.`, ms: Date.now() - began } }); await pass(9_000)
+    expect(devices.clips.slice(from).map((one) => one.text).join(' ')).toMatch(/print the menu/)
+    expect(devices.sends).toEqual([])
+  })
+  it('a question that names nobody has its answer where it is surely for Chief', async () => {
+    await opensIt(true); await say('What is there?'); gives = '<say>The sign and the menu.</say>'
+    expect(await inOne(['Which part of the market is still up to me?'], `Which part of the market is still up to me? ${REST}`)).not.toBe('')
+  })
+  it.each([['Could you close the window?', 'Could you close the window? Thanks, Greta.'], ['Yes.', 'Yes, Greta, I am coming down now.']])('who talks with somebody beside them hears nothing of it: "%s"', async (stood, last) => {
+    await opensIt(true); await say('What is there?'); odds = 1
+    expect(await inOne([stood], last)).toBe('')
+  })
+  it('what had not stood whole, or was the room\'s by itself too, is left to the room', async () => {
+    await opensIt(true); await say('What is there?')
+    expect(await inOne(['Tell Site to', `Tell Site to ${REST}`], `Tell Site to ${REST}`, 0.02)).toBe('')
+    talk.line({ touch: 'talk' }); await pass(100); await say('What is there?')
+    expect(await inOne(['Greta, bring me the towel.'], 'Greta, bring me the towel. It is over there by the door.')).toBe('')
     expect(devices.sends).toEqual([])
   })
 })
