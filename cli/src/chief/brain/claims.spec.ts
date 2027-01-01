@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import { openAway } from './away.js'
-import { unclaimed, type Claimed } from './claims.js'
+import { mayClaim, unclaimed, type Claimed } from './claims.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
@@ -158,6 +158,18 @@ describe('an order that nothing was sent of', () => {
     expect(await say('How many pages does Docs have?')).toBe("Docs hasn't said how many pages it has. I'm asking Docs.")
     expect(devices.sends.map(({ text }) => text.split('\n')[0])).toEqual(['How many pages does Docs have?'])
   })
+  // That word took 0.3 to 0.7 s of the 2.9 to an answer's first sound (2027-01-01).
+  it.each([['How many islands are on it?', 'Four islands, and a pier.'], ['Which spot has more shade?', 'The willow lawn.'], ['Mấy trang rồi?', 'Bốn trang.']])('behind a plain question what has no word of a sending is asked of nobody: "%s" "%s"', async (words, answer) => {
+    says = [answer]
+    expect(await say(words)).toBe(answer); expect(judged).toEqual([])
+  })
+  it.each([
+    ['How many islands are on it?', "Four islands, and I've told Docs."], ['Is the title done?', 'Docs has it.'], ['Can you ask Docs for four islands?', 'Four islands, fresh paint.'],
+    ['How about Docs paints it red?', 'Docs paints it red.'], ["Why don't you paint it red?", 'Docs paints it red.'], ['What about the red one?', 'Docs paints it red.'], ['How about a summary from Docs?', 'A full summary.'],
+    ["Who's going to fix the gate?", 'Docs will fix it today.'], ['What do we do with the old sign?', 'The old sign comes down tonight.'], ['Where is my summary?', 'A summary is coming.'], ['Who did you tell?', 'Docs and Harbor map.'], ['What did Docs hear?', 'Paint the gate red.'], ['tell Docs to draw four islands', 'Four islands, fresh paint.'],
+  ])('with such a word, or where they want a thing done, it is read as ever: "%s" "%s"', async (words, answer) => {
+    says = [answer]; await say(words); expect(judged.length).toBeGreaterThan(0)
+  })
   it('and who is asked for the order and says it once more has it sent', async () => {
     says = ['Blue it is.']
     await say('tell Docs to make the title blue')
@@ -165,6 +177,8 @@ describe('an order that nothing was sent of', () => {
     expect(devices.sends).toHaveLength(1)
   })
 })
+
+it.each(NEVER)('has a word of a sending: "%s"', (one) => expect(mayClaim(one)).toBe(true))
 
 // It said that it had asked, and nobody was: 3 of 340 orders with the real model (2026-12-30).
 describe('what it says went, and did not', () => {
@@ -286,7 +300,7 @@ describe('what it says went, and did not', () => {
     reads = async () => word
     let isWritten = false
     mind = [async ({ onText }) => { for (const soFar of ['Site wrote', 'Site wrote that the gate is dry. It', 'Site wrote that the gate is dry. It paints now. ']) onText(`<say>${soFar}`); isWritten = true; return '<say>Site wrote that the gate is dry. It paints now.</say>' }]
-    const heard = say('How is the gate?')
+    const heard = say('Is the gate dry?')
     while (!isWritten) await new Promise((done) => setImmediate(done))
     for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done))
     expect(devices.pieces).toEqual([])
@@ -301,7 +315,7 @@ describe('what it says went, and did not', () => {
     const known = new Promise<void>((done) => { know = done }), { makes } = devices
     devices.makes = async (text) => { await makes.call(devices, text); await known }
     mind = [async ({ onText }) => { onText('<say>Site wrote at ten that the gate is dry.</say>'); return '<say>Site wrote at ten that the gate is dry.</say>' }]
-    const heard = say('How is the gate?')
+    const heard = say('Is the gate dry?')
     await devices.until(() => devices.made.length > 0)
     for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done))
     expect(devices.pieces).toEqual([])
@@ -336,7 +350,7 @@ describe('what it says went, and did not', () => {
   it('with no word at all they still get an answer', async () => {
     reads = async () => false
     mind = [says('Site wrote at ten that the gate is dry.')]
-    expect(await say('How is the gate?')).toBe('I have no answer to that.')
+    expect(await say('Is the gate dry?')).toBe('I have no answer to that.')
     expect(asked).toHaveLength(2)
     expect(went()).toEqual([])
   })

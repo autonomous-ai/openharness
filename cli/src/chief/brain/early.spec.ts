@@ -201,6 +201,16 @@ it.each([
   if (voices.length) expect(devices.readies).toEqual([['v1', false]])
 })
 
+// The microphone stayed open for a model until 3 s, and code had the question all along (2027-01-01).
+it.each(['Read me the question from Site.', 'What does Site want from me?'])('a question that code reads out waits for no model: "%s"', async (words) => {
+  beta(); devices.readies.length = 0
+  talk.line({ speaking: true }); talk.line({ perhaps: { id: 'v1', text: words } })
+  await settle()
+  expect([asked, devices.readies.map(([id]) => id)]).toEqual([[], ['v1']])
+  answers = undefined
+  talk.line({ heard: { id: 'v1', text: words, ms: 300 } })
+  expect((await devices.says()).text).toContain('Open it tonight?'); expect(asked).toEqual([])
+})
 it.each(['What did I decide about the price list?', 'How far is Site?', 'What does Site need from me?'])('"%s" is asked as early, as code finds nothing on it', async (words) => {
   talk.line({ perhaps: { id: 'v1', text: words } })
   await settle()

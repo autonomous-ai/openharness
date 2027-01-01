@@ -12,11 +12,13 @@ import { asksIn, OTHERS_LETTERS, outward } from '../outward.js'
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LAST_WORDS, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
 import { alike, isBreach, isIdea } from '../check.js'
+import { asksOfSending, mayClaim } from '../claims.js'
 import { asksTheQuestion, asksNamed, clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, promisesEach, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, asksAgain, asksOfIt, asksOptions, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, asksHowOneIs, asksWhether, asksNicely, saysTheOther } from '../heard.js'
 import { asksJustSo } from '../heard.js'
 import { callsChief, asSaid, withJoin } from '../lead.js'
 import { hasLeftOut, saysKept, veiled, VEILED_BY } from '../notAloud.js'
 import { mentioned, NAMED } from '../names.js'
+import { proposes } from '../words.js'
 import { nearAsked } from '../nearName.js'
 import { asksPast, dated, followsPast, missingTime, tellsOfNone, namesPast } from '../back.js'
 import { askedBy, beside, further, lastOf } from '../beside.js'
@@ -545,6 +547,8 @@ export function openByModel(talk: Talking): ByModel {
     /** It settles a question that still waits, in the words that they picked it with, and nothing went. */
     const isUnsent = (one: string): boolean => asked?.options.some((option) => ` ${plain(one)} `.includes(` ${plain(bareOption(option))} it is `)) === true
       || (!isQuestion(heard) && ((asked !== undefined && (isYes(heard) || saysTheOther(heard)) && settlesOn(one, asked.options)) || (shares(heard, one) && [...(asked ? [asked] : []), ...talk.decisions.open()].some((d) => settlesOn(one, d.options)))))
+    /** They only want to know something, and nothing of Chief's waits for their yes. To "Did Kite get the new time?" the agent's own deed says that word went there, and "How about Docs paints it red?" is an order. */
+    const isPlainAsk = wantsAnswer(heard, asked !== undefined) && !asksWhether(heard) && !isOrder(heard) && !asksNicely(heard) && !proposes(plain(heard)) && !asksOfSending(heard) && !acting && !turn.mayBeCall && !turn.second && !turn.put && !turn.stands.offer && !turn.stands.crowd && !putsOwn(turn.stands)
     /** Asked once for each. What became of something that was sent now is said by code alone. */
     const claimOf = (written: string): Read => {
       const one = written.replace(/\[\w+\]\s*/g, '').trim(), said = turn.left ?? heard, key = `${said}\n${one}`
@@ -561,6 +565,7 @@ export function openByModel(talk: Talking): ByModel {
       if (isItsState(said, one)) return IS_SO
       // Nor does "Nobody has said anything about the flat one.", to who asked just of that one.
       if (typeof turn.points === 'object' && /^(?:nobody|no one|nothing|chưa (?:có )?ai) (?!.*[,;:–—])/iu.test(one)) return IS_SO
+      if (isPlainAsk && !maybe && said === heard && !mayClaim(one)) return IS_SO
       const had = reads.get(key)
       if (had) return had
       const its: Read = { word: talk.claims({ said, sentences: [one] }, signal).then((open) => its.isSo = open.length > 0) }

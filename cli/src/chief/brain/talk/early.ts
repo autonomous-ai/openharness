@@ -19,6 +19,7 @@ import { plainOrder } from '../plainOrder.js'
 import { asksOfWork } from '../askedFor.js'
 import { mostly } from '../reads.js'
 import { asksDone, asksReady } from '../plain.js'
+import { wantsRead } from '../readOut.js'
 import { saysAllDo } from '../saidWhom.js'
 import { wantsTime } from '../time.js'
 import { SessionFailed } from '../session.js'
@@ -90,6 +91,9 @@ export function openEarly(talk: Talking): Early {
     const [came] = talk.recent()?.opens?.length === 1 ? talk.openOf(talk.recent()!.opens!).filter(isIdea) : []
     if (asksForIdea(heard) || (came && wantsIdea(heard, came.topic)) || (asked && isIdea(asked) && asksWhose(heard))) return false
     if (asked && (asksWhy(heard) || asksOptions(heard) || asksViewOn(heard, asked, talk.nameOf(asked.agent)) || isPassed || talk.thenElse(heard, asked))) return false
+    // "Read me the question from Garden.": the microphone stayed open for a model for a second, and code reads it out (byList.ts, 2027-01-01).
+    const read = wantsRead(heard, names, false)
+    if (read && talk.decisions.open().some((d) => !isIdea(d) && (read.of === undefined || d.agent === read.of || d.also?.some(({ agent }) => agent === read.of)))) return false
     return talk.whoWaits(heard) === undefined && talk.pageSays(heard, asked) === undefined
   }
   const hasOrder: Early['hasOrder'] = (turn) => {

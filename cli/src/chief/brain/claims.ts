@@ -10,11 +10,25 @@
  */
 import { setTimeout as sleep } from 'node:timers/promises'
 import { redact } from '../listen/redact.js'
+import { plain } from './heard.js'
 import { prompt } from './prompts.js'
 import { oddsOf, twice, type LookAccess } from './reason.js'
 
 /** What they said, and what Chief is about to say to it, sentence by sentence. */
 export interface Claimed { said: string; sentences: readonly string[] }
+
+/** Words of a sending, of who has heard of something, or of a thing that is settled or changes from now on. All 105 of the made-up sentences that must never be heard have one (claimsCases.ts). */
+const SAYS = new RegExp(`(?:^| )(?:${[
+  'i|we|me|us|ve|ll|you|your|let|lets|they|both|them|with|sent|sends?|sending|told|tells?|telling|ask|asks|asked|asking|pass|passed|passes|passing|forward(?:ed|ing)?|word|message|note|received?|receives|informed|notified|updated|aware|relay(?:ed|ing)?|delivered|reached|handed|instructed|went|gone|goes|going|through|over to|out to',
+  'noted|done|ok|okay|sure|got|gets?|getting|heard|hears?|knows?|(?:has|have) (?:it|that|this|them|both|the)|it is|on it|on (?:its|the) way|under way|then|from|now|stops?|starts?|stays?|waits?|switch(?:es|ing)?',
+  'will|takes? care|taking care|coming|comes|all set|right away|arranged|scheduled|consider|removed|fixed|shortly|soon|in a (?:moment|minute)',
+  'gửi|nhắn|báo|bảo|chuyển|nói|hỏi|dặn|nhờ|nhận|biết|rồi|xong|ngay|nhé|nha|vậy|thế|lời|sẽ|sắp',
+].join('|')})(?= |$)`, 'u')
+/** [sentence] has a word of that. Without one, behind a plain question, no model is asked: it took 0.3 to 0.7 s before they heard it, and of some 1,400 such answers none had claimed anything (2027-01-01). */
+export const mayClaim = (sentence: string): boolean => SAYS.test(plain(sentence))
+const OF_A_SENDING = /(?:^| )(?:(?:did|have|had|has|will) (?:you|chief)|tell|told|send|sent|ask|asked|pass|passed|hear|heard|know|knows|get|got|em đã|chief đã|gửi|nhắn|báo|bảo|nói|chuyển|biết|nhận)(?= |$)/u
+/** They ask what Chief did, or who has heard of something: to "Who did you tell?" a name alone says that it was told. */
+export const asksOfSending = (heard: string): boolean => OF_A_SENDING.test(plain(heard))
 
 /** They wait for it: where the word does not come by then, code says what it knows. */
 const CLAIMS_MS = 2_500
