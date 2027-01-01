@@ -1511,6 +1511,8 @@ Chief to devices:
   right behind it is the way back: the other gets those very words, and the first is told "Please stop that: it was not meant for you." What the person said is matched to it by
   letters and by sound, as a transcriber knows no names. That tells whom they ask about, and what is before them; whom an order is for the model
   reads by itself.
+  One that runs goes before every closed one of its name, wherever a name is looked up (`mentioned`, `findAgent`): "Ask Garden to …" is of the
+  Garden that runs, however many Gardens were closed before. A closed one is meant only where they say so: "the old Garden", "the closed Garden", "Garden cũ".
   By its sound alone a word is a name only where somebody is told or asked something ("tell goat to wait", of one called Kite), or does what
   only somebody does ("what is time doing?"). Elsewhere it has to be written nearly so: "Is the goat fed?" is of a goat.
 - **Bringing a decision** needs no model: Think writes what Chief will say (`spoken`) as it opens one, so a tap is answered

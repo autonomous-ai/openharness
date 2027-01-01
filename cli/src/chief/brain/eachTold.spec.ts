@@ -156,6 +156,31 @@ describe('what cannot be taken back, for two at once', () => {
     expect(went()).toEqual(['Bakery: Write the muffin menu.'])
   })
 })
+describe('beside seven closed ones of each name', () => {
+  let old: string[]
+  beforeEach(() => {
+    old = ['Garden', 'Bakery'].flatMap((name) => Array.from({ length: 7 }, (_, i) => reader.add(name, { id: `${i}-old-${name}`, state: i % 2 ? 'gone' : 'stopped' }).id))
+    // The closed ones are met first, as they are the older ones.
+    const all = reader.agents.bind(reader)
+    reader.agents = () => all().sort((a, b) => Number(old.includes(b.id)) - Number(old.includes(a.id)))
+  })
+  const toOld = (): string[] => devices.sends.map(({ agentId }) => agentId).filter((id) => old.includes(id))
+  it.each<[string, Tell[][]]>([['one each', [EACH]], ['of one of them alone', [[EACH[0]!]]], ['one order with both in it', [[['Garden,Bakery', 'Publish the trail map. Publish the muffin menu.']], EACH]]])('the model writes %s: both are in one question, and one yes sends each its own, to those that run', async (_, all) => {
+    writes = all
+    expect([await say(TWO), went()]).toEqual([ASKED, []])
+    await say('Yes.')
+    expect([went(), toOld()]).toEqual([BOTH, []])
+  })
+  it('an everyday order goes at once to the one that runs', async () => {
+    writes = [[['Garden', 'Draw the trail map.']]]
+    expect(await say('Ask Garden to draw the trail map.')).not.toMatch(/\?/)
+    expect([went(), toOld()]).toEqual([['Garden: Draw the trail map.'], []])
+  })
+  it('what is for the old one goes to nobody', async () => {
+    writes = [[['the old Garden', 'Draw the trail map.']]]; await say('Ask the old Garden to draw the trail map.')
+    expect(went()).toEqual([])
+  })
+})
 describe('everyday things go at once, each to its own', () => {
   const HEARD = 'Tell Garden to draw the trail map, Bakery to write the muffin menu, and Harbor to run the tests.', ALONE = ['Bakery: Write the muffin menu.', 'Garden: Draw the trail map.', 'Harbor: Run the tests.'], ONES: Tell[] = [['Garden', 'Draw the trail map.'], ['Bakery', 'Write the muffin menu.'], ['Harbor', 'Run the tests.']]
   it.each<[string, Tell[][]]>([['one order with all in it', [[['Garden,Bakery,Harbor', 'Draw the trail map, write the muffin menu and run the tests.']], ONES]], ['one order that says whose is whose', [[['Garden,Bakery,Harbor', 'Garden: Draw the trail map. Bakery: Write the muffin menu. Harbor: Run the tests.']], ONES]], ['one each', [ONES]]])('%s', async (_, all) => {

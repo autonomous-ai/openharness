@@ -130,6 +130,8 @@ function apart(agents: ChiefAgent[], name: string): Map<string, string> {
 
 /** Those of [agents] that run and have the very name of [agent], itself left out. */
 export const twinsOf = (agent: ChiefAgent, agents: ChiefAgent[]): ChiefAgent[] => { const its = letters(shorten(full(agent))); return agents.filter((one) => one.id !== agent.id && runs(one) && letters(shorten(full(one))) === its) }
+/** What [namesOf] calls a closed one where another of its name runs: "the other old Garden", "number 6 of old Garden". */
+const AN_OLD_ONE = /^(?:the (?:other |third |fourth |fifth )?|number \d+ of )old /u
 /** Each agent's name, by id. The ones that run have the plain names; one that is closed is "the old" one of them. */
 export function namesOf(agents: ChiefAgent[]): Map<string, Name> {
   const names = new Map<string, Name>()
@@ -404,10 +406,17 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   const spelt = words.map((_, at) => { const end = words.findIndex((word, i) => i >= at && counted(word).length > 1); return (end < 0 ? words.length : end) - at })
   for (const agent of called) {
     const name = names.get(agent.id)!
+    // "Tell old Garden", "bảo Garden cũ": where a name stands, that is "the old Garden" too.
+    if (!runs(agent) && name.say.startsWith('the old ')) {
+      const its = tokens(name.say).slice(2)
+      for (const way of [['old', ...its], ['closed', ...its], ['the', 'closed', ...its], [...its, 'cũ']]) for (const from of words.keys()) if (stands(from) && way.every((word, i) => words[from + i] === word)) take(agent, way.join(' '), 1)
+    }
     // "The gateUS TV", of "gateUS Night Shift TV", also as "gate USTV": nobody says the middle of it, and the three that are called "gate"
     // were asked about (2026-12-30).
     const its = telling(name.full), ends = its.length > 2 ? `${its[0]}${its.at(-1)}` : ''
     if (ends) for (let from = 0; from < words.length; from++) for (let length = 2; length <= Math.min(4, words.length - from); length++) if (windowAt(from, length).said === ends && stands(from)) take(agent, windowAt(from, length).heard, 1)
+    // The old one is that only as it is said: "told Garden" sounds like it, and "Garden removes the old menu" has both its words.
+    const isOld = !runs(agent) && AN_OLD_ONE.test(name.say)
     for (const form of new Set([name.say, name.full])) {
       const whole = joined(form), its = tokens(form), size = its.length
       const takesIn = (word: string): boolean => (BESIDE.has(word) || AS_A_NAME.has(word) || WHOSE.has(word)) && !its.includes(word)
@@ -415,6 +424,7 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
         const { said, heard, isNobody } = windowAt(from, length)
         // A name of one word may be a word like any other: "do not touch it".
         if (said === whole) take(agent, heard, size > 1 || stands(from) || words[from + length] === 's' ? 1 : 0.7)
+        else if (isOld && form !== name.full) continue
         else if (isNobody || (length > 1 && words.slice(from, from + length).some(takesIn) && like(said, whole) < SURELY)) continue
         else if (whole.length >= 6 && Math.abs(said.length - whole.length) <= whole.length * 0.35) {
           // By its sound alone it is the name only where somebody is told or asked something: elsewhere it has to be written nearly so. "I like the cattle" was of one
@@ -425,7 +435,7 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
       }
       // Two of its words, one of them its own; or that one alone, where a name stands.
       const own = telling(form)
-      if (own.length < 2) continue
+      if (own.length < 2 || (isOld && form !== name.full)) continue
       const there = words.flatMap((word, at) => { const is = own.find((one) => one === word || (!NOBODY.has(word) && sameWord(word, one))); return is === undefined ? [] : [{ word, at, is }] })
       // Two of them, and not one twice: "đúng, đúng, thằng" all sound like the "think" of a name (2026-12-29).
       const rare = there.filter(({ word }) => weigh(word) === 1), several = new Set(there.map(({ is }) => is)).size
@@ -433,9 +443,14 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
       else if (rare.length) take(agent, rare[0].word, rare.some(({ word, at, is }) => word.length >= 4 && stands(at) && (isTold(at) || (word === is && !OURS.has(words[at - 1]!)))) ? SURE : 0.5)
     }
   }
+  // One that is closed is meant only where they say that it is the old one. "Ask Garden to …, and Bakery to …" was of two that were closed, as they had the same names, and the order for the running Bakery
+  // was lost without a word (2027-01-01). A closed Gordon stays beside a running Garden: that is another name.
+  const all = [...best.values()], isBehind = (one: Mention): boolean => !runs(one.agent) && all.some((other) => other.heard === one.heard && runs(other.agent) && other.score >= one.score)
+  // "Ask Garden to draw what the old Garden had.": the one that runs is named too, by itself.
+  const alone = (one: Mention, other: Mention): boolean => runs(one.agent) && !runs(other.agent) && ` ${words.join(' ')} `.replaceAll(` ${other.heard} `, ' | ').includes(` ${one.heard} `)
   // A name inside another's ("Site" in "Site planner") is not said when the longer one is.
-  return [...best.values()].sort((a, b) => b.score - a.score || b.heard.length - a.heard.length)
-    .filter((one, index, all) => !all.slice(0, index).some((other) => other.heard !== one.heard && ` ${other.heard} `.includes(` ${one.heard} `)))
+  return all.filter((one) => !isBehind(one)).sort((a, b) => b.score - a.score || b.heard.length - a.heard.length)
+    .filter((one, index, all) => !all.slice(0, index).some((other) => other.heard !== one.heard && ` ${other.heard} `.includes(` ${one.heard} `) && !alone(one, other)))
 }
 
 const unmarked = (word: string): string => word.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd')

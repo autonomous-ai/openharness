@@ -131,3 +131,20 @@ describe('what "it" is may stand in the part for another', () => {
     expect(isAnothersToo(agents, { heard: TO_BOTH }, [garden.id], message) && 'not').toBe(is)
   })
 })
+
+describe('beside seven closed ones of each name', () => {
+  // As on a computer where the same names were opened again and again, in small letters.
+  const all = new FakeReader(), old = ['garden', 'bakery'].flatMap((name) => Array.from({ length: 7 }, (_, i) => all.add(name, { id: `${i}-old-${name}`, state: 'stopped' }).id)), [green, bread] = ['garden', 'bakery'].map((name) => all.add(name)) as [ChiefAgent, ChiefAgent], now = all.agents()
+  const called = (id: string): string => now.find((one) => one.id === id)!.name
+  it.each([
+    ['Ask garden to publish the seed list and bakery to publish the bread list.', 'garden to publish the seed list, and bakery to publish the bread list'],
+    ['Tell garden to delete the old beds, and bakery the old loaves.', 'garden to delete the old beds, and bakery to delete the old loaves'],
+    ['Bảo garden đăng danh sách hạt, còn bakery đăng danh sách bánh.', 'garden đăng danh sách hạt, còn bakery đăng danh sách bánh'],
+  ])('"%s": each of the two that run has its own, and one question holds both', (heard, words) => {
+    const is = eachAsked(now, heard, called)!
+    expect([is.words, is.agents]).toEqual([words, [green.id, bread.id]])
+    expect(splitFor(now, is.words, is.agents)!.map(({ agents: to }) => to)).toEqual([[green.id], [bread.id]])
+    expect(is.agents.some((id) => old.includes(id))).toBe(false)
+  })
+  it('and a part is for the one that runs', () => { expect(partOfEach(now, 'Ask garden to print the seed list and bakery to print the bread list.', [bread.id])).toBe('bakery to print the bread list.') })
+})

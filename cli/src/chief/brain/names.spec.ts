@@ -237,3 +237,26 @@ describe('one of several with one name', () => {
   })
   it('and without that it could be each of them', () => { expect(named(all, 'tell web to stop').either.map((group) => group.length)).toEqual([3]) })
 })
+
+describe('one that runs, beside seven closed ones of its name', () => {
+  // The closed ones stand first: that is how they were met, the oldest first.
+  const closed = (name: string): ChiefAgent[] => Array.from({ length: 7 }, (_, i) => agent(name, { state: i % 2 ? 'gone' : 'stopped' }))
+  const old = [...closed('garden'), ...closed('bakery')], garden = agent('garden'), bakery = agent('bakery'), every = [...old, garden, bakery]
+  const met = (text: string, some = every): string[] => mentioned(some, text, () => true).filter(({ score }) => score >= NAMED).map(({ agent: one }) => one.id).sort()
+  it.each(['Ask garden to print the seed list and bakery to print the bread list.', 'Tell Garden to rest, and tell Bakery to go on.', 'Garden and Bakery can both stop.', 'Bảo garden in danh sách, còn bakery thì nghỉ.', 'Is the garden ready, and what does bakery need?'])('"%s" names the two that run, and no other', (text) => {
+    expect(met(text)).toEqual([garden.id, bakery.id].sort())
+    expect(met(text, [garden, bakery, ...old])).toEqual([garden.id, bakery.id].sort())
+  })
+  it.each(['Tell the old garden to rest.', 'Ask old garden what it had.', 'What did the old garden say?', 'Tell the closed garden to rest.', 'Bảo garden cũ nghỉ đi.'])('"%s" names a closed one, and not the one that runs', (text) => {
+    const is = met(text); expect([is.length, is.includes(garden.id), old.some(({ id }) => id === is[0])]).toEqual([1, false, true])
+  })
+  it('"ask Garden to draw what the old Garden had" names both', () => { const is = met('Ask garden to draw what the old garden had.'); expect([is.length, is.includes(garden.id)]).toEqual([2, true]) })
+  it.each(['Told garden: draw the map.', 'I told garden to rest.', 'The garden is done.', 'Ask bakery if the garden is done.'])('"%s": nothing that only sounds like "the old garden" is the closed one', (text) => { expect(met(text).filter((id) => old.some((one) => one.id === id))).toEqual([]); expect(met(text)).toContain(garden.id) })
+  it('"old" of something else, with the name elsewhere, is not the old one', () => { const gone = agent('garden', { state: 'stopped' }), is = met('Garden is removing the old menu.', [gone, garden]); expect(is).toEqual([garden.id]) })
+  it('with none that runs, the closed ones are named as before', () => { expect(met('Tell garden to rest.', old)).toHaveLength(7) })
+  it('a closed one of another name is no other: nothing of it goes to one that only sounds so', () => {
+    const gordon = agent('Gordon', { state: 'stopped' }), is = mentioned([gordon, garden], 'Tell Gordon to rest.', () => true)
+    expect(is[0]!.agent.id).toBe(gordon.id)
+  })
+  it('and the model\'s "garden" is the one that runs', () => { for (const some of [every, [garden, bakery, ...old]]) expect(findAgent(some, 'garden')).toMatchObject({ ok: true, agent: { id: garden.id } }) })
+})
