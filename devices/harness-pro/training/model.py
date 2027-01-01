@@ -27,7 +27,7 @@ import torch
 from peft import PeftModel
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
-from dataset import NOW, beside, messages, orders
+from dataset import SYSTEM, NOW, beside, messages, orders
 
 
 class In32Bits(torch.autograd.Function):
@@ -125,8 +125,8 @@ def as_text(tokenizer, asked):
     return tokenizer.apply_chat_template(asked, tokenize=False, add_generation_prompt=True, enable_thinking=False)
 
 
-def prompt(tokenizer, asked, zone, order=None, before=""):
-    return as_text(tokenizer, messages(asked, zone, order, before))
+def prompt(tokenizer, asked, zone, order=None, before="", system=SYSTEM):
+    return as_text(tokenizer, messages(asked, zone, order, before, system))
 
 
 def tokens(model, tokenizer, text):

@@ -33,6 +33,13 @@ SYSTEM = (
     "decision. Say which option they choose. Answer with its letter and nothing else."
 )
 
+# What a model is told that learns to say what they settled before the letter (train.py). It is taught so, and never asked.
+SAYS = (
+    "You know one person well: how they decide, and what they always or never do. An agent that works for them needs a "
+    "decision. First write in one sentence what they answer. Then write, on a line of its own, the letter of the option that "
+    "this comes to, and nothing else."
+)
+
 # One option more than were written, always the last, and only in what a model is shown: more than a third of what one person decided took none
 # of the options (2026-12-31), and a model that never sees that believes that people always take one. It is in no decision and is never picked.
 # The same word for word as in cli/src/chief/decide/recall.ts.
@@ -56,6 +63,8 @@ class Question:
     imported: bool
     """What they said as they chose, and why. Shown of a call that is past, and never of the one that is asked."""
     words: str = ""
+    """What they settled, in one sentence, as the model that read it out of their words has it; empty where none did. It is learned from, and shown of no call."""
+    settles: str = ""
     """What Chief picked with their past calls beside the question, also where a model of their own picked in the end; None
     where it did not."""
     recalled: int | None = None
@@ -184,6 +193,7 @@ def understood(text):
                 at=moment(last.get("called") or last["t"]),
                 imported=bool(last.get("imported")),
                 words="; ".join(clip(last[field], 300) for field in ("words", "reason") if last.get(field)),
+                settles=clip(last.get("settles"), 320),
                 recalled=recalled if is_option(recalled, options) else None,
                 # A copy may omit the mark.
                 seen=any(line.get("afterView") is True for line in history),
@@ -280,9 +290,9 @@ def beside(question, past, zone):
     return BEFORE + "\n".join(map(told, like)) + (LAST + "\n".join(map(told, last)) if last else "") + NOW
 
 
-def messages(asked, zone, order=None, before=""):
+def messages(asked, zone, order=None, before="", system=SYSTEM):
     """What the model is asked. `zone` is where the person lives: a habit of a Friday is one of their Fridays. `before`: what
-    stands before the question (`beside`)."""
+    stands before the question (`beside`). `system`: what it is told to do."""
     options, laid = asked["options"], [*asked["options"], OWN_WAY]
     lines = [
         f"Kind: {clip(asked['kind'], 40)}",
@@ -299,7 +309,7 @@ def messages(asked, zone, order=None, before=""):
         lines.append(f"Chief says: {clip(asked['spoken'], 600)}")
     lines.append("Options:")
     lines += [f"{ascii_uppercase[place]}. {clip(laid[option], 200)}" for place, option in enumerate(order or range(len(laid)))]
-    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": before + "\n".join(lines)}]
+    return [{"role": "system", "content": system}, {"role": "user", "content": before + "\n".join(lines)}]
 
 
 def main():

@@ -19,9 +19,9 @@ import model  # before Hugging Face's own: it says where the models are
 from transformers import AutoModelForCausalLM
 from transformers.models.qwen3_5.configuration_qwen3_5 import Qwen3_5TextConfig
 
-from dataset import BEFORE, NOW, OWN_WAY, beside, is_own_way, messages, orders, read, split
+from dataset import BEFORE, NOW, OWN_WAY, SAYS, SYSTEM, beside, is_own_way, messages, orders, read, split
 from model import In32Bits
-from train import METHODS, is_right, often, rows
+from train import METHODS, is_right, often, rows, train
 
 SHOWN = 3
 
@@ -33,6 +33,13 @@ class Words:
 
     def apply_chat_template(self, messages, **_):
         return messages[-1]["content"]
+
+
+class AllWords(Words):
+    """One that shows what it is told to do as well."""
+
+    def apply_chat_template(self, messages, **_):
+        return "\n\n".join(message["content"] for message in messages)
 
 
 class WhatIsTaught(unittest.TestCase):
@@ -73,6 +80,31 @@ class WhatIsTaught(unittest.TestCase):
 
     def test_no_past_call_stands_before_a_question_that_it_is_taught(self):
         self.assertFalse([row for row in self.rows if NOW in row["prompt"]])
+
+    def test_one_that_has_what_they_settled_is_taught_to_say_it_as_well(self):
+        """The very row there was, and right behind it the same order of the options with the sentence before the letter."""
+        some = [replace(question, settles=f"They settle number {place}." if place % 2 else "") for place, question in enumerate(self.train)]
+        without = rows(AllWords(), self.train, "UTC", SHOWN, says=True)
+        self.assertEqual(without, rows(AllWords(), some, "UTC", SHOWN))
+        left = iter(rows(AllWords(), some, "UTC", SHOWN, says=True))
+        for place, (row, question) in enumerate(zip(without, some * SHOWN, strict=True)):
+            self.assertEqual(next(left), row)
+            self.assertTrue(row["prompt"].startswith(SYSTEM))
+            if question.settles:
+                said = next(left)
+                self.assertEqual(said["prompt"], SAYS + row["prompt"].removeprefix(SYSTEM))
+                self.assertEqual(METHODS["sft"][1](said, "<end>")["completion"], f"{question.settles}\n{row['right']}<end>")
+                self.assertNotIn(question.settles, said["prompt"])
+        self.assertIsNone(next(left, None))
+
+    def test_only_the_method_that_is_used_is_taught_the_sentence(self):
+        taught = {}
+        for method, (_, *rest) in METHODS.items():
+            trainer = mock.Mock(side_effect=InterruptedError)
+            with mock.patch.dict(METHODS, {method: (trainer, *rest)}), mock.patch("train.load", return_value=(None, Words())), self.assertRaises(InterruptedError):
+                train([replace(question, settles="They settle it.") for question in self.train], "UTC", "nowhere", method=method, shown=1)
+            taught[method] = len(trainer.call_args.kwargs["train_dataset"]) / len(self.train)
+        self.assertEqual(taught, {"sft": 2, "dpo": 1, "grpo": 1})
 
     def test_few_decisions_are_shown_more_often(self):
         self.assertEqual([often(count) for count in (20, 160, 400, 700, 1000, 2500)], [3, 3, 2, 1, 1, 1])

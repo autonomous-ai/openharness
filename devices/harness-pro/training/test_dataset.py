@@ -7,11 +7,12 @@ import tempfile
 import time
 import unittest
 from collections import Counter
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import made_up
-from dataset import ANSWERED, ASKED, LEFT_OUT, OWN_WAY, is_own_way, messages, orders, read, split, told
+from dataset import ANSWERED, ASKED, LEFT_OUT, OWN_WAY, beside, is_own_way, messages, orders, read, split, told
 
 ZONE = "Asia/Tokyo"
 TYPES = Path(__file__).parents[3] / "cli/src/chief/types.ts"
@@ -64,6 +65,13 @@ class NothingLeaks(unittest.TestCase):
         self.assertNotEqual(one.call, two.call)
         self.assertEqual(prompts(one), prompts(two))
         self.assertNotIn("canary", json.dumps(prompts(two)))
+
+    def test_what_they_settled_is_read_and_stands_in_no_question(self):
+        [one], _ = reading([answered(settles="  They keep\n it closed. ")])
+        [none], _ = reading([answered()])
+        self.assertEqual((one.settles, none.settles), ("They keep it closed.", ""))
+        self.assertEqual(prompts(one), prompts(none))
+        self.assertNotIn("They keep it closed.", beside(replace(one, id="another", at=one.at + timedelta(hours=1)), [one], ZONE))
 
     def test_what_the_agent_proposes_is_the_first_fact(self):
         def facts(**fields):
