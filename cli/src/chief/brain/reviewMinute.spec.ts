@@ -65,7 +65,7 @@ const there = async (...topics: string[]): Promise<Decision[]> => { await talk.c
 const minute = async (): Promise<Decision[]> => {
   const all = [waits('Phone prices', { question: 'Put the new prices up tonight?', options: ['Yes, put them up', 'Keep the old ones'], spoken: 'The new prices are in. Put them up tonight?' }), waits('Button size', { question: 'A wide button or a small one?', options: ['A wide one', 'A small one'], spoken: 'A wide button or a small one?' })]
   await pass(20_100)
-  expect(last()).toBe('Two things need your attention. First, Site asks about phone prices.')
+  expect(last()).toBe("Two things need your attention. First up, Site's question about phone prices.")
   return all
 }
 const sentTo = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]}`)
