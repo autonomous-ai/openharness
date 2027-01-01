@@ -712,6 +712,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (why) turn.code.push(why)
     turn.silent = { as, why: why ?? turn.code.at(-1) ?? '', ...(ends && { ends }) }
   }
+  /** Judged to be for somebody else, and from further away than the person speaks: others, who talk with each other. */
+  const isBetweenOthers = (turn: Answering): boolean => (turn.isRooms === true || (turn.forRoom !== undefined && !turn.isDoubt)) && nearer(turn.loud, louds()) <= FAR
   /** What they said was theirs, as far as that is known by the end of the turn: they are there. Nobody is by what was said to somebody else, nor while it is asked whose it was. */
   const seesThem = (turn: Answering): void => {
     if (turn.verdict && !turn.isRooms && !turn.isCall && !turn.mayBeCall && !turn.isWhose && turn.forRoom === undefined && turn.silent?.as !== 'room' && !turn.signal.aborted) talk.reader.spoke(turn.since)
@@ -725,8 +727,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (may === undefined) return await saysSo(turn)
     if (!silent) return
     // Its offer is over with the next other thing that is said, though Chief says nothing to it: "It is cold today.", and "Yes." sent it (2026-12-31).
-    const { before } = talk
-    if (before && !signal.aborted && !turn.isGuess && (putsOwn(before) || before.second || before.put) && !(silent.as === 'room' && before.second) && content(turn.heard).length > 0 && !isHum(turn.heard) && !isWait(turn.heard) && !thinksAloud(turn.heard)) talk.before = { ...before, isPast: true }
+    // Not with what others say who are further away than the person, and whom the judge took for that: of them it is known that they said nothing to it (2027-01-01).
+    const { before } = talk, isOfOthers = silent.as === 'room' && (before?.second !== undefined || isBetweenOthers(turn))
+    if (before && !signal.aborted && !turn.isGuess && (putsOwn(before) || before.second || before.put) && !isOfOthers && content(turn.heard).length > 0 && !isHum(turn.heard) && !isWait(turn.heard) && !thinksAloud(turn.heard)) talk.before = { ...before, isPast: true }
     if (silent.as === 'room' && !signal.aborted) its!.passedAt = talk.now()
     if (silent.as === 'heard' && !signal.aborted && isPlainYes(turn.heard)) talk.nodded = talk.past.at(-1)?.t
     talk.trace({ id: turn.step, code: [...turn.code, `nothing was said: ${may}`] })
@@ -1254,6 +1257,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         }
       }
       if (turn.forRoom && asksSomething(turn.whole ?? heard)) askedAfter = talk.before
+      // Another of them has answered that: no yes of the person's is to it. Before what cannot be taken back they are asked all the same.
+      else if (isBetweenOthers(turn) && talk.before?.second === undefined) askedAfter = undefined
       // What they say after their touch is still to come.
       if (turn.forRoom && turn.isAfterTouch) isTouched = true
       // They tapped, and have said nothing yet: as after a silence what waits is brought, or their first words are still to come. A second tap is the end.

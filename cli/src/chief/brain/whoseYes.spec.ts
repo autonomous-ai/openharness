@@ -25,11 +25,11 @@ beforeEach(async () => {
   talk.line({ touch: 'talk' })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
-const say = async (text: string, unsure?: string[]): Promise<string> => {
+const say = async (text: string, unsure?: string[], loud?: number): Promise<string> => {
   const from = devices.clips.length, ends = devices.ends + devices.missed, last = devices.clips.at(-1)
   if (last) talk.line({ said: { id: last.id!, ok: true } })
   clock += 2_000
-  talk.line({ heard: { id: `v${++voices}`, text, ...(unsure && { unsure }) } })
+  talk.line({ heard: { id: `v${++voices}`, text, ...(unsure && { unsure }), ...(loud !== undefined && { loud }) } })
   await devices.until(() => devices.clips.length > from || devices.ends + devices.missed > ends)
   while (talk.turn()) await new Promise((done) => setImmediate(done))
   return devices.clips.slice(from).map((clip) => clip.text.replace(/\[\w+\] ?/g, '')).join(' ')
@@ -182,6 +182,25 @@ describe('a yes is to what Chief said last', () => {
     const asked = await say('Yes.')
     expect([asked, went()]).toEqual([expect.stringMatching(/rolls\?$/), []])
     await say('Yes.'); expect(went()).toEqual([expect.stringMatching(/^Oven: Bake two trays of rolls/)])
+  })
+  // Two others in the room had talked with each other, and Chief knew them for that: the yes to what it had read back was asked for once more, 7 times of 7 (2027-01-01).
+  const NEAR = -20, AWAY = -40, others = async (words: string[]): Promise<void> => { silent = true; for (const one of words) expect(await say(one, undefined, AWAY)).toBe(''); silent = false }
+  const known = async (): Promise<void> => { for (let n = 0; n < 3; n++) await say('How is Mill?', undefined, NEAR); await offers() }
+  it.each([['Did you lock the shed?', 'The key is on the hook.'], ['The van is late again.'], ['Mấy giờ xe tới?', 'Chắc tầm ba giờ.']])('what others say from further away, "%s", does not stand between what was offered and their yes', async (...words) => {
+    await known(); await others(words); await say('Yes.', undefined, NEAR)
+    expect(went()).toEqual([expect.stringMatching(/^Oven: Bake two trays of rolls/)])
+  })
+  it('a question of theirs that nobody has answered may be what the yes is to: they are asked once more', async () => {
+    await known(); await others(['Is the kettle on?'])
+    expect([await say('Yes.', undefined, NEAR), went()]).toEqual([expect.stringMatching(/rolls\?$/), []])
+  })
+  it('a yes of one of those sends nothing', async () => {
+    await known(); await others(['Did you lock the shed?', 'Yes.'])
+    expect(went()).toEqual([])
+  })
+  it('and what may have been their own does stand between, as it was said as near as they are', async () => {
+    await known(); silent = true; await say('The van is late again.', undefined, NEAR); silent = false
+    expect([await say('Yes.', undefined, NEAR), went()]).toEqual([expect.stringMatching(/rolls\?$/), []])
   })
   it.each(['Hm.', 'Let me think.'])('"%s" leaves it standing', async (heard) => {
     await offers(); silent = true; await say(heard); silent = false; await say('Yes.')

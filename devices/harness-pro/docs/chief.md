@@ -1752,6 +1752,8 @@ An answer goes to the question it was given to, or nowhere. It never goes into a
   said since is of its agent. Where Chief has just asked something else, "Another one?", a yes is to that, whatever stands behind it ("yes, read it"), and
   praise behind a plain answer is no yes. Behind anything else nothing goes and the question is put once more; the yes to that goes. What Chief had offered is over with
   the next other thing that is said, also where Chief says nothing to it. "Hm" and "let me think" leave it standing.
+  So does what others say who speak from further away than the person, and are judged to speak with each other (`leavesNobody` in `brain/talk.ts`).
+  Where the last of it is a question, a bare yes may be the answer to that, and what was offered is asked once more.
   All this is for a yes and a bare answer. "Tell Shop to use squares for the guest passes" names the agent and what it is told: it goes at once, whatever came in
   between, also where Chief had not put that question to them, and though they had said "not yet" before.
 - **After a bare no, a bare yes sends nothing** (`turnsDown` in `brain/whichOpen.ts`): "Thôi.", "No thanks.", "Never mind.", "Not now.", "Leave it." right behind a
