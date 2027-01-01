@@ -744,10 +744,14 @@ export function clauses(words: string): string[] {
   const all = parted(words), own = all.filter((one) => !isAsked(one))
   return own.length ? own : all
 }
+/** Words of a limit that limit nothing, where nothing follows them: the yes beside them is a plain one. */
+export const NO_LIMIT = /(?<!\p{L})(?:not (?:a |any )?(?:problem|issue|trouble)|(?:that['’]?s|that is|it['’]?s|it is|this is) the only (?:way|thing|choice|option)|but of course|without (?:a |any )?(?:doubt|question|hesitation)|after all(?:,? why not)?|once and for all|if you (?:don['’]?t|do not) mind|if (?:it|that) helps|before it['’]?s too late|(?<=[,.!] ?)(?:no (?:problem|worries|doubt|question)|không (?:sao|(?:có )?vấn đề gì|có gì))(?: (?:đâu|cả))?)(?=\s*(?:[,.!;…]|$))/giu
 /** A yes or a no stands before what they say, and so it is an answer first: "yes, Docs can do it". "Không phải Docs" has none. */
 export const isLedByAnswer = (words: string): boolean => afterYes(words) !== words && !/^\s*(?:no|không) (?=\S)/iu.test(words)
-/** What comes after a yes or a no: "tell Porch to wait" of "yes, tell Porch to wait". */
-export const afterYes = (words: string): string => words.replace(/^\s*(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|no|nope|nah|có|không|ừ|vâng|dạ|được|rồi)(?:\s*[,.!…–-]+\s*|\s+))+(?=\S)/iu, '')
+/** What comes after a yes or a no: "tell Porch to wait" of "yes, tell Porch to wait". A "no" or "không" right behind a yes that runs on into what they say is a word
+ *  of that, and no answer: "no videos" of "yes, no videos", "không phải hôm nay" of "ừ, không phải hôm nay". */
+const ANSWER_BEFORE = /^\s*(?:(?:no|không)\s+(?=\S))*(?:(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|nope|nah|có|ừ|vâng|dạ|được|rồi)(?:\s*[,.!…–-]+\s*|\s+)|(?:no|không)\s*[,.!…–-]+\s*|no\s+(?=(?:tell|ask|let|have|keep|leave|wait|stop|don|do|it|that|this|i|we|you|not|just|only|the)(?![\p{L}-]))))*(?=\S)/iu
+export const afterYes = (words: string): string => words.replace(ANSWER_BEFORE, '')
 /** An order that begins with a yes, without it: "Pay the two bills." of "Yes, pay the two bills.". Undefined: it has none, or what comes after it hangs on it ("yes, but only the small ones"), or is a yes as well ("yes, go ahead"). */
 export function withoutYes(words: string): string | undefined {
   const rest = /^\s*(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|ừ|vâng|dạ|có|được)\s*[,.!…–-]+\s*)+(?!(?:but|and|only|just|if|as|nhưng|mà|và|chỉ|nếu)(?!\p{L}))(\p{L}.*)$/isu.exec(words)?.[1]

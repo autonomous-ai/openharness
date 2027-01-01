@@ -6,7 +6,7 @@ import type { ChiefState, Decision, Over, Reader } from '../types.js'
 import { FEELINGS } from './feeling.js'
 import { blockedSaid, inApp } from '../blocked.js'
 import { AWAY, SHORT } from '../standby.js'
-import { isNo, afterYes, buildersWords, content, isYesOrNo, plain, tongueOf, onlyWhen, wrongTongue, type Tongue, isQuestion, shares } from './heard.js'
+import { isNo, afterYes, NO_LIMIT, buildersWords, content, isYesOrNo, plain, tongueOf, onlyWhen, wrongTongue, type Tongue, isQuestion, shares } from './heard.js'
 import { MASK, redact } from '../listen/redact.js'
 import { DOES_VI } from './words.js'
 import { thenSaid, wasSaid } from './when.js'
@@ -255,7 +255,7 @@ export function wentSaid(went: string, to: string[], tongue: Tongue, isHeld = fa
 const BESIDE_WORDS: Record<Tongue, number> = { en: 12, vi: 20 }
 /** What they said behind their yes went as well, beside the order or the answer, and [line] says nothing of it: "Told Cleaner: keep the pictures from 2022, with “the ones from 2021 too”." [text]: all that went, [went]: what [line] says of it. */
 export function besideSaid(line: string, text: string, went: string, tongue: Tongue): string {
-  const theirs = /What I said aloud to Chief: "([^]*)"\s*$/u.exec(text)?.[1]?.split(' … ').at(-1) ?? '', behind = afterYes(theirs), known = new Set(content(`${went} ${line}`))
+  const theirs = (/What I said aloud to Chief: "([^]*)"\s*$/u.exec(text)?.[1]?.split(' … ').at(-1) ?? '').replace(NO_LIMIT, ''), behind = afterYes(theirs), known = new Set(content(`${went} ${line}`))
   const more = behind === theirs || isNo(theirs.slice(0, theirs.length - behind.length)) ? '' : behind.replace(/^[\s,;–-]*(?:(?:and|then|also|và|rồi|xong)[\s,]+)*/iu, '').replace(/["“”]/gu, '').replace(/[\s.!…]+$/u, '')
   if (!content(more).some((word) => !known.has(word)) || redact(more) !== more) return line
   const isShort = more.split(/\s+/u).length <= BESIDE_WORDS[tongue] && tongueOf(more, tongue) === tongue
