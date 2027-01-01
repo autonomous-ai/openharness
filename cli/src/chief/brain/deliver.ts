@@ -1469,9 +1469,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       // "Tell Shop to take the lighthouse." is Shop's own question answered, also where the model tells it on.
       const [one] = [...to, ...resting], chosen = said.turn.isOffered || !one || to.length + resting.length > 1 ? [] : decisions.open().filter((d) => d.agent === one.id && !isIdea(d) && !isUntold(d) && takesOne(d.options, heard, one.name) !== undefined)
       if (chosen.length === 1) return delivery.handOver(said.turn, chosen[0]!.id)
-      // A no with its reason, told on as an order, is their answer to what was asked.
+      // A no with its reason, told on as an order, is their answer to what was asked. "Không, để Shop in đi." is surely Shop's: taken for that answer, the question came again, and the yes to it went to the one left out.
       const on = said.turn.table === undefined ? undefined : decisions.get(said.turn.table)
-      if (on && isOpen(on) && !said.turn.isOffered && plain(input.words) === plain(heard) && (isRefusal(on, heard) || isWanted(on, heard))) return delivery.decide(said.turn, { decision: on.id, words: input.words })
+      if (on && isOpen(on) && !isAgreed && plain(input.words) === plain(heard) && (isRefusal(on, heard) || isWanted(on, heard))) return delivery.decide(said.turn, { decision: on.id, words: input.words })
       const { notTo } = said.turn
       if (notTo?.length) {
         for (const some of [to, resting]) some.splice(0, some.length, ...some.filter(({ id }) => !notTo.includes(id)))

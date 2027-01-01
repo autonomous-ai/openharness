@@ -104,7 +104,7 @@ export const hasToDo = (words: string, others: ChiefAgent[]): boolean => !isQues
 const verbOf = (act: string | undefined): string | undefined => act?.replace(/(^|[,;] (?:but |and )?|(?: and | but ))(\p{L}{2,}[^s\W])s(?= )/giu, '$1$2')
 
 /** A no that stands by itself, or what puts it off: "No,", "Leave them, and", "Not now.", "Thôi,", "Để sau,". */
-const A_NO = String.raw`(?:(?:oh|ah|uh|um|well|hmm|actually|sorry|à|ờ|ừm)[\s,]+)*(?:(?:no|nope|nah)(?:[\s,]+(?:no|thanks|thank you))*|(?:leave|keep) (?:them|it|those|these|that)(?: all)?(?: alone| be)?|(?:maybe |perhaps )?(?:not (?:now|yet|today)|later|another time)|không|thôi|khỏi|chưa|khoan(?: đã)?|(?:để |lúc )(?:sau|khác)|(?:để|giữ)(?: (?:lại|đó|nguyên|chúng|nó|hết))+)(?:\s+(?:đi|nhé|nha|ạ|em|for now|please))*`
+const A_NO = String.raw`(?:(?:oh|ah|uh|um|well|hmm|actually|sorry|à|ờ|ừm)[\s,]+)*(?:(?:no|nope|nah)(?:[\s,]+(?:no|stop|forget it|thanks|thank you))*|forget it|nothing goes|(?:leave|keep) (?:them|it|those|these|that)(?: all)?(?: alone| be)?|(?:maybe |perhaps )?(?:not (?:now|yet|today)|later|another time)|không|thôi|khỏi|chưa|khoan(?: đã)?|(?:để |lúc )(?:sau|khác)|(?:để|giữ)(?: (?:lại|đó|nguyên|chúng|nó|hết))+)(?:\s+(?:đi|nhé|nha|ạ|em|for now|please))*`
 const NO_FIRST = new RegExp(String.raw`^(${A_NO})(?:\s*[.,;:!…–-]+\s*|\s+(?=(?:and|but|và|nhưng|mà|let|ask|tell|have|để|bảo|nhờ|kêu|nhắn|i(?:['’]d)?|\p{L}+ (?:muốn|cần))\s))(?:(?:and|but|then|instead|just|và|nhưng|mà)[\s,]+)*(\S[^]*)$`, 'iu'), NO_BARE = new RegExp(String.raw`^(${A_NO})\s+(\S[^]*)$`, 'iu')
 /** That no, and what is behind it. With no stop to hear, the name of another ends it: "Not now Lamp print the map." */
 function noThen(words: string, others: ChiefAgent[]): [first: string, then: string] | undefined {
@@ -166,7 +166,8 @@ export function noAhead(words: string, others: ChiefAgent[], matter: string): { 
   // "No, don't delete them. Ask Lamp to print the map, and keep the boat folder.": with all of it kept, what stays says no more.
   for (const [first, then] of [noThen(words, others), behind && isWholeNo(behind[0], matter) ? behind : behind?.[2] && isWholeNo(behind[2], matter) ? [behind[2].replace(/[\s.!…]+$/u, ''), behind[1]] : undefined].filter((one) => one !== undefined)) {
     const order = ownOrder(words, then, others, matter)
-    if (order) return { first: `${first}.`, then: `${then.charAt(0).toUpperCase()}${then.slice(1)}`, order }
+    // "No, stop." is the no here, and none of what else that calls off.
+    if (order) return { first: /(?:^| )(?:stop|forget|nothing)(?= |$)/u.test(plain(first)) ? 'No.' : `${first}.`, then: `${then.charAt(0).toUpperCase()}${then.slice(1)}`, order }
   }
   return undefined
 }

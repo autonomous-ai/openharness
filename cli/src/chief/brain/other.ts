@@ -20,7 +20,7 @@ export function ordersOther(words: string, agents: ChiefAgent[], id: string): bo
 }
 /** What may stand around a name where somebody is to do what was asked, and says nothing more of it. */
 const FILLS = /(?:^| )(?:please|just|to|do|doing|handle|take care of|it|that|this|one|them|for me|instead|then|thanks|thank you|cảm ơn|làm|lo|đi|nhé|nha|ạ|luôn|giúp|hộ|việc|đó|này|nó|em|anh|chị)(?= |$)/gu
-const LEAD = /^(?:(?:actually|well|hmm|oh|wait|sorry|à|thật ra|yes|yeah|yep|yup|ok|okay|sure|go ahead|no|nope|nah|but|please|just|not (?:now|yet|today)|maybe later|later|ừ+|ừa|vâng|dạ|không|thôi|để sau|chưa|nhưng|mà) )+/u, YES_LEAD = /(?:^| )(?:yes|yeah|yep|yup|ok|okay|sure|go ahead|ừ+|ừa|vâng|dạ) /u, NO_LEAD = /(?:^| )(?:no|nope|nah|not (?:now|yet|today)|later|không|thôi|để sau|chưa) /u
+const LEAD = /^(?:(?:actually|well|hmm|oh|wait|sorry|à|thật ra|yes|yeah|yep|yup|ok|okay|sure|go ahead|no|nope|nah|stop(?! @)|forget it|but|please|just|not (?:now|yet|today)|maybe later|later|ừ+|ừa|vâng|dạ|không|thôi|khoan(?: đã)?|để sau|chưa|nhưng|mà) )+/u, YES_LEAD = /(?:^| )(?:yes|yeah|yep|yup|ok|okay|sure|go ahead|ừ+|ừa|vâng|dạ) /u, NO_LEAD = /(?:^| )(?:no|nope|nah|stop|forget it|not (?:now|yet|today)|later|không|thôi|khoan(?: đã)?|để sau|chưa) /u
 const GIVES_TO = /^(?:ask|tell|have|let|get|bảo|nhắn|nhờ|kêu|để) @(?= |$)/u
 const BESIDES = /(?:^| )(?:and|also|as well|too|both|about|cả|cũng|nữa|và|ask|tell|have|let|get|give|bảo|nhắn|nhờ|hỏi|kêu|để|giao|cho)(?= |$)/gu
 /** Whom they name, and what they say with @ for that name. */
@@ -54,11 +54,15 @@ const UNIT = '(?:euros?|dollars?|bucks|pounds?|đô|đồng|euro|k|nghìn|ngàn|
 /** So much, and no more: "60", "60 dollars", "500 nghìn", "at most 60", "half". */
 const SO_MUCH = new RegExp(`^(?:(?:only|just|chỉ) )?((?:(?:at most|up to|no more than|tối đa|nhiều nhất) )?\\d[\\d ]*(?: ${UNIT})*|(?:at most |up to )?half|một nửa|phân nửa)(?: (?:only|thôi))?$`, 'u')
 const SMALL = /^(?:the|a|an|all|of|for|us|me|my|our|cái|hết|cả|please|now|only|chỉ|thôi)$/u
-/** "Let Lamp take care of it.", "Lamp should fix it.", "Để Lamp lo.": that Lamp is to do it stands there. A name with a yes or a no alone is none of that, as the ear may have got it wrong, and nothing behind a no is sure. */
-const HANDS_OVER = /^(?:(?:let|have|get) @ (?!know )\S|(?:i|we) (?:want|need|d like|would like) @ to |@ (?:should|must|has to|needs to|ought to) \S|(?:để|nhờ|bảo|kêu) @ (?!(?:đi|nhé|nha|ạ|em|luôn)(?: |$))\S)/u
+/** "Let Lamp take care of it.", "Lamp should fix it.", "Để Lamp lo.": that Lamp is to do it stands there. A name with a yes or a no alone is none of that, as the ear may have got it wrong. Behind "No, " it stands as
+ *  well, and leaves out the one that asks: that was asked about first (2027-01-01). "Không để Lamp làm." may be "don't let", and "not now" puts it off. */
+const HANDS_OVER = /^(?:(?:let|have|get) @ (?!know )\S|(?:ask|tell) @ to \S|(?:i|we) (?:want|need|d like|would like) @ to |@ (?:should|must|has to|needs to|ought to) \S|(?:để|nhờ|bảo|kêu) @ (?!(?:đi|nhé|nha|ạ|em|luôn)(?: |$))\S)/u
+const NO_ALONE = /^(?:(?:actually|well|hmm|oh|wait|no|nope|nah|stop|forget it|please|just|à|không|thôi|khoan(?: đã)?) )+$/u
 export function givesPlainly(words: string, agents: ChiefAgent[]): boolean {
   const said = namedOne(words, agents)?.said, lead = said === undefined ? '' : LEAD.exec(said)?.[0] ?? ''
-  return said !== undefined && !NO_LEAD.test(lead) && HANDS_OVER.test(said.slice(lead.length))
+  if (said === undefined) return false
+  const rest = said.slice(lead.length)
+  return HANDS_OVER.test(rest) && (!NO_LEAD.test(lead) || (NO_ALONE.test(lead) && /^(?:let|have|get|ask|tell|để|nhờ|bảo|kêu) /u.test(rest) && !/(?:^|\s)không(?=\s)/iu.test(words.normalize('NFC'))))
 }
 /** [left] of [words], as they said it: "tomorrow" of "Let Lamp do it tomorrow please." Counted from the end, only the "please" was left, and it went at once (2027-01-01). */
 function asSaid(words: string, left: string): string {

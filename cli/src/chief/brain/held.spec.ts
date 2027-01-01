@@ -389,6 +389,11 @@ describe('what Chief asks back is what their yes is to', () => {
     [FRAME, 'Let Shop do it. And make it blue.', 'Put a frame around the cover photo and make it blue.'], [FRAME, 'Let Shop do it. But not today.', 'Put a frame around the cover photo, but not today.'],
     [FRAME, 'Let Shop do it, right away.', 'Put a frame around the cover photo, right away.'], [FRAME, 'Let Shop do it as soon as possible.', 'Put a frame around the cover photo, as soon as possible.'],
     [FRAME, 'Let Shop do it, okay.', 'Put a frame around the cover photo.'], [FRAME, 'Let Shop do it instead of you.', 'Put a frame around the cover photo.'], [KHUNG, 'Để Shop làm, và báo anh khi xong.', 'Thêm khung cho ảnh bìa và báo anh khi xong.'],
+    // And behind a no, which is the one that asks left out, and with "ask" or "tell": those were asked about first (2027-01-01).
+    [FRAME, 'No, let Shop do it.', 'Put a frame around the cover photo.'], [FRAME, 'No. Have Shop do it, please.', 'Put a frame around the cover photo.'], [FRAME, 'Ask Shop to do it instead.', 'Put a frame around the cover photo.'], [FRAME, 'No, tell Shop to do it.', 'Put a frame around the cover photo.'],
+    [FRAME, 'No, stop. Let Shop do it.', 'Put a frame around the cover photo.'], [FRAME, 'Forget it. Let Shop do it.', 'Put a frame around the cover photo.'], [KHUNG, 'Khoan đã, để Shop làm.', 'Thêm khung cho ảnh bìa.'],
+    [KHUNG, 'Không, để Shop làm.', 'Thêm khung cho ảnh bìa.'], [KHUNG, 'Thôi, nhờ Shop làm đi.', 'Thêm khung cho ảnh bìa.'],
+    [FRAME, 'No, let Shop do it, and make it blue.', 'Put a frame around the cover photo and make it blue.'], [['In thực đơn luôn nhé?', 'In đi'], 'Không, để Shop in đi.', 'In thực đơn.'],
     [FRAME, 'I want Shop to do it, without a shadow.', 'Put a frame around the cover photo, without a shadow.'], [FRAME, 'Have Shop do that only on the first page.', 'Put a frame around the cover photo, only on the first page.'],
     [KHUNG, 'Nhờ Shop làm sau bữa trưa nhé.', 'Thêm khung cho ảnh bìa, sau bữa trưa.'], [KHUNG, 'Để Shop làm, nhưng khung mỏng thôi.', 'Thêm khung cho ảnh bìa, nhưng khung mỏng thôi.'],
     [KHUNG, 'Để Shop làm việc đó, và cho nó màu xanh.', 'Thêm khung cho ảnh bìa và cho nó màu xanh.'],
@@ -403,13 +408,14 @@ describe('what Chief asks back is what their yes is to', () => {
     ...['and let me know', "and tell me when it's done", 'but ask me first', 'and show me first', 'but check it first', 'and check the spelling', 'and compare it with the old one'].map((more) => [FRAME, `Let Shop do it, ${more}.`, new RegExp(`frame around the cover photo,? ${more}\\?$`), `Put a frame around the cover photo${more.startsWith('and') ? '' : ','} ${more}.`, 'Yes.'] as const),
     [KHUNG, 'Để Shop làm, và kiểm tra lại lỗi chữ.', /khung cho ảnh bìa/, 'Thêm khung cho ảnh bìa và kiểm tra lại lỗi chữ.', 'Ừ.'],
     [KHUNG, 'Để Shop làm, và cho anh biết.', /khung cho ảnh bìa/, 'Thêm khung cho ảnh bìa và cho anh biết.', 'Ừ.'],
-    [FRAME, 'No, let Shop do it, and make it blue.', /frame around the cover photo and make it blue\?$/, 'Put a frame around the cover photo and make it blue.', 'Yes.'],
     [FRAME, 'Let Shop do it, and delete the old cover.', /frame around the cover photo and delete the old cover\?$/, 'Put a frame around the cover photo and delete the old cover.', 'Yes.'],
     [['Delete the 9 old photo folders?', 'Delete them'], 'Let Shop do it, but not the beach folder.', /9 old photo folders, but not the beach folder\?$/, 'Delete the 9 old photo folders, but not the beach folder.', 'Yes.'],
     [['Delete the 9 old photo folders?', 'Delete them'], 'Shop should do it, not today.', /9 old photo folders, not today\?$/, 'Delete the 9 old photo folders, not today.', 'Yes.'],
     [['Delete the 9 old photo folders?', 'Delete them'], 'Let Shop do it. But not the beach folder.', /9 old photo folders, but not the beach folder\?$/, 'Delete the 9 old photo folders, but not the beach folder.', 'Yes.'],
     [['Pay the 40 euro bill?', 'Pay it'], 'Let Shop do it, and keep the receipt.', /40 euro bill and keep the receipt\?$/, 'Pay the 40 euro bill and keep the receipt.', 'Yes.'],
     [['Xóa 9 thư mục ảnh cũ nhé?', 'Xóa đi'], 'Để Shop làm, nhưng chừa thư mục biển.', /9 thư mục ảnh cũ, nhưng chừa thư mục biển, đúng không\?$/, 'Xóa 9 thư mục ảnh cũ, nhưng chừa thư mục biển.', 'Ừ.'],
+    // "Không để Shop làm." may be "don't let", and what is put off is no order for now.
+    [KHUNG, 'Không để Shop làm.', /khung cho ảnh bìa, đúng không\?$/, 'Thêm khung cho ảnh bìa.', 'Ừ.'], [FRAME, 'Not now, let Shop do it.', /frame around the cover photo\?$/, 'Put a frame around the cover photo.', 'Yes.'],
   ] as const)('%j "%s": it is read back with that, and goes with it at a yes', async ([spoken, yes], words, back, goes, then) => {
     await ask(spoken, yes); const heard = await say(words); expect([heard, sent(), toldSo()]).toEqual([expect.stringMatching(back), [], []])
     await say(then); expect([sent(), toldSo()]).toEqual([[goes], ['Docs']])

@@ -736,6 +736,7 @@ describe('a no and an order for another in one breath: the no is the answer, and
     expect([heard, shops()]).toEqual([heard, [expect.stringMatching(part as RegExp)]]); expect(shops()[0]).not.toMatch(/Docs|map|bản đồ/)
   })
   it.each([...['No, don\'t delete them. Let Docs print the trail map.', 'Please don\'t. Let Docs print the trail map.'].flatMap((words) => ['own', 'else', 'no', 'nobody'].map((how) => [words, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Docs: Print the trail map.', how] as const)),
+    ...['No, stop. Let Docs print the map.', 'No, forget it, let Docs print the map.', 'Forget it. Let Docs print the map.', 'Nothing goes. Let Docs print the map.'].flatMap((words) => ['own', 'else', 'no', 'nobody'].map((how) => [words, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Docs: Print the map.', how] as const)),
     ...['Không, đừng xóa hết. Để Docs in bản đồ.', 'Đừng xóa. Để Docs in bản đồ.'].flatMap((words) => ['own', 'else', 'no', 'nobody'].map((how) => [words, 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại'], 'Docs: In bản đồ.', how] as const))])('"%s" to %s %j is a no, and %s goes, read as %s', async (words, question, options, order, how) => {
     await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); isWeighty = false; tells(words as string, order.slice(6)); takes = how === 'no' ? 1 : undefined; ways = how === 'own' ? { own: 1, else: 0 } : how === 'else' ? { own: 0, else: 0.95 } : undefined; sure = 0.95
     const heard = [await say(words)]; expect([heard, went().filter((one) => one.startsWith('Docs'))]).toEqual([heard, [order]])
@@ -844,11 +845,11 @@ describe('a no and an order for another in one breath: the no is the answer, and
   })
   // What can be taken back goes to that one at once, with the thing in it: to ask first is for what cannot.
   it.each([
-    ...['Let Docs take care of it.', 'Let Docs handle it.', 'Yes, let Docs do it.', 'Docs should fix it.', 'I want Docs to do it.'].map((words) => [words, 'Fix the typo in the intro?', ['Fix it', 'Leave it'], 'Fix the typo in the intro.'] as const),
+    ...['Let Docs take care of it.', 'Let Docs handle it.', 'Yes, let Docs do it.', 'Docs should fix it.', 'I want Docs to do it.', 'No, let Docs do it.', 'Ask Docs to do it instead.'].map((words) => [words, 'Fix the typo in the intro?', ['Fix it', 'Leave it'], 'Fix the typo in the intro.'] as const),
     ...['Let Docs do it.'].map((words) => [words, 'Put a frame around the cover photo?', ['Put a frame', 'Leave it'], 'Put a frame around the cover photo.'] as const),
     ...['Để Docs lo.'].map((words) => [words, 'Lồng khung quanh ảnh bìa nhé?', ['Lồng khung', 'Để nguyên'], 'Lồng khung quanh ảnh bìa.'] as const),
     ...['Let Docs do it.'].map((words) => [words, 'Shall I make the header darker?', ['Make the header darker', 'Leave it'], 'Make the header darker.'] as const),
-    ...['Để Docs lo.', 'Ừ, để Docs làm đi.', 'Nhờ Docs làm nhé.'].map((words) => [words, 'Sửa lỗi chữ ở phần mở đầu nhé?', ['Sửa đi', 'Để nguyên'], 'Sửa lỗi chữ ở phần mở đầu.'] as const),
+    ...['Để Docs lo.', 'Ừ, để Docs làm đi.', 'Nhờ Docs làm nhé.', 'Không, để Docs làm.'].map((words) => [words, 'Sửa lỗi chữ ở phần mở đầu nhé?', ['Sửa đi', 'Để nguyên'], 'Sửa lỗi chữ ở phần mở đầu.'] as const),
   ].flatMap((row) => ['no', 'else', 'nobody'].map((how) => [...row, how] as const)))('an everyday act by another goes at once: "%s" %s %s %s, read as %s', async (words, question, options, act, how) => {
     const id = decisions.open().length; await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); const d = decisions.open()[id]!
     takes = how === 'no' ? 1 : undefined; sure = 0.95; ways = how === 'else' ? { own: 0, else: 0.95 } : undefined
@@ -875,10 +876,10 @@ describe('a no and an order for another in one breath: the no is the answer, and
     devices.sends.length = 0; await reads(asks(shop, question.replace('9', '7'), [...options], { yes: 0, no: 1 })); takes = undefined
     heard.push(await say(words)); takes = 1; heard.push(await say(no)); expect([heard, went().filter((one) => /Docs lo|Docs takes/.test(one) || one.startsWith('Docs'))]).toEqual([heard, []])
   })
-  // A name with a yes or a no alone may be heard wrong, and behind a no nothing is sure: "no Docs" had sent it to Docs (2027-01-01). To open a thing to others is no everyday act.
+  // A name with a yes or a no alone may be heard wrong: "no Docs" had sent it to Docs (2027-01-01). Behind a no it has to be an order: "No, let Docs do it." To open a thing to others is no everyday act.
   it.each([
-    ...['No, let Docs do it.', 'No, Docs should fix it.', 'Docs can do it.', 'okay, Docs can do it', 'Docs yes', 'no Docs', 'No, that is for Docs.', 'Docs, fix it.', 'Yes, ask Docs.', 'Let Docs.'].map((words) => [words, 'Fix the typo in the intro?', ['Fix it', 'Leave it']] as const),
-    ...['Không, để Docs làm.', 'ừ, Docs làm đi', 'Không, Docs.'].map((words) => [words, 'Sửa lỗi chữ ở phần mở đầu nhé?', ['Sửa đi', 'Để nguyên']] as const),
+    ...['No, Docs should fix it.', 'Docs can do it.', 'okay, Docs can do it', 'Docs yes', 'no Docs', 'No, that is for Docs.', 'Docs, fix it.', 'Yes, ask Docs.', 'Let Docs.'].map((words) => [words, 'Fix the typo in the intro?', ['Fix it', 'Leave it']] as const),
+    ...['Không để Docs làm.', 'ừ, Docs làm đi', 'Không, Docs.'].map((words) => [words, 'Sửa lỗi chữ ở phần mở đầu nhé?', ['Sửa đi', 'Để nguyên']] as const),
     ...['Let Docs do it.', 'Docs should open it.'].map((words) => [words, 'The beta is ready. Open it?', ['Open it', 'Wait']] as const),
   ].flatMap((row) => ['no', 'else', 'nobody'].map((how) => [...row, how] as const)))('what does not plainly hand it over sends nobody anything: "%s" %s %s, read as %s', async (words, question, options, how) => {
     await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); takes = how === 'no' ? 1 : undefined; sure = 0.95; ways = how === 'else' ? { own: 0, else: 0.95 } : undefined
