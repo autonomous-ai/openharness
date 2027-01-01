@@ -42,7 +42,7 @@ import { bareOption } from './speech.js'
 import { openEngine } from '../engine.js'
 import { openSession, type Session } from './session.js'
 import { chained, decisionStep, untraced } from './steps.js'
-import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
+import { openTalk, TALK_HOLDS, TALK_RENEWS, type Talk } from './talk.js'
 import { readsAs } from './reads.js'
 import { bears } from './borne.js'
 import { opensNothing } from './opens.js'
@@ -139,9 +139,9 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   })
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
   const usedUp = (until?: number): void => took(false, until)
-  const door = await openTalkDoor(model, { isPlain: () => talk?.turn()?.isPlain === true, writes: () => { const turn = talk?.turn(); if (turn) turn.isWriting = true }, heard: heardOf('talk'), usedUp, log })
+  const door = await openTalkDoor(model, { isPlain: () => session.isAhead?.() === true || talk?.turn()?.isPlain === true, writes: () => { const turn = session.isAhead?.() ? undefined : talk?.turn(); if (turn) turn.isWriting = true }, heard: heardOf('talk'), usedUp, log })
   const ideasDoor = await openMindDoor(model, 'ideas', log, { heard: heardOf('ideas'), usedUp }), thinkDoor = await openMindDoor(model, 'think', log, { heard: heardOf('think'), usedUp })
-  const session = openSession({ name: 'talk', engine, system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, midway: () => talk?.talking() !== undefined, trace, took: (is) => { if (!isTheirs('talk')) took(is) } })
+  const session = openSession({ name: 'talk', engine, system: prompt('talk'), tools: tools.access('talk'), model: door.model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, renews: TALK_RENEWS, midway: () => talk?.talking() !== undefined, trace, took: (is) => { if (!isTheirs('talk')) took(is) } })
 
   /** A Pro is plugged in at one of their computers: not before the devices have said so. */
   let isPlugged = false

@@ -92,8 +92,9 @@ import { openOwed, PAUSE_MS } from './talk/owed.js'
 import { quietWish, unsentSaid } from './quiet.js'
 import { DONE_HOLDS_MS } from './done.js'
 import { asks as mayAsk } from './still.js'
+import { withoutTags } from './offerMark.js'
 import { TABLE_MS, BACK_LETTERS, isAskedBy, onlyCameFor, putsOwn, LIMITS, standsOf, type Ahead, type Answering, type Before, type Talking, type TalkOptions } from './talk/talking.js'
-import { dayOf, theirWords, toldToday } from './toldChief.js'
+import { type Theirs, dayOf, theirWords, toldToday } from './toldChief.js'
 import { openLate } from './talk/late.js'
 import { isKeptFrom, wantsItAsked } from './ownMind.js'
 import { sentByChief, wasNow, type Was } from './whereWas.js'
@@ -130,6 +131,11 @@ export interface Talk {
 /** Past this many tokens its session is a new one. Up to here a longer conversation is no slower to its first word, as the server keeps what it
  *  has read: 0.7 s at 5,000 to 10,000 and at 25,000 to 30,000 alike, over six talks of 119 turns (measured 2026-12-30); at 60,000 it was 3.7 s. */
 export const TALK_HOLDS = 30_000
+/** And past this many a short one is made ready beside it, also within a talk: nine in ten first words came within 1.4 s below it, and within 2.1 and 3.9 s above (349 turns, 2026-12-31), as
+ *  a server that has lost a long one reads all of it anew. It begins with some 8,500, and a turn is about 450. */
+export const TALK_RENEWS = 15_000
+/** What may stand of what Chief said last with nothing asked by it. */
+const LEAVES_NOTHING: ReadonlySet<string> = new Set(['went', 'tells', 'did'])
 /** A talk in which nothing is heard or said for so long holds the looks no longer. */
 /** So many of what got no answer are kept. */
 const UNANSWERED = 8
@@ -502,11 +508,30 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     talk.theirs = theirWords(talk.past, dayOf(at))
     toldToday(talk.book, at).then((all) => { talk.theirs = all }, (error) => talk.log(`talk: what they told today was not read: ${errorKind(error)}`))
   }
+  /** The same with what they said since that was read. */
+  const theirsUntilNow = (): Theirs[] => { const from = talk.past[0]?.t ?? ''; return [...talk.theirs.filter(({ t }) => t < from), ...theirWords(talk.past, dayOf(talk.now()))] }
   /** The session holds nothing that it can be sure of: it is told all of it again. */
   const tellAnew = (): void => {
     talk.brief.fresh()
     talk.unheard = talk.past.slice(-EXCHANGES)
     readTheirs()
+  }
+  /** So many turns are not over yet, with all that they send: one that was cut off may still have an order on its way. */
+  let atWork = 0
+  /** Nobody is being answered, no order is on its way, and nothing waits for their word: no read-back, also behind a question of theirs, no offer, no question. */
+  const isAtRest = (): boolean => !talk.closed && !talk.current && atWork === 0 && !(talk.lapsed && talk.now() - talk.lapsed.at < TABLE_MS) && waitingFor(talk.past, talk.now()) === undefined && talk.talking !== undefined && !talk.isQuiet() && !talk.isLimited() && talk.onTable() === undefined && !talk.queue.length
+    && !talk.before?.text.includes('?') && Object.keys(standsOf(talk.before ?? {})).every((one) => LEAVES_NOTHING.has(one))
+  /** A long conversation is slow to its first word once a server has lost it: a short one takes its place while nothing is open, with what was said last word for word and the older from the notes. */
+  const shortens = (): void => {
+    if (!isAtRest()) return
+    talk.session.ahead?.(() => {
+      const last = talk.past.at(-1), { text, taken } = talk.brief.anew({ past: talk.past, unheard: [...talk.past.slice(-EXCHANGES), ...saidHere().slice(0, -EXCHANGES)].sort((a, b) => (a.t < b.t ? -1 : 1)), theirs: theirsUntilNow(), tongue: talk.tongue, behind: talk.behind(), isBare: talk.now() < talk.bareUntil })
+      return {
+        text: withoutTags(`${text}They have said nothing yet: this is only for you to know. Write <say>Ready.</say> and nothing more.`),
+        // What was said since is told with their next words.
+        taken() { taken(); talk.unheard = talk.past.filter(({ t }) => last === undefined || t > last.t); talk.unsaid = [] },
+      }
+    }, isAtRest)
   }
   /** The model gave no answer to [turn]: what code can say, or it is asked once more. */
   const failed = async (turn: Answering, error: unknown): Promise<void> => {
@@ -1384,6 +1409,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     let { heard } = turn, end = (): void => {}
     turn.ended = new Promise((done) => { end = done })
     turn.early ??= talk.askEarly(turn)
+    atWork++
     try {
       // Beside the judge, and not after it: it is there before anything is to go.
       const stands = talk.isOut() ? undefined : talk.putTo(turn)
@@ -1476,6 +1502,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       talk.turnOver()
       talk.sendsLost()
       talk.tellsOwed()
+      // What it sends is on its way no more.
+      void Promise.allSettled(turn.done.values()).then(() => { atWork--; shortens() }).catch((error) => talk.log(`talk: no shorter conversation was made: ${errorKind(error)}`))
     }
   }
 

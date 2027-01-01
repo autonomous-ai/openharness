@@ -1536,7 +1536,10 @@ What reasoning is worth, on 99 real moments labelled by hand (2026-12-29):
 
 All three run on a configuration folder of Chief's own, so the person's Claude Code settings, plugins and history are
 neither read nor changed. A session is replaced by a fresh one once it holds 150,000 tokens, Talk's at 30,000; the page carries over. Talk's is never replaced in the middle of a talk, where a new one would be
-slow to its first word: past 30,000 it is replaced as the talk is over, or at the next turn out of a talk. A failure or a
+slow to its first word: past 30,000 it is replaced as the talk is over, or at the next turn out of a talk. Within a talk a short one is made ready beside it from
+15,000 on (`ahead` in `session.ts`): behind an answer, while nobody is being answered, no order is on its way, and no read-back, offer or question waits for their word. It is told the page, the lists,
+what they told Chief today and the last sixteen exchanges word for word, writes one word, and takes over at once. Where they ask something before that, or something waits for their word by then, it is let
+go and the long one goes on. The next is made no sooner than a minute later. A failure or a
 conversation too long for the model replaces it at once.
 
 Talk's size was measured on 2026-12-30, in six talks of 119 turns, one in English and one in Vietnamese at each size:

@@ -46,6 +46,8 @@ export interface SessionOptions {
   onFresh?: () => void
   /** Once its conversation is longer than this many tokens, a new one takes its place. */
   holds?: number
+  /** Longer than this, and a shorter one is made ready beside it (`ahead`). */
+  renews?: number
   /** A talk is on: a new conversation has no cache and is slow to its first word, so one that grew past [holds] is replaced only
    *  once the talk is over (`between`, or the next turn out of a talk). */
   midway?: () => boolean
@@ -135,12 +137,19 @@ export interface Session {
   ask(text: string, options?: AskOptions): Promise<Reply>
   /** A talk is over: a conversation that grew past what it holds is replaced now. */
   between?(): void
+  /** Nobody is being answered, and nothing waits for their word. Is the conversation a long one, a short one is made ready beside it: it is told [first]'s text, and takes its place as soon as it
+   *  has read that, where nobody has asked anything since and it is so still ([isStill]). Otherwise it is let go, and the long one goes on. */
+  ahead?(first: () => { text: string; taken(): void }, isStill: () => boolean): void
+  /** One is being made ready. */
+  isAhead?(): boolean
   close(): Promise<void>
 }
 
 /** The model holds 262,144 tokens, and one batch of Think's is up to 60,000. */
 const HOLDS = 150_000
 const ASK_MS = 60_000
+/** A conversation that is made ready beside another has so long to read what it is told, and after each one the next is made no sooner than that. */
+const AHEAD_MS = 10_000, AGAIN_MS = 60_000
 /** An interrupted turn ends in milliseconds. One that has not by then is stuck, and so is its process. */
 const STOP_MS = 3_000
 const CLOSE_MS = 2_000
@@ -243,6 +252,7 @@ const toolName = (name: unknown): string => String(name).replace(/^mcp__chief__/
 
 const FIELDS = ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'output_tokens'] as const
 type Counts = Partial<Record<typeof FIELDS[number], number>>
+const tokensOf = (counts: Counts | undefined): number => FIELDS.reduce((sum, field) => sum + (counts?.[field] ?? 0), 0)
 
 /** The stream may repeat the running counts in a delta or in the result. Only distinct requests add up. */
 function count(into: Counts, source: Counts | undefined, add = false): void {
@@ -303,7 +313,9 @@ interface Turn {
   calls: Map<string, { name: string; in: string; at: number }>
 }
 
-interface Claude { child: ChildProcess; tokens: number; letters: number; file?: string; answered?: () => void }
+interface Claude { child: ChildProcess; tokens: number; letters: number; /** As its last turn was over. */ held: number; file?: string; answered?: () => void }
+/** What a server that counts no tokens holds: about three letters each, in any language. */
+const heldBy = ({ tokens, letters }: Claude): number => Math.max(tokens, Math.round(letters / 3))
 
 export function openSession(options: SessionOptions): Session {
   const { name, log, onFresh, holds = HOLDS } = options
@@ -316,6 +328,8 @@ export function openSession(options: SessionOptions): Session {
   let failures = 0
   let closed = false
   let missing = false
+  /** It grew past what it holds in the middle of a talk. */
+  let full = false
 
   /** Those told to end that have not yet. One that is stuck hears no SIGTERM. */
   const ending = new Set<Promise<void>>()
@@ -332,16 +346,55 @@ export function openSession(options: SessionOptions): Session {
 
   const write = (to: Claude, line: unknown): void => { to.child.stdin?.write(`${JSON.stringify(line)}\n`) }
 
-  const start = (): boolean => {
+  /** The one that is made ready beside [claude], and until when no other is. */
+  let beside: { its: Claude; counts: Counts; since: number; late: NodeJS.Timeout; taken(): void; isStill(): boolean } | undefined, notBefore = 0
+  const letGo = (why: string): void => {
+    if (!beside) return
+    const { its, since, late } = beside
+    beside = undefined
+    clearTimeout(late)
+    notBefore = Date.now() + AGAIN_MS
+    end(its.child)
+    log(`${name}: a shorter conversation was let go after ${Date.now() - since} ms (${why})`)
+  }
+  const hearBeside = (line: string): void => {
+    let message: any
+    try { message = JSON.parse(line) } catch { return }
+    const { its, counts, since, late, taken, isStill } = beside!, event = message.type === 'stream_event' ? message.event : undefined
+    if (event?.type === 'message_start' || event?.type === 'message_delta') {
+      count(counts, event.message?.usage ?? event.usage)
+      its.tokens = tokensOf(counts)
+    // It is asked for nothing: what it would do is not done.
+    } else if (event?.content_block?.type === 'tool_use') letGo('it called a tool')
+    else if (message.type === 'assistant') its.letters += JSON.stringify(message.message?.content ?? '').length
+    else if (message.type === 'result') {
+      if (message.is_error === true) return letGo('the model failed')
+      if (turn || waiting.length || !isStill()) return letGo('something waits for their word')
+      const old = claude
+      beside = undefined
+      clearTimeout(late)
+      claude = its
+      notBefore = Date.now() + AGAIN_MS
+      its.held = heldBy(its)
+      full = false
+      if (old) end(old.child)
+      log(`${name}: a shorter conversation goes on, ${its.held} tokens held for ${old?.held ?? 0}, ready after ${Date.now() - since} ms`)
+      taken()
+    }
+  }
+
+  /** [isBeside]: it is made ready beside the one that there is. */
+  const start = (isBeside = false): Claude | undefined => {
+    if (!isBeside) letGo('the long one is replaced')
     deaths = deaths.filter((at) => Date.now() - at < DEATHS_MS)
-    if (closed || deaths.length >= DEATHS) return false
+    if (closed || deaths.length >= DEATHS) return undefined
     let child: ChildProcess
     try {
       const program = launch(options, home)
       if (!program) {
         if (!missing) log(`${name}: waiting for Chief's own program`)
         missing = true
-        return false
+        return undefined
       }
       missing = false
       forgetOld(home)
@@ -350,10 +403,10 @@ export function openSession(options: SessionOptions): Session {
     } catch (error) {
       log(`${name}: Claude Code could not be started: ${errorKind(error)}`)
       deaths.push(Date.now())
-      return false
+      return undefined
     }
     const file = options.engine?.file()
-    const started: Claude = { child, tokens: 0, letters: options.system.length, file }
+    const started: Claude = { child, tokens: 0, letters: options.system.length, held: 0, file }
     if (file && options.engine?.using) {
       const using = options.engine.using
       child.once('spawn', () => {
@@ -362,11 +415,12 @@ export function openSession(options: SessionOptions): Session {
         child.once('close', used.close)
       })
     }
-    claude = started
+    if (!isBeside) claude = started
     let gone = false
     const ended = (why: string): void => {
       if (gone) return
       gone = true
+      if (beside?.its === started) return letGo(`it ended by itself: ${why}`)
       if (claude !== started) return
       claude = null
       clearTimeout(stuck)
@@ -387,13 +441,11 @@ export function openSession(options: SessionOptions): Session {
     child.stdin?.on('error', () => { /* its exit follows */ })
     // Read and dropped: it can quote the conversation, and a full pipe would stop it.
     child.stderr?.resume()
-    if (child.stdout) createInterface({ input: child.stdout }).on('line', (line) => { if (claude === started) hear(started, line) })
-    return true
+    if (child.stdout) createInterface({ input: child.stdout }).on('line', (line) => { if (claude === started) hear(started, line); else if (beside?.its === started) hearBeside(line) })
+    return started
   }
 
   /** A new conversation in place of this one. */
-  /** It grew past what it holds in the middle of a talk. */
-  let full = false
   const replace = (): void => {
     full = false
     const old = claude
@@ -427,8 +479,7 @@ export function openSession(options: SessionOptions): Session {
         } else if (event.delta?.stop_reason) turn.message?.over()
         count(turn.current, event.type === 'message_start' ? event.message?.usage : event.usage)
         // The conversation holds only the last request, not the sum of all the times it was read.
-        const current = turn.current
-        from.tokens = FIELDS.reduce((sum, field) => sum + (current[field] ?? 0), 0)
+        from.tokens = tokensOf(turn.current)
       } else if (event?.type === 'content_block_start' && event.content_block?.type === 'tool_use') {
         if (turn) turn.usesTool = true
         const vain = !turn || turn.settled || turn.strays ? undefined : turn.begins?.vain?.(toolName(event.content_block.name))
@@ -510,8 +561,8 @@ export function openSession(options: SessionOptions): Session {
     count(done.prior, result.usage)
     const usage = usageOf(done)
     const reported = usage ? ' ' + Object.entries(usage).map(([key, n]) => `${key}=${n}`).join(' ') : ''
-    // A server that counts no tokens still fills: about three letters each, in any language.
-    const tokens = Math.max(from.tokens, Math.round(from.letters / 3))
+    // A server that counts no tokens still fills.
+    const tokens = from.held = heldBy(from)
     const took = Date.now() - done.since
     if (done.settled && reported) log(`${name}: stopped after ${took} ms${reported}`)
     if (done.strays && !done.settled) {
@@ -605,6 +656,14 @@ export function openSession(options: SessionOptions): Session {
     absent: options.engine?.absent,
     ready: options.engine?.ready,
     between() { if ((full || changed()) && !turn && !closed) replace() },
+    ahead(first, isStill) {
+      if (beside || turn || waiting.length || closed || !claude || claude.held <= (options.renews ?? Infinity) || Date.now() < notBefore) return
+      const { text, taken } = first(), its = start(true)
+      if (!its) return
+      beside = { its, counts: {}, since: Date.now(), late: setTimeout(() => letGo('it was not ready in time'), AHEAD_MS).unref(), taken, isStill }
+      give(its, text)
+    },
+    isAhead: () => beside !== undefined,
     ask(text, { timeoutMs = ASK_MS, signal, onText, onWords, onCalls, begins } = {}) {
       return new Promise<Reply>((resolve, reject) => {
         const asked: Turn = {
@@ -626,6 +685,7 @@ export function openSession(options: SessionOptions): Session {
         if (closed) return asked.settle('closed')
         if (signal?.aborted) return asked.settle('cancelled')
         signal?.addEventListener('abort', cancel, { once: true })
+        letGo('they went on')
         waiting.push(asked)
         next()
       })
@@ -633,6 +693,7 @@ export function openSession(options: SessionOptions): Session {
     async close() {
       if (closed) return
       closed = true
+      letGo('closed')
       clearTimeout(stuck)
       turn?.settle('closed')
       for (const asked of waiting.splice(0)) asked.settle('closed')

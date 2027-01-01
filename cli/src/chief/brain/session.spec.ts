@@ -425,6 +425,55 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     expect(fresh).toBe(1)
   })
 
+  // Nine in ten first words came within 1.4 s in a short conversation, and within 3.9 in the longest (2026-12-31).
+  describe('a short conversation made ready beside a long one', () => {
+    let taken: number
+    const long = async (renews = 5_000): Promise<void> => { taken = 0; open({ renews, holds: 50_000, midway: () => true }); await session.ask('holds 6000') }
+    const ahead = (text: string, isStill = (): boolean => true): void => session.ahead!(() => ({ text, taken: () => { taken++ } }), isStill)
+    const over = (): Promise<void> => vi.waitFor(() => expect(session.isAhead!()).toBe(false), { timeout: 5_000 })
+    it('takes its place once it has read what it is told, and the next turn is its second', async () => {
+      await long()
+      ahead('say Ready.')
+      expect([session.isAhead!(), taken]).toEqual([true, 0])
+      await over()
+      expect([(await session.ask('count')).text, taken, fresh]).toEqual(['2', 1, 0])
+      // It may be a long one at once, where much is known: none is made beside it for a minute.
+      await session.ask('holds 6000')
+      ahead('say Ready.')
+      expect(session.isAhead!()).toBe(false)
+      expect(logged.join('\n')).toMatch(/talk: a shorter conversation goes on, \d+ tokens held for \d+, ready after \d+ ms/)
+    })
+    it.each([
+      ['they ask something meanwhile', 'slow', undefined], ['something waits for their word by then', 'say Ready.', (): boolean => false], ['the model fails', 'fail', undefined], ['it ends by itself', 'die', undefined], ['it calls a tool', 'calls a', undefined],
+    ])('is let go where %s, and the long one goes on', async (what, text, isStill) => {
+      await long()
+      ahead(text, isStill)
+      if (what.startsWith('they ask')) expect((await session.ask('count')).text).toBe('2')
+      await over()
+      expect([(await session.ask('count')).text, taken, fresh]).toEqual([what.startsWith('they ask') ? '3' : '2', 0, 0])
+      // And not once more at each turn.
+      ahead('say Ready.')
+      expect(session.isAhead!()).toBe(false)
+    })
+    it('is not begun where there is nothing to tell it', async () => {
+      await long()
+      expect(() => session.ahead!(() => { throw new Error('no page') }, () => true)).toThrow('no page')
+      expect(session.isAhead!()).toBe(false)
+      expect((await session.ask('count')).text).toBe('2')
+    })
+    it('is not made beside one that is short, nor while a turn is asked', async () => {
+      await long(7_000)
+      ahead('say Ready.')
+      expect(session.isAhead!()).toBe(false)
+      await session.close()
+      await long()
+      const asked = session.ask('count')
+      ahead('say Ready.')
+      expect(session.isAhead!()).toBe(false)
+      expect((await asked).text).toBe('2')
+    })
+  })
+
   it('begins anew at the next turn out of a talk, where nobody said it was over', async () => {
     let midway = true
     open({ holds: 5_000, midway: () => midway })

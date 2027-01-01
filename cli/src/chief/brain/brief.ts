@@ -34,6 +34,8 @@ import { aloudOf } from './passing.js'
 
 /** How many exchanges a new session is told. */
 export const EXCHANGES = 6
+/** And a conversation that takes over within a talk, of what was said in it: "where did you say the lock was from?" goes further back. */
+const OF_A_TALK = 16
 /** What each part may take, in letters: about 5,000 tokens for all of them. What does not fit is counted, and found by the tools. */
 const ROOM = { page: 6_000, waiting: 4_000, agents: 6_000, since: 4_000 }
 /** Of a message that came after the page. */
@@ -246,8 +248,10 @@ export interface Talked {
 export interface Since { news: Array<{ agent: ChiefAgent; messages: ChiefMessage[] }>; unread: string[] }
 
 export interface Brief {
-  /** What the model reads this turn, and whether its own view is in it. */
-  compose(turn: Turn, talked: Talked): { text: string; view: boolean }
+  /** What the model reads this turn, and whether its own view is in it. Of no turn, all that is known and nothing to do with it. */
+  compose(turn: Turn | undefined, talked: Talked): { text: string; view: boolean }
+  /** The same for a conversation that is made ready beside this one: what this one was told stays as it is until the other is [taken]. */
+  anew(talked: Talked): { text: string; taken(): void }
   /** All that an answer can be from, whole, and nothing of what the model is to do with it: what it states is held against that (borne.ts). */
   sources(asked?: Decision): string[]
   /** What this session has read in the journal, until it starts anew. */
@@ -314,7 +318,7 @@ function sinceText({ news, unread }: Since, nameOf: (id: string) => string): str
 
 const LATELY = 12
 export function openBrief({ reader, decisions, notes, log, now }: { reader: Reader; decisions: Decisions; notes: Notes; log: Log; now: () => number }): Brief {
-  const told = new Told()
+  let told = new Told()
   const history = new Map<string, Left>()
   /** The newest thing each agent said, in a line, and when; and what they wrote to it last: whom an order is for is often told by that. */
   const lastWords = new Map<string, { text: string; at: string; n: number; whole: boolean }>(), theirWords = new Map<string, { text: string; at: string }>()
@@ -472,10 +476,12 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         ...reader.machines().filter((machine) => !machine.reachable).map(({ name, isOld }): [string, string] => [name, isOld ? `${name} cannot be heard until its Harness is updated: nothing is known of its agents.` : `${name} cannot be reached now: its agents are as they last were.`]),
       ], 'No agent is running.')
       // Begun anew it has only the last exchanges: what they told it before those is handed over once, in their words.
-      const handed = isNew ? today.filter((one) => !unheard.slice(-EXCHANGES).some((before) => before.t === one.t)) : []
+      const shown = unheard.slice(turn ? -EXCHANGES : -OF_A_TALK)
+      const handed = isNew ? today.filter((one) => !shown.some((before) => before.t === one.t)) : []
       if (handed.length) text += `<theirs>\nWhat they told you earlier today, in their own words, the oldest first. The newer word counts, and it is theirs, never an agent's.\n${handed.map((one) => `${stamp(one.t)} "${one.words}"${one.to ? ` to your "${one.to}"` : ''}`).join('\n')}\n</theirs>\n\n`
       if (unsaid.length) text += `Nobody heard what you wrote to ${unsaid.map((one) => `"${oneLine(one, 120)}"`).join(' and to ')}.\n\n`
-      if (unheard.length) text += `<before>\n${unheard.slice(-EXCHANGES).map((one) => `${stamp(one.t)} ${one.heard ? `They: "${oneLine(one.heard, 300)}" ` : ''}You: "${one.said}"`).join('\n')}\n</before>\n\n`
+      if (shown.length) text += `<before>\n${shown.map((one) => `${stamp(one.t)} ${one.heard ? `They: "${oneLine(one.heard, 300)}" ` : ''}You: "${one.said}"`).join('\n')}\n</before>\n\n`
+      if (!turn) return { text, view: false }
 
       if (after?.news.length || after?.unread.length) text += sinceText(after, nameOf)
       if (isBehind(behind)) {
@@ -589,6 +595,10 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
     journal(found) {
       for (const one of found ?? []) history.set(JSON.stringify(one), one)
       return [...history.values()]
+    },
+    anew(talked) {
+      const was = told, its = told = new Told()
+      try { return { text: this.compose(undefined, talked).text, taken() { told = its; history.clear() } } } finally { told = was }
     },
     fresh() { told.clear(); history.clear() },
     isFresh: () => told.isEmpty,
