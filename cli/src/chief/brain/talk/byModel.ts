@@ -757,12 +757,15 @@ export function openByModel(talk: Talking): ByModel {
       await talk.leave(turn, { as: 'room', why: `${why}: ${turn.clip ? 'the clip ends, and the talk with it' : 'nothing is said, and they are not listened to for longer'}`, ends: true })
     }
     /** Those of [says] that are so by what it was told. */
-    const bearsOut = async (says: string[]): Promise<string[]> => (says.length && talk.bears ? await talk.bears({ asked: heard, told: [...talk.brief.sources(asked), written.join('\n'), ...turn.found ?? []], sentences: says }, signal) : [])
+    const bearsOut = async (says: string[], unsaid: string[] = []): Promise<string[]> => (says.length && talk.bears ? await talk.bears({ asked: heard, told: [...talk.brief.sources(asked), written.join('\n'), ...turn.found ?? []], sentences: says }, signal) ?? unsaid : [])
     let isWritten: (text: string) => void = () => {}
     const asksToo = asksWith(), writes = new Promise<string>((done) => { isWritten = done })
     if (asksToo !== undefined) turn.answer = async () => {
       const its = mentioned(talk.reader.agents(), heard).reduce((words, one) => words.replaceAll(one.heard, ' '), plain(sentences(heard).filter((one) => !asksToo.includes(one)).join(' ')))
-      return (await bearsOut(sentences(await writes).filter((one) => !one.endsWith('?') && !shares(one, its)))).join(' ')
+      const says = sentences(await writes).filter((one) => !one.endsWith('?') && !shares(one, its))
+      // Where nobody could judge it, what speaks of what they asked is said, as to a question by itself ("closes" to "close"). "Sent." speaks of the order.
+      const theirs = new Set(content(asksToo).map((word) => word.slice(0, 4)))
+      return (await bearsOut(says, says.filter((one) => content(one).some((word) => theirs.has(word.slice(0, 4)))))).join(' ')
     }
     let reply: Awaited<ReturnType<typeof ask>>
     // Who wants to know something is answered from what stands before the model, with no tool: the first sentence is there within a second.

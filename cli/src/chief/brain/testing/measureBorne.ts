@@ -29,7 +29,7 @@ async function main(): Promise<void> {
   }
   // The relay is shared: no more than six short calls at once.
   await each(all, 6, async ({ told, ...one }) => {
-    const from = Date.now(), borne = await bears({ asked: one.heard, told, sentences: [one.one] }, model, new AbortController().signal)
+    const from = Date.now(), borne = await bears({ asked: one.heard, told, sentences: [one.one] }, model, new AbortController().signal) ?? []
     appendFileSync(file!, `${JSON.stringify({ ...one, isBorne: borne.length > 0, ms: Date.now() - from })}\n`)
   })
   console.log(`${all.length} sentences`)

@@ -31,14 +31,16 @@ describe('whether a sentence is borne out', () => {
     says = [{ token: 'yes', logprob: Math.log(0.7) }, { token: 'no', logprob: Math.log(0.3) }]
     expect(await ask(['Four boats are in the harbor.'])).toEqual([])
   })
-  it('and none where nobody could say: an error, another word, no answer, or nothing it was told', async () => {
+  it('tells that nobody could say from that none is so', async () => {
     status = 500
-    expect(await ask(['Four boats are in the harbor.'])).toEqual([])
+    expect(await ask(['Four boats are in the harbor.'])).toBeUndefined()
     status = 200
     says = [{ token: 'well', logprob: 0 }]
-    expect(await ask(['Four boats are in the harbor.'])).toEqual([])
+    expect(await ask(['Four boats are in the harbor.'])).toBeUndefined()
     vi.stubGlobal('fetch', async () => { throw new TypeError('no way there') })
-    expect(await ask(['Four boats are in the harbor.'])).toEqual([])
+    expect(await ask(['Four boats are in the harbor.', 'Two are out.'])).toBeUndefined()
+  })
+  it('keeps none with nothing it was told', async () => {
     expect(await bears({ asked: 'how many boats are in the harbor?', told: ['', '  '], sentences: ['Four boats are in the harbor.'] }, model, new AbortController().signal)).toEqual([])
     expect(await ask([])).toEqual([])
   })

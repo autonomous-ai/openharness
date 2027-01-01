@@ -344,8 +344,8 @@ export interface TalkOptions {
   through?: (asked: Paused, signal: AbortSignal) => Promise<Chances | undefined>
   /** The log of the odds that something softer behind their words is theirs (line/whose.ts). Left out, nobody has an idea. */
   aside?: (asked: HeardThere, signal: AbortSignal) => Promise<number | undefined>
-  /** Those of its sentences that are so by what it was told (borne.ts). Left out, none is taken for so. */
-  bears?: (asked: Stated, signal: AbortSignal) => Promise<string[]>
+  /** Those of its sentences that are so by what it was told (borne.ts). Left out, none is taken for so. Undefined: nobody could say. */
+  bears?: (asked: Stated, signal: AbortSignal) => Promise<string[] | undefined>
   /** Whether an agent wrote what Chief is about to say that it said (quotes.ts). Left out, nobody looks. */
   /** Whether what an agent gave back lets nobody in (opens.ts). Left out, a few odd words to a question for words stay on its screen. */
   opensNothing?: OpensNothing

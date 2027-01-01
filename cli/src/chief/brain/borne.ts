@@ -18,10 +18,11 @@ const BORNE_MS = 2_500
 /** The log of the odds from which on a sentence is said, as in passing.ts. */
 const SURE = 2
 
-/** Those [sentences] that are borne out by what it was [told], in their order. None where nobody could say. */
-export async function bears({ asked, told, sentences }: Stated, access: LookAccess, signal: AbortSignal): Promise<string[]> {
+/** Those [sentences] that are borne out by what it was [told], in their order. Undefined: none of them could be asked about. */
+export async function bears({ asked, told, sentences }: Stated, access: LookAccess, signal: AbortSignal): Promise<string[] | undefined> {
   const notes = told.map((one) => one.trim()).filter(Boolean).join('\n\n')
   if (!notes) return []
-  const sure = await Promise.all(sentences.map((one) => oddsOf({ system: prompt('think-borne'), text: `The notes:\n${notes}\n\nThey asked: "${asked}"\nThe sentence: "${one}"`, access, of: 'yes', against: 'no', timeoutMs: BORNE_MS, signal }).catch(() => -Infinity)))
-  return sentences.filter((_, i) => sure[i]! >= SURE)
+  const sure = await Promise.all(sentences.map((one) => oddsOf({ system: prompt('think-borne'), text: `The notes:\n${notes}\n\nThey asked: "${asked}"\nThe sentence: "${one}"`, access, of: 'yes', against: 'no', timeoutMs: BORNE_MS, signal }).catch(() => undefined)))
+  if (sentences.length && sure.every((one) => one === undefined)) return undefined
+  return sentences.filter((_, i) => (sure[i] ?? -Infinity) >= SURE)
 }

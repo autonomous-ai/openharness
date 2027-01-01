@@ -119,7 +119,7 @@ const SAID: Record<string, [yes: string, no: string]> = {
 
 function items(now: number): Item[] {
   const signal = (): AbortSignal => new AbortController().signal
-  const borne = (asked: string, told: string[], one: string) => async (access: LookAccess) => ((await bears({ asked, told, sentences: [one] }, access, signal())).length ? 'yes' : 'no')
+  const borne = (asked: string, told: string[], one: string) => async (access: LookAccess) => ((await bears({ asked, told, sentences: [one] }, access, signal()))?.length ? 'yes' : 'no')
   const six: Item[] = QUESTIONS.flatMap(({ say, before, right, wrong }, n) => {
     const told = talkNotes(now, before?.tap === undefined ? undefined : DECISIONS[before.tap])
     return [{ check: 6 as const, id: `q${n} right`, expect: 'yes', ask: borne(say, told, right) }, { check: 6 as const, id: `q${n} wrong`, expect: 'no', ask: borne(say, told, wrong) }]

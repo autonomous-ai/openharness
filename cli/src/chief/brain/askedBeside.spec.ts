@@ -27,7 +27,7 @@ beforeEach(async () => {
     if (writesMs) await new Promise((done) => setTimeout(done, writesMs))
     return { text: `<say>${text}</say>`, tokens: 1 }
   }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, limits: { word: 4_000, known: 10_000, looks: 8_000, answer: 25_000, judged: 5_000, quick: 300, still: 6_000 }, log: () => {}, now, whom: async () => 4, session: { ask, close: async () => {} }, reads: async () => undefined, bears: async ({ sentences }) => (isBorne ? [...sentences] : []) })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, limits: { word: 4_000, known: 10_000, looks: 8_000, answer: 25_000, judged: 5_000, quick: 300, still: 6_000 }, log: () => {}, now, whom: async () => 4, session: { ask, close: async () => {} }, reads: async () => undefined, bears: async ({ sentences }) => (isDown ? undefined : isBorne ? [...sentences] : []) })
   talk.line({ touch: 'talk' })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
@@ -94,7 +94,7 @@ describe('an answer beside what code asks first', () => {
   })
   // "Should I ask garden to when does the shop close? And tell Garden to publish the map?": only the order's own part belongs in it, and the order comes before what nobody knows.
   it.each(['publish', 'print'].flatMap((does) => [[], ['garden']].flatMap((calls) => ['', SIX, 'Nobody has said when the shop closes.', 'I have not seen anything about that. Shall I ask garden?'].map((wrote) => [does, calls.length ? 'tells' : 'does not tell', wrote] as const))))('the judges are down, and the model %s %s garden and writes "%s": the order alone is asked about, and goes at their yes', async (does, how, wrote) => {
-    isDown = true; isBorne = false; writes = wrote
+    isDown = true; writes = wrote
     tells = how === 'tells' ? [['garden', `${does === 'print' ? 'Print' : 'Publish'} the trail map.`]] : []
     const said = await say(`When does the shop close? And tell garden to ${does} the trail map.`)
     expect([said, new RegExp(`garden.*${does} the trail map\\?$`, 'u').test(said), /when does|and tell/iu.test(said), went()]).toEqual([said, true, false, []])
@@ -110,5 +110,16 @@ describe('an answer beside what code asks first', () => {
     isDown = true; writes = 'Sáu giờ đóng cửa.'
     const said = await say('Mấy giờ tiệm đóng cửa? Với lại bảo garden in bản đồ.')
     expect([said, /garden.*in bản đồ.*\?$/iu.test(said), /mấy giờ/iu.test(said), went()]).toEqual([said, true, false, []])
+  })
+  // Where no judge could be asked it is said as to a question by itself: nobody had called it wrong.
+  it.each(['publish', 'print'].flatMap((does) => [true, false].map((isTold) => [does, isTold ? 'tells' : 'does not tell'] as const)))('the judges are down, and the model %s %s garden: their question is answered, and the order is asked about', async (does, how) => {
+    isDown = true; writes = SIX
+    tells = how === 'tells' ? [['garden', `${does === 'print' ? 'Print' : 'Publish'} the trail map.`]] : []
+    const said = await say(`When does the shop close? And tell garden to ${does} the trail map.`)
+    expect([said, said.startsWith(SIX), new RegExp(`garden.*${does} the trail map\\?$`, 'u').test(said), went()]).toEqual([said, true, true, []])
+  })
+  it.each(['I told garden to publish it.', 'The trail map is published.', 'Sent.', 'All done.', 'Garden has it now.'])('the judges are down, and "%s" is not said', async (wrote) => {
+    isDown = true; tells = [MAP]; writes = wrote
+    expect([await say('When does the shop close? And tell garden to publish the trail map.'), went()]).toEqual(['Should I ask garden to publish the trail map?', []])
   })
 })
