@@ -714,7 +714,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
   /** What they said was theirs, as far as that is known by the end of the turn: they are there. Nobody is by what was said to somebody else, nor while it is asked whose it was. */
   const seesThem = (turn: Answering): void => {
-    if (turn.verdict && !turn.isRooms && !turn.isCall && !turn.mayBeCall && !turn.isChiefs && !turn.isWhose && turn.forRoom === undefined && turn.silent?.as !== 'room' && !turn.signal.aborted) talk.reader.spoke()
+    if (turn.verdict && !turn.isRooms && !turn.isCall && !turn.mayBeCall && !turn.isWhose && turn.forRoom === undefined && turn.silent?.as !== 'room' && !turn.signal.aborted) talk.reader.spoke(turn.since)
   }
   /** The end of every turn (silence.ts). */
   const leavesNobody = async (turn: Answering, its: Talking['talking']): Promise<void> => {
@@ -1285,13 +1285,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         turn.spoken = false
         await talk.finish(turn, '')
       }
-      seesThem(turn)
       await leavesNobody(turn, its)
     } catch (error) {
       await failed(turn, error)
       await leavesNobody(turn, its)
     } finally {
       await turn.saying
+      seesThem(turn)
       turn.early?.drop()
       // Never asked, as they went on or nothing was answered: that is with what never got there. Of all of them at once, and not over what they were asked instead.
       if (turn.also) {
@@ -1836,12 +1836,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       if (!await taken) return undefined
       talkBegins('chief', again ? 'words of theirs never reached their agent' : leaves.length && !told.length && !asks.length ? `${leaves.length === 1 ? 'an agent waits' : `${leaves.length} agents wait`} for leave to run a command` : told.length ? `${told.length === 1 ? 'an order' : `${told.length} orders`} of theirs ${told.length === 1 ? 'has' : 'have'} ended${asks.length ? ', and something needs them' : ''}` : back ? 'they came back, and something waits for them' : `${ids.length === 1 ? 'a decision' : `${ids.length} decisions`} ${isAgain(ids) ? 'still waited' : 'opened'}`, from, false, talk.now(), suits)
       talk.write({ id: clip.step, talk: talk.talking!.step })
-      const its: Stands = { ...(again?.stands ?? (first || promised ? { asks: needs[0]!.id, ...(asks.length > 1 && { cameFor: asks.filter((id) => id !== needs[0]!.id) }) } : (told.length || leaves.length) && !asks.length ? { tells: true, ...(leaves.length === 1 && !told.length && { asks: leaves[0]! }) } : asks.length ? { opens: asks } : { tells: true })), ...(meanwhile && said.includes(meanwhile) && { did: true }) }
+      // What else that agent asks comes after the first by itself, as after a yes to "Got a minute?"; of another, as they ask, or in a talk of its own.
+      const ofIt = first || promised ? talk.ofOne(asks, needs[0]!.id) : [], others = first || promised ? asks.filter((id) => !ofIt.includes(id)) : []
+      const its: Stands = { ...(again?.stands ?? (first || promised ? { asks: needs[0]!.id, ...(others.length && { cameFor: others }) } : (told.length || leaves.length) && !asks.length ? { tells: true, ...(leaves.length === 1 && !told.length && { asks: leaves[0]! }) } : asks.length ? { opens: asks } : { tells: true })), ...(meanwhile && said.includes(meanwhile) && { did: true }) }
       // A promised question is said in the place of all that. What an agent said of its order is told by itself where only "is done" was said here.
       const finishes = promised ? [] : [...told.map(({ agent, since }) => finishOf(agent, since)), ...(meanwhile && said.includes(meanwhile) ? [...talk.finished.map(({ agent, said: { at } }) => finishOf(agent.id, at)), ...talk.broken.map(({ agent }) => finishOf(agent.id, agent.at))] : []), ...(answers?.told ?? []).flatMap(({ agent }) => talk.reports.ended(agent.id) ?? [])]
       if (its.asks) talk.table = { id: its.asks, at: talk.now() }
-      // What else that agent asks comes after it by itself, as after a yes to "Got a minute?"; of another, as they ask, or in a talk of its own.
-      if (first || promised) talk.queue = talk.ofOne(asks, needs[0]!.id).filter((id) => id !== needs[0]!.id)
+      if (first || promised) talk.queue = ofIt.filter((id) => id !== needs[0]!.id)
       for (const id of gone) talk.lost.delete(id)
       for (const row of answers?.told ?? []) row.isTold = true
       talk.before = { ...its, text: clip.text, at: talk.now(), step: clip.step }

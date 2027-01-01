@@ -179,7 +179,7 @@ export async function createReader({ folder, log, past, forgotten, wrote, readsA
       else if ('locked' in line) person.locked(line.locked)
       else if (isSign(line)) person.seen()
     },
-    spoke: person.seen,
+    spoke: (at) => person.seen(at),
     async close() {
       if (isClosed) return
       save()

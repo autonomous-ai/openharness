@@ -25,8 +25,9 @@ export interface ByList {
 /** So long an answer of theirs is what they ask of, where its agent asks nothing new. */
 const ANSWERED_MS = 60 * 60_000
 /** "Yes, both.", "all of them", "cả hai đi", to "Two things need your attention." */
-const ALL_OF = '(?:both(?: of (?:them|those))?|all(?: of (?:them|those)| (?:two|three|four|five))?(?: of them)?|them (?:all|both)|every one|each(?: one)?(?: of them)?|one (?:after|by) (?:the other|another|one)|cả (?:hai|ba|bốn|năm)(?: (?:cái|việc|câu))?|tất cả|(?:đọc )?hết|lần lượt|từng (?:cái|việc|câu)(?: một)?)'
-const WANTS_ALL = new RegExp(`^(?:(?:yes|yeah|yep|sure|ok|okay|please|well|chief|let s|i want|i d like|go through|go|do|hear|have|take|read|tell|give|me|ừ|vâng|dạ|có|được|rồi|anh|chị|em|cho|muốn|nghe|đọc|nói|làm) )*${ALL_OF}(?:(?: and| then)? (?:${ALL_OF}|please|now|chief|then|đi|luôn|nhé|nha|em))*$`, 'u')
+/** No words of it can be read in two ways: said over and over it held all of Chief up. */
+const ALL_OF = '(?:both(?: of (?:them|those))?(?: (?:questions|things|ones))?|all(?: of (?:them|those)| (?:two|three|four|five))?(?: questions| things)?|every one|each(?: one| of them)?|one (?:after|by) (?:the other|another|one)|cả (?:hai|ba|bốn|năm)(?: (?:cái|việc|câu))?|tất cả|(?:đọc|nghe) hết|lần lượt|từng (?:cái|việc|câu)(?: một)?)'
+const WANTS_ALL = new RegExp(`^(?:(?:yes|yeah|yep|sure|ok|okay|please|well|chief|let s|i want|i d like|to|go|ahead|through|do|hear|have|take|read|tell|give|me|them|the|ừ|vâng|dạ|có|được|rồi|anh|chị|em|cho|muốn|nghe|đọc|nói|làm) )*${ALL_OF}(?: (?:${ALL_OF}|and|then|please|now|chief|đi|luôn|nhé|nha|em))*$`, 'u')
 const OF_WHAT_WAS_SAID = /^(?:(?:and|so|ok|okay|but|what about|how about|còn|thế còn|vậy còn) )*(?:(?:the|that) other(?: one)?|(?:that|this) one|(?:cái|con|đứa) (?:kia|đó|còn lại))(?: (?:then|thì sao|sao|thế nào))?$/u
 /** Behind an answer to something of theirs "And the other one?" is of that: they name nothing, and it picks nothing that waits. */
 export const isOfAnswer = ({ heard, asked, before, stands: { opens, picks, rest, tells } }: Answering, queue: string[]): boolean =>

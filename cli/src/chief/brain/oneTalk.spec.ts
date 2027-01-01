@@ -252,6 +252,39 @@ describe('nobody touches the computer, and somebody talks on and on beside the P
     expect(began.length).toBeGreaterThan(0)
     expect(Math.max(...began)).toBeLessThan(3)
   })
+  it('their yes to what Chief itself has offered counts, at the time they said it', async () => {
+    const at: number[] = []
+    reader.spoke = (one) => { at.push(one) }
+    talk.line({ touch: 'talk' }); await pass(50)
+    mind = () => '<say>The leaves are in the way. Shall I have Site clear them?</say><offer to="Site">Clear the leaves.</offer>'
+    await say('Why is the garden late?')
+    expect(last()).toMatch(/\?$/)
+    const { length } = at, now = Date.now()
+    await say('Yes.')
+    expect(devices.sends.length).toBe(1)
+    expect(at.slice(length)).toEqual([now])
+  })
+  it('who has just answered Chief is not welcomed back', async () => {
+    const person = openPresence((is) => { reader.goes(is) }, undefined, Date.now, () => { reader.touches() })
+    person.touched(Date.now())
+    reader.presence = person.now
+    reader.spoke = person.seen
+    const d = waits('Beta')
+    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    await say('Ask me again in forty minutes.')
+    talk.line({ over: 'end' })
+    thinksMs = 3_000
+    const from = devices.clips.length
+    await pass(20 * 60_000); waits('Button edges'); await pass(21 * 60_000)
+    expect(devices.clips.length).toBeGreaterThan(from)
+    mind = () => '<say>[calm] It is ready since noon.</say>'
+    talk.line({ heard: { id: `v${++voices}`, text: 'How long has it been ready?' } }); await pass(8_000)
+    talk.line({ over: 'end' })
+    await pass(58_000); person.touched(Date.now()); await pass(25_000)
+    person.close()
+    for (const { text } of devices.clips) expect(text).not.toMatch(/Welcome back|There you are/)
+    expect(last()).toMatch(/button edges/i)
+  })
   it('where that is theirs they are there, and it goes on', async () => {
     expect(Math.max(...await talksOn(6))).toBeGreaterThan(20)
   })
@@ -1483,7 +1516,7 @@ describe('Chief begins', () => {
       const [, other] = await two(); await say('Yes.')
       expect(await say(words)).toContain(other.spoken)
     })
-    it.each(['Yes, both.', 'Yes, both of them.', 'Go through all of them.', 'Both.', 'All of them, please.', 'Both of them, one after the other.'])('and by itself where they had said they want them all: "%s"', async (words) => {
+    it.each(['Yes, both.', 'Yes, both of them.', 'Go through all of them.', 'Both.', 'All of them, please.', 'Both of them, one after the other.', 'Yes, both questions.', 'I want to hear both.', 'Go ahead, both.', 'Both questions, please.'])('and by itself where they had said they want them all: "%s"', async (words) => {
       const [first, other] = [waits('Phone prices'), waits('Button edges')]
       await pass(20_100)
       expect(await say(words)).toContain(first.spoken)
@@ -1496,6 +1529,23 @@ describe('Chief begins', () => {
       await say('Yes.')
       expect(await say('Yes.')).toContain(its.spoken)
       expect(await say('Yes.')).toBe('Told Site: yes, do it.')
+    })
+    it('as quiet ends, the second of the same agent is read once', async () => {
+      talk.line({ pro: true, quiet: true })
+      const first = waits('Phone prices'), its = waits('Roof garden', { agent: first.agent, message: reader.write(reader.agent(first.agent)!, 'agent', 'Roof garden?').n })
+      await pass(5 * 60_000); talk.line({ pro: true, quiet: false }); await pass(2_000)
+      expect(last()).toContain(first.spoken)
+      expect(await say('Yes.')).toContain(its.spoken)
+      mind = () => '<say>[calm] The leaves are in the way.</say>'
+      await say('Why now?')
+      expect(await say('Thanks.')).not.toContain(its.spoken)
+    })
+    it('a word that is said over and over holds nothing up', async () => {
+      waits('Phone prices'); waits('Button edges')
+      await pass(20_100)
+      const from = performance.now()
+      await say(`${'all of them then '.repeat(40)}lamp`)
+      expect(performance.now() - from).toBeLessThan(2_000)
     })
     it('nor as they only call Chief', async () => {
       await two(); await say('Yes.')

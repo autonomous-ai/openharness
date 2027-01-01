@@ -25,8 +25,8 @@ export interface Seen { there: boolean; since: number; seenAt: number; wentAt?: 
 
 export interface PresenceWatch {
   now(): Presence
-  /** They did something at a Pro, or said something to it. */
-  seen(): void
+  /** They did something at a Pro, or said something to it, at [at]: now, where that is left out. */
+  seen(at?: number): void
   /** This computer's keyboard or mouse was last touched at [at]. From then on that says whether they are there, and what they write to an agent does not. */
   touched(at: number): void
   /** Nobody can tell any more when it was. */
@@ -103,11 +103,11 @@ export function openPresence(changed: (presence: Presence) => void, before?: See
   return {
     // By the clock, whatever the timer did.
     now: () => { look(); return known() },
-    seen() {
-      didAt = clock()
-      if (!tells) { deskAt = didAt; return wrote(didAt) }
-      seenAt = didAt
-      did(didAt)
+    seen(at = clock()) {
+      didAt = Math.max(didAt, at)
+      if (!tells) { deskAt = Math.max(deskAt, at); return wrote(at) }
+      seenAt = Math.max(seenAt, at)
+      did(at)
     },
     touched(at) {
       if (!tells) {

@@ -333,7 +333,7 @@ describe('whether the person is there', () => {
     reader!.line({ perhaps: { id: 'v1', text: 'Did you see' } })
     reader!.line({ heard: { id: 'v1', text: 'Did you see the game?' } })
     expect(reader!.presence().lastWord).toBe(lastWord)
-    reader!.spoke()
+    reader!.spoke(Date.now())
     const { lastWord: spokeAt } = reader!.presence()
     expect(spokeAt > lastWord).toBe(true)
     await reader!.close()
