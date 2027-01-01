@@ -52,9 +52,25 @@ describe('what they typed', () => {
     const found = await reads()
     expect(found).toEqual({
       id: pastId(TYPED), t: TYPED.at, called: TYPED.at, agent: 's1', machine: 'm1', message: 0, question: ASKED.question, options: ASKED.options, facts: ASKED.facts, kind: 'design', spoken: '',
-      call: 0, proposed: 1, pick: -1, why: '', by: 'm', words: TYPED.words, how: 'typed', imported: true,
+      call: 0, proposed: 1, pick: -1, why: '', by: 'm', words: TYPED.words, settles: 'They want it blue.', how: 'typed', imported: true,
     } satisfies Decision)
     expect(names()).toEqual(ALL)
+  })
+  it('has in one sentence what they settled, also in a way of their own, and none where the model gave none', async () => {
+    answers('own')
+    expect(await reads()).toMatchObject({ call: null, settles: 'They want it blue.' })
+    written['past-answers'] = [{ settles: `They want\n it blue${' and blue'.repeat(60)}`, answer: 1 }]
+    const { settles } = await reads() as Decision
+    expect([settles!.length, settles!.slice(0, 22), settles!.at(-1)]).toEqual([300, 'They want it blue and ', '…'])
+    for (const none of [{ answer: 1 }, { settles: ' ', answer: 1 }, { settles: 7, answer: 1 }]) {
+      asked = []
+      written['past-answers'] = [none]
+      const found = await reads()
+      expect(found).toMatchObject({ call: 0 })
+      expect(found).not.toHaveProperty('settles')
+      // Nobody is asked once more for that alone.
+      expect(names()).toEqual(ALL)
+    }
   })
   it('has its question written by who is not shown the answer', async () => {
     await reads()
@@ -113,6 +129,7 @@ describe('a form of the agent\'s', () => {
   const form = { question: 'Which colour?', options: [{ label: 'White (Recommended)', description: 'As the gate is' }, { label: 'Blue', description: '' }] }
   it('is a decision as it is written down, and no model is asked', async () => {
     expect(await reads({ words: 'Blue', form })).toMatchObject({ question: 'Which colour?', options: ['White', 'Blue'], facts: ['White: As the gate is'], kind: 'other', call: 1, proposed: 0, words: 'Blue' })
+    expect(await reads({ words: 'Blue', form })).not.toHaveProperty('settles')
     expect(await reads({ words: 'white (recommended)', form: { ...form, options: [form.options[0]!, { label: 'Blue', description: '' }] } })).toMatchObject({ call: 0 })
     expect(await reads({ words: 'Blue', form: { question: 'Which?', options: [{ label: 'Red', description: '' }, { label: 'Blue', description: '' }] } })).not.toHaveProperty('proposed')
     expect(asked).toEqual([])
@@ -121,7 +138,7 @@ describe('a form of the agent\'s', () => {
   const TOLD = `| ${SAID}\n| \n| It asked: Which colour?\n| - White: As the gate is\n| - Blue`
   it('that they answered in other words is the option which these say, and that alone is asked', async () => {
     answers('2')
-    expect(await reads({ words: 'the second one', form })).toMatchObject({ question: 'Which colour?', options: ['White', 'Blue'], facts: ['White: As the gate is'], kind: 'other', call: 1, proposed: 0, words: 'the second one', how: 'typed', message: 0 })
+    expect(await reads({ words: 'the second one', form })).toMatchObject({ question: 'Which colour?', options: ['White', 'Blue'], facts: ['White: As the gate is'], kind: 'other', call: 1, proposed: 0, words: 'the second one', settles: 'They want it blue.', how: 'typed', message: 0 })
     expect(asked).toEqual([{ name: 'past-answers', thinks: true, text: shown(TOLD, 'the second one') }])
   })
   it('that they answered in a way of their own is one: what it marks is what it proposes, and nobody is asked that', async () => {

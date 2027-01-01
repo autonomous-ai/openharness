@@ -50,7 +50,7 @@ class NothingLeaks(unittest.TestCase):
     def test_the_prompt_is_the_same_whatever_the_person_answered(self):
         """Every field but the asked ones is changed, the call too: not a letter of any prompt may move."""
         other = {
-            "call": 0, "afterView": True, "words": "canary words", "reason": "canary reason", "how": "typed", "called": "2026-12-19T01:00:00Z",
+            "call": 0, "afterView": True, "words": "canary words", "settles": "canary settles", "reason": "canary reason", "how": "typed", "called": "2026-12-19T01:00:00Z",
             "sent": [{"agent": "canary", "ok": False, "reason": "canary"}], "outcome": "canary outcome", "pick": 1,
             "why": "canary why", "by": "canary", "agent": "canary", "machine": "canary", "message": 7, "isAtKeyboard": True,
             "also": [{"agent": "canary", "message": 1}], "screen": "canary", "shows": "canary", "until": "2026-12-19T01:00:00Z", "imported": True, "isSet": True, "read": 0.97, "enough": True, "other": True, "final": True, "tried": True, "order": "canary", "on": "canary", "n": 7,

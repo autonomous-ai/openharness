@@ -100,6 +100,7 @@ what they type each day    ->   read minutes later, the same way ->  decisions.j
    latest line is mostly not what they answer. One thought sees the end of the talk, eight messages of the agent's and what they wrote in between, and says which of these their words decide something
    of, if any (`past-speaks`); it copies the part that they speak to, and the question and its options are written about that, in the agent's words alone (`past-ask`). A second thought sees the same talk
    and that question, and says which option they took, that they want it in **a way of their own** (`call: null`), or that they answer something beside it, and then there is no decision (`past-answers`).
+   The one sentence in which that thought says what they settled is kept with it (`settles`, 300 letters), and is shown to nobody and in no question.
    Then one word says which option the agent itself proposed. A form of the agent's that was answered with one of its options is taken as it stands, and of one that was answered in other words only the
    second thought is asked.
    Of 505 messages of one person 118 became a decision, 92 of them right, 10 wrong and 16 that nobody could tell; before the second thought it was 91, 67, 12 and 12. Old sessions were read with single words
@@ -219,7 +220,7 @@ ours: they have the pick by past calls, made by their own model.
 | Record | Made | Size | Removed |
 |---|---|---|---|
 | `settings.jsonl`: a line `mode` each time it is changed; the newest stands, on every computer of theirs | as they change it | 60 bytes | kept |
-| `decisions.jsonl`: with those that were read out of old sessions and out of what they type, `imported`, all there are; of the latter `message` is the agent's that they answered | once, and then some minutes after each | 1.5 KB each | with the rest of it |
+| `decisions.jsonl`: with those that were read out of old sessions and out of what they type, `imported`, all there are; of the latter `message` is the agent's that they answered; with what they settled in one sentence (`settles`), where a thought read it | once, and then some minutes after each | 1.5 KB each | with the rest of it |
 | `past.json`: of which way of reading it is (`pass`), how far back each computer is read, and how many answers were; of what they type since, from when on it is read (`from`) and the number of the last message to each agent that is done (`typed`), no word of theirs | as it goes | 1 KB, and 50 bytes an agent | kept: it says that it is done. The mark of an agent that is gone as the next is written, once every computer is within reach |
 | in the backend's database, `User.decideServer`: the name of the GPU server that has their model | as it takes their first calls | 10 bytes | with the account; replaced where that server is gone |
 | in the backend's Redis, `chief-decide:owed:<server>`: whom that GPU server has still to forget, by the digest of their account | as somebody is forgotten while it is away | 32 bytes each | as it next asks for work; after 30 days, when it has forgotten them by itself |

@@ -46,7 +46,7 @@ const MOST_BYTES = 63_000_000, MOST_PACKED = 7_900_000
 /** So many lines of them at once, which take 4 ms, the mask with them. */
 const STEP = 50
 /** What it learns from, and nothing else of a decision leaves for it (training/dataset.py). */
-const SENT = ['id', 'w', 't', 'kind', 'question', 'options', 'facts', 'spoken', 'proposed', 'pick', 'beside', 'recalled', 'imported', 'call', 'words', 'reason', 'how', 'called', 'afterView'] as const
+const SENT = ['id', 'w', 't', 'kind', 'question', 'options', 'facts', 'spoken', 'proposed', 'pick', 'beside', 'recalled', 'imported', 'call', 'words', 'settles', 'reason', 'how', 'called', 'afterView'] as const
 
 /** Where it stands (training/serve.py): [calls] is what it last learned from, [knew] how many Chief had when it sent them, [newest] when the last of these was made and [at] when it learned, and of [of] calls that it
  *  had not seen it had [right], and past calls beside the question [recalled]. [failed]: at [at] nothing was learned, and what it says of calls is of the time before.

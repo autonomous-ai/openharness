@@ -485,6 +485,8 @@ export interface Decision {
   /** They heard Chief's pick on this decision before making their call. */
   afterView?: true
   words?: string
+  /** What their words come to, in one sentence, as the model that read them has it (decide/read.ts). Only where that model thought it over: none where they took an option of a form, or said it to Chief. */
+  settles?: string
   reason?: string
   /** `said` to Chief, `typed` to the agent, put off for `later`, the agent `moved_on` without it, or Chief took it itself, in their name (`auto`, decide/auto.ts): that is no
    *  call of theirs, and nothing learns from it. */

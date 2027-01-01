@@ -34,7 +34,7 @@ const OPTIONS = 5, FACTS = 5, OF_A_FORM = 8
 /** Of their talk: so many letters of the end of what the agent told, and of the beginning of what they wrote. */
 const TOLD_CHARS = 1_200, WROTE_CHARS = 400
 const THINKING = 1_800, THOUGHT_TOKENS = 2_200
-const WORDS_CHARS = 300, FACT_CHARS = 200
+const WORDS_CHARS = 300, SETTLES_CHARS = 300, FACT_CHARS = 200
 
 /** Why there is no decision in it, for the count alone. */
 export type None = 'not theirs' | 'nothing of an agent before it' | 'settles nothing' | 'leaves nothing to decide' | 'answers something else'
@@ -53,9 +53,9 @@ const RECOMMENDED = /\s*\(recommend(?:ed)?\)\s*/i
 /** Until nobody talks with Chief, as the model is theirs then, or this is to stop. */
 const free = (signal: AbortSignal): Promise<void> | undefined => { const until = untilFree(); return until && Promise.race([until, new Promise<void>((go) => { signal.addEventListener('abort', () => go(), { once: true }) })]) }
 
-type Found = Pick<Decision, 'question' | 'options' | 'facts' | 'kind' | 'call' | 'proposed'>
+type Found = Pick<Decision, 'question' | 'options' | 'facts' | 'kind' | 'call' | 'proposed' | 'settles'>
 
-type Call = Pick<Found, 'call' | 'proposed'>
+type Call = Pick<Found, 'call' | 'proposed' | 'settles'>
 interface Asks { access: LookAccess; signal: AbortSignal; /** For what is ours whatever they chose. */ checks: LookAccess }
 
 /** Its one word, how sure of each. It takes no place in the line, so it waits by itself while they talk. */
@@ -104,8 +104,8 @@ async function answerTo({ shown, nth }: Pick<Spoken, 'shown' | 'nth'>, { questio
     if (answer === 'other') return 'answers something else'
     const call = answer === 'own' ? null : /^\d+$/.test(answer) ? Number(answer) - 1 : undefined
     if (call === undefined || (call !== null && options[call] === undefined)) continue
-    const proposed = await proposes()
-    return { call, ...(proposed !== undefined && { proposed }) }
+    const proposed = await proposes(), settles = clip(textOf(its?.settles), SETTLES_CHARS)
+    return { call, ...(settles && { settles }), ...(proposed !== undefined && { proposed }) }
   }
   return 'answers something else'
 }

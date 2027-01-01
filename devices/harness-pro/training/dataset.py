@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 
 ASKED = ("t", "kind", "question", "options", "facts", "spoken", "proposed")
 # Written once the person has said something to it.
-ANSWERED = ("call", "words", "reason", "how", "until", "called", "sent", "outcome")
+ANSWERED = ("call", "words", "settles", "reason", "how", "until", "called", "sent", "outcome")
 # Names and numbers of the record, which say nothing of the decision, how Chief says it, and Chief's own pick: a model shown
 # the pick can copy it, and once this model makes the pick it would be reading its own answers. That they had heard it is kept
 # beside the question (`seen`), for nightly.py to tell.

@@ -91,6 +91,12 @@ describe('what it is sent', () => {
     expect(JSON.stringify(lines)).not.toMatch(/secret/)
     expect(lines[1]).toMatchObject({ t: at(1), called: at(1), words: 'blue', imported: true })
   })
+  it('has what they settled, in one sentence, and no key in that', async () => {
+    const key = `sk-ant-${'a1B2'.repeat(12)}`, one = call(1, { settles: `They want it blue, with ${key}.` })
+    const [line] = await linesOf(fileOf([one]), [one]) as Decision[]
+    expect(line!.settles).toMatch(/^They want it blue, with /)
+    expect(line!.settles).not.toContain('a1B2a1B2')
+  })
   it('fits what the route takes once it is packed, in whatever letters they write', async () => {
     // As dense as a language gets: 2,000 letters of three bytes each, one like any other.
     let at_ = 1
