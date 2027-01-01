@@ -1588,7 +1588,8 @@ the next day file. An offline computer checks on its return. The steps they mark
   and 0.3 s more, is red and says `slower than usual`.
 - **When the model is slow** the page says so at its top, and Chief's log once as it begins and as it ends (`pace.ts`): the last ten
   calls, letter for letter, take 2.5 times the middle of that kind of call that day. It says that the model does not answer once
-  three calls of two steps in a row had none. What was slow is no part of what is usual.
+  three calls of two steps in a row had none, all within a quarter of an hour. With nothing asked for that long it says neither,
+  as nobody knows. What was slow is no part of what is usual.
 - **While Chief looks back** ([Learning](#learning)) one plain line there says how far: "Looking back: 1,040 answers read".
 - **The page is one stream** in three columns: what came in, what it thought, what it did. All that matters of an event stands on
   its row, with no click. One that reached the person has a colour at its side and its word: each vote with its reason, the

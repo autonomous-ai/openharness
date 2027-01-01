@@ -177,8 +177,9 @@ None of this gained more than two of them: rules written from their past calls i
 right as it is: the sentence of what they settled in each past call, in place of their own words (150) or behind them (146), 24 past calls in place of 12 (147), or the mean
 of asking with and without them (142).
 
-Nor does it gain from all that they ever wrote to an agent: taught on 12,983 of their replies first and then on the calls it had 128 of 203 right, on the calls alone 136. Nor from several that learned the same
-calls (125 of 186 by the mean of three, each alone 125 to 130), nor from counting the last layer in 32 bits (another option in 1 of 492).
+Nor does it gain from all that they ever wrote to an agent: taught on 12,983 of their replies first and then on the calls it had 128 of 203 right, on the calls alone 136. Nor from several that learned
+the same calls (125 of 186 by the mean of three, each alone 125 to 130), nor from being told whether the agent waits for them or goes on (336 of 502, without it 340), nor from counting the last layer
+in 32 bits (another option in 1 of 492).
 
 What they want in place of the options is not guessed: options written by a model that knows their past calls held it in 39 of 168, those of one that knows nothing of them in 36 (2026-12-31).
 
@@ -209,7 +210,7 @@ tells the two apart worse, at 0.60, than where the agent goes on (382), at 0.69;
 A far stronger model read all 630 once more, for this check alone. Of those that had been read as going along it says the same of 89 in 100, of another option 74, of a way of their own 80. Looked at
 by hand, 64 of those where the two differ: the first had it right in 15, the stronger one in 19, and 30 can be read either way ("merge it", to a question of merging and releasing). So about 1 in 20
 was read plainly wrong. Where both read the same the own model has 299 of 415 right, 72 in 100, and what the agent proposes 272, 66. Which option the agent itself proposes it names the same in 89 of
-100; asked with these in their place the own model has the same 340 right.
+100; asked with these in their place the own model has the same 340 right, and taught with them too 335.
 
 Chief's own model asked once more with the options the other way round says the same of 277 in 318. Of these the stronger one agrees with 87 in 100, of all with 84: too little for a second thought on each.
 
