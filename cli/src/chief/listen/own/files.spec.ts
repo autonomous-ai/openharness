@@ -764,6 +764,19 @@ describe('files looked at by their size', () => {
     // More than one tick takes: the next comes no sooner than any other.
     each.forEach(({ at, looks }, i) => { if (looks === 64 && i + 1 < each.length) expect(each[i + 1].at - at).toBeGreaterThan(245) })
   })
+
+  // Just so many were due at a tick that came late, and more a moment after it: two heaps came together.
+  it('are looked at 64 at a time, also when no more than that are due and others soon after', async () => {
+    for (let n = 0; n < 128; n++) await make(`many ${n}`)
+    const own = files as unknown as { tick(): void; lookAt(): Promise<void>; arm(): void; byKey: Map<string, { due: number }> }
+    const looked = vi.spyOn(own, 'lookAt').mockResolvedValue(), tick = own.tick.bind(files), at: number[] = []
+    own.tick = () => { at.push(performance.now()); tick() }
+    const now = performance.now()
+    ;[...own.byKey.values()].forEach((one, i) => { one.due = now + (i < 64 ? 20 : 60) })
+    own.arm()
+    await until(() => expect(looked).toHaveBeenCalledTimes(128))
+    expect(at[1] - at[0]).toBeGreaterThan(245)
+  })
 })
 
 describe('a file nobody tells of', () => {
