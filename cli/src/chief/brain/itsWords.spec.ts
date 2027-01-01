@@ -81,17 +81,17 @@ it.each([['how is it going', 'Ribbon found two wrong labels.', 'Tell Otter to fi
   expect(await say(heard)).toBe(`${answer} ${which}`); expect(devices.sends).toEqual([])
 })
 it.each([
-  ['Otter, no more emojis on the page. How many crates are painted?', 'Four crates are painted, and the fifth one is drying in the yard since noon.', "I didn't send"],
-  ['Otter bỏ hết hình cười trên trang nha. Sơn được mấy thùng rồi?', 'Bốn thùng sơn xong rồi, còn thùng thứ năm đang phơi ngoài sân từ trưa tới giờ.', 'Chưa gửi'],
+  ['Otter, no more emojis on the page. How many crates are painted?', 'Four crates are painted, and the fifth one is drying in the yard since noon.', /Nothing went to Otter yet|I didn't send/],
+  ['Otter bỏ hết hình cười trên trang nha. Sơn được mấy thùng rồi?', 'Bốn thùng sơn xong rồi, còn thùng thứ năm đang phơi ngoài sân từ trưa tới giờ.', /Chưa gửi/],
 ])('and that it did not go is heard however long the answer is: "%s"', async (heard, answer, unsent) => {
   isOrder = true
   says = [answer]
   const short = await say(heard)
-  expect(short).toContain(unsent)
+  expect(short).toMatch(unsent)
   expect(short).toContain(answer)
   // A longer one gives way to it.
   says = [`${answer} ${answer.replace(/^\S+/, 'Seven')} ${answer.replace(/^\S+/, 'Nine')}`]
-  expect(await say(heard.replace('emojis', 'smileys').replace('hình cười', 'mặt cười'))).toContain(unsent)
+  expect(await say(heard.replace('emojis', 'smileys').replace('hình cười', 'mặt cười'))).toMatch(unsent)
 })
 it.each([
   ['Tell Otter to paint the gate red. How many crates are painted?', 'Four crates are painted.', "I didn't send"],
@@ -152,7 +152,8 @@ it.each([
 })
 it.each([
   ['I told Otter to paint the gate red. Is it done?', 'The gate is red since ten.'],
-  ['Otter is doing great. How many crates are painted?', 'Four crates are painted.'],
+  ['Otter is doing great. How many crates are painted?', 'Four crates are painted.'], ['I spoke with Otter. Is it done?', 'The gate is red since ten.'], ['I like what Otter did. How many crates are painted?', 'Four crates are painted.'],
+  ['Otter painted the gate. How many crates are painted?', 'Four crates are painted.'], ['Otter sơn cổng rồi. Sơn được mấy thùng rồi?', 'Bốn thùng sơn xong rồi.'],
   ['Never mind Otter. What is Lamp doing?', 'Lamp is on the hall light.'],
   ['Hồi nãy có bảo Otter sơn cổng. Xong chưa vậy?', 'Cổng đỏ từ mười giờ rồi.'],
 ])('where nobody can say whether an order is in it, none is said to be unsent: "%s"', async (heard, answer) => {
