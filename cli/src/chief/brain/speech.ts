@@ -240,7 +240,7 @@ const REASON = /^(?:because|since|as (?:it|the|we|i|they)|so that|vì|tại vì|
 const OF_WHEN = /\d|(?:^| )(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight|morning|afternoon|evening|night|tonight|today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day|week|month|giờ|sáng|trưa|chiều|tối|mai|tuần|tháng|thứ)(?= |$)/u
 /** What went and to whom, so that who hears a wrong one can take it back: "Told Shop: use navy." Of a longer one its beginning, and that there is more. Undefined where it cannot be said aloud. [isHeld]: a busy one gets it later. */
 export function wentSaid(went: string, to: string[], tongue: Tongue, isHeld = false): string | undefined {
-  const isVi = tongue === 'vi', who = some([...new Set(to)], isVi ? 'và' : 'and', (n) => `${n} ${isVi ? 'agent khác' : 'others'}`), said = sayable(went, 1_000).replace(/["“”]/gu, '').trim(), all = said.split(/\s+/u).filter(Boolean)
+  const isVi = tongue === 'vi', who = some([...new Set(to)], isVi ? 'và' : 'and', (n) => `${n} ${isVi ? 'agent khác' : 'others'}`), said = sayable(unlabelled(went), 1_000).replace(/["“”]/gu, '').trim(), all = said.split(/\s+/u).filter(Boolean)
   if (!all.length || tongueOf(said, tongue) !== tongue || redact(went) !== went) return undefined
   const long = all.join(' '), parts = long.split(/(?<=[,.;!?…])\s+/u), count = (text: string): number => text.split(/\s+/u).filter(Boolean).length
   const matter = count(long) <= WENT_WORDS[tongue] ? long : parts.filter((one) => !REASON.test(one) || OF_WHEN.test(plain(one))).join(' ').replace(COURTESY, '').replace(/^[\s,]+/u, '').trim() || long
@@ -464,8 +464,11 @@ export function anotherSaid(spoken: string, tongue: Tongue): string | undefined 
 }
 /** Their own last call. [topic]: as a person says it. */
 export const decidedSaid = (topic: string, words: string, tongue: Tongue): string => { const said = few(words, { sentences: 1, letters: 80 }).replace(/[.!?…]+$/, ''); return tongue === 'vi' ? `[calm] Về ${topic}: đã trả lời "${said}".` : `[calm] On ${topic}, you said "${said}".` }
-/** An option without the yes or no it begins with, as it is said back. */
-export const bareOption = (option: string): string => option.replace(/^(?:yes|no|có|không|ừ|vâng|dạ|thôi)\s*[,:–-]\s*(?=\S)/iu, '').replace(/[.!?…]+$/, '').replace(/^\p{Ll}/u, (first) => first.toUpperCase())
+/** The letter or number that an option stood under, with what it says behind it: "A: one family ticket", and not "Gate A: open", "A. Keller" or a bare "B". */
+const LABEL = /^(?:(?:[Oo]ption|[Cc]hoice|[Pp]hương án|[Ll]ựa chọn) )?(?:\(?(?:[A-Ha-h]|[1-9])[:)]|(?:[A-Ha-h]|[1-9])\.(?=\s+\p{Ll})|[1-9]\.(?=\s+\p{L}))\s+(?=\S)/u
+export const unlabelled = (option: string): string => option.replace(LABEL, '')
+/** An option without its label, and the yes or no it begins with, as it is said back. */
+export const bareOption = (option: string): string => unlabelled(option).replace(/^(?:yes|no|có|không|ừ|vâng|dạ|thôi)\s*[,:–-]\s*(?=\S)/iu, '').replace(/[.!?…]+$/, '').replace(/^\p{Ll}/u, (first) => first.toUpperCase())
 /** They chose it by its place, before they had heard it: what that is, and whether it goes. */
 export function chosenSaid(option: string, at: number, who: string, tongue: Tongue): string {
   const its = bareOption(option).replace(INSIDE, (first) => first.toLowerCase())

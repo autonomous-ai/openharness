@@ -1,10 +1,27 @@
 import { describe, expect, it } from 'vitest'
 import { BLOCKED } from '../blocked.js'
-import { answerSaid, askedOf, crowdSaid, tellSaid, aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, saysWaits, waitsSaid, waitsYet, passesOn, few, FEW, wentSaid, saidBackTo, hasAnswerSaid } from './speech.js'
+import { answerSaid, bareOption, askedOf, crowdSaid, tellSaid, aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, saysWaits, waitsSaid, waitsYet, passesOn, few, FEW, wentSaid, saidBackTo, hasAnswerSaid } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
   for (const question of ['For the US only?', 'Drop the label?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhãn đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
   for (const question of ['What would you like instead?', 'Which one, Site or Docs?', 'So which one?', 'If not that, what then?', 'How loud?', 'Keep it, or drop it?', 'Vậy muốn thế nào?', 'Cái nào?', 'Giữ hay bỏ?', 'What would you like to hear?']) expect(takesYes(question), question).toBe(false)
+})
+
+// "Told Shop: A: one family ticket covering five guests." (real Pro, 2027-01-01): nobody says the letter an option stood under.
+describe('the label of an option is not said', () => {
+  it.each([
+    ['A: one family ticket covering five guests', 'one family ticket covering five guests'], ['B) a wristband per guest', 'a wristband per guest'], ['(A) paper cones', 'paper cones'], ['a. paper cones', 'paper cones'],
+    ['Option B: paper cones', 'paper cones'], ['2. Paper cones', 'paper cones'], ['A: Yes, paper cones', 'yes, paper cones'],
+  ])('"%s"', (went, said) => {
+    expect(wentSaid(went, ['Shop'], 'en')).toBe(`Told Shop: ${said}.`)
+    expect(bareOption(went).toLowerCase()).toBe(said.replace('yes, ', ''))
+  })
+  it.each(['Gate A: open at noon', 'A family ticket', 'A4: both sides', 'B', 'A:', '2.5 metres', '10:30 works', 'Plan B'])('"%s" keeps what belongs to it', (went) => {
+    expect(wentSaid(went, ['Shop'], 'en')!.toLowerCase()).toBe(`told shop: ${went.toLowerCase().replace(/[.:]$/, '')}.`)
+    expect(bareOption(went)).toBe(went)
+  })
+  it('a first name cut to its letter is no label', () => { expect(bareOption('A. Keller gets the ticket')).toBe('A. Keller gets the ticket') })
+  it('in Vietnamese as well', () => { expect(wentSaid('Phương án B: dùng màu navy.', ['Shop'], 'vi')).toBe('Đã nhắn Shop: dùng màu navy.') })
 })
 
 describe('what an agent took is said by code alone', () => {
