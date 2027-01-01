@@ -160,6 +160,38 @@ describe('the answer to what Chief asked for them', () => {
     answers(`It has 40 pages. ${'The first part tells of the garden and of all that grows there. '.repeat(6)}Ten of them are pictures.`); await pass(3_000)
     expect(clips(from)).toBe('Falcon says: it has 40 pages, ten of them pictures.')
   })
+  /** They have [agent] do something, and hear that it is told. */
+  const orders = async (agent: ChiefAgent, name: string, message: string): Promise<void> => {
+    const words = `Tell ${name} to ${message[0]!.toLowerCase()}${message.slice(1)}`
+    says = ''; does = async () => { await delivery.tell(talk.turn()!, { agents: [name], message, words }) }
+    await say(words); await heardAll()
+    reader.write(agent, 'person', devices.sends.at(-1)!.text, { state: 'working' }); await pass(1_000)
+  }
+  // A joke holds a question, and the note that the agent's own app gave it for that had it write one line more: nobody heard the joke (2027-01-01).
+  it.each([
+    ['Write a joke about a ladder.', 'Why did the ladder quit? It was tired of being walked on.'], ['Write a riddle about a clock.', 'What has hands and never claps?'],
+  ])('words that they asked for are said as they are, once, and hold back nothing that comes after them: "%s"', async (message, words) => {
+    await orders(falcon, 'Falcon', message); await orders(harbor, 'Harbor', 'Paint the sign blue.')
+    const from = devices.clips.length
+    wrote = JSON.stringify({ done: 'yes', said: 'it is written', words })
+    answers(words); await pass(300)
+    reader.write(falcon, 'harness', 'Continuing: Harness: if your question needs the person, ring their dial.', { state: 'working' }); await pass(900)
+    answers('No question is waiting on you.'); talk.line({ speaking: true }); await pass(12_000)
+    expect(clips(from)).toBe(`Falcon is done: ${words}`)
+    await heardAll()
+    wrote = JSON.stringify({ done: 'yes', said: 'the sign is blue', words: '' })
+    reader.write(harbor, 'agent', 'The sign is blue now.', { state: 'idle' }); talk.line({ speaking: true }); await pass(12_000)
+    expect(clips(from)).toBe(`Falcon is done: ${words} | Harbor is done: the sign is blue.`)
+  })
+  it('not over a question that Chief asks behind what it tells', async () => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    const did = 'Harbor printed the menu.', d = decisions.add({ kind: 'yesno', agent: harbor.id, message: 1, question: did, spoken: did, options: [], pick: -1, why: '', facts: [], warning: { did, against: 'Do not print the menu yet.' } } as never)
+    talk.line({ touch: 'next', decision: d.id }); await pass(1_000); await heardAll()
+    expect(devices.clips.at(-1)!.text).toMatch(/\?$/)
+    const from = devices.clips.length
+    answers(ROWS[0].answer); talk.line({ speaking: true }); await pass(15_000)
+    expect(clips(from)).toBe('')
+  })
   it('that it will look is no answer yet', async () => {
     await asks(ROWS[0].question, ROWS[0].first); await heardAll()
     const from = devices.clips.length
