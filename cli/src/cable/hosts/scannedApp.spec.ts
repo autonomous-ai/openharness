@@ -395,6 +395,49 @@ describe('scannedApps on Windows', () => {
     expect(await appOf(under('claude.exe', 'node.exe', 'harness.exe', 'pwsh.exe', 'Code.exe'))).toBeUndefined()
   })
 
+  // The counts of the Other page (#6463): Windows Terminal as the default terminal sets no variable a hook could send, so
+  // only the program that started the agent's shell tells anything.
+  const otherOf = async (rows: readonly WindowsProcess[]): Promise<DialOtherApp | undefined> => {
+    const others = new Map<number, DialOtherApp>()
+    const d = { platform: 'win32' as const, roots: ROOTS, processes: async () => rows, bundleId: async () => undefined, others }
+    expect(await scannedApps([10], d)).toEqual(new Map())
+    return others.get(10)
+  }
+
+  it.each<[DialOtherApp, string[]]>([
+    ['terminal_unnamed', ['pwsh.exe', 'explorer.exe']],
+    ['terminal_unnamed', ['cmd.exe', 'Explorer.EXE']],
+    ['terminal_unnamed', ['node.exe', 'cmd.exe', 'pwsh.exe', 'explorer.exe']],
+    ['terminal_unnamed', ['bash.exe', 'pwsh.exe', 'explorer.exe']],
+    ['windows_terminal', ['pwsh.exe', 'WindowsTerminal.exe', 'explorer.exe']],
+    ['alacritty', ['pwsh.exe', 'alacritty.exe', 'explorer.exe']],
+    ['windsurf', ['pwsh.exe', 'Windsurf.exe', 'Windsurf.exe', 'explorer.exe']],
+    ...['idea', 'pycharm', 'webstorm', 'phpstorm', 'goland', 'clion', 'rider', 'rubymine', 'datagrip', 'rustrover']
+      .map((ide): [DialOtherApp, string[]] => ['jetbrains', ['powershell.exe', `${ide}64.exe`, 'explorer.exe']]),
+  ])('hands back %s for the program that started its shell: %j', async (name, parents) => {
+    expect(await otherOf(under('claude.exe', ...parents))).toBe(name)
+  })
+
+  it.each<[string, string[]]>([
+    ['another program started it, Explorer further up', ['made-up.exe', 'explorer.exe']],
+    ['another program started its shell, Explorer further up', ['cmd.exe', 'made-up.exe', 'explorer.exe']],
+    ['a Node program started it, Explorer above', ['node.exe', 'explorer.exe']],
+    ['Explorer started it, with no shell', ['explorer.exe']],
+    ['an editor started it, with no shell', ['Windsurf.exe', 'explorer.exe']],
+    ['another agent ran it from its shell tool', ['bash.exe', 'claude.exe', 'pwsh.exe', 'explorer.exe']],
+    ['its shell\'s parent is gone', ['pwsh.exe']],
+    ['a service started its shell', ['cmd.exe', 'svchost.exe']],
+    ['it came over SSH', ['cmd.exe', 'sshd.exe', 'sshd.exe']],
+    ['a name an object inherits', ['pwsh.exe', 'constructor']],
+  ])('hands back nothing where %s', async (_, parents) => {
+    expect(await otherOf(under('claude.exe', ...parents))).toBeUndefined()
+  })
+
+  it('hands back nothing for a parent that started after the shell: another process on a reused pid', async () => {
+    const rows = under('claude.exe', 'pwsh.exe', 'explorer.exe')
+    expect(await otherOf(rows.map((p) => (p.pid === 12 ? { ...p, startMarker: 'w:2000' } : p)))).toBeUndefined()
+  })
+
   it('learnApps reads the PTY host\'s table, and rejects when it could not be read', async () => {
     const rows: ProcessRow[] = under('claude.exe', 'pwsh.exe', 'Code.exe')
       .map(({ pid, ppid, executable, startMarker }) => ({ pid, parentPid: ppid, executable, startMarker: startMarker!, args: executable }))
