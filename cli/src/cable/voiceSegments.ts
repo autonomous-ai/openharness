@@ -39,7 +39,7 @@ export type AgainEnd = 'answered' | 'failed' | 'timed out' | 'aborted'
 export interface RecordingLevel { peak: number; rms: number; clip: number; heard: boolean; speech: boolean; loud: number; spoken: number; voice: number; floor: number; gain: number }
 
 /** [isOther]: as `VoiceRecording.isOther` has it. */
-export interface VoiceSoFar { text: string; behindMs: number; listenedMs: number; isFinal: boolean; unsure: string[]; isOther?: boolean }
+export interface VoiceSoFar { text: string; behindMs: number; listenedMs: number; isFinal: boolean; unsure: string[]; isOther?: boolean; /** The way to the recognizer and back, where it is a long one: its words come as much later. */ farMs?: number }
 
 /** One recording on its way to text, as the cable session drives it: in segments (VoiceSegments) or streamed as it is
  *  spoken (VoiceStream, #5666). */
