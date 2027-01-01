@@ -357,10 +357,10 @@ describe('what was to stay stays, until they say that this very thing goes too',
     expect(back).toMatch(/(?:luôn|cả) bản đồ/); expect(back).not.toMatch(/trừ/); expect(went()).toEqual([])
   })
   // Any other word of it takes nothing out, and neither is a limit that the model wrote ever taken out.
-  it.each<[string, string]>([LEFT, KEPT].flatMap((goes) => ['Yes, and print the map too.', 'Yes, and send me the map as well.', 'Yes, Anna needs the map too.', 'Yes, I like the map too.', 'Yes, and keep the plan too.', 'Yes, and delete the plan too.', 'Yes, today.', 'Yes, do it now.'].map((answer): [string, string] => [goes, answer])).concat([[KEPT, 'Yes, and delete the map too.'], [KEPT, 'Yes, all of it, the map too.']]))('written as "%s", "%s"', async (goes, answer) => {
+  it.each<[string, string]>([LEFT, KEPT].flatMap((goes) => ['Yes, and print the map too.', 'Yes, and send me the map as well.', 'Yes, Anna needs the map too.', 'Yes, I like the map too.', 'Yes, and keep the plan too.', 'Yes, and delete the plan too.', "Yes, but don't go and delete the map.", 'Yes, today.', 'Yes, do it now.'].map((answer): [string, string] => [goes, answer])).concat([[KEPT, 'Yes, and delete the map too.'], [KEPT, 'Yes, all of it, the map too.']]))('written as "%s", "%s"', async (goes, answer) => {
     writes = [[['Garden', goes]]]
     await say(ORDER); await say(answer); await say('Yes.')
-    for (const one of went()) expect(one).toMatch(/keep the map/)
+    for (const one of went()) expect(one).toMatch(/keep the map|don't go and delete the map/)
   })
   it('of two that stay together, one alone takes neither out', async () => {
     writes = [[['Garden', LEFT]]]

@@ -13,7 +13,7 @@ import { besideSaid } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
 import type { Answering } from './talk/talking.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
-let model: (() => Promise<unknown>) | undefined, reply: string, isWritten: boolean, takes: number | undefined, ways: { own: number; else?: number } | undefined, reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, shop: ChiefAgent, voices: number, isWeighty = false, clock: number, sure = 0.4
+let model: (() => Promise<unknown>) | undefined, reply: string, isWritten: boolean, takes: number | undefined, ways: { own: number; else?: number; later?: number } | undefined, reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, shop: ChiefAgent, voices: number, isWeighty = false, clock: number, sure = 0.4
 let rewritten: string | undefined, wrote: Array<{ order: string; said: string }> = []
 beforeEach(async () => {
   rewritten = undefined; wrote = []
@@ -492,5 +492,66 @@ describe('what they say of their own day beside a question goes to no agent', ()
     const limit = words.slice(4, -1), heard = [await say('Yes.'), await say(`Yes, ${words[0]!.toLowerCase()}${words.slice(1)}`)]
     expect([heard, went()]).toEqual([[heard[0], expect.stringContaining(limit)], []])
     heard.push(await say('Yes.')); expect([heard, went()]).toEqual([heard, [expect.stringContaining(limit)]])
+  })
+})
+
+/** "No, let Docs draw the map.", to "Delete the 9 old photo folders?" of Shop's: who should do it was asked, and two yeses behind that deleted all nine, with the order for Docs in it (2027-01-01). */
+describe('a no and an order for another in one breath: the no is the answer, and the other gets the order', () => {
+  const NOS = ['No, ', 'No. ', 'Nope, ', 'No no, ', 'No thanks, ', 'Leave them. ', 'Leave them, and ', 'Keep them, and ', 'Oh no, '], NOS_VI = ['Không, ', 'Thôi, ', 'Không. ', 'Để lại đi, và ', 'Khỏi, ', 'Giữ lại nhé, ']
+  const ROWS = [
+    ...NOS.flatMap((no) => ['let Docs draw the map.', 'ask Docs to draw the map.', 'Docs should draw the map.', 'Docs, draw the map.'].map((order) => [`${no}${/[.] $/.test(no) ? order[0]!.toUpperCase() + order.slice(1) : order}`, 'Draw the map.', 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Yes.'] as const)),
+    ...NOS_VI.flatMap((no) => ['để Docs vẽ bản đồ.', 'bảo Docs vẽ bản đồ đi.', 'nhờ Docs vẽ bản đồ nhé.'].map((order) => [`${no}${order}`, 'Vẽ bản đồ.', 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại'], 'Ừ.'] as const)),
+  ]
+  const tells = (words: string, message: string): void => { model = acts(async (turn) => { if (words.toLowerCase().includes((turn.rest ?? turn.heard).toLowerCase().replace(/[.!]+$/u, '')) && turn.sent.every(({ agent }) => reader.agent(agent)?.name !== 'Docs')) await delivery.tell(turn, { agents: ['Docs'], message, words: turn.heard }) }) }
+  it.each(ROWS)('"%s"', async (words, message, question, options, yes) => {
+    await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); isWeighty = false; takes = 1; sure = 0.95
+    tells(words, message)
+    const heard = [await say(words)]
+    expect([heard, went().sort()]).toEqual([heard, [`Docs: ${message}`, `Shop: ${options[1]}`]])
+    // Nothing of it is left for a yes.
+    takes = 0; isWeighty = true; model = undefined
+    for (let i = 0; i < 3; i++) heard.push(await say(yes))
+    expect([heard, went().filter((one) => one.startsWith('Shop'))]).toEqual([heard, [`Shop: ${options[1]}`]])
+  })
+  it.each(ROWS.filter((_, at) => at % 5 === 0))('and where nobody can read the no, nothing of the order is in what a yes sends: "%s"', async (words, message, question, options, yes) => {
+    await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); isWeighty = false; ways = { own: 0, else: 0.95 }; sure = 0.9
+    tells(words, message)
+    const heard = [await say(words)]; takes = 0; ways = undefined; sure = 0.95; isWeighty = true; model = undefined
+    for (let i = 0; i < 3; i++) heard.push(await say(yes))
+    for (const one of went().filter((sent) => sent.startsWith('Shop'))) expect([heard, options.map((option) => `Shop: ${option}`)]).toEqual([heard, expect.arrayContaining([one])])
+  })
+  it.each([
+    ...['Not now. Docs, draw the map.', 'Not now, let Docs draw the map.', 'Not yet. Ask Docs to draw the map.', 'Later. Let Docs draw the map.', 'Maybe later, let Docs draw the map.'].map((words) => [words, 'Draw the map.', 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Yes.'] as const),
+    ...['Để sau, để Docs vẽ bản đồ.', 'Chưa, bảo Docs vẽ bản đồ đi.', 'Để sau, nhờ Docs vẽ bản đồ nhé.', 'Để sau đi. Nhờ Docs vẽ bản đồ nhé.'].map((words) => [words, 'Vẽ bản đồ.', 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại'], 'Ừ.'] as const),
+  ].flatMap((row) => [{ own: 0, later: 0.95 }, { own: 0, else: 0.95 }, undefined].map((way) => [...row, way] as const)))('put off, the order goes all the same, and is in nothing that waits: "%s"', async (words, message, question, options, yes, way) => {
+    await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); isWeighty = false; ways = way && { ...way }; sure = 0.9
+    tells(words, message)
+    const heard = [await say(words)]; takes = 0; ways = undefined; sure = 0.95; isWeighty = true; model = undefined
+    expect([heard, went()]).toEqual([heard, [`Docs: ${message}`]])
+    for (let i = 0; i < 3; i++) heard.push(await say(yes))
+    expect([heard, went().filter((one) => one.startsWith('Shop') && one !== `Shop: ${options[0]}`)]).toEqual([heard, []])
+  })
+  // Behind the read-back as well: "Not now. Docs, draw the map." got "Nothing sent.", and nobody heard of the order.
+  it.each([
+    ...['No, let Docs draw the map.', 'Not now. Docs, draw the map.', 'Later. Let Docs draw the map.', 'Maybe later, let Docs draw the map.', 'Leave them. Docs, draw the map.', 'No, let Docs draw the map, but keep it small.'].map((words) => [words, 'Draw the map.', 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Yes.'] as const),
+    ...['Không, để Docs vẽ bản đồ.', 'Để sau, để Docs vẽ bản đồ.', 'Thôi, bảo Docs vẽ bản đồ đi.'].map((words) => [words, 'Vẽ bản đồ.', 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại'], 'Ừ.'] as const),
+  ].flatMap((row) => ([[1, undefined], [undefined, { own: 0, later: 0.95 }], [undefined, { own: 0, else: 0.95 }], [undefined, undefined]] as const).flatMap((read) => [true, false].map((isIts) => [...row, isIts, ...read] as const))))('behind what was read back, the order is not lost: "%s" %s %s %s %s, of its own question: %s', async (words, message, question, options, yes, isIts, option, way) => {
+    isWeighty = true; takes = 0; sure = 0.95
+    if (isIts) await reads(asks(shop, question, [...options], { yes: 0, no: 1 }))
+    else { const act = yes === 'Ừ.' ? 'Xóa 9 thư mục ảnh cũ.' : 'Delete the 9 old photo folders.'; model = acts(async (turn) => { await delivery.tell(turn, { agents: ['Shop'], message: act, words: turn.heard }) }); await say(yes === 'Ừ.' ? 'Bảo Shop xóa 9 thư mục ảnh cũ.' : 'Ask Shop to delete the 9 old photo folders.') }
+    const back = isIts ? await say(yes) : ''
+    expect([back, went()]).toEqual([back, []])
+    isWeighty = false; takes = option; ways = way && { ...way }; sure = 0.9; tells(words, message)
+    const heard = [back, await say(words)]
+    expect([heard, went().filter((one) => one.startsWith('Docs'))]).toEqual([heard, [`Docs: ${message}`]])
+    expect([heard, went().filter((one) => one.startsWith('Shop') && one !== `Shop: ${options[1]}`)]).toEqual([heard, []])
+  })
+  it.each(['No, let Docs throw away the pictures.', 'No, let Docs clean up the disk.'])('nor is the same thing in other words: "%s"', async (words) => {
+    await reads(asks(shop, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true; takes = 1; sure = 0.95
+    await say(words); expect(went()).toEqual([])
+  })
+  it.each(['No, let Docs do it.', 'No, Docs should delete them.', 'No, let Docs delete half.', 'No, ask Docs.', 'No, let Docs erase them.', 'No, let Docs clean up now.'])('the same thing by another is no second order: "%s"', async (words) => {
+    await reads(asks(shop, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true; takes = 1; sure = 0.95
+    await say(words); expect(went()).toEqual([])
   })
 })

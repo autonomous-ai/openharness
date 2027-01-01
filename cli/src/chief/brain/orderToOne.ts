@@ -3,8 +3,9 @@
  * "Lamp, draw all of them but the last one.", to "Delete the 9 old photo folders?" of Otter's, had deleted all nine, and Lamp heard nothing (2027-01-01).
  */
 import type { ChiefAgent, Decision } from '../types.js'
-import { isQuestion, isYesOrNo, plain, shares } from './heard.js'
+import { isQuestion, isYesOrNo, plain, shares, tongueOf } from './heard.js'
 import { mentioned, NAMED } from './names.js'
+import { REMOVES } from './second.js'
 
 /** What leads up to it. */
 const LEADS = String.raw`(?:(?:and|also|but|then|please|so|ok|okay|oh|uh|um|hmm|hey|well|right|now|maybe|perhaps|by the way|wait|hold on|for|khoan|này|và|rồi|còn|nhưng|mà|với lại|à|ờ|ừm|tiện thể|thì)[\s,]+)*`
@@ -46,3 +47,14 @@ export function orderToOne(words: string, agents: ChiefAgent[], matter: string):
 }
 /** "prints the map, but keeps the colors", as it is told to do it. */
 const verbOf = (act: string | undefined): string | undefined => act?.replace(/(^|[,;] (?:but |and )?|(?: and | but ))(\p{L}{2,}[^s\W])s(?= )/giu, '$1$2')
+
+/** A no that stands by itself, or what puts it off: "No,", "Leave them, and", "Not now.", "Thôi,", "Để sau,". */
+const NO_FIRST = /^((?:(?:oh|ah|uh|um|well|hmm|actually|sorry|à|ờ|ừm)[\s,]+)*(?:(?:no|nope|nah)(?:[\s,]+(?:no|thanks|thank you))*|(?:leave|keep) (?:them|it|those|these|that)(?: all)?(?: alone| be)?|(?:maybe |perhaps )?(?:not (?:now|yet|today)|later|another time)|không|thôi|khỏi|chưa|(?:để |lúc )(?:sau|khác)|(?:để|giữ)(?: (?:lại|đó|nguyên|chúng|nó|hết))+)(?:\s+(?:đi|nhé|nha|ạ|em|for now|please))*)(?:\s*[.,;:!…–-]+\s*|\s+(?=(?:and|but|và|nhưng|mà|let|ask|tell|have|để|bảo|nhờ|kêu|nhắn)\s))(?:(?:and|but|then|instead|just|và|nhưng|mà)[\s,]+)*(\S[^]*)$/iu
+/** "No, let Lamp print the map.", to what Otter asks: the no is the answer, and behind it is an order for Lamp. Where that is the same thing, "No, let Lamp do it.", "No, Lamp should delete half.", it is no second one. */
+export function noAhead(words: string, others: ChiefAgent[], matter: string): { first: string; then: string; order: { agent: string; words: string } } | undefined {
+  const [, first, then] = NO_FIRST.exec(words.normalize('NFC').trim()) ?? [], order = then === undefined ? undefined : orderToOne(then, others, matter)
+  // "Không, để Lamp xóa đi.", "No, let Lamp pay now." name nothing of their own: it is what was asked.
+  const does = plain(order?.words ?? '').replace(/(?: (?:đi|nhé|nha|ạ|em|luôn|giúp|hộ|please|now|today|then|instead|too|for me|up|out|off|away|down))+$/u, '').split(' ')
+  if (!order || does.length < (tongueOf(order.words) === 'vi' ? 3 : 2) || shares(order.words.split(/[,;]|\s(?=(?:but|nhưng)\s)/iu)[0]!, matter) || (REMOVES.test(plain(order.words)) && REMOVES.test(plain(matter))) || THOSE.test(plain(order.words)) || /^\S+ (?:it|that|this|nó)(?= |$)/u.test(plain(order.words)) || OF_TURN.test(plain(order.words))) return undefined
+  return { first: `${first!}.`, then: `${then!.charAt(0).toUpperCase()}${then!.slice(1)}`, order }
+}

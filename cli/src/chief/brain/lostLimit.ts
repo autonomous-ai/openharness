@@ -31,7 +31,11 @@ const LIMITED = /(?:^| )(?:but|except|excluding|keep|keeping|leave|leaving|spare
 const LEADS = /^(?:(?:oh|ah|well|and|but|then|just(?=\s+not)|please|yes|à|ờ|và|nhưng|mà|riêng)[\s,]+)+/iu
 const PARTS = /,\s*|;\s*|(?<!\b(?:and|và|only|even))\s+(?=(?:but|except|unless|without|minus|apart from|aside from|other than|only if|only after|as long as|nhưng|trừ|nếu|if)\s|(?:and|và)\s+(?:keep|leave|spare|save|hold on|hang on|giữ|chừa)\s)/iu
 
-const clausesOf = (text: string): string[] => text.split(/[,.;:!?…]+|\s(?=(?:and|then|và|rồi|mà)\s)/iu).map(plain).filter(Boolean)
+/** What is said there, clause by clause. All that hangs on a "don't" is none of it: "don't go and delete the map". */
+const clausesOf = (text: string): string[] => text.split(/[,.;:!?…]+/u).flatMap((one) => {
+  const parts = one.split(/\s(?=(?:and|then|và|rồi|mà)\s)/iu).map(plain), at = parts.findIndex((part) => /(?:^| )(?:don t|not|never|đừng|không|khỏi|chớ)(?= \S)/u.test(part))
+  return at < 0 ? parts : parts.slice(0, at + 1)
+}).filter(Boolean)
 const verbsOf = (goes: string): string[] => [plain(goes).split(' ')[0]!, ...(REMOVES.test(plain(goes)) ? ['delete', 'remove', 'erase', 'clear', 'drop', 'throw', 'wipe', 'trash', 'xóa', 'xoá', 'gỡ', 'bỏ', 'dọn'] : [])]
 const ARTICLES = /^(?:(?:the|those|these|my|our|his|her|their|its|cái|mấy|cả|luôn|nốt) )+/u
 /** What a limit is about: "the map" of "but keep the map" and of "the map has to stay". */
@@ -75,8 +79,8 @@ export function lostLimit(goes: string, heard: string, names: readonly string[],
     to = from + sentence.length
     if (n > 0) {
       // Right behind it, and the whole of a sentence: "Not the map though."
-      const whole = tidy(text.replace(/^(?:(?:oh|ah|well|à|ờ)[\s,]+)+/iu, ''))
-      if (sentence.trim().endsWith('?') || whole.includes(',') || !isLimit(whole, '', true)) { to = from; break }
+      const whole = tidy(tidy(text.replace(/^(?:(?:oh|ah|well|hm+|no|wait|sorry|actually|à|ờ|mà|không|thôi|khoan)[\s,]+)+/iu, '')).replace(/\s+(?:too|as well|also|either|nữa|luôn)$/iu, ''))
+      if (sentence.trim().endsWith('?') || whole.includes(',') || !(isLimit(whole, '', true) || (takes && /\snữa$/iu.test(tidy(text)) && KEEPS.test(whole) && !NO_PART.test(whole)))) { to = from; break }
       lost.push(whole)
       continue
     }
@@ -91,7 +95,7 @@ export function lostLimit(goes: string, heard: string, names: readonly string[],
   // What they say behind it may take it back: "no, delete everything".
   const behind = heard.slice(heard.indexOf(lost[0]!) + lost[0]!.length), isRighted = clausesOf(behind).some((one, n, all) => {
     const bare = one.replace(RIGHTS, ''), isLed = bare !== one || (n > 0 && RIGHTS.test(`${all[n - 1]!} x`))
-    return isLed && !NO_PART.test(bare) && (verbsOf(goes).includes(bare.split(' ')[0]!) || NOT.test(bare) || KEEPS.test(bare) || (/(?:^| )no /u.test(`${all[n - 1] ?? ''} ${one}`) && /^(?:the|those|these|my) \S+(?: (?:too|as well))?$/u.test(bare)))
+    return isLed && !NO_PART.test(bare) && ((verbsOf(goes).includes(bare.split(' ')[0]!) && /^\S+(?: (?:it|them|all|everything|nó|chúng|hết|tất cả|luôn)(?: .*)?)?$/u.test(bare)) || lost.some((limit) => bare.replace(/ (?:too|as well)$/u, '').replace(ARTICLES, '') === thingOf(limit)))
   })
   if (isRighted || lost.some((one) => goesToo(behind, one, goes))) return undefined
   return lost.map((one) => lowered(one.replace(/^and\s+|^và\s+/iu, ''))).join(', ')
