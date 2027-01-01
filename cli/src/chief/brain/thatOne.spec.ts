@@ -215,6 +215,9 @@ describe('what they point at is what Chief said last, beside an old choice and o
   })
 })
 
+it.each([['Repaint.', 'Leave it, do not repaint', false], ['Too sweet.', 'Mint, not too sweet', false], ['Send the newsletter.', "Don't send the newsletter", false], ['Gửi thư.', 'Đừng gửi thư', false], ['Leave it.', 'Leave it, do not repaint', true], ['Mint.', 'Mint, not too sweet', true], ["Don't send the newsletter.", "Don't send the newsletter", true]] as const)('"%s", of "%s", is sure only where it is not its opposite: %s', (words, option, isSure) => {
+  expect(picksOf({ options: [option, 'Plum'] }, { heard: words, all: words }, 'garden')?.isSure).toBe(isSure)
+})
 describe('"Why?" behind an order that went', () => {
   const ORDER = 'Tell shop to draft a two-word sign for our Saturday market.'
   it.each(['before them', 'not before them'])('is why that went, and never why an old question was theirs: the shop question is %s', async (how) => {

@@ -249,6 +249,9 @@ const LET_GO = /^(?:(?:oh|actually|please|wait|ok|okay|thôi|à) )*(?:(?:cancel|
 /** An option was read out of it: from the first on it is none all the same, and up to the second it is that. Between them they are asked. */
 const SURELY_GONE = 0.99, HARDLY = 0.1
 
+/** What stands around the agent they name, here as @, where they say whom it is for and no more. */
+const ONLY_FOR = /^(?:(?:please|ok|okay|yes|um|just|ừ|dạ|vâng) )*(?:(?:tell|ask|for|to|(?:give|send) (?:it|that|this|them) to|(?:it|that|this)(?: s| is) for|they re for|they are for|nhắn|bảo|nói|hỏi|gửi|cho|(?:nhắn|nói|gửi)(?: (?:nó|cái đó))? (?:cho|với)) )?@(?: (?:please|then|thanks|thank you|đi|nhé|nha|ạ|em|thôi))*$/u
+
 const GIVES_LEAVE = /^(?:go (?:on|ahead)|carry on|continue|proceed|start)(?: (?:now|then|with (?:it|that)))?$/u
 export function openByCode(talk: Talking): ByCode {
   /** Whether the judge (orders.ts) says that what they said is an order, in time. */
@@ -1152,10 +1155,12 @@ export function openByCode(talk: Talking): ByCode {
     return talk.finish(turn, isShort ? (isIdea(d) ? backSaid(option, talk.tongue) : talk.backOf(d, option)) : questionsIn(d.spoken) || d.spoken, { asks: d.id, put: { of: d.id, option: at, how: 'back', ...(turn.put?.to !== undefined && { to: turn.put.to }) } })
   }
   /** "Garden.", "Tell Garden.", "It's for Garden.", to "Who should I tell?": whom they name, with nothing beside it. */
-  const onlyFor = ({ heard }: Answering): string | undefined => {
+  const onlyFor = (turn: Answering): string | undefined => {
+    const heard = asSaid(turn)
     const named = mentioned(talk.reader.agents(), heard).filter(({ score }) => score >= NAMED), [its] = named
-    if (!its || named.length !== 1 || isQuestion(heard)) return undefined
-    return /^(?:(?:please|tell|ask|for|it|that|this|is|s|to|give|send|the|nhắn|bảo|nói|hỏi|gửi|cho|với|đi|nhé|nha|ạ|em)(?: |$))*$/u.test(plain(heard).replace(plain(its.heard), '').replace(/\s+/gu, ' ').trim()) ? its.agent.id : undefined
+    if (!its || named.length !== 1 || isQuestion(heard) || isShaky(heard, turn.unsure) || /[…,-]\s*$/u.test(heard)) return undefined
+    // Whole as it stands: of "Tell garden to" and "Ask garden for it" nobody knows the rest.
+    return ONLY_FOR.test(plain(heard).replace(plain(its.heard), '@')) ? its.agent.id : undefined
   }
   /** False: the model answers, and is told what they point at. */
   const pointsBack = async (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean | undefined> => {
@@ -1316,7 +1321,9 @@ export function openByCode(talk: Talking): ByCode {
       if (turn.ofPick && !turn.forRoom && !turn.isWhose && asksWhatOther(turn.whole ?? turn.heard)) return did('they ask what the other one was, of the two they have just picked from', () => talk.finish(turn, otherSaid(turn.ofPick!, talk.tongue)))
       // What they name to "do you mean this one, or that one?" is their pick, and never passed over: what nobody can send is asked about.
       const bare = (text: string): string => plain(text.replace(/\[\w+\] ?/gu, '')), ofThese = ofTwo && ofTwo.talking === talk.talking && bare(ofTwo.said) === bare(turn.before) && !turn.forRoom && !turn.isWhose ? ofTwo : undefined
-      const pickedOf = ofThese && picksOf({ options: ofThese.two }, { heard: turn.heard, all: asSaid(turn) }, '')
+      // "No, the other one.", "Not the marigolds, the sweet peas.", to the one offered.
+      const corrected = ofThese?.option === undefined ? '' : asSaid(turn).replace(/^\s*(?:no|not|không|thôi)(?= |[,.])[^,.]*[,.]\s*/iu, ''), isTheOther = /^(?:(?:the|i mean(?:t)? the|take the|cái|con|loại) )?(?:other(?: one)?|kia|còn lại)(?: (?:please|then|cơ|nhé|đi))*$/u.test(plain(corrected))
+      const pickedOf = ofThese && (isTheOther ? { option: 1 - ofThese.option! } : picksOf({ options: ofThese.two }, { heard: turn.heard, all: asSaid(turn) }, '') ?? (corrected && corrected !== asSaid(turn) ? picksOf({ options: ofThese.two }, { heard: corrected, all: corrected }, '') : undefined))
       const forIts = ofThese?.option !== undefined && ofThese.agent === undefined ? onlyFor(turn) : undefined
       if (ofThese && forIts) {
         const { words } = pickedSaid(ofThese.two[ofThese.option!]!, undefined, talk.tongue)
@@ -2594,7 +2601,7 @@ export function openByCode(talk: Talking): ByCode {
       turn.code.push(...its.code)
       return did(`they ask what there was ${stretch.said}`, () => talk.finish(turn, its.text, { asks: asked?.id }))
     }
-    if (asksElse(heard) && !isOfAnswer(turn, talk.queue)) {
+    if ((asksElse(heard) || turn.isThing) && !isOfAnswer(turn, talk.queue)) {
       const others = talk.waits().filter(({ id }) => id !== asked?.id)
       if (others.length > 1) return did('they ask what else waits: by topic', () => talk.finish(turn, moreWaits(others, talk.tongue), { picks: others.map(({ id }) => id), asks: asked?.id }))
       if (!others.length) return asked ? did('they ask what else waits: only what is before them', () => talk.finish(turn, onlyThisSaid(questionsIn(asked.spoken) || asked.spoken, talk.tongue), { asks: asked.id })) : did('they ask what else waits: nothing', () => talk.finish(turn, nothingSaid(talk.behind(), talk.tongue)))

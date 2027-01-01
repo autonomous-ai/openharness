@@ -111,6 +111,8 @@ export interface Turn {
   points?: number[] | 'last'
   /** They speak of "the other one", and nothing is before them: of the two that they picked from last in this talk (leftOf in thatOne.ts). */
   ofPick?: { asked: string; took: string; other: string }
+  /** "What's the other thing?", and they were told of more than one in this talk: what else waits. */
+  isThing?: boolean
   /** What was read back to them before, and still waits for their yes (stillWaits.ts). [isRecalled]: what they say now is to that. */
   waits?: string
   isRecalled?: true

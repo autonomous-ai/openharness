@@ -83,7 +83,7 @@ export function openOwed(talk: Talking): OwedAnswers {
     const rows = owedNow().filter(({ id }) => !talk.begun.raised.has(id))
     if (!rows.length) return
     // The microphone opens a moment behind the clip.
-    const left = talk.speaking ? 0 : (talk.saidAt ?? 0) + PAUSE_MS - talk.now()
+    const left = (talk.saidAt ?? 0) + PAUSE_MS - talk.now()
     clearTimeout(later)
     if (left > 0) { later = setTimeout(tellsOwed, left); later.unref(); return }
     isAtIt = true

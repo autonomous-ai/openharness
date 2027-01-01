@@ -188,6 +188,15 @@ describe('what they were told of before does not count', () => {
 })
 
 describe('and "Got a minute?" stays', () => {
+  // "A fox. You picked a hare." had told them of the question that was through (the review, 2027-01-01).
+  it.each(["What's the other one?", "What's the other thing?", 'What was the other thing?'])('of two things "%s" is the second, once the first is through', async (words) => {
+    await pass(10 * MINUTE); asks(); asks({ topic: 'Bench wood', question: 'Oak or birch for the long bench at the gate, which everybody from the school and the harbor sits on in the summer, and which the rain gets at from the west?', spoken: 'The long bench at the gate needs its wood. Oak, or birch? Everybody from the school and the harbor sits on it in the summer, and the rain gets at it from the west all winter long, so that the last one was gone in four years, which the school did not like.', options: ['Oak', 'Birch'] }, 1); await pass(25_000)
+    expect(last()).toMatch(/^Two things need your attention/)
+    await say('Yes.'); await say('Raise them.'); expect(devices.sends).toHaveLength(1)
+    const { id, text } = devices.clips.at(-1)!; expect(text).not.toMatch(/birch/i)
+    talk.line({ speaks: { id, voice: 1, began: 1 } }); talk.line({ said: { id, ok: true } }); await pass(200)
+    expect(await say(words)).toMatch(/birch/i); expect(devices.sends).toHaveLength(1)
+  })
   // Their yes to "First up, ..." was to the news by then, and opened nothing (the review, 2027-01-01).
   it('what an order brought waits while they are told that two need them', async () => {
     await pass(MINUTE); talk.line({ touch: 'talk' }); await pass(50)

@@ -161,6 +161,26 @@ describe('the answer to what Chief asked for them', () => {
     await say(question); await heardAll(); talk.line({ speaking: true }); await pass(20_000)
     expect(clips(from)).toMatch(/40 pages/)
   })
+  it.each([
+    ['What did Falcon say about the ink?', 'Blue ink is in.'], ['What did Falcon decide on the cover?', 'A plain one.'], ['What did Falcon write yesterday?', 'A list of maps.'], ['Falcon viết gì hôm qua?', 'Một danh sách.'],
+    ['What did I say about Falcon?', 'You like its maps.'], ['What did Falcon come up with?', 'Nothing yet.'], ['What did Falcon come up with?', 'Falcon is counting the pages.'],
+  ])('nor is it told where they ask of something else, or nothing came yet: "%s" "%s"', async (question, answer) => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    talk.line({ speaking: true }); await pass(300); answers(ROWS[0].answer); await pass(900)
+    says = answer
+    const from = devices.clips.length
+    await say(question); await heardAll(); talk.line({ speaking: true }); await pass(20_000)
+    expect(clips(from)).toMatch(/40 pages/)
+  })
+  it('nor where no sound of that answer was made', async () => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    talk.line({ speaking: true }); await pass(300); answers(ROWS[0].answer); await pass(900)
+    says = 'Forty, all in all.'; await say('What did Falcon come up with?')
+    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: false } }); await pass(50)
+    says = 'It is four.'; const from = devices.clips.length
+    await say('What time is it?'); await heardAll(); talk.line({ speaking: true }); await pass(20_000)
+    expect(clips(from)).toMatch(/40 pages/)
+  })
   it('what came only behind that answer is news still', async () => {
     await asks(ROWS[0].question, ROWS[0].first); await heardAll()
     says = 'It is counting them.'

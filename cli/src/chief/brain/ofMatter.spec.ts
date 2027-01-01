@@ -248,6 +248,19 @@ describe('"And the other one?" is of what was just told, and never of what is se
     await say(words)
     expect(devices.sends.map(({ agentId, text }) => [agentId, text.split('\n')[0]])).toEqual([[garden.id, 'The marigolds']])
   })
+  // What came behind it nobody had heard, and the marigolds were gone (the review, 2027-01-01).
+  it.each(['Tell garden to…', 'Tell garden to', 'Ask garden for the', 'Garden is', 'Tell garden to send this.', 'Ask garden for it.', 'Bảo garden gửi cho em.', 'Nhắn garden nói với em.'])('"%s" is more than whom, and sends nothing of the marigolds', async (words) => {
+    await two('What goes with the blue pot?', '[calm] Sweet peas or marigolds.'); await say('The marigolds.')
+    await say(words); expect(devices.sends.filter(({ text }) => /marigolds/iu.test(text))).toEqual([])
+  })
+  it('nor where its name is not sure', async () => {
+    await two('What goes with the blue pot?', '[calm] Sweet peas or marigolds.'); await say('The marigolds.')
+    talk.line({ heard: { id: 'shaky', text: 'Tell garden.', unsure: ['garden'] } }); await pass(1_000); expect(devices.sends).toEqual([])
+  })
+  it('and so in Vietnamese', async () => {
+    await two('So what are the two choices for garden?', '[calm] Sweet peas or marigolds for the seed packet.'); await say('The marigolds.')
+    expect(await say('Không, cái kia.')).toBe('Sweet peas: nhắn garden nhé?'); expect(devices.sends).toEqual([])
+  })
   it('so in Vietnamese', async () => {
     await two('Chậu xanh hợp với gì?', '[calm] Đậu thơm hay cúc vạn thọ.', 'Còn cái kia thì sao?')
     expect(await say('Cúc vạn thọ đi.')).toBe('Cúc vạn thọ: nhắn cho ai đây?'); await say('Nhắn garden đi.')
@@ -257,7 +270,7 @@ describe('"And the other one?" is of what was just told, and never of what is se
     await two('What goes with the blue pot?', '[calm] Sweet peas or marigolds.'); await say('The marigolds.')
     await say('What is garden doing?', '[calm] It is at the packet.'); expect(devices.sends).toEqual([])
   })
-  it.each(['No, the sweet peas.', 'The sweet peas.', 'Actually, the sweet peas.'])('and "%s" to the one offered has the other one offered', async (words) => {
+  it.each(['No, the sweet peas.', 'The sweet peas.', 'Actually, the sweet peas.', 'No, the other one.', 'The other one.', 'Not the marigolds, the sweet peas.'])('and "%s" to the one offered has the other one offered', async (words) => {
     await two('So what are the two choices for garden?', '[calm] Sweet peas or marigolds for the seed packet.'); await say('The marigolds.')
     expect(await say(words)).toBe('The sweet peas: should I tell garden?'); expect(devices.sends).toEqual([])
     yesTo = 0; await say('Yes.'); expect(devices.sends.map(({ text }) => text.split('\n')[0])).toEqual(['The sweet peas'])
@@ -334,6 +347,10 @@ describe('right behind a pick "the other one" is the other way of that question'
   it.each(['Cái kia là gì?', 'Còn hình kia là hình gì?', 'Lựa chọn còn lại là gì vậy?'])('"%s" too', async (words) => {
     await flag(true)
     expect(await say(words, '[calm] Rùa.')).toBe('Hình cáo. Vừa chọn hình thỏ.')
+  })
+  it.each([['Which trams go to the harbor?', 'Two do. The green one is the faster.'], ['What does garden do?', 'It draws the sign, and one more is done.']])('but not once they had asked of something else: "%s"', async (words, told) => {
+    await flag(); await say(words, `[calm] ${told}`)
+    expect(await say("What's the other one?", '[calm] The red one.')).toBe('The red one.')
   })
   it.each(["What's good about the other one?", 'Why not the other one?', 'Would the other one be cheaper?', 'And the other one?', 'Is that easy to draw?', 'Why did it ask me?'])('"%s" is the model\'s, and it is told which that is', async (words) => {
     await flag(); await say(words, '[calm] It is easier to draw.')

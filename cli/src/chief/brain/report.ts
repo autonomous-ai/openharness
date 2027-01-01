@@ -130,13 +130,15 @@ export const HALTS = /^(?:please )?(?:(?:stop|wait|pause|hold(?: on| off)?)(?: (
 /** It has only understood, and done nothing yet. */
 const HEARD = /^(?:got it|understood|noted|ok(?:ay)?|sure|will do|on it|right|đã hiểu|rõ rồi|vâng|dạ)\b/iu
 const HEARD_LETTERS = 160
-/** "What did Docs come up with?" */
-const CAME = /(?:^| )what (?:(?:did|does|has|have|do) .+ (?:come up with|came up with|say|said|find|found|find out|found out|write|written|answer|answered|got|report|reported|think of|decide|decided)|(?:was|is|s) .+ answer)(?= |$)|(?:^| )(?:nói|báo|tìm (?:được|ra|thấy)|viết|trả lời|nghĩ ra|làm ra)(?: (?:được|ra|là))* (?:gì|sao|thế nào)(?= |$)/u
 /** Words that say only that it is done. */
 const DONE = new Set('done finished finish complete completed ready everything asked order task work all set now has been is are it that what you for wanted requested successfully xong rồi hoàn thành việc hết đã làm'.split(' '))
 const NOT = /\b(?:not|no|but|except|still|only|without|\w+n['’]t)\b|(?:chưa|không|nhưng|trừ|còn)/iu
-/** They ask what came of it, and [text] tells them: not that it is not known, or not there yet. */
-export const isCame = (heard: string, text: string): boolean => CAME.test(plain(heard)) && !NOT.test(text)
+/** "What did Docs come up with?", and no more: of one thing, of a day or of somebody else they ask more than that. */
+const CAME = /^(?:(?:and|so|ok|okay|chief|well|then|hey|thế|vậy) )*(?:what (?:(?:did|does|has|have) @ (?:come up with|say|said|find|found|find out|found out|write|written|answer|answered|got|report|reported|think of|decide|decided)|(?:was|is|s) @(?: s)? answer)(?: (?:then|so far|again|now|in the end|for (?:me|us)))*|@ (?:(?:đã|vừa) )?(?:nói|báo|tìm (?:được|ra|thấy)|viết|trả lời|nghĩ ra|làm ra)(?: (?:được|ra|là))* (?:gì|sao|thế nào)(?: (?:rồi|vậy|thế|đấy|đó))*)$/u
+/** Or it is still at it, and there is nothing yet. */
+const NOT_YET = /\b(?:nothing|none|yet|waiting|working|(?:is|are|'s) (?:still |now |just )*\w+ing)\b|(?:đang|vẫn)(?= )/iu
+/** They ask what came of it, by the [name] they gave its agent, and [text] tells them: not that it is not known, or not there yet. */
+export const isCame = (heard: string, name: string, text: string): boolean => CAME.test(plain(heard).replace(plain(name), '@')) && !NOT_YET.test(text) && !NOT.test(text.replace(/\bno (?:more|less|fewer)\b/giu, ''))
 
 const ENDED: Partial<Record<string, News['how']>> = { yes: 'done', part: 'part', cannot: 'cannot' }
 const inside = (text: string): string => text.replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase())
