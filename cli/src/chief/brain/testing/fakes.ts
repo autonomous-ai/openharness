@@ -121,6 +121,7 @@ export class FakeReader implements Reader {
   /** They type, or are at the mouse, in so many of the last seconds. */
   works(keys: number, mouse = 0): void { for (const did of [...this.withHands]) did({ touched: this.now(), worked: this.now(), keys, mouse }) }
   line(): void {}
+  spoke(): void {}
   used: ChiefAccount[] = []
   accounts(): ChiefAccount[] { return this.used }
   agents(): ChiefAgent[] { return [...this.list.values()] }

@@ -328,9 +328,17 @@ describe('whether the person is there', () => {
     const { lastWord } = reader!.presence()
     reader!.line({ speaking: true })
     expect(reader!.presence().lastWord).toBe(lastWord)
+    // Nor are words that anybody in the room may have said (2027-01-01).
+    await new Promise((done) => setTimeout(done, 5))
+    reader!.line({ perhaps: { id: 'v1', text: 'Did you see' } })
+    reader!.line({ heard: { id: 'v1', text: 'Did you see the game?' } })
+    expect(reader!.presence().lastWord).toBe(lastWord)
+    reader!.spoke(Date.now())
+    const { lastWord: spokeAt } = reader!.presence()
+    expect(spokeAt > lastWord).toBe(true)
     await reader!.close()
     await open()
-    expect(reader!.presence().lastWord).toBe(lastWord)
+    expect(reader!.presence().lastWord).toBe(spokeAt)
   })
 })
 

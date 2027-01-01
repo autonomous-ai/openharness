@@ -6,7 +6,7 @@
  * since they went.
  */
 import { quotaStop } from '../../cable/quotaStop.js'
-import type { ChiefMessage, Decision, NewSince, Presence, Reader } from '../types.js'
+import type { ChiefLine, ChiefMessage, Decision, NewSince, Presence, Reader } from '../types.js'
 
 /** So long after the last thing they did they are there, and so long away makes their return a coming back. */
 export const THERE_MS = 10 * 60_000
@@ -25,8 +25,8 @@ export interface Seen { there: boolean; since: number; seenAt: number; wentAt?: 
 
 export interface PresenceWatch {
   now(): Presence
-  /** They did something at a Pro. */
-  seen(): void
+  /** They did something at a Pro, or said something to it, at [at]: now, where that is left out. */
+  seen(at?: number): void
   /** This computer's keyboard or mouse was last touched at [at]. From then on that says whether they are there, and what they write to an agent does not. */
   touched(at: number): void
   /** Nobody can tell any more when it was. */
@@ -39,6 +39,10 @@ export interface PresenceWatch {
   known(): Seen
   close(): void
 }
+
+/** They did something at a Pro. `speaking` tells of the microphone, which opens by itself after whatever Chief says, and words that were heard may be anybody's in the room: a stranger who
+ *  talked on had kept the desk taken (2027-01-01). Talk says whose they are (`Reader.spoke`). A note for an agent is recorded with a finger on its key. */
+export const isSign = (line: ChiefLine): boolean => 'seen' in line || 'touch' in line || ('heard' in line && line.heard.to !== undefined)
 
 const iso = (at: number): string => (at ? new Date(at).toISOString() : '')
 
@@ -99,11 +103,11 @@ export function openPresence(changed: (presence: Presence) => void, before?: See
   return {
     // By the clock, whatever the timer did.
     now: () => { look(); return known() },
-    seen() {
-      didAt = clock()
-      if (!tells) { deskAt = didAt; return wrote(didAt) }
-      seenAt = didAt
-      did(didAt)
+    seen(at = clock()) {
+      didAt = Math.max(didAt, at)
+      if (!tells) { deskAt = Math.max(deskAt, at); return wrote(at) }
+      seenAt = Math.max(seenAt, at)
+      did(at)
     },
     touched(at) {
       if (!tells) {

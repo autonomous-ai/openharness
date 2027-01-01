@@ -23,7 +23,7 @@ import { openOwn, type OwnOptions, type OwnParts } from './own/own.js'
 import { isOutsideId } from '../shared/outsideFile.js'
 import { openStates, STATES_PACE, type StatesOptions, type StatesPace } from './own/states.js'
 import { openStores } from './own/stores.js'
-import { openPresence, type Seen } from './presence.js'
+import { isSign, openPresence, type Seen } from './presence.js'
 import { leftAlone, remainsIn, watchRoster, watchStopped } from './roster.js'
 import { search } from './search.js'
 
@@ -177,9 +177,9 @@ export async function createReader({ folder, log, past, forgotten, wrote, readsA
       else if ('over' in line) own.talks(false)
       if ('words' in line) others?.line(line)
       else if ('locked' in line) person.locked(line.locked)
-      // `speaking` tells of the microphone, which opens by itself after whatever Chief says: no sign of them.
-      else if ('seen' in line || 'touch' in line || 'perhaps' in line || ('heard' in line && line.heard.text)) person.seen()
+      else if (isSign(line)) person.seen()
     },
+    spoke: (at) => person.seen(at),
     async close() {
       if (isClosed) return
       save()
