@@ -69,10 +69,10 @@ it.each([['Yes.', 0], ['Yeah, go ahead.', 0], ['Do it.', 0], ['Sure.', 0], ['Oka
   expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([2, undefined])
 })
 // "Correct." says that what they heard is so: to be asked the older question again at each of those is one question too many.
-it.each(['Correct.', 'Right.', "That's right.", 'Exactly.', 'Đúng rồi.'])('"%s" right behind something else that went is for what they heard, and gets no word', async (words) => {
+it.each(['Correct.', 'Right.', "That's right.", 'Exactly.', 'Đúng rồi.'].flatMap((words) => [0, undefined].map((read) => [words, read] as const)))('"%s" right behind something else that went is for what they heard, and gets no word, be it read as %s', async (words, read) => {
   const d = await ask('The painters asked about Gate 1. Shall it tell them the date?', 'Yes, tell them', 'No, leave them')
   model = async () => { const turn = talk.turn(); if (turn) await delivery.tell(turn, { agents: ['Shop'], message: 'Use the short title.', words: turn.heard }) }
-  expect(await say('Tell Shop to use the short title.')).toMatch(/^(?:\[\w+\] )?Told/); model = undefined; reads = 0; reply = 'I see.'
+  expect(await say('Tell Shop to use the short title.')).toMatch(/^(?:\[\w+\] )?Told/); model = undefined; reads = read; reply = 'I see.'
   expect([await say(words), devices.sends.length, decisions.get(d.id)!.how]).toEqual(['', 1, undefined])
 })
 // "Forget it." behind "Told docs" had told site that its question of before is not needed any more (walk 2212).
