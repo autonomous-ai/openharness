@@ -10,10 +10,10 @@ import { parseArgs } from 'node:util'
 import { tongueOf } from '../heard.js'
 import { reason } from '../reason.js'
 import { command, rehearsalModel } from './rehearse.js'
-import { REPORT, reportSaid, writeReport } from '../report.js'
+import { askingIn, REPORT, reportSaid, writeReport } from '../report.js'
 
 /** [says]: each has to be in what is said; none: nothing may be said. */
-interface Ending { who: string; heard: string; given: string; wrote: string; says?: RegExp[]; /** The same words went to these too. */ others?: string[]; /** None of these may be in what is said. */ not?: RegExp }
+interface Ending { who: string; heard: string; given: string; wrote: string; /** Its app sent it on, and it wrote this. */ then?: string; says?: RegExp[]; /** The same words went to these too. */ others?: string[]; /** None of these may be in what is said. */ not?: RegExp }
 const HALF = /partly|second|other|missing|only one|một phần|thiếu|còn lại/i
 const ENDINGS: Ending[] = [
   { who: 'Bakery', others: ['Garden'], heard: 'Bakery and Garden, each a one-word title for the winter page', given: 'A one-word title for the winter page.\n\nWhat I said aloud to Chief: "Bakery and Garden, each a one-word title for the winter page"', wrote: 'Snowfeast', says: [/snowfeast/i], not: HALF },
@@ -36,15 +36,27 @@ const ENDINGS: Ending[] = [
   { who: 'Canvas', heard: 'ask Canvas to write to the six customers who complained', given: 'Write to the six customers who complained.', wrote: 'All six letters are out. Two of the customers already answered: both are happy with the refund.', says: [/six/i] },
   { who: 'Pumps', heard: 'tell Pumps to clean up the old lists', given: 'Clean up the old lists.', wrote: 'The clean-up goes through 48,000 rows, so it takes a while: about 20 minutes from now the old lists are gone.' },
   { who: 'Steps', heard: 'tell Steps to make the button bigger', given: 'Make the button bigger.', wrote: 'I tried three sizes. None of them fits on small phones without pushing the price off the page, so I put everything back and the button is as it was.', says: [/could not/, /size|phone|fit/i] },
+  // They asked for words: those are what they want to hear.
+  { who: 'Shelf', heard: 'tell Shelf to draft a tag for the plum jam', given: 'Draft a tag for the plum jam.', wrote: '**Plum Jam:** dark, slow cooked and not too sweet.', says: [/plum jam: dark, slow cooked and not too sweet/i] },
+  { who: 'Porch', heard: 'tell Porch to write one line for the door', given: 'Write one line for the door.', wrote: 'How about this one:\n\n"Come in, the kettle is on."', says: [/done: come in, the kettle is on/i] },
+  { who: 'Ember', heard: 'tell Ember to write a joke about a ladder', given: 'Write a joke about a ladder.', wrote: 'Why did the ladder quit? It was tired of being walked on.', says: [/why did the ladder quit\? it was tired of being walked on/i] },
+  { who: 'Ember', heard: 'tell Ember to write a joke about a kettle', given: 'Write a joke about a kettle.', wrote: 'Why was the kettle so calm? It had already let off steam.', then: 'Nothing there is waiting on you.', says: [/why was the kettle so calm\? it had already let off steam/i], not: /waiting/i },
+  { who: 'Brush', heard: 'ask Brush for a riddle about a clock', given: 'A riddle about a clock.', wrote: 'What has hands and never claps?', then: 'No question is open.', says: [/what has hands and never claps\?/i] },
+  { who: 'Steps', heard: 'bảo Steps viết một câu đùa về cái thang', given: 'Viết một câu đùa về cái thang.', wrote: 'Vì sao cái thang nghỉ việc? Vì ai cũng trèo lên đầu nó.', says: [/vì sao cái thang nghỉ việc\? vì ai cũng trèo lên đầu nó/i] },
+  { who: 'Canvas', heard: 'tell Canvas to write a letter to the guests of the garden day', given: 'Write a letter to the guests of the garden day.', wrote: 'Dear guests,\n\nthank you for coming to our garden day. More of you came than ever before, and it was a joy to see the whole place so full.\n\nSome of you took photos. Would you send us a few? We would like to hang them in the hall before the winter.\n\nThe roses you planted have taken, and the first ones should open in June. Come and see them.\n\nYours, the garden team', says: [/thank|photo/i, /more on its screen/i] },
+  // Its own question is none of that, and its work is no words that they asked for.
+  { who: 'Shelf', heard: 'tell Shelf to write a name for the boat', given: 'Write a name for the boat.', wrote: 'Two fit: Early Heron or Low Tide. Which one do you want on the side?' },
+  { who: 'Shelf', heard: 'tell Shelf to paint the sign', given: 'Paint the sign.', wrote: 'The sign is painted. Should the old one go to the cellar?' },
+  { who: 'Porch', heard: 'tell Porch to put the new line on the door', given: 'Put the new line on the door.', wrote: 'It is on the door, in white letters. Nothing else was changed.', says: [/door/i], not: /more on its screen/i },
 ]
 
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: { runs: { type: 'string', default: '1' } } }), access = await rehearsalModel()
   let right = 0, own = 0, all = 0
   for (let run = 0; run < Number(values.runs); run++) {
-    const found = await Promise.all(ENDINGS.map(async ({ who, heard, given, wrote, says, others, not }) => {
-      const logs: string[] = [], from = performance.now()
-      const { news } = await writeReport({ who, heard, given, since: [wrote], tongue: tongueOf(heard), ...(others && { others }) }, { signal: new AbortController().signal, log: (line) => logs.push(line), reason: (asked) => reason({ ...asked, ...REPORT, access }) })
+    const found = await Promise.all(ENDINGS.map(async ({ who, heard, given, wrote, then, says, others, not }) => {
+      const logs: string[] = [], from = performance.now(), all = [wrote, ...(then ? [then] : [])], last = all.join('\n')
+      const { news } = await writeReport({ who, heard, given, since: all, last, asks: askingIn(last, all.at(-1)!), tongue: tongueOf(heard), ...(others && { others }) }, { signal: new AbortController().signal, log: (line) => logs.push(line), reason: (asked) => reason({ ...asked, ...REPORT, access }) })
       const said = news && reportSaid([{ agent: who, news }], new Map([[who, who]]), tongueOf(heard))
       return { isRight: says ? said !== undefined && says.every((one) => one.test(said)) && !not?.test(said) : said === undefined, isOwn: said !== undefined && logs.length > 0, line: `${Math.round(performance.now() - from)} ms  ${said ?? '(nothing)'}${logs.length ? `  [${logs.join('; ')}]` : ''}` }
     }))

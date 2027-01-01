@@ -39,8 +39,8 @@ export function openOwed(talk: Talking): OwedAnswers {
   const tellsOwed = (): void => {
     if (isAtIt || talk.closed || !talk.talking || talk.isQuiet() || talk.current || (talk.speaking && !talk.speaking.isStill) || talk.guess || talk.voice.under()) return
     if (since && since.speaking === talk.speaking && since.newest === talk.newest) return
-    // What Chief has just asked them is answered first.
-    if (talk.before?.text?.trimEnd().endsWith('?')) return
+    // What Chief has just asked them is answered first. A riddle that it told them is no question of its own.
+    if (talk.before?.text?.trimEnd().endsWith('?') && !(talk.before.tells && !talk.before.asks)) return
     // One that Chief has begun a talk with is said, also while nobody has spoken a word to it.
     const rows = owedNow().filter(({ id }) => !talk.begun.raised.has(id))
     if (!rows.length) return
