@@ -191,7 +191,8 @@ they settled in front of the letter, as reading has it. The same 271 calls taugh
 | **The letter and the sentence** | **118** (29 to 15) | **1.17** (0.06 to 0.19 less than the letter) |
 
 That is how it was chosen. On the 230 above it had two more right, and was far less off. It is asked for the letter alone: made to say the sentence first, the one that had learned from 152 calls had 64 of the
-138 right in place of 70.
+138 right in place of 70. With the sentence it makes no difference how often each call is shown: of the 186 with an option that of 271 calls shown once had 130, twice 125, and three times 126; the letter alone had
+125 shown once, and 114 shown three times.
 
 ### What Auto takes
 
