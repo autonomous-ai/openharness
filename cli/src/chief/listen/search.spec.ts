@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync, utimesSync } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { ChiefAgent } from '../types.js'
 import { Kept } from './kept.js'
 import { search, WRITERS } from './search.js'
@@ -27,6 +28,27 @@ it('finds what has the words, in any order and case, what has all of them first 
   expect(await find('green build')).toEqual(['a: green light for the build', 'b: BUILD: Green again', 'a: The build is green', 'a: the build is red'])
   expect(await find('purple')).toEqual([])
   expect(await find('  ')).toEqual([])
+})
+
+it('reads a long file in small blocks from its end, and no further than it has to', async () => {
+  write('a', Array.from({ length: 4_000 }, (_, n): [number, string] => [n / 10, `${n === 3 ? 'harbor' : 'garden'} ${n} ${'of the page '.repeat(20)}`]))
+  const handle = await open(kept.path('m', 'a')), read = vi.spyOn(Object.getPrototypeOf(handle) as typeof handle, 'read')
+  await handle.close()
+  const lengths = (): number[] => read.mock.calls.splice(0).map((call) => (call as unknown as [Buffer, number, number])[2])
+  try {
+    expect((await find('harbor'))[0]).toMatch(/^a: harbor 3 /)
+    const all = lengths()
+    expect(Math.max(...all)).toBe(64 * 1024)
+    expect((await find('garden', { limit: 1 }))[0]).toMatch(/^a: garden 3999 /)
+    expect(lengths().length).toBeLessThan(all.length)
+  } finally { read.mockRestore() }
+})
+
+// A conversation that is taken up again is kept behind what was said since.
+it('finds what was said before the older words of a conversation taken up later', async () => {
+  const page = 'of the page '.repeat(40), lines = (from: number, n: number): Array<[number, string]> => Array.from({ length: n }, (_, i) => [from + i / 200, `line ${i} ${page}`])
+  write('a', [...lines(20, 40), [21, 'The harbor film is cut'], ...lines(1, 300), ...lines(22, 20)])
+  expect(await find('harbor film', { since: new Date(START + 17 * 3_600_000).toISOString() })).toEqual(['a: The harbor film is cut'])
 })
 
 it('says how much of the words each has: a rare one is more of them than a common one', async () => {

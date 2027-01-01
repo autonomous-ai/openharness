@@ -266,16 +266,17 @@ describe.each([['heard of', false], ['looked at by its size', true]])('a file th
     expect(one.calls).toEqual(['open', 'stat', 'read', 'read', 'close'])
   })
 
-  it('is read a block at a time when it grew by more than one', async () => {
+  it('is read at once up to 1 MB when it grew, and the rest in small blocks', async () => {
     writeFileSync(path, lines('old', 20).join(''))
     await follow()
-    const one: Asked = { calls: [], longest: 0 }, more = lines('new', 2_700, 900)
+    const one: Asked = { calls: [], longest: 0 }, more = lines('new', 1_400, 900)
     asked.set(path, one)
     appendFileSync(path, more.join(''))
     await untilTold(wordsOf([...lines('old', 20), ...more]))
     await until(() => expect(one.calls.at(-1)).toBe('close'))
-    // The first block with what is before it, what the file begins with, and the two blocks after.
-    expect(one.calls).toEqual(['open', 'stat', 'read', 'read', 'read', 'read', 'close'])
+    // The first 1 MB with what is before it, what the file begins with, and the small blocks after.
+    const rest = Math.ceil((Buffer.byteLength(more.join('')) - 1024 * 1024) / (64 * 1024))
+    expect(one.calls).toEqual(['open', 'stat', ...Array<string>(2 + rest).fill('read'), 'close'])
     expect(one.longest).toBeLessThanOrEqual(1024 * 1024 + 512)
   })
 
@@ -430,7 +431,7 @@ describe('where a conversation is read on from', () => {
 })
 
 it('is told whole, line by line, when it grows and is looked at in the middle of a long read', async () => {
-  // Over 3 MB, so read in four parts, with a line over each border.
+  // Over 2 MB, so read in many parts, with a line over each border.
   writeFileSync(path, lines('long', 3_000, 900).join(''))
   const looked = vi.spyOn(Files.prototype as unknown as { lookAt(): Promise<void> }, 'lookAt')
   let parts = 0, moved = (): void => {}
@@ -444,7 +445,7 @@ it('is told whole, line by line, when it grows and is looked at in the middle of
         handle.read = (async (...args: unknown[]) => {
           const result = await read(...args)
           // Half a line is held from the part before. This one waits until the look is over, or has moved the follower's place.
-          if (result.bytesRead > 100_000 && ++parts === 2) {
+          if (result.bytesRead > 10_000 && ++parts === 2) {
             const isMoved = new Promise<void>((done) => { moved = done })
             appendFileSync(path, line('long 3000', 900))
             look()

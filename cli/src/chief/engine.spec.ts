@@ -231,6 +231,20 @@ describe('Chief’s own engine', () => {
     expect(files().sort()).toEqual([pkg.version, join(pkg.version, pkg.binary)])
   })
 
+  it('reads its program through one block of memory, however large it is', async () => {
+    const bytes = randomBytes(3 * 1024 * 1024 + 7), file = join(folder, 'engine', pkg.version, pkg.binary)
+    pkg = { ...pkg, sha256: hash(bytes), bytes: bytes.length }
+    mkdirSync(join(folder, 'engine', pkg.version), { recursive: true, mode: 0o700 })
+    writeFileSync(file, bytes)
+    const handle = await fsp.open(file), read = vi.spyOn(Object.getPrototypeOf(handle) as typeof handle, 'read')
+    await handle.close()
+    try {
+      expect(await install()).toBe(file)
+      expect(new Set(read.mock.calls.map(([block]) => block)).size).toBe(1)
+    } finally { read.mockRestore() }
+    expect(requests).toEqual([])
+  })
+
   it('extracts the Windows file as binary bytes, even across a stream boundary', async () => {
     const bytes = Buffer.alloc(128 * 1024 + 5)
     bytes.fill(Buffer.from([0, 10, 13, 26, 255]))
