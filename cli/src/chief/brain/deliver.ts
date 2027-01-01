@@ -408,13 +408,13 @@ const sameChoice = (d: Decision, text: string): boolean => {
   // To the letter: to "Plan B or plan C?" their "Plan A" is no answer, and "Which should go?" and "Did they run on staging?" ask for something else.
   const ways = d.options.map((one) => plain(bareOption(one)).replace(/^(?:the|an?) /u, '')), words = plain(text).split(' '), known = new Set([...plain(wordsOfOne(d)).split(' '), ...CHOOSES])
   // Asked which to skip, "which do you want?" is the other way round.
-  if (TURNS_IT.test(plain(d.question)) !== TURNS_IT.test(plain(text)) && !/(?:^| )(?:still|vẫn|waiting|đang chờ)(?= |$)/u.test(plain(text))) return false
+  if (TURNS_IT.test(plain(d.question)) !== TURNS_IT.test(plain(text)) && !/(?:^| )(?:still (?:your|needs? your|waiting for your) (?:pick|choice|call|answer|decision)|vẫn (?:chờ|cần) (?:anh|chị|em|mình) (?:chọn|trả lời|quyết))(?= |$)/u.test(plain(text))) return false
   return ways.length > 1 && new Set(ways).size === ways.length && ways.every((way) => way !== '' && !isYesOrNo(way) && ` ${words.join(' ')} `.includes(` ${way} `)) && !/^(?:(?:so|and|ok|okay) )*(?:did|does|do|was|were|is|are|has|have|had|can|could|will) /u.test(words.join(' ')) && words.every((word) => known.has(word))
 }
 /** [d] took the place of [was], and asks for the very same: what they pick for the one is for the other. */
 export const asksAnew = (was: Decision, d: Decision): boolean => {
   const ways = (one: Decision): string => one.options.map((option) => plain(bareOption(option))).sort().join('|')
-  return was.agent === d.agent && was.options.length > 1 && ways(was) === ways(d) && (asksSame(was.question, d.question) || sameChoice(was, d.question))
+  return was.agent === d.agent && was.options.length > 1 && ways(was) === ways(d) && [d.question, d.spoken].every((asks_) => asksSame(was.question, asks_) || asksSame(was.spoken, asks_) || sameChoice(was, asks_))
 }
 const ASKS: ReadonlySet<string | symbol> = new Set<keyof Turn>(['onUnread', 'onEither', 'onUnclear', 'onAsked', 'onSecond', 'onBroke', 'onUnheard', 'onOther', 'onShaky', 'onEnding', 'onCrowd', 'onWhich', 'onWhichOpen', 'onHeld'])
 /** Whom that is about, by what it was told: a decision, an order, or the agents. */

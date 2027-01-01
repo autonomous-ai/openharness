@@ -25,12 +25,12 @@ const TO_SOMEONE = /(?:^| )(?:(?:answer|reply|respond|forward|write to)(?= \S)|(
  * "no to the beach folder" is and "read me the names first": that is read back with it. [STOPS]: they want no more of Chief now.
  */
 const STOPS = /^(?:(?:please|just|then|now) )*(?:(?:(?:don t|do not) (?:ask|bother|remind)|(?:stop|quit) (?:asking|bothering|reminding))(?: (?:me|us|again|anymore|any more|now|today|please))*|(?:no|đừng có) more questions?(?: (?:for|now|today|tonight|please))*|(?:đừng|thôi|ngưng|ngừng|khỏi) (?:hỏi|nhắc)(?: (?:lại|nữa|tôi|anh|chị|em|mình|hôm nay|đi|nhé|nha))*|không hỏi nữa)$/u
-const GOES_TO = /^(?:(?:please|just|then|now) )*(?:let s (?:go on|carry on|move on|continue)|move on|(?:(?:let s )?(?:go(?: on)? to|on to|move on to|skip(?: to)?|take|read me) )(?:the )?next(?: (?:one|question))|(?:the )?next question|(?:bỏ qua |qua |sang |tới |đọc )?câu (?:tiếp|sau|kế)(?: theo)?)$/u
+const GOES_TO = /^(?:(?:please|just|then|now) )*(?:let s (?:go on|carry on|move on|continue)|move on|(?:(?:let s )?(?:go(?: on)? to|on to|move on to|skip(?: to)?|read me) )(?:the )?next(?: (?:one|question))|(?:the )?next question|(?:bỏ qua |qua |sang |tới |đọc )?câu (?:tiếp|sau|kế)(?: theo)?)$/u
 /** Nor is their answer to another question: that one is put to them next. */
 const TO_OTHER = /^(?:yes|no|có|ừ|không) (?:to|for|cho|với) (?:(?:the )?(?:other|next)(?: (?:one|question))?|(?:câu|cái) (?:kia|sau|tiếp))$/u
 /** Where what was asked has to do with it the word may be of the act: "Ask the guests?" "…, and don't ask again.", "Rotate the first photo?" "…, and skip the next one.", "Cut the film?" "…, and turn the volume down.". */
-const COUNTS = /(?:^| )(?:first|second|third|last|next|each|every|đầu|thứ|cuối|tiếp|từng|mỗi)(?= |$)/u, SOUNDS = /(?:^| )(?:films?|movies?|videos?|clips?|songs?|music|audio|sounds?|intros?|record\p{L}*|podcasts?|radio|voices?|volume|speakers?|phim|nhạc|bài hát|âm thanh|âm lượng|thu âm|ghi âm|loa|tiếng|giọng)(?= |$)/u
-const isOfAct = (one: string, its: string): boolean => { const was = new Set(plain(its).split(' ')); return plain(one).split(' ').some((word) => was.has(word) && !LINKS.has(word)) }
+const COUNTS = /(?:^| )(?:first|second|third|last|next|each|every|đầu|thứ|cuối|tiếp|từng|mỗi)(?= |$)/u, SOUNDS = /(?:^| )(?:films?|movies?|trailers?|calls?|meetings?|streams?|talks?|presentations?|cuộc gọi|cuộc họp|videos?|clips?|songs?|music|audio|sounds?|intros?|record\p{L}*|podcasts?|radio|voices?|volume|speakers?|phim|nhạc|bài hát|âm thanh|âm lượng|thu âm|ghi âm|loa|tiếng|giọng)(?= |$)/u
+const isOfAct = (one: string, its: string): boolean => { const was = new Set(plain(its).split(' ')); return plain(one).split(' ').some((word) => !LINKS.has(word) && [...was].some((its_) => its_ === word || (Math.min(its_.length, word.length) > 2 && (its_.startsWith(word) || word.startsWith(its_)) && !LINKS.has(its_)))) }
 const LINKS = new Set('the a an it that this them one now and then please just to go on me us s do don t not no more you em anh chị tôi mình đi nhé nha lại nữa hôm nay today'.split(' '))
 const OF_VOLUME = /(?:^| )(?:volume|voice|âm lượng|tiếng|loa)(?= |$)/u
 /** "Be quiet", and until it is done: no time that a clock knows. quiet.ts leaves it beside anything else, as a song sings it: here it stands behind an order of theirs. */
@@ -38,7 +38,8 @@ const LAST = /^(.*\S)(?:\s*[,.;]\s*(?:(?:and|then|và|rồi)\s+)?|\s+(?:and|then
 export const quietBehind = (words: string, its: string): string | undefined => {
   if (SOUNDS.test(plain(its))) return undefined
   const [, before = '', last = ''] = LAST.exec(words.trim().replace(/[\s.!…]+$/u, '')) ?? [], said = plain(last).replace(/ (?:until|till|while|tới khi|đến khi|cho tới khi|cho đến khi)(?= ).*$/u, '').replace(/^(?:keep|stay) quiet$/u, 'be quiet')
-  return before && wantsQuiet(said) ? before.replace(/[\s,;]+$/u, '') : undefined
+  // "Mute the mic" and "leave me alone" are more than that.
+  return before && wantsQuiet(said) && /(?:^| )(?:quiet|silence|silent|hush|im lặng|yên lặng|im)(?= |$)/u.test(said) ? before.replace(/[\s,;]+$/u, '') : undefined
 }
 /** "And let me know", "but ask me first": to whoever does it, though alone it would be to Chief. */
 const FOR_DOER = /^(?:(?:please|just) )*(?:let (?:me|us) know(?= |$)|(?:tell|ask|show|ping|call|remind|check|look)(?= ).* (?:first|(?:when|once|before|after|if) (?:it|that|you|they|he|she) .+|how it .+)$|(?:check|compare|look (?:at|over|through)|list|kiểm tra|xem lại) (?!(?:what|who|whom|whose|whether|if|when|where|why|how|on|in|with|my|our|xem|ai|có|gì)(?= |$))\S|cho (?:tôi|anh|em|chị|mình) (?:biết|xem)(?= |$)|(?:xem|kiểm tra|hỏi).* trước$)/u
@@ -46,7 +47,7 @@ const FOR_DOER = /^(?:(?:please|just) )*(?:let (?:me|us) know(?= |$)|(?:tell|ask
 const ASIDE = /^(?:(?:yes|no|có|ừ|không) (?:to|for|cho|với)|remind|nhắc)(?= |$)|(?:^| )next(?= |$)|(?:^| )(?:tiếp|sau)$/u
 const JOINS = /^(?:(?:and|but|so|also|by the way|as i said|và|nhưng|mà|với lại) )+/u, BUT_I = /^(?:but|nhưng|mà) (?:i|we|it s|it is|that s|(?:để )?(?:tôi|anh|chị|mình))(?= |$)/u, WISHES = /^(?:i|we|tôi|anh|em|chị|mình) (?:(?:still|just|also|only|really|cũng|chỉ|vẫn|còn) )*(?:want|need|like|love|prefer|hate|d|would|think|muốn|cần|thích|nghĩ)(?= |$)/u
 /** A kind word at its end, set off: "sign it with love and thanks" is all of the act. */
-const CLOSES = /(?:(?:^|\s*,)\s*(?:(?:and|và)\s+)?(?:please|thanks|thank you|chief|okay|ok|cảm ơn(?: (?:em|nhé|nha))*|em|đi)|(?<!\s(?:and|or|và|hoặc|word|words|chữ|từ))\s+(?:please|thanks|okay|ok|nhé|nha|ạ)|(?<!\s(?:cho|của|với|và|và cả|tặng|tên|hoặc))\s+em)+$/iu
+const CLOSES = /(?:(?:^|\s*,)\s*(?:(?:(?:and|và)\s+)?(?:please|thanks|thank you|okay|ok|cảm ơn(?: (?:em|nhé|nha))*)|chief|em|đi)|(?<!\s(?:and|or|và|hoặc|word|words|chữ|từ|là))\s+(?:please|nhé|nha|ạ)|(?<!\s(?:cho|của|với|và|và cả|tặng|tên|hoặc|là))\s+em)+$/iu
 
 /** [behind]: what they say behind the act stands in [more], and where it is 'loose' it goes nowhere before they have heard it with the act. */
 export type Given = NonNullable<ReturnType<typeof givenTo>> & { behind?: 'plain' | 'loose'; /** What is Chief's own in it, which it does once the act has gone. */ then?: string; /** And they want no more of Chief now. */ isLast?: true }

@@ -719,8 +719,10 @@ export function openSays(talk: Talking): Says {
     if (stands.offer && stands.offer.decision === undefined && turn.instead?.agent === stands.offer.agent) stands = { ...stands, offer: { ...stands.offer, instead: turn.instead.of } }
     if (isModels) said_ = withoutOthers(turn, said_, { asks: stands.asks, isOffer: mark !== undefined })
     // Asked which would be better it has said so: it does not offer to ask the one that asked them (2027-01-01).
-    const asksToo = isModels && gaveView(turn.heard, said_) ? questionsIn(said_) : ''
-    if (asksToo && said_.endsWith(asksToo) && sentences(asksToo).every((one) => offersToAsk(one) || talk.reader.agents().some(({ id }) => passesOn(one, talk.nameOf(id))))) {
+    // What the agent found is no view of Chief's, and another one may still be asked.
+    const itsAsker = turn.asked && !isIdea(turn.asked) ? turn.asked.agent : undefined
+    const asksToo = isModels && itsAsker !== undefined && gaveView(turn.heard, said_) && !namedIn(talk.reader.agents(), sentences(untagged(said_)).filter((one) => !one.endsWith('?') && !saysUntold(one, [talk.nameOf(itsAsker)]) && !leavesUntold(one, [talk.nameOf(itsAsker)])).join(' ')).length ? questionsIn(said_) : ''
+    if (asksToo && said_.endsWith(asksToo) && sentences(asksToo).every((one) => (offersToAsk(one) || /^(?:để em )?hỏi /u.test(plain(one))) && namedIn(talk.reader.agents(), one).every(({ id }) => id === itsAsker))) {
       said_ = withoutQuestions(said_); mark = undefined; stands = { ...stands, offer: undefined, crowd: undefined }
     }
     // "Then put it up in the kitchen.", to a colleague, right after a question of Chief's: "What should I tell Shop?" (2026-12-31)

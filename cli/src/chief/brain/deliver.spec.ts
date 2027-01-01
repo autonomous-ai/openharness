@@ -151,7 +151,7 @@ describe('an answer says what it is to, and its agent\'s computer holds it to th
     await delivery.decide(turn('Green', { table: d.id, tableAt }), { decision: d.id, option: 'Green', words: 'Green' })
     expect([ours, ...wrote].map((text) => devices.abouts.at(-1)!.read.includes(digest(text)))).toEqual([true, true, true])
   })
-  it.each([['Should I skip the old one or the new one?', 'Which one do you want, the old one or the new one?', false], ['Which one should go, the old one or the new one?', 'Which one do you want, the old one or the new one?', false], ['Should I skip the old one or the new one?', "It's still your pick: the old one or the new one?", true]])('a choice, "%s" and then "%s"', async (question, wrote, isKnown) => {
+  it.each([['Should I skip the old one or the new one?', 'Which one do you want, the old one or the new one?', false], ['Which one should go, the old one or the new one?', 'Which one do you want, the old one or the new one?', false], ['Should I skip the old one or the new one?', "It's still your pick: the old one or the new one?", true], ['Should I skip the old one or the new one?', 'Which one do you still want, the old one or the new one?', false]])('a choice, "%s" and then "%s"', async (question, wrote, isKnown) => {
     reader.change(docs, { conversation: 's1' })
     const { n } = reader.write(docs, 'agent', question), message = reader.said.get(docs.id)!.at(-1)!, tableAt = Date.now()
     const d = decisions.add({ kind: 'other', agent: docs.id, message: n, saw: sawOf(message, 's1'), question, options: ['The old one', 'The new one'], facts: [], spoken: question, pick: 0, why: 'x' })

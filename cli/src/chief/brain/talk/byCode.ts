@@ -970,6 +970,8 @@ export function openByCode(talk: Talking): ByCode {
    *  or no answer (2026-12-31). What the offer speaks of itself is to that, and what is read back to be sent has its own yes. */
   const ownOption = async (turn: Answering): Promise<{ d: Decision; option: number } | undefined> => {
     const { heard, whole, stands: { offer, crowd } } = turn, words = offer?.words ?? crowd?.message
+    // "Let's take the cricket out." is the contrary.
+    if (/^(?:.* )?(?:take|leave|keep|have|throw|cut|pick|choose) .* (?:out|off|away|down|back|apart)$/u.test(plain(heard).replace(/(?: (?:please|then|again|now))+$/u, ''))) return undefined
     if (words === undefined || turn.second || turn.forRoom || turn.isWhose || turn.mayBeCall || offer?.decision !== undefined || isQuestion(heard) || isYesOrNo(heard) || isShaky(heard, turn.unsure) || isUnsure(whole ?? heard) || /(?:[?…]|\.{2,})\s*$/u.test(heard) || mentioned(talk.reader.agents(), heard).length) return undefined
     // The newest question of an agent that was put to them in this talk.
     const of = turn.asked?.id ?? talk.past.findLast((line) => Date.parse(line.t) >= (talk.talking?.at ?? 0) && line.stands?.asks !== undefined)?.stands?.asks, was = of === undefined ? undefined : talk.openOf([of])[0], old = of === undefined || was ? undefined : talk.decisions.get(of)
