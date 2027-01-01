@@ -903,7 +903,7 @@ export function openSays(talk: Talking): Says {
     const behind = (said: string): string => [said, took?.said, advice?.said, comes, bye].filter(Boolean).join(' ')
     if (stands_) its.advice = stands_
     // They asked about an agent, and hear of it: what came of their order to it is no news any more, though its sentence is not there yet.
-    const was = up && talk.begun.raised.get(up.id), put_ = isNext ? { was } : undefined
+    const was = up && talk.begun.raised.get(up.id), isNew = up !== undefined && !first, put_ = isNew ? { was } : undefined
     const told = text.includes('?') ? gone : [...gone, ...took?.told ?? [], ...namedIn(talk.reader.agents(), text).flatMap((agent) => talk.reports.ended(agent.id) ?? []).filter(talk.isNews)]
     if (!text.includes('?')) told.push(...forget(turn, text))
     // What an agent answered is told where it is said, and not where its name is.
@@ -922,8 +922,13 @@ export function openSays(talk: Talking): Says {
       if (await speak({ text: behind(text), answers: turn.id, ...more }, undefined, laid) === undefined) notTaken()
       return
     }
-    // The next one was not put to them then. What went is told all the same, and is no question.
-    const wasNotHeard = (): void => { if (isNext) notPut(up!.id, was); notHeard(turn, behind(isNext ? rest.replace(talk.feelings.words(its_!), '').trim() : rest), its) }
+    // Another one that came with it was not put to them then: what went is told all the same, without that one or what Chief would do about it.
+    const wasNotHeard = (): void => {
+      if (!isNew) return notHeard(turn, behind(rest), its)
+      const { asks: _, advice: __, ...left } = its
+      notPut(up!.id, was)
+      notHeard(turn, rest.replace(talk.feelings.words(its_!), '').trim(), left)
+    }
     const saysRest = async (): Promise<void> => {
       const clip = isApart && (rest || on?.isWhole) ? await speak({ text: behind(turn.isUnheard ? text : rest), ...more }, undefined, laid, put_) : await speak({ text: behind(on ? rest : text), answers: turn.id, ...more }, on, laid, put_)
       if (clip === undefined) notTaken()
@@ -938,7 +943,7 @@ export function openSays(talk: Talking): Says {
       turn.saying = new Promise((done) => { isSaidNow = done })
       try {
         // It is before them once it is said: a yes of who speaks by now is to none that they have not heard.
-        const isLaid = laid !== undefined && talk.table === laid
+        const isLaid = laid !== undefined && talk.table === laid && laid.id !== turn.table
         if (isLaid) talk.table = undefined
         await untilTheyAreThrough(turn)
         if (turn.signal.aborted) { turn.also ??= also; return wasNotHeard() }
@@ -1090,6 +1095,7 @@ export function openSays(talk: Talking): Says {
     const behind = talk.openOf(cameFor ?? []).map(({ id }) => id).filter((id) => id !== d?.id && !talk.queue.includes(id))
     const its: Stands = standsOf(heardOf({ ...(began && { tells: true as const }), asks: d?.id, advice, ...(took && { took: took.ids, ...(!d && { tells: true as const }) }), ...(left && { left }), ...(behind.length && { cameFor: behind }), ...(talk.queue.length && { queue: talk.queue }) }))
     const one: Exchange = { t: talk.iso(talk.now()), heard, said: full, ...(d && !isUntold(d) && { table: d.id }), ...(began && { began }), ...((told?.length || took) && { told: [...told ?? [], ...took?.told ?? []] }), stands: its }
+    if (talk.after?.of === d?.id && talk.after) talk.after.at = Date.parse(one.t)
     const was = d && talk.begun.raised.get(d.id)
     talk.keep(one, false)
     const opened = d && talk.about(d.id)
