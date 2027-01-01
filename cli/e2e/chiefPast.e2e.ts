@@ -95,7 +95,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief\'s first day', () => {
 })
 
 describe.skipIf(!REAL_CLAUDE)('Chief\'s first day, with two computers', () => {
-  it('has what they decided on the other one as well, the newest first', async () => {
+  it('has what they decided on the other one as well, each read once', async () => {
     const world = await ChiefWorld.start({ second: true }), second = world.second!, words: string[] = []
     try {
       reads(world, /One page|Three tabs/, words)
@@ -109,8 +109,9 @@ describe.skipIf(!REAL_CLAUDE)('Chief\'s first day, with two computers', () => {
       expect(found.map((one) => one.words).sort()).toEqual(['One page, as people print it', 'Three tabs, it is long'])
       expect(new Set(found.map(({ machine }) => machine)).size).toBe(2)
       await until('the end of it', () => /past: looked back, \d+ answers looked at, 2 kept/.test(world.log) || null, 30_000, 250)
+      // Which goes first hangs on whether the other computer is within reach as Chief begins. Where it is, the newest of both does (past.spec.ts).
       const which = world.relay.looks.filter(({ request }) => request.system === ANSWERS)
-      expect(which.map(({ asked }) => /The person now wrote:\n\| (\w+)/.exec(asked)?.[1])).toEqual(['Three', 'One'])
+      expect(which.map(({ asked }) => /The person now wrote:\n\| (\w+)/.exec(asked)?.[1]).sort()).toEqual(['One', 'Three'])
     } catch (error) {
       console.log([world.desk, second].map(({ daemon }) => daemon.log().split('\n').filter((line) => /\[chief\]|past|notice/.test(line)).slice(-20).join('\n')).join('\n----\n'))
       throw error
