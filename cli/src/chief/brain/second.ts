@@ -85,7 +85,7 @@ export function isHalfLimit(limit: string, names: string[]): boolean {
   const said = plain(limit).replace(LEADS_IN, ''), isName = (words: string): boolean => names.some((name) => plain(name) === words.replace(/^the /u, ''))
   // "Only once" is how often, and whole.
   if (/(?:^| )(?:only|just) once$/u.test(plain(limit))) return false
-  if (said === '' || /(?:^| )(?:not|for|with|from|until|till|đừng|không|cho|với|đến)$/u.test(said) || stopsShort(limit.replace(/[\s.!…,;]+$/u, ''), names)) return true
+  if (said === '' || /(?:^| )(?:not|for|with|from|until|till|(?<!\p{L} thì )(?:đừng|không)|cho|với|đến)$/u.test(said) || stopsShort(limit.replace(/[\s.!…,;]+$/u, ''), names)) return true
   const rest = [OF_SENTENCE, OF_TIME].map((one) => (one.test(said) ? said.replace(one, '') : undefined))
   if (rest[0] !== undefined) return rest[0] === '' || isName(rest[0]) || (A_THING.test(rest[0]) && !SHORTLY.test(rest[0]))
   // "Except Docs" leaves one out, and is whole.
@@ -127,6 +127,9 @@ function negated(heard: string, of: string): { no: string; said: string; names: 
 /** "Not the ski trip.", "Don't delete Christmas.", to "Delete the 9 old photo folders?": a no with words of its own in it is none to the whole, and names what stays. Behind a bare "not" stands a thing, or a name as it is written:
  *  "Not bad at all." is for the judge. */
 export function notThose(heard: string, of: string): boolean {
+  // "Mấy tấm đám cưới thì đừng.": the no stands behind it. "Giờ thì không." puts off all of it.
+  const behind = /^(?!(?:bây giờ|giờ|nay|hôm nay|tối nay|lúc này|vậy|thế) )(.+?) thì (?:đừng|không|khỏi)(?: (?:xóa|xoá|bỏ|gỡ|dọn))?(?: (?:nhé|nha|ạ|em|đi))*$/u.exec(plain(heard))?.[1]
+  if (behind !== undefined) return notThose(`đừng xóa ${behind}`, of)
   const { no, said, names } = negated(heard, of)
   return no !== '' && names && (!/(?:^| )not $/u.test(no) || /(?:^| )do not $/u.test(no) || /^(?:the|those|these|my|her|his|our|their|all|every) |^(?:mine|yours|hers|his|ours|theirs)$/u.test(said) || /\b[Nn]ot\s+\p{Lu}/u.test(heard))
 }

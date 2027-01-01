@@ -152,7 +152,7 @@ const ASKS_NOTHING = /(?:^| )cũng (?:được|ok|oke|okay|ổn)(?= |$)|(?:nghĩ
  *  condition ("khi nào xong thì mở"), whatever somebody decides ("Mia quyết thế nào thì vậy"), and not yet ("tôi chưa", "giờ thì chưa"). */
 const SAYS_SO = new RegExp([
   'chứ (?:còn )?(?:sao|gì)(?: (?:nữa|không))?$', '(?:^| )(?:hôm|khi|lúc|dịp|bữa|ngày) nào (?:đó|đấy|khác)(?: (?:đi|nhé|nha|vậy))?$', '^(?:khi nào|bao giờ|lúc nào|chừng nào) \\S.* (?:thì|hãy) \\S',
-  '(?:thế nào|sao|gì|nào) thì (?:vậy|thế|tuỳ|tùy|sao|làm)(?= |$)', '^(?:tuỳ|tùy|theo) ', '^(?:(?:tôi|mình|anh|em|chị|nó|họ)|.* thì) (?:vẫn )?chưa$', '(?:^| )hình như (?:là )?(?:không|chưa)$', '^có (?:gì|sao) đâu$',
+  '(?:thế nào|sao|gì|nào) thì (?:vậy|thế|tuỳ|tùy|sao|làm)(?= |$)', '^(?:tuỳ|tùy|theo) ', '^(?:(?:tôi|mình|anh|em|chị|nó|họ)|.* thì) (?:vẫn )?chưa$', '^(?:mấy|những|các|cái|ảnh|phần) .* thì không$', '(?:^| )hình như (?:là )?(?:không|chưa)$', '^có (?:gì|sao) đâu$',
 ].join('|'), 'u')
 const DONE_FORM = '(?:\\p{L}{2,}ed|done|gone|run|come|been|seen|written|sent|made|built|put|set|read|cut|got|gotten|found|left|lost|met|paid|said|told|begun|broken|chosen|fallen|given|known|shown|spoken|taken|thrown|won|hit|shut|sold|bought|brought|caught|kept|held|heard|let|spent|stuck|frozen)', HAVE = '^(?:(?:so|and|but|ok|okay|hey|well|then|now|chief|oh) )*have '
 const HAVE_THEY = new RegExp(`${HAVE}(?:we|they|you|i)(?= )`, 'u'), HAVE_DONE = new RegExp(`${HAVE}(?!(?:them|him|her|it) )(?:[\\p{L}\\p{N}]+ ){1,5}?${DONE_FORM}(?= |$)`, 'u')

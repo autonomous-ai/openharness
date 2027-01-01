@@ -74,6 +74,7 @@ const BUT_NOT = /(?:^|\s)(?:except(?: for)?|apart from|(?:all|everything)(?: of 
 const GOES_ALONE = /(?:^|\s)(?:(?:only|just) (?:delete|remove|erase|clear|drop|trash)|(?:delete|remove|erase|clear|drop|trash) (?:only|just)|chỉ (?:xóa|xoá|bỏ|gỡ|dọn))\s+([^,;]+?)(?: thôi)?(?=[,;]|$)/iu
 /** A thing by its name, and not "those two", "all nine for now" or "hai cái đó". */
 const NO_NAME = /^(?:the|a|an|it|them|this|that|these|those|ones?|two|three|four|some|all|both|for|now|alone|there|here|\d+|hai|ba|bốn|mấy|những|các|cái|con|đó|này|kia|ấy|nó|chúng|hết|lại|đã|thôi)$/u
+const POINTS = /(?:^| )(?:those|these|them|that one|this one|đó|này|ấy)(?= |$)/u
 /** "But keep the meatless ones", of Chief's "So keep the meatless ones, and delete the rest?": what it said of [d] that stays, or that goes alone, by its name. A yes to that is a yes to just this, and it was read back without it: all twelve were gone (2027-01-01). */
 export function keptBy(said: string, d: Asked, tongue: Tongue): string | undefined {
   if (!REMOVES.test(plain(ofIt(d)))) return undefined
@@ -130,7 +131,8 @@ export function standsWith(d: Asked, since: ReadonlyArray<{ heard: string; said:
     if (!isPart && !isOpen && ((stays === 'all' && !(isUnmet && !isBack && NEEDS_IT.test(plain(heard)) && !isYesOrNo(heard))) || wantsAll(heard) || (TAKES_ALL.test(plain(heard)) && !ofTheRest(heard)) || isAllNine(one, of) || isBack)) { words.length = 0; continue }
     if (kept !== undefined && !words.some((had) => plain(had) === plain(kept))) words.push(kept)
     // In Chief's words, which are an order, it is there once.
-    if (kept !== undefined && (isAside || isYesOrNo(heard) || shares(newIn(kept, d), heard))) continue
+    // "Keep those two for Leo" does not say which: that is in theirs.
+    if (kept !== undefined && (isAside || isYesOrNo(heard) || (!POINTS.test(plain(kept)) && shares(newIn(kept, d), heard)))) continue
     // "I still need some of them." has no word that the question has not, and says all of it.
     const isNeeded = isWanted && NEEDS_IT.test(plain(one)) && !NEEDS_GONE.test(plain(one))
     if (!isPart && (isYesOrNo(heard) || (!saysWhose(one) && (!isMore(one) || (within(one, of) && !isNeeded))) || (!isWanted && (isQuestion(heard) || (stays === undefined && isOrder(one)))))) continue

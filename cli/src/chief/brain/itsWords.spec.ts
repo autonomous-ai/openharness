@@ -1170,6 +1170,10 @@ describe('a yes or a no alone behind something small they had asked is never met
       expect([heard, wentNow()]).toEqual([heard, [d === RECIPES ? goes : `${goes}, Má còn nấu mà`]])
     })
     it.each([[RECIPES, "I'll keep an eye on it."], [RECIPES, "I'll keep it in mind."], [RECIPES, "I'll keep you posted."], [CONG_THUC, 'Để em nhớ.'], [RECIPES, 'Delete the fish ones and keep the rest?'], [RECIPES, 'The question stays open.'], [RECIPES, 'Otter asked whether the cake ones should stay.'], [CONG_THUC, 'Để nhớ.'], [CONG_THUC, 'Giữ câu hỏi này lại.']])('no thing that stays: $question "%s"', (d, answer) => { expect(keptBy(answer, { ...d, options: [...d.options] } as never, 'en')).toBeUndefined() })
+    it('with "those two" for what stays, their own words say which, beside it', async () => {
+      judge = () => true; await asked(RECIPES); says = ['So keep those two for Leo, and the others can go?']; await then('Leo wants to cook the two about the soup.'); says = ['I see.']
+      const heard = [await then('Yes.'), ...(await yeses())]; expect([heard, wentNow()]).toEqual([heard, [expect.stringMatching(/keep those two for Leo.*about the soup/)]])
+    })
     it('with no name for what stays, it is their own words that say it', async () => {
       await asked(CONG_THUC); says = ['Vậy giữ hai cái đó và xóa phần còn lại?']; await then('Anh cần hai cái cho cuốn lịch.'); says = ['I see.']
       const heard: string[] = []; while (!wentNow().length && heard.length < 4) heard.push(await then('Ừ.'))

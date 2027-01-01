@@ -6,6 +6,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { lookAt, looksFirst } from './orderToOne.js'
+import { isHalfLimit, notThose } from './second.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 import type { ChiefAgent } from '../types.js'
@@ -98,6 +99,13 @@ describe('another one is to look first', () => {
     // What was read back last before it went has it, and so has what goes.
     expect([back.at(-2), got()]).toEqual([expect.stringMatching(/hai cái|ảnh cưới/u), [[attic.id, expect.stringMatching(/hai cái|ảnh cưới/u)]]])
   })
+  it.each(['Mấy tấm đám cưới thì đừng.', 'Mấy tấm đám cưới thì không.', 'Mấy tấm đám cưới thì khỏi.', 'Ảnh đám cưới thì đừng nhé.', 'Ảnh đám cưới thì đừng xóa.'])('"%s" names what stays, with the no behind it', async (words) => {
+    await asks(XOA, ['Xoá đi', 'Giữ lại']); const back = [await say(words)]; expect(got()).toEqual([])
+    while (!got().length && back.length < 5) back.push(await say('Ừ.'))
+    expect([back, got()]).toEqual([back, [[attic.id, expect.stringMatching(/đám cưới/u)]]])
+  })
+  it.each([['mấy tấm đám cưới thì đừng', false], ['ảnh cưới thì không', false], ['nhưng đừng', true], ['mà không', true]] as const)('"%s" is broken off: %s', (words, is) => { expect(isHalfLimit(words, [])).toBe(is) })
+  it.each(['Giờ thì không.', 'Hôm nay thì đừng.', 'Nó thì không.'])('"%s" names none', (words) => { expect(notThose(words, XOA)).toBe(false) })
   it.each(['Garden xem hết rồi.', 'Garden kiểm tra xong rồi.'])('in Vietnamese too: "%s"', async (over) => {
     await asks(XOA, ['Xoá đi', 'Giữ lại']); for (const one of ['Garden phải xem trước đã.', 'Xoá đi.', over]) await say(one)
     const back = devices.clips.at(-1)!.text; expect(back).toMatch(/Attic.*9/u); expect(back).not.toMatch(/Garden/)
