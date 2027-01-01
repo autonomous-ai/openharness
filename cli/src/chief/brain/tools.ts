@@ -23,6 +23,7 @@ import { around } from './outward.js'
 import { withoutOrders } from './describe.js'
 import { withoutTags } from './offerMark.js'
 import { findAgent, handles, madeBy } from './names.js'
+import { veiled, veiledFound } from './notAloud.js'
 import type { Notes } from './notes.js'
 import { sectionsOf, stamp, writeSection, type Section } from './page.js'
 import { readRule } from './rules.js'
@@ -128,7 +129,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const agent = agentOf(input.agent)
         const limit = count(input.limit, 1, 60, session === 'talk' ? 12 : 20)
         const before = count(input.before, 1, Number.MAX_SAFE_INTEGER, 0)
-        const lines = (await reader.read(agent.id, { limit, ...(before && { before }) })).map((message) => messageLine(message, nameOf(agent), session !== 'think'))
+        const read = await reader.read(agent.id, { limit, ...(before && { before }) }), lines = (session === 'think' ? read : veiled(read)).map((message) => messageLine(message, nameOf(agent), session !== 'think'))
         let letters = 0
         let from = lines.length
         while (from > 0 && letters + lines[from - 1].length <= LETTERS[session]) letters += lines[--from].length
@@ -154,7 +155,8 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const where = { limit: most * 3, ...(text(input.agent) && { agents: [agentOf(input.agent).id] }), ...(hours && { since: new Date(now() - hours * 3_600_000).toISOString() }) }
         const said = await reader.search(words, { ...where, by: WRITERS }), seen = new Set<string>()
         // What was written twice is told once.
-        const found = (said.length ? said : await reader.search(words, where)).flatMap(({ agent, message, part }) => {
+        const hits = said.length ? said : await reader.search(words, where)
+        const found = (session === 'think' ? hits : await veiledFound(reader, hits)).flatMap(({ agent, message, part }) => {
           // Masked before it is cut: half a key is no key to the mask. For a model of others the code goes too, before the cut (outward.ts).
           const said = message.from === 'person' ? message.text : withoutOrders(message.text)
           const shown = session === 'think' ? around(redact(said), words) : outward(said, { near: words })

@@ -6,6 +6,7 @@ import type { ChiefAgent, Over } from '../../types.js'
 import { unsayable } from '../check.js'
 import { tongueOf, type Tongue } from '../heard.js'
 import { CODE_LEFT_OUT, outward } from '../outward.js'
+import { veiled } from '../notAloud.js'
 import { prompt } from '../prompts.js'
 import { BLOCKED } from '../../blocked.js'
 import { reason, type LookAccess } from '../reason.js'
@@ -41,6 +42,7 @@ export function byCode(text: string): string {
 /** [text] of an agent, to be heard in [tongue]. [asked]: what they had said to it. [failure]: what it stopped on. '' where it tells nothing yet. */
 export async function saysOf({ text, asked, failure, tongue, isSoon }: { text: string; asked?: string; failure?: string; tongue: Tongue; /** Nobody waits for it yet. */ isSoon?: boolean }, access: LookAccess, signal: AbortSignal): Promise<string> {
   if (failure === undefined && saysNothingYet(text)) return ''
+  if (failure === undefined && veiled([{ from: 'agent', text }], asked)[0]!.text !== text) return OWN.kept[tongue]
   if (failure === undefined && isPlain(text) && tongueOf(text, tongue) === tongue) return sayable(text, MOST_LETTERS)
   // That model is one of others: no code goes there, and there is none to say.
   const words = outward(text, { most: Infinity }).replaceAll(CODE_LEFT_OUT, '').trim()
@@ -56,7 +58,7 @@ export async function saysOf({ text, asked, failure, tongue, isSoon }: { text: s
 }
 
 /** What it says of itself, by code. */
-export const OWN: Record<'waits' | 'off' | 'resting' | 'offline' | 'unheard' | 'lost' | 'permission' | 'keyboard' | 'screen' | 'failed' | 'prompt' | 'full' | 'unknown' | Over, Record<Tongue, string>> = {
+export const OWN: Record<'waits' | 'off' | 'resting' | 'offline' | 'unheard' | 'lost' | 'permission' | 'keyboard' | 'kept' | 'screen' | 'failed' | 'prompt' | 'full' | 'unknown' | Over, Record<Tongue, string>> = {
   waits: { en: 'That waits until my prompt is free.', vi: 'Lời đó chờ ô nhập trống rồi mới vào.' },
   off: { en: 'My computer is off.', vi: 'Máy đang tắt.' },
   resting: { en: "I'm not running any more.", vi: 'Không còn chạy nữa.' },
@@ -65,6 +67,7 @@ export const OWN: Record<'waits' | 'off' | 'resting' | 'offline' | 'unheard' | '
   permission: { en: 'I need your permission first. That waits at the computer.', vi: 'Cần cho phép trước đã, ngay trên máy.' },
   keyboard: { en: 'What I ask on my screen is answered at the computer.', vi: 'Câu hỏi trên màn hình thì trả lời ngay trên máy nhé.' },
   failed: { en: 'I stopped on a failure.', vi: 'Bị lỗi nên dừng lại rồi.' },
+  kept: { en: "It's ready, on my screen.", vi: 'Có rồi, ở trên màn hình.' },
   screen: { en: 'That did not reach me. Something is open on my screen.', vi: 'Lời đó chưa tới. Trên màn hình đang mở gì đó.' },
   prompt: { en: 'That did not reach me. Words already wait in my prompt.', vi: 'Lời đó chưa tới. Ô nhập đang có chữ sẵn.' },
   full: { en: 'That did not reach me. Say it once more?', vi: 'Lời đó chưa tới. Nói lại giúp nhé?' },
