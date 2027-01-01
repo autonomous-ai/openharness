@@ -60,7 +60,7 @@ import { otherThing, thingChosen, twoSaid } from '../otherThing.js'
 import { withChange } from '../withChange.js'
 import { yesWords } from '../ownOffer.js'
 import { tellsOfThemselves } from '../settled.js'
-import { insteadOf, insteadWith, goesOf, hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, keyOf, limitOf, limitsIt, limitsNot, saysWhatStays, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst, yesInItsWords, yesWithMore, sendsIt } from '../second.js'
+import { keepsPart, insteadOf, insteadWith, goesOf, hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, keyOf, limitOf, limitsIt, limitsNot, saysWhatStays, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst, yesInItsWords, yesWithMore, sendsIt } from '../second.js'
 import { dueSaid, asksDeadline, asksOnly, asksWho, deadlineSaid, namesDue, saidTimeOf, spokeOfTime, tooLateSaid } from '../deadline.js'
 import { againAt, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
@@ -949,6 +949,8 @@ export function openByCode(talk: Talking): ByCode {
     if (said === 'back') return did('they took it back in the same breath: nothing is sent', () => setAside(turn, SAID.unsaid[talk.tongue]))
     // "Don't cut it yet, finish the text first." wants time for the thing and not for themselves: that is a word to its agent, and had been put off here.
     if (said.is === 'later' && !it.own && !isIdea(asked!) && turn.toldNow === 'send' && waitsForWork(turn.heard)) { said.is = 'own'; turn.code.push('they want time for it, and its agent to know that') }
+    // "I want to keep the soups.", read as "Keep them": all of it would be kept, and nobody had said so.
+    if (!it.own && !isIdea(asked!) && typeof said.is === 'number' && said.is !== asked!.yes && keepsPart(turn.whole ?? turn.heard, `${asked!.question} ${asked!.spoken} ${asked!.options.join(' ')}`)) { said.is = 'own'; delete said.asks; turn.code.push('they want a part of it kept, which that option does not say: their own words go') }
     const { is, asks } = said, { heard } = turn, { q, own } = it, rest = turn.rest || undefined
     turn.code.push(`to what they were asked, that is ${typeof is === 'number' ? `"${q.options[is]}"` : { own: 'an answer in their own words', later: 'that they want time for it', over: 'that it is not needed any more', else: 'no answer' }[is]}${asks ? ', and nobody is sure of it' : ''}`)
     const all_ = parts ? heard : turn.whole ?? heard, isSure = is === 0 && !isUnsure(all_) && !changesIt(all_, turn.before) && (repeatsDrop(heard, turn.before) || isSureYes(heard, turn.before, plainly ? 0 : (await talk.readingOf(turn, q))?.options[0]))
@@ -1629,7 +1631,7 @@ export function openByCode(talk: Talking): ByCode {
     if (its !== undefined && isWrongOne(heard) && !isGarbled && !isQuestion(heard) && !givesTo(heard, talk.reader.agents())) return did('it is for somebody else, and they did not say for whom: nothing is sent, and they are asked', () => talk.finish(turn, insteadSaid(talk.nameOf(its), talk.tongue)))
     // In one breath; behind a full stop the yes stands alone: "Yes. I'm off for lunch."
     const behind = afterYes(heard).replace(/^[\s,.;!–-]+/u, '')
-    if ((turn.second || stands.offer || stands.crowd) && afterYes(heard) !== heard && !/[.!?…]\s/u.test(heard.slice(0, heard.lastIndexOf(behind))) && !isNo(heard) && !beginsNo(heard) && !isGarbled && !isQuestion(heard) && besideYes(behind, talk.reader.agents(), turn.before)) {
+    if ((turn.second || stands.offer || stands.crowd) && afterYes(heard) !== heard && !/[.!?…]\s/u.test(heard.slice(0, heard.lastIndexOf(behind))) && !isNo(heard) && !beginsNo(heard) && !isGarbled && !isQuestion(heard) && !saysWhatStays(behind, turn.before) && besideYes(behind, talk.reader.agents(), turn.before)) {
       return did('a yes, and words for somebody in the room behind it: they are asked the same once more, and nothing goes', () => talk.finish(turn, questionsIn(turn.before) || turn.before, { ...stands, second: turn.second, ...(asked && { asks: asked.id }) }))
     }
     const limited = isSaidBack && !turn.second && (turn.saidTwice || (stands.offer && agreesTo(heard, stands.offer.words))) ? undefined : itsLimit, held = limited?.said

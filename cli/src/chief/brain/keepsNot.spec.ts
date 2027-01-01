@@ -156,8 +156,8 @@ describe('what they leave out of an order that was read back', () => {
 /** "Yes, my wife wants to keep the soups.": somebody wants a part of it kept, and that stands in what is read back and in what goes, whoever reads it as what (2027-01-01). */
 describe('somebody wants a part of it kept', () => {
   const EN = ['my wife wants to keep the soups', 'I want to keep the soups', "I'd like to keep the soups", 'we need to keep the soups', 'the soups should stay', 'the soups have to stay'], VI = ['vợ anh muốn giữ mấy món canh', 'anh muốn giữ món bánh', 'mình cần giữ mấy món canh', 'vẫn phải giữ mấy món canh', 'mấy món canh phải để lại']
-  const READS = ['nobody', 'own', 'yes'] as const
-  const reading = (how: (typeof READS)[number]): void => { takes = how === 'yes' ? 0 : undefined; sure = 0.99; ways = how === 'own' ? { own: 0.97 } : undefined }
+  const READS = ['nobody', 'own', 'yes', 'no'] as const
+  const reading = (how: (typeof READS)[number]): void => { takes = how === 'yes' ? 0 : how === 'no' ? 1 : undefined; sure = 0.99; ways = how === 'own' ? { own: 0.97 } : undefined }
   const model_ = (): void => { model = acts(async (turn) => { const d = decisions.open()[0]; if (d) await delivery.decide(turn, { decision: d.id, option: 0, words: turn.heard }) }) }
   const ends = async (more: string, back: string): Promise<void> => {
     expect(went()).toEqual([]); expect(back.toLowerCase()).toContain(more.toLowerCase().split(' ').slice(-2).join(' '))
@@ -171,7 +171,7 @@ describe('somebody wants a part of it kept', () => {
     await reads(asks(shop, 'Delete the old dishes from the menu?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true; reading(how); model_()
     await ends(more, await say(`${lead}${more}.`))
   })
-  it.each(['Yes, I want to keep it simple.', 'Yes, they only take up space.', 'Yes, we need to keep an eye on the space.', "Yes, I'd like to keep them off the page.", 'Yes, you should leave now.', 'Ừ, muốn giữ nó gọn thôi.'])('and a reason is no such part: "%s" sends it, and is not asked once more', async (words) => {
+  it.each(['Yes, I want to keep it simple.', 'Yes, they only take up space.', 'Yes, we need to keep an eye on the space.', "Yes, I'd like to keep them off the page.", 'Yes, you should leave now.', "Yes, we don't need to keep the soups.", 'Yes, nobody wants to keep the soups.', 'Ừ, muốn giữ nó gọn thôi.'])('and a reason is no such part: "%s" sends it, and is not asked once more', async (words) => {
     await reads(asks(shop, 'Delete the old dishes from the menu?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true; takes = 0; sure = 0.99; model_()
     await say('Yes.'); expect(went()).toEqual([]); await say(words); expect(went()).toEqual(['Shop: Delete them'])
   })

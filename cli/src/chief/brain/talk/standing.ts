@@ -5,9 +5,9 @@
  */
 import { changesIt } from '../deliver.js'
 import { isIdea } from '../check.js'
-import { within, afterYes, isNo, isOrder, isYes, leavesAsIs, optionOf } from '../heard.js'
+import { afterYes, isNo, isOrder, isYes, leavesAsIs, optionOf } from '../heard.js'
 import { isSame, mostly, type Way } from '../reads.js'
-import { saysWhatStays, hasAll, isMore } from '../second.js'
+import { keepsPart, hasAll, isMore } from '../second.js'
 import { asksHalf, halfHeard, questionsIn, SAID } from '../speech.js'
 import type { Answering, Talking } from './talking.js'
 
@@ -49,7 +49,7 @@ export function openStanding(talk: Talking): Standing {
     }
     // To an agent's own question "wait for the euros" is what it is told.
     // "I want to keep the soups.", to "Delete the old dishes?": not all of it, and they are asked with the soups in it.
-    const all = turn.whole ?? heard, isPart = d !== undefined && saysWhatStays(all, question) && !within(all, `${question} ${d.question} ${d.options.join(' ')} want like need keep leave stay`)
+    const all = turn.whole ?? heard, isPart = d !== undefined && keepsPart(all, `${question} ${d.question} ${d.options.join(' ')}`)
     if (!isPart && leavesAsIs(all, !question || (d !== undefined && !offer && !crowd), question) && !turn.forRoom && !turn.isWhose && !(d && optionOf(d.options, heard) !== undefined)) {
       turn.code.push('they want all left as it is: nothing goes, and it is not asked again')
       await talk.finish(turn, SAID.okay[talk.tongue], { ...(d && { left: d.id }) })
