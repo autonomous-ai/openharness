@@ -209,7 +209,9 @@ export class FakeDevices implements Devices {
   async through(id: string, chance: number): Promise<void> { this.read.push([id, chance]); this.wake() }
   /** The pauses it had an answer to, and whether that was a plain one; and those whose words were the room's. */
   readonly readies: Array<[id: string, isPlain: boolean]> = []
-  async ready(id: string, isPlain?: true): Promise<void> { this.readies.push([id, isPlain === true]); this.wake() }
+  /** The pauses whose words were a question and nothing else, and its answer words alone. */
+  readonly asks: Array<[string, boolean]> = []
+  async ready(id: string, isPlain?: true, isAsking?: boolean): Promise<void> { this.readies.push([id, isPlain === true]); if (isAsking !== undefined) this.asks.push([id, isAsking]); this.wake() }
   readonly rooms: string[] = []
   /** Whether what was softer in a pause was theirs, by its number. */
   readonly asides: Array<[id: string, n: number, isTheirs: boolean]> = []

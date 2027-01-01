@@ -2404,6 +2404,36 @@ describe('how loud what they said was', () => {
       { id: expect.any(String), text: 'Yes.', ms: 0, loud: -21 }, { id: expect.any(String), text: 'No.', ms: 300 }, { id: expect.any(String), text: '', ms: 300 }])
   })
 
+  // Their last words were made out 0.26 s behind the shut microphone, nearly always the same as at the pause (2027-01-01).
+  describe('a question is told as it was at the pause, for the last words not to be waited for', () => {
+    const ends = (text: string, last: string, { asks, calls, unsure = [], goesOn }: { asks?: true; calls?: true; unsure?: string[]; goesOn?: true } = {}): Array<[string, string]> => {
+      const { desk, lines, plug } = deskOf(), pro = plug()
+      pro.pro.begun()
+      pro.words = { text, behindMs: 100, listenedMs: 0, isFinal: false, unsure }
+      pro.control('pause')
+      pro.pro.listened()
+      const { id } = lines.flatMap((line) => 'perhaps' in line ? [line.perhaps] : []).at(-1)!
+      desk.through(id, { ready: true, ...(asks && { asks }) })
+      if (calls) desk.through(id, { ready: true, asks: false })
+      if (goesOn) pro.control('resume')
+      pro.pro.recorded(true)
+      const known = pro.pro.ended()
+      const atOnce = lines.flatMap((line) => 'heard' in line ? [line.heard.text] : [])
+      pro.pro.heard(last, 260, known)
+      expect(new Set(lines.flatMap((line) => 'heard' in line ? [line.heard.id] : [])).size).toBe(1)
+      return [['at once', atOnce.join()], ['in all', lines.flatMap((line) => 'heard' in line ? [line.heard.text] : []).join(' | ')]]
+    }
+    it('and the same words behind it are nothing new', () => {
+      expect(ends('How is the page?', 'How is the page?', { asks: true })).toEqual([['at once', 'How is the page?'], ['in all', 'How is the page?']])
+    })
+    it('and other words are told by the same id', () => {
+      expect(ends('How is the page?', 'How is the stage?', { asks: true })).toEqual([['at once', 'How is the page?'], ['in all', 'How is the page? | How is the stage?']])
+    })
+    it.each<[string, Parameters<typeof ends>[2]]>([['not once its answer calls a tool', { asks: true, calls: true }], ['not where Chief does not say that it is a question alone', {}], ['nor with a word in it that is doubted', { asks: true, unsure: ['page'] }], ['nor where a sound came behind it', { asks: true, goesOn: true }]])('%s', (_, how) => {
+      expect(ends('How is the page?', 'How is the page?', how)).toEqual([['at once', ''], ['in all', 'How is the page?']])
+    })
+  })
+
   // One "Yes." said, then made out as "Yes. Yes.": the order that it let go went to its agent twice (2026-12-31).
   it('is told no second time of words that were known and are only made out over again; of any other it is, by the same id', () => {
     const { lines, plug } = deskOf()

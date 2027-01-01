@@ -14,6 +14,7 @@ import { asksForIdea, asksWhose, wantsIdea } from '../initiative.js'
 import { asSaid, callsChief } from '../lead.js'
 import { asksLimits } from '../limits.js'
 import { mentioned, NAMED } from '../names.js'
+import { yesOrNoIn } from '../other.js'
 import { asksOfItself, asksWhatsNew, isGreeting, isWait, wantsIt } from '../opening.js'
 import { pick } from '../picking.js'
 import { plainOrder } from '../plainOrder.js'
@@ -36,8 +37,8 @@ export interface Unheard {
   isTheirs: Promise<boolean>
   /** It does not: it need not go on. */
   signal: AbortSignal
-  /** It calls a tool, or has nothing to say. */
-  comes(): void
+  /** It calls a tool, or has nothing to say. [isSaid]: it is words. */
+  comes(isSaid?: boolean): void
   /** What it has written so far: it has come with the first sentence that is whole, and for a question with the first word. */
   writes(soFar: string): void
   /** The session was told of it. */
@@ -59,7 +60,7 @@ export interface Early {
    *  Undefined where nobody has to be asked. */
   forPerson(turn: Answering, part?: string): Promise<boolean | undefined> | undefined
   /** Asks the model for [turn], where something else has to be known first. [comes]: its answer does. */
-  askEarly(turn: Answering, comes?: () => void): AskedEarly | undefined
+  askEarly(turn: Answering, comes?: (isSaid?: boolean) => void): AskedEarly | undefined
   /** They paused, and [heard] may be all they say. [whole]: as they said it, where something only led up to it or ended it (lead.ts). [isLate]: only these words
    *  hold the talk open: whether they are the room's is told. */
   guessAt(id: string, heard: string, more?: { whole?: string; loud?: number; isLate?: boolean }): void
@@ -112,7 +113,7 @@ export function openEarly(talk: Talking): Early {
     if (turn.personIn?.of !== of) turn.personIn = { of, says: Promise.all([talk.called({ agents: names, heard: words }, turn.signal), part === undefined ? talk.whomOf(turn) : talk.whom({ heard: words, past: [], agents: names }, turn.signal)]).then(([called, odds]) => isForPerson(called, odds)).catch(() => undefined) }
     return turn.personIn.says
   }
-  const askEarly = (turn: Answering, comes = (): void => {}, onlyTells = false): AskedEarly | undefined => {
+  const askEarly = (turn: Answering, comes: (isSaid?: boolean) => void = () => {}, onlyTells = false): AskedEarly | undefined => {
     // Beside the question whose words they are only a question is asked: what else they want has been thought about since their pause.
     if (!turn.isGuess && (turn.isSure || turn.acting || turn.maybe || !wantsAnswer(turn.heard, turn.asked !== undefined))) return undefined
     // What they point at it is told now: "and the other one?" was thought about with no word of which that is, and that answer was taken (2026-12-31).
@@ -126,7 +127,7 @@ export function openEarly(talk: Talking): Early {
     const stop = new AbortController(), said = asSaid(turn), was = askedOf(turn), at = talk.onTable()?.id
     let tell!: (isTheirs: boolean) => void, isKnown = false
     const isAsking = isQuestion(turn.heard) && !isOrder(turn.heard) && !wantsOf(turn.heard, talk.reader.agents())
-    const its: Unheard = { isTheirs: new Promise((done) => { tell = done }), signal: stop.signal, comes, writes(soFar) { if (wholeSoFar(soFar).length || (isAsking && hasWord(soFar))) comes() } }
+    const its: Unheard = { isTheirs: new Promise((done) => { tell = done }), signal: stop.signal, comes, writes(soFar) { if (wholeSoFar(soFar).length || (isAsking && hasWord(soFar))) comes(true) } }
     turn.mayAct = its.isTheirs
     const doing = talk.byModel(turn, its)
     doing.catch((error) => {
@@ -166,11 +167,16 @@ export function openEarly(talk: Talking): Early {
     if (!heard || talk.current || talk.isOut() || looks.isChiefs || isHum(heard) || isNoise(heard)) return void talk.devices.ready(id, isPlain || undefined)
     const { tongue } = talk, turn = talk.turnOf(id, heard, { whole, loud, isGuess: true })
     talk.guess = { turn, tongue }
-    let hasCome = false
-    const comes = (): void => {
-      if (hasCome || talk.guess?.turn !== turn) return
+    /** A question, with no order and no yes in it. */
+    const isAsking = isQuestion(heard) && !isPlain && !isOrder(heard) && !wantsOf(heard, talk.reader.agents()) && yesOrNoIn(heard) === undefined
+    let hasCome = false, asks = false
+    /** [isSaid]: it is words, and no tool: where the question turns out to be another one nothing has gone by this one. */
+    const comes = (isSaid = false): void => {
+      if ((hasCome && (isSaid || !asks)) || talk.guess?.turn !== turn) return
+      const was = asks
       hasCome = true
-      void talk.devices.ready(id)
+      asks = isSaid && isAsking
+      void talk.devices.ready(id, undefined, asks || (was ? false : undefined))
     }
     // Its voice takes a third of a second, and more now and then: made once the microphone was shut, they waited for that too.
     const odds = talk.oddsOf(turn), likely = talk.likely(turn)
@@ -178,7 +184,7 @@ export function openEarly(talk: Talking): Early {
     if (likely) {
       talk.voice.make(likely.text)
       // The microphone waits for no model then: code has it.
-      comes()
+      comes(true)
     }
     if (isLate) void odds.then((is) => { if (is !== undefined && talk.guess?.turn === turn && talk.weighs(turn, is) < 0) void talk.devices.room(id) }, () => {})
     // So is what an answer waits for before it goes: asked only once they were through, it took them another second (2026-12-31).
@@ -200,7 +206,7 @@ export function openEarly(talk: Talking): Early {
     if (stands && !isYesOrNo(heard)) void talk.delivery.settled(turn, stands.own?.agents ?? [of!.agent], stands.q)
     // What they want in their own words goes as it is, once a second reader has said that it answers.
     const reading = turn.asked && !isQuestion(heard) ? turn.reading?.(turn.asked) : undefined
-    if (turn.asked && talk.isTheirAnswer(turn, turn.asked)) return void (reading ?? Promise.resolve()).then(comes)
+    if (turn.asked && talk.isTheirAnswer(turn, turn.asked)) return void (reading ?? Promise.resolve()).then(() => comes())
     turn.early = askEarly(turn, comes)
     if (!turn.early) comes()
   }

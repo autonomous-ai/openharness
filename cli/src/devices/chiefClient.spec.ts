@@ -232,6 +232,8 @@ describe('what Chief sends', () => {
     await client.through('v1', 0.25)
     await client.ready('v1')
     await client.ready('v2', true)
+    await client.ready('v2', undefined, true)
+    await client.ready('v2', undefined, false)
     await client.room('v2')
     await client.over()
     await client.keys(Array.from({ length: KEYS_MAX + 5 }, (_, i) => `a${i}`))
@@ -244,7 +246,7 @@ describe('what Chief sends', () => {
       { type: 'chiefMakes', text: 'The beta is ready.' }, { type: 'chiefMakes' },
       { type: 'chiefEnd' },
       { type: 'chiefEnd', renews: true, answers: 'v1' },
-      { type: 'chiefThrough', id: 'v1', chance: 0.25 }, { type: 'chiefThrough', id: 'v1', ready: true }, { type: 'chiefThrough', id: 'v2', ready: true, plain: true }, { type: 'chiefThrough', id: 'v2', room: true },
+      { type: 'chiefThrough', id: 'v1', chance: 0.25 }, { type: 'chiefThrough', id: 'v1', ready: true }, { type: 'chiefThrough', id: 'v2', ready: true, plain: true }, { type: 'chiefThrough', id: 'v2', ready: true, asks: true }, { type: 'chiefThrough', id: 'v2', ready: true, asks: false }, { type: 'chiefThrough', id: 'v2', room: true },
       { type: 'chiefEnd', over: true },
     ])
   })

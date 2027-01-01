@@ -278,11 +278,11 @@ describe('Chief\'s messages', () => {
     }
     expect(did.through).toHaveBeenCalledTimes(3)
     // Or that Chief has what comes next, or whose they were: each by itself.
-    for (const read of [{ ready: true }, { ready: true, plain: true }, { room: true }]) {
+    for (const read of [{ ready: true }, { ready: true, plain: true }, { ready: true, asks: true }, { ready: true, asks: false }, { room: true }]) {
       expect(handle(handlers.chiefThrough, { type: 'chiefThrough', id: 'v1', ...read })).toBeUndefined()
       expect(did.through).toHaveBeenLastCalledWith('v1', read)
     }
-    for (const bad of [{}, { plain: true }, { ready: false }, { room: 1 }]) expect(handle(handlers.chiefThrough, { type: 'chiefThrough', id: 'v1', ...bad })).toBe(REFUSED)
+    for (const bad of [{}, { plain: true }, { asks: true }, { ready: true, asks: 1 }, { ready: false }, { room: 1 }]) expect(handle(handlers.chiefThrough, { type: 'chiefThrough', id: 'v1', ...bad })).toBe(REFUSED)
     expect(Buffer.byteLength(JSON.stringify({ type: 'chiefThrough', id: 'v'.repeat(64), chance: 1 / 3 }))).toBeLessThanOrEqual(handlers.chiefThrough.maxBytes)
   })
 

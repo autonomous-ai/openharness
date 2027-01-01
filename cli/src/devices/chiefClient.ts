@@ -220,7 +220,7 @@ export function createChiefClient(dataDir: string, deps: {
     },
     async makes(text) { await tell(dataDir, { type: 'chiefMakes', ...(text !== undefined && { text }) }) },
     async through(id, chance) { await tell(dataDir, { type: 'chiefThrough', id, chance }) },
-    async ready(id, isPlain) { await tell(dataDir, { type: 'chiefThrough', id, ready: true, ...(isPlain && { plain: true }) }) },
+    async ready(id, isPlain, isAsking) { await tell(dataDir, { type: 'chiefThrough', id, ready: true, ...(isPlain && { plain: true }), ...(isAsking !== undefined && { asks: isAsking }) }) },
     async aside(id, n, isTheirs) { await tell(dataDir, { type: 'chiefThrough', id, aside: n, isTheirs }) },
     async room(id) { await tell(dataDir, { type: 'chiefThrough', id, room: true }) },
     async end(renews, answers) {

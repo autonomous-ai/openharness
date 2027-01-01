@@ -1318,11 +1318,11 @@ export function chiefHandlers(chief: ChiefActs): Record<'chiefList' | 'chiefNews
     chiefThrough: {
       maxBytes: 256,
       perSecond,
-      handle: ({ id, chance, ready, plain, room, aside, isTheirs }) => {
+      handle: ({ id, chance, ready, plain, asks, room, aside, isTheirs }) => {
         if (typeof id !== 'string' || id === '' || (chance !== undefined && !(typeof chance === 'number' && chance >= 0 && chance <= 1))
-          || [ready, plain, room].some((one) => one !== undefined && one !== true) || (chance === undefined && !ready && !room && aside === undefined)
+          || (asks !== undefined && typeof asks !== 'boolean') || [ready, plain, room].some((one) => one !== undefined && one !== true) || (chance === undefined && !ready && !room && aside === undefined)
           || (aside === undefined ? isTheirs !== undefined : !Number.isInteger(aside) || typeof isTheirs !== 'boolean')) return REFUSED
-        chief.through(id, { ...(chance !== undefined && { chance }), ...(ready === true && { ready }), ...(plain === true && { plain }), ...(room === true && { room }), ...(typeof aside === 'number' && { aside: { n: aside, isTheirs: isTheirs === true } }) })
+        chief.through(id, { ...(chance !== undefined && { chance }), ...(ready === true && { ready }), ...(plain === true && { plain }), ...(typeof asks === 'boolean' && { asks }), ...(room === true && { room }), ...(typeof aside === 'number' && { aside: { n: aside, isTheirs: isTheirs === true } }) })
       },
     },
     chiefEnd: {

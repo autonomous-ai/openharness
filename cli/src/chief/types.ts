@@ -316,7 +316,7 @@ export interface ChiefRow { id: string; topic: string; agent: string; icon?: Row
 
 /** What Chief tells of words behind which they paused, each part as it is known: how likely it is, from 0 to 1, that they are through, again as their silence grows; that it has
  *  what comes next, and that they were a plain answer to its question; that they were for somebody else in the room, where that was asked (`late`). */
-export interface ChiefRead { chance?: number; ready?: true; plain?: true; room?: true; /** Whether that `aside` was theirs. */ aside?: { n: number; isTheirs: boolean } }
+export interface ChiefRead { chance?: number; ready?: true; plain?: true; /** What was said is a question, with no order and no yes in it, and its answer is words alone; no more, once that calls a tool. */ asks?: boolean; room?: true; /** Whether that `aside` was theirs. */ aside?: { n: number; isTheirs: boolean } }
 
 /** The devices process, as the brain uses it. */
 export interface Devices {
@@ -332,8 +332,8 @@ export interface Devices {
   makes(text?: string): Promise<void>
   /** How likely it is, from 0 to 1, that they were through with what `perhaps` [id] told, again as their silence grows: under 0.5 the microphone waits for the rest. */
   through(id: string, chance: number): Promise<void>
-  /** On the light: Chief has what comes next to that, for which the microphone stays open. [isPlain]: it was a yes, a no or an option to a question of Chief's. */
-  ready(id: string, isPlain?: true): Promise<void>
+  /** On the light: Chief has what comes next to that, for which the microphone stays open. [isPlain]: it was a yes, a no or an option to a question of Chief's. [isAsking]: a question, with no order and no yes in it, and its answer is words alone; told once more where that calls a tool after all. */
+  ready(id: string, isPlain?: true, isAsking?: boolean): Promise<void>
   /** A `late` one was for somebody else in the room: it is over at once, and the talk with it. */
   room(id: string): Promise<void>
   /** Whether the `aside` [n] was theirs, and goes with what they said. Untold for 0.7 s it does where they were in the middle of something, and else not. */

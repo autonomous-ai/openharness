@@ -649,7 +649,7 @@ export class ChiefPro {
   private late: string | undefined
   /** Since when they pause in a note to Chief, and what it was told they had said by then. */
   private paused: number | undefined
-  private perhaps: { id: string; text: string; isFinal: boolean; unsure: string[]; loud?: number; /** When they had stopped, and when Chief was told; what it knows of it, how
+  private perhaps: { id: string; text: string; isFinal: boolean; /** The recognizer has heard up to their pause, and made out just that. */ isHeard?: boolean; unsure: string[]; loud?: number; /** When they had stopped, and when Chief was told; what it knows of it, how
    *  often it was read and at which silence last. */ since: number; at: number; known: ChiefRead; /** When the last of that came, when Chief had what comes next, and when the Pro was told that it is over. */ knownAt?: number; readyAt?: number; toldAt?: number; reads: number; silentMs?: number } | undefined
   /** Chief was told that the person speaks to it. */
   private speaking = false
@@ -1113,7 +1113,10 @@ export class ChiefPro {
     // whether it reads as all of it is asked, and none is sure. "Yes" may go on "but not Europe".
     const isAllThere = this.paused !== undefined && words.behindMs <= PAUSE_MS + performance.now() - this.paused
     if (isAllThere || (this.paused !== undefined && (words.isFinal || isPutRight))) this.guess(words)
-    if (this.perhaps) this.perhaps.isFinal = isAllThere && words.isFinal && isSame(words.text, this.perhaps.text)
+    if (this.perhaps) {
+      this.perhaps.isHeard = isAllThere && isSame(words.text, this.perhaps.text)
+      this.perhaps.isFinal = this.perhaps.isHeard && words.isFinal
+    }
     // The near voice has stopped, whatever else is heard: what they had said by then is told first.
     if (this.asides.some(({ isTheirs, isBefore }) => isTheirs === undefined && !isBefore)) this.guess(words)
     this.asks()
@@ -1375,11 +1378,13 @@ export class ChiefPro {
   }
 
   /** The note is over. Its words are asked for once more, which takes a moment: when every one of them was sure at the pause,
-   *  and none came after it, they are known, and Chief has them now. Not while there is a doubt whose the words behind them are. */
+   *  and none came after it, they are known, and Chief has them now. So has he a question as it was at the pause: where its last words are others, he thinks anew,
+   *  and nothing was sent. Not while there is a doubt whose the words behind them are. */
   ended(): string | undefined {
     this.paused = undefined
-    if (!this.perhaps?.isFinal || this.isDoubt) return undefined
-    const { id, text, unsure, loud } = this.perhaps
+    if (!this.perhaps || this.isDoubt) return undefined
+    const { id, text, unsure, loud, isFinal, isHeard, known } = this.perhaps
+    if (!isFinal && !(isHeard && known.asks && !unsure.length)) return undefined
     this.told = { id, text }
     this.heard(text, 0, undefined, unsure, false, loud, undefined, false, this.port.hasSpeech())
     return text
@@ -1605,7 +1610,7 @@ export class ChiefPro {
         this.paused = this.isOverBy = undefined
         this.back = { at: performance.now(), ms: this.soundMs() }
         this.heardSounds.push({ at: this.back.at, from: this.back.ms })
-        if (this.perhaps) this.perhaps.isFinal = false
+        if (this.perhaps) this.perhaps.isFinal = this.perhaps.isHeard = false
         this.waits()
         return
       }

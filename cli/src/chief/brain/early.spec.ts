@@ -436,6 +436,41 @@ describe('it says when it has what comes next', () => {
     await settle()
     expect([devices.readies, devices.sends, devices.clips]).toEqual([is ? [['v1', false]] : [], [], []])
   })
+  // The devices tell a question as it was at the pause, and wait for no last words (chiefPro.ts, `ended`).
+  it.each<[string, boolean]>([
+    ['How is Site?', true], ['How is Site', true], ['Tell Docs to use the short title', false], ['Can you tell Docs to use the short title?', false], ['Could Docs use the short title?', false],
+    ['Yes, can you do that?', false], ['yes', false], ['Site is late', false],
+  ])('and that it is a question, with no order and no yes in it: "%s", %s', async (words, is) => {
+    await pauses('v1', words)
+    begin('Site is live. It')
+    await settle()
+    expect([devices.readies.length, devices.asks]).toEqual([1, is ? [['v1', true]] : []])
+  })
+  it('but not where its answer calls a tool, by which something may go: before its first word, or behind it', async () => {
+    await pauses('v1', 'How is Site?')
+    calls(); begin('Site is live. It')
+    await settle()
+    expect([devices.readies.length, devices.asks]).toEqual([1, []])
+    talk.line({ speaking: true })
+    await pauses('v2', 'How is Docs?')
+    begin('Docs'); calls(); calls(); begin('Docs is quiet. It')
+    await settle()
+    expect(devices.asks).toEqual([['v2', true], ['v2', false]])
+  })
+  it('where its last words are others, the answer begun is dropped, and it is thought about anew', async () => {
+    await pauses('v1', 'How is Site?')
+    begin('Site is live. It')
+    talk.line({ heard: { id: 'v1', text: 'How is Site?', ms: 0 } })
+    await settle()
+    await new Promise((done) => setTimeout(done, 60))
+    talk.line({ heard: { id: 'v1', text: 'How is Docs?', ms: 60 } })
+    await settle()
+    expect([asked.length, stopped, asked.at(-1)]).toEqual([2, 1, expect.stringContaining('How is Docs?')])
+    write('Docs is quiet.')
+    await settle()
+    expect(devices.clips.at(-1)!.text).toBe('Docs is quiet.')
+    expect(kept()).toEqual(['How is Docs? / Docs is quiet.'])
+  })
   it('and where they go on behind that first word, what was written is dropped, and nobody hears it', async () => {
     await pauses('v1', 'How is Site?')
     const { mayAct } = talk.turn()!
