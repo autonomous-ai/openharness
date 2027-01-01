@@ -31,6 +31,12 @@ const STAYS = /^(?:(?:yes|no|but|and|maybe|perhaps|please|just) )*(?:leave (?:(?
 const CHAT = /^(?:(?:oh|well|hmm?|but|and|so|yeah|yes|no) )*(?:i|i m|it s|it is|it was|that s|that is|that was|this is|we|we re|you|you re|he|he s|she|she s|they|they re|there|there s|who|why|what|how|let|let s|maybe|perhaps) /u
 const LED = /(?:^| )(?:only|except|without|not|chỉ|trừ) (.+)$/u, FOR = /^(?!at all(?: |$))(?:for|to|in|from|on|at|cho|ở|từ|của|tháng|ngày) /u
 const OWNS = /(?:^| )(?:only|just|except|without|not|but) (?!(?:it|that|this|he|she|there|here|what|who|how|where|let) )\p{L}+ s(?= |$)/u, NAMES = /(?:^|\s)(?:only|just|except|without|not)\s+(?:for\s+|to\s+)?(?!I(?:\s|['’]))\p{Lu}\p{L}+/iu
+/** "Not the pictures.", "No comments.", "Only the text.": right behind what was read back, or behind their yes to it, it is a part of it, though no word of the question has it. */
+const PART = /^(?:(?:yes|yeah|yep|ok|okay|sure|no|but|and|please|just) )*(?:(?:not|without|except|minus|only|just) (?:the|any|our|my|his|her|their|those|these|\p{L}+ s) (?:\p{L}+ ){0,2}\p{L}+|(?:not|without|except|no) \p{L}{2,}[^\Ws]s|trừ (?:mấy|các|những|phần|cái) .+)(?: please)?$/u
+/** "Not my problem.", "No worries.", "Just the wind." */
+const SAYING = / (?:(?:days?|times?|points?|ends?|problems?|faults?|cases?|ways?|moments?|kinds?|places?|reasons?|business|questions?|things?|plans?|issues?|ideas?|chances?|doubts?|worries|thanks|regrets)(?= |$)|(?:best|worst|same|usual|wind|again|world|\p{L}+ of us)$)/u
+/** "Only the text.", and not "only the first two", which is so many of them. */
+export const isPart = (words: string): boolean => { const said = plain(words); return PART.test(said) && !SAYING.test(said) && !WHICH.test(said) }
 /** A no that goes on to something else than what they want instead. */
 const NO_MORE = /^(?:keep|too|wait|thanks|thank you|not|don t|do not|never|stop|leave|forget|hold|let|i|maybe|later|sorry|nothing|way|idea|no|that|it|please|khoan|đừng|thôi|để)(?= |$)/u
 const NOW = /^(?:.* )?(?:now|today|tonight|bây giờ|hôm nay|tối nay)$/u
@@ -56,6 +62,7 @@ export function narrows(heard: string, of: string, isBack = false): boolean {
   if (onlyWhen(heard) && !NOW.test(said)) return true
   const rest = LED.exec(said)?.[1], [head = '', ...more] = heard.split(/[,.;]\s*/u), instead = plain(more.join(' '))
   if (OWNS.test(said) || (rest !== undefined && (FOR.test(rest) || shares(rest, of))) || new RegExp(NAMES.source, 'u').test(heard.replace(/^\p{Lu}/u, (one) => one.toLowerCase()))) return true
+  if ((isBack || /^(?:yes|yeah|yep|ok|okay|sure) but /u.test(said)) && PART.test(said) && !SAYING.test(said)) return true
   // "To the testers only."
   if (FOR.test(said) && /(?: only| thôi)$/u.test(said)) return true
   return isBack && isNo(head) && instead !== '' && instead.split(' ').length < 5 && !NO_MORE.test(instead)

@@ -1208,7 +1208,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const heardAs = { ...d, advice: advisedTo(said.turn, d) }, choice = asked ? (said.turn.put ? undefined : goesAhead(heardAs, words)) ?? understood(heardAs, words, said.turn.put, said.turn.before, said.turn.isBack) : undefined
       // "Shop, option two." is a place in its list and nothing more, however they say it.
       const place = placeFor(said.turn.heard, reader.agents(), d.agent), placed = place === undefined ? undefined : understood(d, place)
-      const exact = typeof choice === 'object' && choice.sure ? choice.option : typeof placed === 'object' && placed.sure ? placed.option : optionOf(d.options, words)
+      const exact_ = typeof choice === 'object' && choice.sure ? choice.option : typeof placed === 'object' && placed.sure ? placed.option : optionOf(d.options, words)
+      // "Delete the drafts of May." was offered, and with their yes "Delete the 40 old drafts." went: what they heard goes as they heard it, where the option has not all of it (2027-01-01).
+      const exact = exact_ !== undefined && said.turn.isOffered && !isBareYes(words) && !plain(words).split(' ').every((word) => plain(d.options[exact_]!).split(' ').includes(word)) ? undefined : exact_
       const given = input.option
       const taken = exact ?? (given === undefined || given === null || given === '' ? null
         : optionOf(d.options, String(given)) ?? (/^\d$/.test(String(given)) && d.options[Number(given) - 1] !== undefined ? Number(given) - 1 : undefined))

@@ -7,7 +7,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 
 let devices: FakeDevices, reader: FakeReader, decisions: Decisions, talk: Talk, says: string[], asks: number, isOrder: boolean | undefined, borne: (one: string) => boolean, found: boolean, odds: number, put: string, made: string[]
 const begin = async (): Promise<void> => {
@@ -16,7 +16,7 @@ const begin = async (): Promise<void> => {
   for (const name of ['Lamp', 'Otter', 'Ribbon']) reader.add(name)
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   const delivery = openDelivery({ reader, decisions, devices, fits: async () => 'so', settles: async () => 'send' })
-  const session = { ask: async (text: string) => { asks++; put = text; const turn = talk.turn(); if (asksIt && turn) { const { words, to } = asksIt; asksIt = undefined; await delivery.ask(turn, { agents: [to], words, isWanted: true }) } if (found) Object.assign(talk.turn()!, { looks: ['read_agent'], hasFound: true }); return { text: `<say>${says.length > 1 ? says.shift()! : says[0]!}</say>`, tokens: 1 } }, close: async () => {} }
+  const session = { ask: async (text: string) => { asks++; put = text; const turn = talk.turn(); if (asksIt && turn) { const { words, to } = asksIt; asksIt = undefined; await delivery.ask(turn, { agents: [to], words, isWanted: true }) } if (found) Object.assign(talk.turn()!, { looks: ['read_agent'], hasFound: true }); return { text: written(`${says.length > 1 ? says.shift()! : says[0]!}`, text), tokens: 1 } }, close: async () => {} }
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {},
     reads: async ({ d }) => (reading === undefined ? undefined : { options: d.options.map(() => 0.01), ways: { own: 0.01, later: 0.01, over: 0.01, else: 0.95 } }), orders: async () => isOrder, whom: async () => odds, claims: async ({ sentences }) => [...sentences], wroteSo: async ({ sentence, who, wrote }) => { read = { who, wrote }; return !made.includes(sentence) }, bears: async ({ sentences }) => sentences.filter(borne),
@@ -751,6 +751,70 @@ describe('a yes or a no alone behind something small they had asked is never met
       if (heard[0] !== 'What should I ask Otter?') await then('Yes.')
       expect(wentNow().filter((one) => !/newest|wedding|half|dog|Dana|first two|Lamp wrote/i.test(one))).toEqual([])
     })
+    it.each(['Delete', 'Go ahead and delete', 'Yes, delete', 'Please delete'])('what the model would have its agent told has all that they said of it, or that is read back: "%s ..."', async (act) => {
+      await asked(DRAFTS)
+      await then('Yes, but only the ones from May.')
+      says = ['The newest one of May, or of all forty?']
+      expect(await then("Shouldn't the newest stay?")).toBe('The newest one of May, or of all forty?')
+      says = [`<offer to="Otter">${act} the 40 old drafts, but only the ones from May.</offer>`]
+      reading = 'else'
+      expect([await then('Yes.'), wentNow()]).toEqual([expect.stringMatching(/from May.*keep the newest\?$/), []])
+      await then('Yes.')
+      expect(wentNow()).toEqual([expect.stringMatching(/from May.*keep the newest/)])
+    })
+    it.each([['Shall I have Otter keep them all for now?', 'Keep the old drafts for now.'], ['Shall I have Otter copy them first?', 'Make a copy of the old drafts first.'], ['Shall I have Otter list them?', 'List the 40 old drafts.'], ['Shall I have Otter put them away?', 'Move the old drafts to the archive.']])('a yes to something else is no yes to the delete: "%s"', async (asks, words) => {
+      await asked(DRAFTS)
+      await then('Yes, but only the ones from May.')
+      says = [asks]
+      await then('Is that safe?')
+      says = [`<offer to="Otter">${words}</offer>`]
+      reading = 'else'
+      const heard = await then('Yes.')
+      says = ['All right.']
+      reading = undefined
+      await then('Yes.')
+      expect([heard, wentNow().filter((one) => /May|^Delete/.test(one))]).toEqual([expect.not.stringMatching(/delete|May/), []])
+    })
+    it.each(['Delete the drafts of May.', 'Delete the drafts from May.', 'Delete the oldest drafts.'])('what they were offered goes as they heard it, and never as the whole: "%s"', async (words) => {
+      await asked(DRAFTS)
+      await then('Yes, but only the ones from May.')
+      says = ['Those of them, then?']
+      await then('Is that safe?')
+      says = [`<offer to="Otter">${words}</offer>`]
+      reading = 'else'
+      const heard = await then('Yes.')
+      expect([heard, wentNow()]).toEqual([expect.stringMatching(/May/), []])
+      says = ['All right.']
+      reading = undefined
+      await then('Yes.')
+      expect(wentNow().filter((one) => !/May/.test(one))).toEqual([])
+    })
+    it('and an offer of the model\'s that has it all stays its own', async () => {
+      await asked(DRAFTS)
+      says = ['The ones from May are the oldest. All of them?']
+      await then('Maybe only the ones from May.')
+      says = ['<offer to="Otter">Delete the ones from May, and no others.</offer>']
+      expect(await then('Yes.')).toMatch(/^Should I tell Otter to delete the ones from May, and no others\?$|from May\?$/)
+      expect(wentNow()).toEqual([])
+    })
+    it.each([['Not the pictures.', /not the pictures\?$/], ['No pictures.', /no pictures\?$/], ['Without the pictures.', /without the pictures\?$/]])('"%s" stands beside what was read back, though no word of the question has it', async (words, back) => {
+      await asked({ question: 'Publish the new post?', spoken: 'The new post is ready. Publish it?', options: ['Publish the post.', 'Leave the post as a draft.'], topic: 'New post' })
+      await then('Yes, but only for members.')
+      // It had asked "is that a no to publishing it?", and with their yes the post stayed a draft.
+      says = ['So publish the post, but leave the pictures out?']
+      reading = reads
+      const heard = await then(words)
+      expect([heard, wentNow()]).toEqual([expect.stringMatching(back), []])
+      expect(heard).toMatch(/only for members/)
+      await then('Yes.')
+      expect(wentNow()).toEqual([expect.stringMatching(/members.*pictures/)])
+    })
+    it.each(['No worries.', 'No, thanks.', 'Not the best day.', 'No problem.'])('and "%s" stands beside nothing', async (words) => {
+      await asked({ question: 'Publish the new post?', spoken: 'The new post is ready. Publish it?', options: ['Publish the post.', 'Leave the post as a draft.'], topic: 'New post' })
+      await then('Yes, but only for members.')
+      says = ['All right.']
+      expect([await then(words), wentNow().filter((one) => /members/.test(one))]).toEqual([expect.not.stringMatching(/members, /), []])
+    })
     it('what was asked of its agent as well is a limit all the same: the whole does not go', async () => {
       await asked(DRAFTS)
       asksIt = { to: 'Otter', words: "Shouldn't Dana's stay?" }
@@ -809,7 +873,7 @@ describe('a yes or a no alone behind something small they had asked is never met
       await then('Yes, but only the ones from May.'); odds = -5
       expect([await then(words), wentNow()]).toEqual(['', []])
     })
-    it.each([['Keep the last one.', /keep the last one\?$/], ['Not all of them.', /not all of them\?$/], ["Keep Dana's.", /keep Dana's\?$/], ['Not the last one.', /not the last one\?$/], ['Save the last one.', /save the last one\?$/], ['No, keep the last one.', /keep the last one\?$/], ['I want to keep the last one.', /keep the last one\?$/]])('"%s" behind the whole that was read back is no "Keep them."', async (words, back) => {
+    it.each([['Keep the last one.', /keep the last one\?$/], ['Not all of them.', /not all of them\?$/], ["Keep Dana's.", /keep Dana's\?$/], ['Not the last one.', /not the last one\?$/], ['Save the last one.', /save the last one\?$/], ['No, keep the last one.', /keep the last one\?$/], ['I want to keep the last one.', /keep the last one\?$/], ['Can you keep the last one?', /keep the last one\?$/], ["Can we keep Dana's?", /keep Dana's\?$/]])('"%s" behind the whole that was read back is no "Keep them."', async (words, back) => {
       await asked(DRAFTS)
       expect(await then('Yes.')).toMatch(/40 old drafts\?$/)
       expect([await then(words), wentNow()]).toEqual([expect.stringMatching(back), []])
