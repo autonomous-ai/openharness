@@ -31,6 +31,8 @@ export interface OwedAnswers {
   tellsOwed(): void
   /** Whether [clip], which is over after [heard] letters, told one and they heard nothing of it, or of an answer they had asked for only whose it is: they answer what they had heard before it. It is said at the next pause, unless they spoke over it. */
   dropped(clip: Clip, heard: number): boolean
+  /** Chief began a talk with [rows], in clip [id], and [one] is what was kept of it. */
+  opensWith(id: number, rows: Report[], one: Exchange): void
   /** Words of theirs came. One that was dropped for them is begun once more behind them, as one "Mm." had lost them the answer, and not a third time: five in a row had met their next question
    *  (both 2027-01-01). It is owed still as they ask. [all]: what they said in full. "Not now." is a no to it. */
   spokenOver(all?: string): void
@@ -118,9 +120,9 @@ export function openOwed(talk: Talking): OwedAnswers {
   const owedSaid = (rows: Report[]): string => reportSaid(rows, tellable(talk.reader.agents()), talk.tongue)
   let isAtIt = false, later: NodeJS.Timeout | undefined
   /** The clip that told one last, what was kept of it, and what they had heard before. */
-  let last: { id: number; one: Exchange; was: Talking['before']; rows: string[]; /** From that letter on they have heard what it says. */ from: number } | undefined
+  let last: { id: number; one: Exchange; was?: Talking['before']; /** Chief began a talk with it. */ isOpening?: true; rows: string[]; /** From that letter on they have heard what it says. */ from: number } | undefined
   /** What the one that was dropped last told, and the microphone that was open then. */
-  let over: { id: number; rows: string[]; speaking: Talking['speaking'] } | undefined
+  let over: { id: number; rows: string[]; speaking: Talking['speaking']; opening?: Exchange } | undefined
   /** What they spoke over once, and when that last was: they may say more, and it had begun anew on top of that. */
   const spoken = new Set<string>()
   let overAt = 0
@@ -128,16 +130,20 @@ export function openOwed(talk: Talking): OwedAnswers {
   let cut: string[] = []
   /** What was so as one was dropped: until something of it is new they are at their words, or there is no voice. */
   let since: Pick<Talking, 'speaking' | 'newest'> | undefined
+  /** "Docs s…" had told them nothing, and it never came back (2027-01-01). */
+  const heardFrom = (rows: Report[], said: string): number => {
+    const { how, what, words } = rows.at(-1)!.news, at = said.toLowerCase().indexOf(what.toLowerCase())
+    return what !== '' && (how === 'says' || words !== undefined) && at >= 0 ? at + Math.min(what.length / 2, TOLD_LETTERS) : 0
+  }
   const tells = async (rows: Report[]): Promise<void> => {
-    const { how, what, words } = rows.at(-1)!.news, text = owedSaid(rows)
+    const text = owedSaid(rows)
     const was = talk.before, id = await talk.speak({ text, tells: true, isNews: true, from: rows.flatMap(({ step }) => step ?? []) })
     if (id === undefined) return
     const one: Exchange = { t: talk.iso(talk.now()), heard: '', said: talk.feelings.words(text), stands: { tells: true }, told: rows.flatMap(({ id, agent, since }) => [id, finishOf(agent, since)]) }
     talk.keep(one, false)
-    // "Docs s…" had told them nothing, and it never came back (2027-01-01).
-    const isAnswer = what !== '' && (how === 'says' || words !== undefined), at = one.said!.toLowerCase().indexOf(what.toLowerCase())
-    last = { id, one, was, rows: rows.map((row) => row.id), from: isAnswer && at >= 0 ? at + Math.min(what.length / 2, TOLD_LETTERS) : 0 }
+    last = { id, one, was, rows: rows.map((row) => row.id), from: heardFrom(rows, one.said!) }
   }
+  const opensWith = (id: number, rows: Report[], one: Exchange): void => { last = { id, one, isOpening: true, rows: rows.map((row) => row.id), from: heardFrom(rows, one.said!) } }
   const tellsOwed = (): void => {
     if (isAtIt || talk.closed || !talk.talking || talk.isQuiet() || talk.current || (talk.speaking && !talk.speaking.isStill) || talk.guess || talk.voice.under()) return
     if (since && since.speaking === talk.speaking && since.newest === talk.newest) return
@@ -155,7 +161,9 @@ export function openOwed(talk: Talking): OwedAnswers {
   }
   const dropped = ({ id, step, hasSound }: Clip, heard: number): boolean => {
     if (last?.id !== id || (hasSound && heard >= last.from)) return false
-    const { one, was, rows } = last
+    const { one, was, rows, isOpening } = last
+    // Only words of theirs bring that back: where there is no voice, Chief would begin one talk after another.
+    if (isOpening) { over = { id, rows, speaking: talk.speaking, opening: one }; return false }
     for (const its of one.told!) talk.begun.raised.delete(its)
     over = { id, rows, speaking: talk.speaking }
     ;[talk.past, talk.unheard] = [talk.past, talk.unheard].map((all) => all.filter((its) => its !== one)) as [Exchange[], Exchange[]]
@@ -164,9 +172,15 @@ export function openOwed(talk: Talking): OwedAnswers {
     since = { speaking: talk.speaking, newest: talk.newest }
     return true
   }
+  const owesAgain = (id: string, one: Exchange): void => {
+    const row = talk.reports.rows().find((its) => its.id === id), ids = row ? [id, finishOf(row.agent, row.since)] : [id]
+    for (const its of ids) talk.begun.raised.delete(its)
+    talk.opened = talk.opened.filter((its) => !ids.includes(its))
+    one.began = one.began?.filter((its) => !ids.includes(its)); one.told = one.told?.filter((its) => !ids.includes(its))
+  }
   const spokenOver = (all?: string): void => {
     // A microphone that opened since is another silence.
-    if (over && over.speaking === talk.speaking) for (const id of over.rows) { if (!spoken.has(id)) spoken.add(id); else if (!talk.begun.raised.has(id)) talk.raise(id, talk.now(), true) }
+    if (over && (over.opening || over.speaking === talk.speaking)) for (const id of over.rows) { if (!spoken.has(id)) { spoken.add(id); if (over.opening) owesAgain(id, over.opening) } else if (!talk.begun.raised.has(id)) talk.raise(id, talk.now(), true) }
     if (over) { overAt = talk.now(); cut = over.rows }
     over = undefined
     if (all === undefined) return
@@ -181,5 +195,5 @@ export function openOwed(talk: Talking): OwedAnswers {
     for (const row of owedNow(true)) if (said.includes(talk.feelings.words(owedSaid([row])))) for (const its of [row.id, finishOf(row.agent, row.since)]) talk.raise(its, talk.now())
   }
   const voiceless = (id: number): void => { if (over?.id === id) over = undefined }
-  return { owedNow, toldIn, heardAlready, stillDone, owedSaid, isOldNews, tellsOwed, dropped, spokenOver, shutOver, saidWhole, voiceless }
+  return { owedNow, toldIn, heardAlready, stillDone, owedSaid, isOldNews, tellsOwed, opensWith, dropped, spokenOver, shutOver, saidWhole, voiceless }
 }
