@@ -179,6 +179,17 @@ describe('somebody wants a part of it kept', () => {
     await reads(asks(shop, 'Delete the old dishes from the menu?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true; takes = 1; sure = 0.99; model_()
     await say(words); expect(went().filter((one) => /delete/i.test(one))).toEqual([]); model = undefined; takes = undefined; await say('Yes.'); expect(went().filter((one) => /: delete/i.test(one))).toEqual([])
   })
+  // The reader had it for no answer, so the model asked in its own words, and the yes to that was asked about once more (2027-01-01).
+  it.each(['nobody', 'else'].flatMap((how) => [...EN.flatMap((more) => [`${more}.`, `Yes, ${more}.`]), ...VI.map((more) => `Ừ, ${more}.`)].map((words) => [words, how] as const)))('"%s", read as %s, where the model only talks: one question of code\'s, and one yes sends it', async (words, how) => {
+    const isVi = words.startsWith('Ừ'); await reads(asks(shop, isVi ? 'Xóa các món cũ trong thực đơn nhé?' : 'Delete the old dishes from the menu?', isVi ? ['Xóa đi', 'Giữ lại'] : ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true; takes = undefined; ways = how === 'else' ? { own: 0.01, else: 0.97 } : undefined
+    model = undefined; reply = 'So keep them, or delete them but not those?'; const part = words.replace(/[.]$/u, '').split(' ').slice(-2).join(' ')
+    const back = await say(words); expect(went()).toEqual([]); expect(back).toContain(part); expect(back).not.toContain(reply)
+    ways = undefined; const then = await say(isVi ? 'Ừ.' : 'Yes.'); expect(went()).toHaveLength(1); expect(went()[0]).toContain(part); expect(then).not.toMatch(/[?]/u)
+  })
+  it.each([['Which picture goes on top?', ['The harbor', 'The garden'], 'I want to keep the receipts.', 'All right'], ['Delete the old dishes from the menu?', ['Delete them', 'Keep them'], 'What should we keep?', "I'd delete them"]] as const)('to "%s" (%s), "%s" is no such answer: "%s"', async (question, options, words, says) => {
+    await reads(asks(shop, question, [...options], options[0] === 'Delete them' ? { yes: 0, no: 1 } : { yes: undefined, no: undefined })); isWeighty = true; takes = undefined; ways = { own: 0.01, else: 0.97 }; model = undefined; reply = 'All right.'
+    expect(await say(words)).toContain(says); expect(went()).toEqual([])
+  })
   it.each([['No map, please.', 'no map'], ['No map.', 'no map'], ['No prices, please.', 'no prices'], ['No, a map.', 'a map']])('"%s" is read back with its no', async (words, all) => {
     await reads(asks(shop, 'What goes on the last page?', ['A map', 'A photo'], { yes: undefined, no: undefined })); isWeighty = true; takes = undefined; ways = { own: 0.97 }; model = acts(async () => {})
     expect((await say(words)).toLowerCase()).toContain(all); expect(went()).toEqual([])
