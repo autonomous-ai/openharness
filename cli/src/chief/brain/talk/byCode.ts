@@ -509,10 +509,19 @@ export function openByCode(talk: Talking): ByCode {
     if (was === insteadOf(d, d.yes!, talk.nameOf(d.agent), tongueOf(d.spoken))) return talk.askSecond(turn, { key: keyOf(agents, words, d.id), agents, words, decision: d.id, option: d.yes! })
     return talk.asLimited(turn, d, sentences(was).at(-1)!.trim())
   }
+  /** [d] read back with the part that they named since it was last, when they did. */
+  const withPart = (turn: Answering, d: Decision): (() => Promise<void>) | undefined => {
+    const part = d.yes === undefined ? undefined : talk.stoodFor(d)
+    if (part === undefined) return undefined
+    const agents = [d.agent], words = withLimit(d.options[d.yes!]!, lowered(part))
+    return () => talk.askSecond(turn, { key: keyOf(agents, words, d.id), agents, words, decision: d.id })
+  }
   /** A yes to [d] behind something else, and what it takes cannot be taken back: it is read back as their yes to it, so the next one sends it and no third is needed. */
   const readBackOf = (turn: Answering, d: Decision, takes: ReturnType<typeof understood>): (() => Promise<void>) | undefined => {
     const held = talk.heldOf(d), offer = held?.stands?.offer
     if (offer?.instead && turn.isByName) return () => backToIts(turn, d, offer.words)
+    // What they named since it was read back goes with it: as it was, all would go.
+    const again = held && withPart(turn, d); if (again) return again
     if (held) return talk.asBefore(turn, d, '')
     if (typeof takes !== 'object' || !takes.sure || lastingIn(d, takes.option, talk.namesIn(turn.heard)) === undefined) return undefined
     const { option } = takes, words = d.options[option]!
@@ -871,7 +880,7 @@ export function openByCode(talk: Talking): ByCode {
     if (turn.stands.isPast) {
       const { isPast: _, ...stood } = turn.stands
       // What was said since names a part of it: it is read back with that, and not as it was.
-      const second_ = turn.second ?? turn.stands.second, of_ = stood.put?.of, d = second_ && of_ !== undefined ? talk.decisions.get(of_) : undefined, part = d && !isIdea(d) && d.yes !== undefined && isYes(rest) ? talk.stoodFor(d) : undefined
+      const second_ = turn.second ?? turn.stands.second, of_ = stood.put?.of ?? stood.offer?.decision ?? stood.asks, d = second_ && of_ !== undefined ? talk.decisions.get(of_) : undefined, part = d && !isIdea(d) && d.yes !== undefined && isYes(rest) ? talk.stoodFor(d) : undefined
       if (d && part !== undefined) {
         const { agents } = second_!, words = withLimit(d.options[d.yes!]!, lowered(part))
         Object.assign(turn, { second: undefined, put: undefined })

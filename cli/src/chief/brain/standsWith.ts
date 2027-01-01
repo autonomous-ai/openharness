@@ -33,11 +33,13 @@ export function standsWith(d: Asked, since: ReadonlyArray<{ heard: string; said:
   const of = ofIt(d), words: string[] = []
   for (const { heard, said } of since) {
     const one = behindAnswer(heard).trim().replace(/[\s.!…]+$/u, ''), stays = staysOf(heard, of)
-    if (stays === 'all' || wantsAll(heard)) { words.length = 0; continue }
-    if (!isMore(one) || isYesOrNo(heard) || isQuestion(heard) || within(one, of) || (stays === undefined && isOrder(one))) continue
+    // "Not all of them." and "Just the ski trip." name a part too.
+    const isPart = REMOVES.test(plain(of)) && (notThose(one, of) || limitsIt(one.replace(/^just (?=(?:the|those|these|my|our) )/iu, 'only ')))
+    if (!isPart && (stays === 'all' || wantsAll(heard))) { words.length = 0; continue }
+    if (!isPart && (!isMore(one) || isYesOrNo(heard) || isQuestion(heard) || within(one, of) || (stays === undefined && isOrder(one)))) continue
     // Where no rule knows it for a limit, Chief took it up in its own sentence, and not to have it said once more.
     const isNew = newIn(one, d), part = asPart(one, d, tongue)
-    if ((stays !== undefined || limitsIt(heard) || (REMOVES.test(plain(of)) && notThose(one)) || (isNew !== '' && !asksThemAgain(said) && shares(isNew, said))) && !words.some((had) => plain(had) === plain(part))) words.push(part)
+    if ((stays !== undefined || limitsIt(heard) || isPart || (isNew !== '' && !asksThemAgain(said) && shares(isNew, said))) && !words.some((had) => plain(had) === plain(part))) words.push(part)
   }
   return words.length ? words.join(', ') : undefined
 }
