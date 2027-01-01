@@ -10,7 +10,7 @@ export type Lasting = 'delete' | 'pay' | 'publish' | 'write' | 'access' | 'guard
 
 const THINGS = '(?:photos?|pictures?|images?|videos|files?|folders?|data|database|tables|records?|recordings?|history|backups?|accounts?|users?|customers?|messages?|mails?|emails?|drafts?|notes|documents?|posts?|pages?|sites?|website|branch(?:es)?|logs?|repo|repository|orders|everything|all of (?:it|them)|signs?|disk|drive|trash|bin|inbox)'
 /** "The photo from the front page" was read back every time (2027-01-01). Users, orders and posts on a page are more than a part of it, and what others see now or is gone for good is read back. */
-const SHOWN_THERE = '(?:photos?|pictures?|images?|videos) (?:from|in|on) (?:the|our|my|this|that) (?:(?!live|public|published|real|official)\\S+ )?(?:page|menu|screen|header|footer)(?= |$)(?! and )(?!.* (?:for good|for ever|forever|permanently)(?= |$))'
+const SHOWN_THERE = '(?:photos?|pictures?|images?|videos) (?:from|in|on) (?:the|our|my|this|that) (?:(?!live|public|published|real|official|facebook|instagram|shop|store|website|web)\\S+ )?(?:page|menu|screen|header|footer)(?= |$)(?! and )(?!.* (?:for good|for ever|forever|permanently|originals?|folders?|files?|backups?)(?= |$))'
 /** A part of a page, or of the code: that is an ordinary change. */
 const OF_THINGS = `(?: (?!(?:from|in|on|for|off|(?:and|but) (?:keep|leave|save)) )\\S+){0,4}? (?!${SHOWN_THERE})${THINGS}(?! (?:numbers?|titles?|names?|headers?|footers?|buttons?|links?|icons?|colou?rs?|from the (?:page|menu|list|screen|header|footer|home page)|in the (?:page|menu|header|footer)))`
 /** "Delete the code and the database", "the rows in the customers table": not only a part. */
