@@ -133,12 +133,12 @@ their own, Auto brings it to them (`other`). A question has 25 options at most.
 
 - **Their own model** (`decide/own.ts`) is asked in the words it was trained on, for one letter, once for each order of the options and all at once; the
   likeliest option by the mean of the logs is the pick. In front of the question stands what they decided before, as in recalling, though it was not taught with that.
-  It has five seconds, and nobody waits for it. Of 230 calls of one person that it had not seen it had 149 right, 143 without what they decided before, and what the agent proposes 132
-  ([training/README.md](../training/README.md#on-one-persons-calls)).
+  It has five seconds, and nobody waits for it. Of 502 calls of one person, in sessions it had not seen, it had 340 right, 328 without what they decided before, and what the agent proposes 305
+  ([training/README.md](../training/README.md#how-far-its-confidence-goes)).
 - **Recalling** (`decide/recall.ts`), from the first day, and wherever their own model is not there, not trained yet or slow: Chief's own model, asked the
   same with the 12 past calls most like it beside the question, of the same kind first and then by the words they share, and the last five of the same six hours: each a line
   with what its agent proposed, what they took and what they said (`beside`). Its pick is kept beside the other's (`recalled`), which tells every day which of the two is right more often.
-- **What the agent itself proposes** is the first fact in both, before all others, as it says more than any other: who goes by it alone has 132 of the 230
+- **What the agent itself proposes** is the first fact in both, before all others, as it says more than any other: who goes by it alone has 305 of the 502
   right. It is asked by itself (`decide/proposes.ts`): one word, and where that is not sure two thoughts with the options in opposite orders.
 - Its why is a call of its own after that, which is shown no past call. A pick of their own model has none: asked why, Chief says that it goes by what
   they chose before.

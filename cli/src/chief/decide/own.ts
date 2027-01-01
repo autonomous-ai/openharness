@@ -1,8 +1,8 @@
 /**
- * Chief's pick by a model of the person's own, that learned from their past calls (devices/harness-pro/training). Of 230 calls of one person that it had not
- * seen it had 149 right, and what the agent proposes 132 (28 to 11, p 0.01, 2027-01-01; training/README.md, "On one person's calls").
+ * Chief's pick by a model of the person's own, that learned from their past calls (devices/harness-pro/training). Of 502 calls of one person, in sessions it had not
+ * seen, it had 340 right, and what the agent proposes 305 (68 to 33, p 0.001, 2027-01-01; training/README.md, "How far its confidence goes").
  *
- * It is asked in the words it was trained on, with what they had decided before in front, as recalling has it (recall.ts `beside`): without that it had 143. It is not taught with it. One letter
+ * It is asked in the words it was trained on, with what they had decided before in front, as recalling has it (recall.ts `beside`): without that it had 328. It is not taught with it. One letter
  * comes back. A letter may be likely for its place, so every order of the options, and of the one that is ours behind them (`OWN_WAY`), goes in the one request, and what counts is the mean of the
  * logs. Nobody waits for it: where it is not there, is slow or makes no sense, recalling's pick stands.
  */
