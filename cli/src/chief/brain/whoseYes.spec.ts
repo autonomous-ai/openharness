@@ -1,4 +1,5 @@
 /** Words that name one agent are never the answer to another one's question, and a yes to what Chief has said back goes to the question that it said back. Made-up words only. */
+import { wantsItReadBack } from './heard.js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
@@ -232,6 +233,19 @@ describe('a yes is to what Chief said last', () => {
     expect(await say(heard)).toMatch(/Oven: bake two trays of rolls\?$/i)
     takes = undefined; await say('Yes.'); expect(went()).toEqual([expect.stringMatching(/^Oven: Bake two trays of rolls/)])
   })
+  // "Could you read me both parts together before I decide?" was taken for "wait", and they heard "Nothing sent." (2027-01-01).
+  it.each(['Could you read me both parts together before I decide?', 'Read me both before I say yes.', 'Can you read it back to me first?', 'Please read them again before I answer.', 'Say the whole thing once more before I decide.', 'Đọc lại cho anh cả hai đã.', 'Đọc lại hết cho mình nghe trước khi quyết.', 'Let me hear both again.', 'I want to hear it again before I say yes.', 'Đọc lại đi.'])('"%s" has what was read back read again, whole, and it stands', async (heard) => {
+    model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: 'Delete the old recipes.', words: talk.turn()!.heard })
+    const asked = await say('Tell Oven to delete the old recipes.'); expect(await say(heard)).toBe(asked); expect(went()).toEqual([])
+    await say('Yes.'); expect(went()).toEqual([expect.stringMatching(/^Oven: Delete the old recipes/)])
+  })
+  it.each(['Could you read me both parts together before I decide?', 'Read me both before I say yes.', 'Wait, read that back to me.', 'Đọc lại cho anh cả hai đã.'])('"%s" with two agents in it: both are read again, and the yes sends both', async (heard) => {
+    model = async () => { const turn = talk.turn(); if (turn) await delivery.tell(turn, { agents: [oven.id, mill.id], message: 'Ask Oven to delete the old recipes, and Mill to delete the old map.', words: turn.heard }) }
+    const asked = await say('Tell Oven to delete the old recipes, and tell Mill to delete the old map.'); expect(asked).toMatch(/Oven.*recipes.*Mill.*map\?$/)
+    expect(await say(heard)).toBe(asked); expect(went()).toEqual([])
+    await say('Yes.'); expect(went().sort()).toEqual([expect.stringMatching(/^Mill: Delete the old map/i), expect.stringMatching(/^Oven: Delete the old recipes/i)])
+  })
+  it.each(['Say it.', 'Say that.', 'Say it, please.', 'No, say it at one.', 'Say it to Garden.', 'Send both.', 'No, say that to them.', 'Read it to Garden.'])('"%s" asks for no such thing', (heard) => expect(wantsItReadBack(heard)).toBe(false))
   it('so it is with what cannot be taken back, and its yes', async () => {
     model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: 'Delete the old recipes.', words: talk.turn()!.heard })
     const asked = await say('Tell Oven to delete the old recipes.'); expect(asked).toMatch(/delete the old recipes\?$/)

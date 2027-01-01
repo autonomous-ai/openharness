@@ -1223,6 +1223,15 @@ const WHAT_TOLD = new RegExp(`^(?:so |and |ok |okay )*(?:${[
   '(?:(?:em|chief|mình) )?(?:(?:đã|vừa|mới) )*(?:gửi|báo|nhắn|chuyển|nói|bảo|dặn)(?: (?:là|những))? gì (?:với|cho|tới|đến) nó(?: (?:rồi|vậy|thế|đấy|đó|nhỉ|hả))*',
   '(?:(?:em|chief|mình) )?(?:(?:đã|vừa|mới) )*(?:gửi|báo|nhắn|nói với|bảo|dặn)(?: cho)? nó (?:(?:làm|những|là) )?gì (?:rồi|vậy|thế|đấy|đó|nhỉ|hả)(?: (?:rồi|vậy|thế|đấy|đó|nhỉ|hả))*',
 ].join('|')})$`, 'u')
+const WHAT_EACH = new RegExp(`^(?:so |and |ok |okay )*(?:${[
+  'what (?:exactly )?(?:went|was (?:sent|told)|did (?:you|i|we) (?:just )?(?:tell|say|send|ask|pass))(?: (?:out|on))?(?: to)? (?:each(?: one)?(?: of them)?|both(?: of them)?|all of them|every one of them|them each|who)(?: (?:exactly|just now|then))*',
+  'what (?:exactly )?did (?:each(?: one)?(?: of them)?|both(?: of them)?|they each|all of them) (?:get|receive|hear)(?: (?:exactly|from (?:you|me)))*',
+  'who (?:got|was told|heard) what(?: exactly)?',
+  '(?:(?:em|chief|mình) )?(?:(?:đã|vừa|mới) )*(?:gửi|báo|nhắn|chuyển|nói|bảo|dặn) (?:những )?gì (?:với|cho|tới|đến) (?:từng|mỗi|cả hai) (?:bên|đứa|nó|agent)(?: (?:rồi|vậy|thế|đấy|đó|nhỉ|hả))*',
+  '(?:từng|mỗi|cả hai) (?:bên|đứa|nó|agent)(?: (?:đã|được))* nhận (?:được )?(?:những )?gì(?: (?:rồi|vậy|thế|đấy|đó|nhỉ|hả))*',
+].join('|')})$`, 'u')
+/** They ask what each of those got that they had something told to: who got nothing is named in the answer. */
+export const asksWhatEach = (text: string): boolean => WHAT_EACH.test(plain(text))
 const TO_HEAR = /^(?:(?:ok|okay|so|and|yes|please|can you|could you) )*(?:(?:read|tell|give) (?:me|us)(?: out)? (?:\p{L}+ ){1,4}(?:question|questions)|read (?:out )?(?:\p{L}+ ){1,4}(?:question|questions)(?: (?:to|for) me)?|what (?:does|do|is|are) (?:\p{L}+ ){1,3}(?:need|want|ask|asking|waiting for)(?: (?:from|of|for) me| me)?)(?: (?:please|again|now))*$|^(?:đọc|nói)(?: (?:cho|giúp) \p{L}+)? câu hỏi (?:của )?(?:\p{L}+ ?){1,3}$|^(?:\p{L}+ ){1,3}(?:đang )?(?:hỏi|cần)(?: \p{L}+)? gì(?: (?:vậy|thế|đấy|đó|nhỉ|hả))*$/u
 /** They ask for the question of an agent itself: it is read to them, and what Chief would do is said once they ask that. */
 export const asksToHear = (text: string): boolean => TO_HEAR.test(plain(text))
@@ -1523,6 +1532,11 @@ const AGAIN = new RegExp(`^${led(['joins', 'calls', 'okays', 'stops'], 'excuse m
 const WHAT_WAS_ASKED = new RegExp(`^${led(['joins', 'calls', 'okays', 'stops'], 'excuse me|oh|well')}(?:what did you (?:just )?want(?: (?:to know|to ask|from me|me to (?:say|answer)))?|(?:tell|ask|told|to) (?:who|whom|which one)(?: (?:what|again|exactly))?|(?:who|which one|which|whom)(?: (?:was|is) (?:it|that|this)(?: (?:for|to|again|about))?)?|tell (?:them|it|him|her) what|(?:em |chief )?(?:vừa |mới )?(?:nãy )?(?:hỏi|nói|nhắn|bảo) (?:gì|cái gì|ai|cho ai|đứa nào|cái nào)(?: (?:vậy|thế|đó|cơ|nhỉ|ạ))*|(?:cái|đứa|ai|con) nào(?: (?:vậy|thế|đó|cơ|nhỉ|ạ))*|ai (?:vậy|thế|cơ))$`, 'u')
 /** They ask what Chief has just asked them, or of whom that was: "Tell who?" It is for where Chief had offered something, and tells nothing anywhere else. */
 export const asksWhatAsked = (words: string): boolean => asksAgain(words) || WHAT_WAS_ASKED.test(plain(words))
+const IT_ALL = '(?:it|that|them|this|those|these|both|all|everything|the (?:whole|two|both|parts?|orders?|messages?))'
+const READ_IT = new RegExp(`^(?:(?:wait|ok|okay|sorry|well|and|so|hold on|please|chief|khoan|đợi đã|ừ|à) )*(?:(?:(?:could|can|would|will) you )?(?:please )?(?:read|say|repeat|go over|run through) (?:back )?(?:(?:to )?me )?(?:back )?${IT_ALL}|(?:let me|can i|could i|i (?:want|need|d like) to) hear ${IT_ALL}|(?:em |chief )?đọc lại(?= (?:đi|đã|nhé|nha)$)|(?:em |chief )?đọc (?:lại )?(?:cho )?(?:anh |chị |em |mình |tôi )?(?:nghe )?(?:lại )?(?:cả|hết|toàn bộ|hai|nó|cái đó|lời đó|tin đó))(?= |$)(.*)$`, 'u')
+const OF_READING = /^(?:both|all|of|it|that|them|the|two|whole|parts?|orders?|messages?|thing|things|together|again|back|to|me|once|more|please|before|until|so|i|we|can|decide|say|yes|answer|agree|choose|confirm|send|it|goes|go|you|in|full|first|aloud|out|loud|cho|anh|chị|em|mình|tôi|nghe|lại|đã|trước|khi|quyết|định|trả|lời|gửi|hai|cả|phần|cái|việc|nhé|nha|đi|với|một|lần|nữa|hết|rồi|để)$/u
+/** "Could you read me both parts together before I decide?", to what was read back: no "wait", and nothing but that (2027-01-01). */
+export const wantsItReadBack = (words: string): boolean => { if (/^(?:please )?(?:say|nói) (?:it|that|this|đi|nó)(?: please| nhé| ạ)?$/u.test(plain(words))) return false; const rest = READ_IT.exec(plain(words))?.[1]; return rest !== undefined && rest.split(' ').every((word) => word === '' || OF_READING.test(word)) }
 /** The asking, and nothing that is asked: these, the name of who asks, and the words that every question has. */
 const OF_ASKING = new Set(content('ask asks asked asking question want wants tell decide answer again agent thing exactly hỏi câu muốn biết ai thế vậy cơ nhỉ'))
 const NAMES_ASKING = has('asks?|asked|asking|questions?|wants?|wanted|decide|hỏi|muốn'), WHAT_OR_WHO = has('what|who|whom|which|gì|ai|nào'), ASKS_MORE = has('why|how|when|where|sao|khi nào|bao giờ|lúc nào|thế nào')

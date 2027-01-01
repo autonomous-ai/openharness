@@ -35,6 +35,8 @@ let voices: number, thinksMs: number, whom: ((its: Overheard) => Promise<number>
 let judged: Array<{ asked: string; said: string }>, judgesMs: number
 /** What a second reader makes of their words (reads.ts), and what was put to it. Left out: there is none. */
 let reads: ((asked: Heard) => Promise<Reading | undefined>) | undefined, putTo: string[][] = []
+/** What the judge takes for a claim beside what it always does (claims.ts). */
+let claimed: (one: string) => boolean = () => false
 /** What was asked while it is quiet, whether that is over (quietOver.ts), and what comes of it. */
 let quietly: OnQuiet[], isOver: (said: OnQuiet) => Promise<boolean>
 /** Another app has the computer's microphone. */
@@ -51,7 +53,7 @@ const start = async (book = new Book(dir), lasts: Delivery['lasts'] = async ({ c
   /** It thinks so long before it calls a tool or says a word; who goes on meanwhile cuts that off. */
   const thinks = (signal?: AbortSignal): Promise<void> => new Promise((done, failed) => { setTimeout(done, thinksMs); signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))) })
   const session: Session = { ask: async (text, options) => { if (thinksMs) await thinks(options?.signal); return await answers(text, options) }, close: async () => {} }
-  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), ...(still && { still }), ...(reads && { reads }), isQuietOver: async (said) => { quietly.push(said); return await isOver(said) }, through: readsHalf(halves), claims: readsSent((one, said) => /^(?:Okay|I will do that)\.$/.test(one) || (one === 'It is fine.' && said.startsWith('tell '))), isDone: async (one) => { judged.push(one); if (judgesMs) await new Promise((done) => { setTimeout(done, judgesMs) }); return !/did not|waiting/.test(one.said) }, isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
+  talk = openTalk({ book, reader, decisions, notes, delivery, devices, session, log: () => {}, trace, isUrgent: (d) => isUrgent(d, (id) => reader.agent(id), Date.now()), ...(whom && { whom }), ...(still && { still }), ...(reads && { reads }), isQuietOver: async (said) => { quietly.push(said); return await isOver(said) }, through: readsHalf(halves), claims: readsSent((one, said) => claimed(one) || /^(?:Okay|I will do that)\.$/.test(one) || (one === 'It is fine.' && said.startsWith('tell '))), isDone: async (one) => { judged.push(one); if (judgesMs) await new Promise((done) => { setTimeout(done, judgesMs) }); return !/did not|waiting/.test(one.said) }, isMicHeld: async () => isMicHeld, watchMic: (told) => { mics.add(told); return () => { mics.delete(told) } } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -175,7 +177,7 @@ const last = (): string => devices.clips.at(-1)?.text ?? ''
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
   judged = []; judgesMs = 0
-  quietly = []; isOver = async () => false
+  quietly = []; isOver = async () => false; claimed = () => false
   dir = folder()
   reader = new FakeReader()
   devices = new FakeDevices()
@@ -434,6 +436,13 @@ describe('an agent takes two or three seconds to take their word', () => {
     expect(devices.clips).toHaveLength(clips)
     took(true); await pass(50)
     expect(last()).toMatch(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\. (?:Sent to [^!]+!|(?:Told|Asked) [^:]+: [^.]+\.|Done, it is with [^.]+\.|It is with [^.]+ now\.|[^.?!]+, sent to [^.]+\.)$/)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('asked about it meanwhile, nobody says that nothing went', async () => {
+    const [d] = await there('Beta'), who = reader.agent(d!.agent)!.name; talk.line({ touch: 'next', decision: d!.id }); await pass(50)
+    talk.line({ heard: { id: 'theirs', text: 'yes, do it' } }); await pass(400); claimed = () => true
+    mind = async () => `<say>Nothing went to ${who}.</say>`
+    for (const words of [`How is ${who} doing with that?`, `What did you tell ${who}?`]) expect(await say(words)).not.toMatch(/Nothing (?:went|was sent)/)
     expect(devices.sends).toHaveLength(1)
   })
   it('one that did not get there is told as that', async () => {
@@ -1075,6 +1084,12 @@ describe('what they asked for aloud they take back aloud', () => {
     ends(); talk.line({ over: 'silence' })
     await pass(2 * 60_000)
     expect(devices.clips.some(({ about }) => about === d.id)).toBe(true)
+  })
+  // "Back on, and listening." was struck three times as done by nobody, and they heard "I cannot do that yet." (2027-01-01).
+  it('and that it is back is so, whatever the judge makes of it', async () => {
+    await quiet(); claimed = (one) => one.startsWith('Back on')
+    isOver = async () => true; mind = say_('Back on, and listening.')
+    talk.line({ touch: 'talk' }); expect(await say('You can talk again.')).toContain('Back on, and listening.'); expect(asked).toHaveLength(1)
   })
   // "She has gone, we can go on." got silence, as the judge took it for somebody else's (2026-12-31).
   it('words that end it are for Chief, whatever the judge makes of them, and it is not asked', async () => {

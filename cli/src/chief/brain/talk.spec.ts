@@ -2142,6 +2142,15 @@ describe('it begins to speak with its first sentence', () => {
     expect(plain).toEqual([true, false])
   })
 
+  it('looked up further, it is asked their question again, with what they ordered of late', async () => {
+    mind = async () => { await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Start the show at seven thirty.', words: 'Tell Docs to start the show at seven thirty.' }); return '' }
+    hear('Tell Docs to start the show at seven thirty.'); await devices.says()
+    reader.write(docs, 'agent', 'The doors open late today.')
+    const texts: string[] = []; mind = (text) => { texts.push(text); return texts.length === 1 ? 'Nobody has said when you open.' : 'The show starts at seven thirty.' }
+    hear('When do we open the doors?'); expect((await devices.says()).text).toMatch(/seven thirty\.$/)
+    expect(texts[1]).toContain('They asked: "When do we open the doors?"'); expect(texts[1]).toMatch(/they had Chief tell Docs: "Start the show at seven thirty\."/)
+  })
+
   // The model looked it up itself: a call to it for the words to look for, and another behind them, 3.9 and 4.4 s of silence in the middle of its answer (2026-12-31).
   it.each([['at once, where that is of these days', 1, 0], ['once more with no tool, where it is older', 9, 1]])('a bare "Why?" is answered from what was written of what they had just heard, %s', async (_when, days, looks) => {
     const { now } = reader as unknown as { now: () => number }

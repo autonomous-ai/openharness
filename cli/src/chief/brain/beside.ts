@@ -30,6 +30,8 @@ const NAMES_NOTHING = new Set(content('done ready finished works working working
 const SAYING = new Set(content('say says saying said tell telling told ask asking asked mean means meant know knows think thinks'))
 const CALLED_SO = /(?:^| )(?:the|that|this|your|my|our) (\p{L}+)(?= \p{L})/gu
 /** "Is that important?", "did it restart?": of what was just spoken of, whatever else has that one word. */
+/** They ask on from what they have just heard. */
+const FROM_BEFORE = /^(?:(?:and(?! (?:when|where|who|why|how|what|which|is|are|was|were|do|does|did|will|can|has|have) (?!about))|what about|how about|còn|thế còn) )|(?:^| )(?:they|them|their|theirs|họ|tụi nó)(?= |$)/u
 const OF_IT = /(?:^| )(?:it|its|that|this|those|these|nó|(?:cái|vụ|việc) (?:đó|này))(?= |$)/u
 
 /** What [heard] names, without the words that name nothing by themselves. */
@@ -126,8 +128,9 @@ export async function askedBy(reader: Reader, id: string, { nameOf }: { nameOf: 
 /** Where none of that tells it: what was written of it at any time, and the newest of the agents it is about, without what they were [given] already. The model called
  *  a tool for this, and each time that was a round of its own: 0.7 to 3 s, for a look of 0.1 s (2026-12-31). [isAll]: there is no more to be found by other words. */
 export async function further(reader: Reader, heard: string, { nameOf, before = '', given, of = [] }: Beside & { given: readonly string[]; /** Whom the two are talking of, where neither names one. */ of?: readonly string[] }): Promise<{ lines: string[]; isAll: boolean }> {
-  const { words } = wordsFor(heard, before), all = theirs(reader), near = words.join(' ')
-  const spoken = [heard, before].map((said) => mentioned(reader.agents(), said).map(({ agent }) => agent.id)), ids = spoken.find((some) => some.length) ?? of
+  const { words, isNamed } = wordsFor(heard, before), all = theirs(reader), near = words.join(' ')
+  // Who was named in the line before is of this only where they ask on from it: "When are we going on air?" got the last message to Shop (2027-01-01).
+  const spoken = [heard, ...(!isNamed || OF_IT.test(plain(heard)) || FROM_BEFORE.test(plain(heard)) ? [before] : [])].map((said) => mentioned(reader.agents(), said).map(({ agent }) => agent.id)), ids = spoken.find((some) => some.length) ?? of
   const agents = (of.length ? reader.agents() : all).filter(({ id }) => ids.includes(id)).slice(0, ABOUT)
   const [found, read] = await Promise.all([
     words.length ? reader.search(near, { agents: all.map(({ id }) => id), by: ['person', 'agent'], limit: SHOWN * 4 }) : [],

@@ -13,7 +13,7 @@ import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string, docs: ChiefAgent
-let slow: Promise<void> | undefined
+let slow: Promise<void> | undefined, shown = ''
 let voices: number, mind: () => string | Promise<string>, delivery: Delivery, odds: number | undefined
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 const say = async (text: string): Promise<string> => {
@@ -32,7 +32,7 @@ beforeEach(async () => {
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
   talk = openTalk({
     book, reader, decisions, notes, devices, log: () => {}, whom: async () => odds, delivery: (delivery = openDelivery({ reader, decisions, devices, fits: async ({ message, said }) => (await slow, /fence|hàng rào/.test(message) && !/fence|hàng rào/.test(said) ? 'more' : 'so') })),
-    session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: await mind(), tokens: 1, run: { out: '', ms: 1 } })), close: async () => {} },
+    session: { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => { shown += text; return { text: await mind(), tokens: 1, run: { out: '', ms: 1 } } }), close: async () => {} },
   })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
@@ -328,7 +328,7 @@ describe.each(['en', 'vi'] as const)('what they ask of it later is answered from
   })
   it('and an agent that was told nothing has none', async () => {
     await say(ORDER[tongue])
-    expect(await say(tongue === 'en' ? 'what did you tell Site?' : 'em nói gì với Site rồi?')).toBe(tongue === 'en' ? 'Nothing was sent lately.' : 'Gần đây chưa gửi gì.')
+    expect(await say(tongue === 'en' ? 'what did you tell Site?' : 'em nói gì với Site rồi?')).toBe(tongue === 'en' ? 'Nothing went to Site.' : 'Chưa gửi gì cho Site.')
   })
 })
 describe('what went, as they ask for it', () => {
@@ -364,6 +364,67 @@ describe('what went, as they ask for it', () => {
     expect(await say('Get Docs to draft a sign for the picnic.')).toMatch(/^I didn't send "/)
     expect(devices.sends).toHaveLength(n)
     expect(await say('What did you just tell Docs?')).toBe('That did not go to Docs. Say it again, and I will send it.')
+  })
+})
+
+describe('what each of them got', () => {
+  const ORDER = 'I want Docs to print the map, and Site to write the intro.'
+  const order = async (...to: Array<[string, string]>): Promise<void> => {
+    mind = async () => { for (const [agent, message] of to) await delivery.tell(talk.turn()!, { agents: [agent], message, words: message.slice(0, -1).toLowerCase() }); return '<say></say>' }
+    await say(ORDER)
+    expect(devices.sends).toHaveLength(to.length)
+    mind = () => '<say>[calm] Docs was told to print the map, and Site was asked to confirm first.</say>'
+  }
+  it('is told of each', async () => {
+    await order(['Docs', 'Print the map.'], ['Site', 'Write the intro.'])
+    expect(await say('What exactly went to each of them?')).toBe('I told Docs to print the map, and Site to write the intro.')
+  })
+  // Of the two one had it. The other was told of as asked, where nothing had gone to it (2027-01-01).
+  it.each(['What exactly went to each of them?', 'What did each of them get?', 'Who got what?'])('"%s", and one of the two got nothing', async (asks) => {
+    await order(['Docs', 'Print the map.'])
+    expect(await say(asks)).toBe('I told Docs to print the map. Nothing went to Site yet.')
+  })
+  it('and the model is told who got nothing of it, whatever they ask of it', async () => {
+    await order(['Docs', 'Print the map.'])
+    shown = ''; await say('Did you send anything else today?')
+    expect(shown).toContain('Of this nothing went to Site.')
+    expect(shown).toContain('Nothing has gone to Site of "I want Docs to print the map, and Site to write the intro.": it was neither told nor asked.')
+    shown = ''; await say('How far is Docs with the map?')
+    expect(shown).not.toContain('it was neither told nor asked')
+  })
+  it('and of two that both had it nothing of the kind is said to the model', async () => {
+    await order(['Docs', 'Print the map.'], ['Site', 'Write the intro.'])
+    shown = ''; await say('Did you send anything else today?')
+    expect(shown).not.toMatch(/othing (?:went|has gone) to/)
+  })
+  it('and all that went to one of them since, in its order', async () => {
+    await order(['Docs', 'Print the map.'], ['Site', 'Write the intro.'])
+    mind = async () => { await delivery.tell(talk.turn()!, { agents: ['Docs'], message: 'Fold the cards.', words: 'fold the cards' }); return '<say></say>' }
+    await say('Get Docs to fold the cards.'); expect(devices.sends).toHaveLength(3); mind = () => '<say>[calm] All of it went.</say>'
+    expect(await say('What exactly went to each of them?')).toMatch(/Docs to print the map.*Docs to fold the cards.*Site to write the intro/)
+  })
+  it('and where another one got something since, the model tells whom they mean', async () => {
+    reader.add('Shop')
+    await order(['Docs', 'Print the map.'], ['Site', 'Write the intro.'])
+    mind = async () => { await delivery.tell(talk.turn()!, { agents: ['Shop'], message: 'Fold the cards.', words: 'fold the cards' }); return '<say></say>' }
+    await say('Get Shop to fold the cards.'); expect(devices.sends).toHaveLength(3); mind = () => '<say>[calm] All of it went.</say>'
+    shown = ''; await say('What exactly went to each of them?')
+    expect(shown).not.toBe('')
+  })
+  it('and of one that they wrote to by hand since it is not said that nothing went there', async () => {
+    await say('Tell Docs to print the map, and Site to write the intro.')
+    const went = await say('What exactly went to each of them?')
+    Object.assign(reader.agents().find(({ name }) => name === 'Site')!, { personAt: new Date(Date.now() + 1_000).toISOString() })
+    expect([went, await say('What exactly went to each of them?')]).toEqual([expect.stringContaining('Nothing went to Docs and Site yet'), expect.not.stringContaining('Nothing went to Site')])
+  })
+  it('and who was only spoken of in an order is none of them', async () => {
+    await say('Tell Docs to print the map.'); await say('Tell Docs that Site is late.')
+    shown = ''; await say('What did you tell them today?')
+    expect(shown).not.toMatch(/othing (?:went|has gone) to/)
+  })
+  it('and in their own tongue', async () => {
+    await order(['Docs', 'Print the map.'])
+    expect(await say('Gửi gì cho từng bên vậy?')).toMatch(/^Đã nhắn Docs.* Chưa gửi gì cho Site\.$/)
   })
 })
 

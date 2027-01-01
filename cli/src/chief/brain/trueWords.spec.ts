@@ -6,8 +6,9 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, readsSent } from './testing/fakes.js'
-import { givesView, hasItNow, tellsWhatWent, type Went, settlesOn } from './trueWords.js'
+import { orderedOf, lastForSeveral, fellOf, givesView, hasItNow, isBack, leftToJudge, tellsNotWent, tellsWhatWent, type Went, settlesOn } from './trueWords.js'
 
+const isQuote = (left: string): boolean => / says /.test(left)
 const AT = new Date(2027, 0, 1, 10, 5).getTime(), TICKETS = ['One family ticket covering five guests.', 'A wristband per guest.']
 const went = (who: string, words: string, after = 0, isThere = true): Went => ({ who, went: words, at: AT + after * 60_000, ago: 5 * 60_000, isThere })
 const WENT = [went('Docs', 'Make the booklet eight pages, not ten.'), went('Site', 'Paint the sign red.', 1)], OF_BOOKLET = 'What did you tell Docs about the booklet?'
@@ -149,4 +150,68 @@ describe('a sentence that settles an open question sounds as if its agent had it
   const OPTIONS = ['The tall ladder', 'The dice close up', 'Ảnh cận hoa lan']
   it.each(['The dice close up it is.', 'The dice it is!', 'Going with the dice.', "We'll go with the tall ladder.", 'Okay, the dice.', 'The ladder, then.', 'Great, the tall ladder then.', 'Vậy là ảnh hoa lan.', 'Chốt ảnh cận hoa lan.', 'Được, ảnh hoa lan nhé.'])('"%s"', (one) => { expect(settlesOn(one, OPTIONS)).toBe(true) })
   it.each(['The dice close up is sharper.', 'The dice, then?', 'The dice close up.', 'Tomorrow it is.', 'Okay.', 'It is the ladder that costs more.', 'Window asks about the dice.', 'Then it waits for you.', 'Ảnh hoa lan nét hơn.'])('not "%s"', (one) => { expect(settlesOn(one, OPTIONS)).toBe(false) })
+})
+
+describe('what did not go, told as it is', () => {
+  const ALL = ['Docs', 'Site', 'Lamp'], sent = [went('Docs', 'Make the booklet eight pages, not ten.'), { ...went('Site', 'Paint the sign red.', 1, false), isLost: true as const }]
+  it.each([['Does Site have it?', 'The order never reached it.'], ['Does Site have it?', 'No, it never reached Site.'], ['Is the sign red yet?', "It didn't go through to Site."], ['What did you tell Lamp?', 'Nothing went to Lamp.'], ['Is the sign red yet?', 'The order never reached it.'],
+    ['Site nhận chưa?', 'Lời đó chưa tới Site.'], ['Lamp nhận chưa?', 'Chưa gửi gì cho Lamp.']])('"%s" "%s" is so', (heard, one) => expect(tellsNotWent(one, heard, sent, ALL)).toBe(true))
+  it.each([['Does Docs have it?', 'The order never reached it.'], ['Does Docs have it?', 'Nothing went to Docs.'], ['Does Site have it?', 'It never reached Site, so I told Lamp.'], ['Does Site have it?', 'It never reached Site and Docs.'], ['Does Site have it?', 'It reached Site.'], ['Does Site have it?', 'I told Site.']])('"%s" "%s" goes to the judge', (heard, one) => expect(tellsNotWent(one, heard, sent, ALL)).toBe(false))
+  it.each([['Does Site have it?', 'Sorry, it never reached Site.'], ['What did you tell Lamp?', "I haven't told Lamp anything."], ['Lamp biết chưa?', 'Chưa nói gì với Lamp.'], ['Does Site have it?', 'It did not make it to Site.']])('"%s" "%s" is so too', (heard, one) => expect(tellsNotWent(one, heard, sent, ALL)).toBe(true))
+  it.each(['Lamp did not go live.', 'Lamp has not sent the report.', 'Lamp never got the crates.', 'Lamp did not get paid.', 'Lamp chưa gửi báo cáo.', 'Lamp chưa nhận tiền.', 'The newsletter never went out.', 'The payment never went through.', 'I have sent it again since it never reached Site.', 'It never reached Site because I deleted it.', 'It never reached Site yet I sent it again.', 'It never went out (I deleted it).', 'The order that never reached it is done now.'])('"%s" is of something else, or says more', (one) => expect(tellsNotWent(one, 'How is Site doing?', sent, ALL)).toBe(false))
+  it('of two that went to one agent, the one they ask about counts', () => {
+    const two = [went('Site', 'Print the new map.'), { ...went('Site', 'Order the lamps.', 1, false), isLost: true as const }]
+    expect([['Is the new map printed yet?', 'The order never reached it.'], ['Is the new map printed yet?', 'Site never got it.'], ['How is Site?', 'Site never got it.'], ['Did Site order the lamps?', 'The order never reached it.']].map(([heard, one]) => tellsNotWent(one!, heard!, two, ALL))).toEqual([false, false, false, true])
+  })
+  it.each([["Did Lamp's newsletter go out?", 'No, it never went out.'], ['Did the payment on Lamp go through?', "No, it didn't go through."], ['Has Lamp sent the report?', 'No, it was never sent.'], ['Did Lamp get the file from Site?', 'Lamp never got it.']])('"%s" "%s" may be of a thing, where nothing was sent', (heard, one) => expect(tellsNotWent(one, heard, sent, ALL)).toBe(false))
+  it('what stands beside it is judged alone', () => {
+    const fell = [{ who: 'Lamp', heard: 'Ask Site to publish the map and Lamp to publish the muffin menu.' }], isSo = (near: string, heard: string) => (part: string): boolean => tellsNotWent(part, heard, sent, ALL, [], { near, fell })
+    const one = 'Lamp says the draft is ready, but nothing was published — the order never reached it.'
+    expect(leftToJudge(one, isSo(one, 'What happened to the muffin menu?'), isQuote)).toBe('Lamp says the draft is ready')
+    expect(leftToJudge(one, isSo(one, 'What happened to the crates?'), isQuote)).toBe(one)
+    expect(leftToJudge('The order never reached Lamp.', isSo('', 'Is the muffin menu out?'), isQuote)).toBe('')
+  })
+  it('and half of it that says nothing by itself is judged with the rest', () => {
+    for (const one of ['Site did, nothing went to Lamp.', 'To Site, yes, but nothing went to Lamp.', 'Nothing was deleted, and nothing went to Lamp.']) expect(leftToJudge(one, (part) => part.includes('to Lamp'), isQuote), one).toBe(one)
+  })
+  it('a lost one tells nothing of another that they ask about', () => {
+    const lost = [{ who: 'Lamp', went: 'Order the lids.', at: AT, ago: 1_000, isThere: false, isLost: true as const }]
+    expect(tellsNotWent('Lamp never got it.', 'So where does Lamp stand with the map?', lost, ALL, ['Lamp'])).toBe(false)
+    expect(tellsNotWent('Lamp never got it.', 'Did that reach Lamp?', lost, ALL, ['Lamp'])).toBe(true)
+  })
+  it.each([
+    ['Tell Lamp to print the map that Site made.', ['Lamp']], ['Tell Site that Lamp is printing the map.', ['Site']], ['Ask Lamp whether Site is done.', ['Lamp']], ['Tell Site to clean the lamp.', ['Site']], ['Nhắn Site là Lamp đang in bản đồ.', ['Site']],
+    ...['Tell Site to ask Lamp for the map.', 'Tell Site Lamp is printing the map.', 'Tell Site to let Lamp know when it is done.', 'Tell Site I will tell Lamp myself.', 'Tell Site to get the lamp ready.', 'Tell Site I want Lamp to print it first.', 'Tell Site not to tell Lamp.',
+      'Tell Site to send it to Docs and Lamp to read.', 'Nhắn Site gửi bản đồ cho Lamp.', 'Nhắn Site Lamp đang in bản đồ.', 'Nhắn Site bảo Lamp in bản đồ.', 'Bảo Site hỏi Lamp về bản đồ.'].map((heard) => [heard, ['Site']] as [string, string[]]),
+    ['Ask Lamp to print the map and Site to fold it.', ['Lamp', 'Site']], ['Could you please tell Lamp, Site and Docs to stop at five?', ['Docs', 'Lamp', 'Site']], ['Tell Lamp to wait. Tell Site to go on.', ['Lamp', 'Site']],
+    ['Tell Lamp and Site to close at five.', ['Lamp', 'Site']], ['Tell Lamp to wait, and ask Site to go on.', ['Lamp', 'Site']], ['I want Lamp to print it, and Site to fold it.', ['Lamp', 'Site']], ['Bảo Lamp in bản đồ và bảo Site gấp lại.', ['Lamp', 'Site']],
+  ])('"%s" is for %s', (heard, who) => { expect(orderedOf(heard, ALL).sort()).toEqual(who) })
+  it('the longer name is not the shorter one', () => { expect(orderedOf('Tell Lamp Two to print the map.', ['Lamp', 'Lamp Two'])).toEqual(['Lamp Two']) })
+  it('nor did one that had gone before, in the same words', () => {
+    const t = new Date(AT).toISOString(), later = new Date(AT + 60_000).toISOString(), heard = 'Tell Lamp to print the map.'
+    expect(fellOf([{ t, heard, said: '', sent: [{ agent: 'Lamp', ok: true, went: 'Print the map.' }] }, { t: later, heard, said: '' }] as never, (id) => id, ALL, AT + 120_000)).toEqual([])
+  })
+  it.each([
+    ['Lamp never got it.', 'So where does Lamp stand with the map?', 'Tell Lamp to print the map.', ['Lamp'], false], ['Lamp never got it.', 'So where does Lamp stand with the map?', 'Tell Lamp to print the map.', [], true],
+    ['No, it never went out.', 'Did the sign from Site go out to the printer?', 'Tell Site to paint the sign.', [], false], ['It was never sent.', 'Is the sign at Site sent to the printer?', 'Tell Site to paint the sign.', [], false],
+  ])('"%s" to "%s", with "%s" gone nowhere', (one, heard, order, ever, isSo) => {
+    expect(tellsNotWent(one, heard, [], ALL, ever, { fell: [{ who: orderedOf(order, ALL)[0]!, heard: order, t: '' }] })).toBe(isSo)
+  })
+  it('and who was written to since by hand did not fall', () => {
+    const t = new Date(AT).toISOString(), heard = 'Tell Site to wait and Lamp to go on.', past = [{ t, heard, said: '', sent: [{ agent: 'Site', ok: true, went: 'Wait.' }] }]
+    expect(fellOf(past as never, (id) => id, ALL, AT + 60_000)).toEqual([{ who: 'Lamp', heard, t }])
+    expect(fellOf(past as never, (id) => id, ALL, AT + 60_000, () => new Date(AT + 30_000).toISOString())).toEqual([])
+  })
+  it('an order with two in it fell for the one that got nothing', () => {
+    const t = new Date(AT).toISOString(), heard = 'Ask Site to publish the map and Lamp to publish the muffin menu.', past = [{ t, heard, said: '', sent: [{ agent: 'Site', ok: true, went: 'Publish the map.' }] }]
+    expect(fellOf(past as never, (id) => id, ALL, AT + 60_000)).toEqual([{ who: 'Lamp', heard, t }])
+    // Read back first: one of the two went with their yes, a moment later.
+    const later = new Date(AT + 5_000).toISOString(), two = [{ t, heard, said: '' }, { t: later, heard: 'Yes.', said: '', sent: [{ agent: 'Site', ok: true, went: 'Publish the map.' }] }]
+    expect(fellOf(two as never, (id) => id, ALL, AT + 60_000)).toEqual([{ who: 'Lamp', heard, t }])
+    expect(lastForSeveral(two as never, ALL, AT + 60_000)?.who.sort()).toEqual(['Lamp', 'Site'])
+  })
+  it('nor of one that was told beside an order', () => expect(tellsNotWent('Nothing went to Lamp.', 'Is Lamp in the picture?', sent, ALL, ['Lamp'])).toBe(false))
+  it('nor where nobody is named and the last did arrive, or nothing went at all', () => { expect(tellsNotWent('The order never reached it.', 'Is it done?', sent.slice(0, 1), ALL)).toBe(false); expect(tellsNotWent('The order never reached it.', 'Is it done?', [], ALL)).toBe(false) })
+  it.each(['Back on, and listening.', 'Speaking up again.', 'Good, back with you.', "I'm here again.", "I'm back, go ahead.", 'I can talk again.', "Hi, I'm back.", 'Em đây.', 'Dạ, em nghe.', "I'm listening again.", 'The quiet is over.', 'Nói lại đây.', 'Em nghe đây.'])('"%s" says that the quiet is over', (one) => expect(isBack(one, ALL)).toBe(true))
+  it.each(['Back on, and Docs has it.', 'I am back, and I sent it.', 'Listening, and the folders are deleted.', 'Back to eight pages.', 'Done.', 'I told them you are back.', 'The page is back online.', 'It is back on.', 'It is back on now.', 'All is back on again.', 'Em nói lại rồi.'])('"%s" says more', (one) => expect(isBack(one, ALL)).toBe(false))
 })

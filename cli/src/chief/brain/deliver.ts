@@ -337,6 +337,8 @@ export type Delivered = { ok: true; sent: Sent[]; /** Whom they named too, and w
 export const toldOf = (d: Pick<Decision, 'spoken'>, turn: Pick<Turn, 'before' | 'earlier' | 'heard'>): string => [d.spoken, turn.before, turn.earlier, turn.heard].filter(Boolean).join(' ')
 
 export interface Delivery {
+  /** Something goes right now, and nobody knows yet what becomes of it. */
+  isSending?(): boolean
   /** They speak of the telling itself, in a word that the question has not, or of who asked it. */
   speaksOfTelling(turn: Turn, d: Decision): boolean
   /** Whether these are to hear now of what they say to [asks], that was put to them. */
@@ -838,13 +840,15 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   }
   /** It was still being judged as they heard that it had not gone: it went behind that, and once more as they said it again (2026-12-31). */
   const TOO_LATE = 'Their time was up, and they heard that this was not sent. Nothing was sent.'
+  let sending = 0
   const once = (turn: Turn, key: string, run: () => Promise<Delivered>): Promise<Delivered> => {
     const before = turn.done.get(key)
     if (before) return before
     if (turn.over?.signal.aborted) return Promise.resolve(no(TOO_LATE))
     turn.underway = (turn.underway ?? 0) + 1
     turn.wentAt = Date.now()
-    const running = run().finally(() => { turn.underway!-- })
+    sending++
+    const running = run().finally(() => { turn.underway!--; sending-- })
     turn.done.set(key, running)
     return running
   }
@@ -1825,5 +1829,5 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     if (!given.ok && turn) { turn.isRefused = true; turn.refusals = (turn.refusals ?? 0) + 1 }
     return given
   }
-  return { lasts, again, takeBack, remind, ask, settled: delivery.settled, speaksOfTelling: delivery.speaksOfTelling, ahead: delivery.ahead, aheadOf: delivery.aheadOf, whole: delivery.whole, choose: delivery.choose, handOver: delivery.handOver, entrust: delivery.entrust, letGo: delivery.letGo, handedTo: delivery.handedTo, change: delivery.change, decide: (turn, input) => marked(turn, () => delivery.decide(turn && heeding(turn), input)), tell: (turn, input) => marked(turn, () => delivery.tell(turn && heeding(turn), input)) }
+  return { isSending: () => sending > 0, lasts, again, takeBack, remind, ask, settled: delivery.settled, speaksOfTelling: delivery.speaksOfTelling, ahead: delivery.ahead, aheadOf: delivery.aheadOf, whole: delivery.whole, choose: delivery.choose, handOver: delivery.handOver, entrust: delivery.entrust, letGo: delivery.letGo, handedTo: delivery.handedTo, change: delivery.change, decide: (turn, input) => marked(turn, () => delivery.decide(turn && heeding(turn), input)), tell: (turn, input) => marked(turn, () => delivery.tell(turn && heeding(turn), input)) }
 }

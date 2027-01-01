@@ -4,14 +4,14 @@
  * It is so only word for word: whatever is told in other words goes to the judge, as before.
  */
 import { LATELY_MS, type Exchange } from './brief.js'
-import { COMMON, content, isQuestion, plain } from './heard.js'
+import { COMMON, content, isOrder, isQuestion, plain } from './heard.js'
 
 /** What was sent to an agent, or was to be. */
-export interface Went { who: string; went: string; /** When, in ms, and how long that is ago. */ at: number; ago: number; /** It reached whom it was for. */ isThere: boolean }
+export interface Went { who: string; went: string; /** When, in ms, and how long that is ago. */ at: number; ago: number; /** It reached whom it was for. */ isThere: boolean; /** It did not, and that is known. */ isLost?: true }
 
 /** What was sent of late, in its order. What did not arrive, or waits, is in it: behind that an older one is no answer. */
 export const wentTo = (past: readonly Exchange[], nameOf: (id: string) => string, now: number): Went[] => past.filter(({ t }) => now - Date.parse(t) < LATELY_MS)
-  .flatMap(({ t, sent }) => (sent ?? []).map(({ agent, ok, unknown, held, asks, unwanted, went = '' }) => ({ who: nameOf(agent), went, at: Date.parse(t), ago: now - Date.parse(t), isThere: ok && !unknown && !held && !asks && !unwanted && went !== '' })))
+  .flatMap(({ t, sent }) => (sent ?? []).map(({ agent, ok, unknown, held, asks, unwanted, went = '' }) => ({ who: nameOf(agent), went, at: Date.parse(t), ago: now - Date.parse(t), isThere: ok && !unknown && !held && !asks && !unwanted && went !== '', ...(!ok && !unknown && !unwanted && { isLost: true as const }) })))
 
 const words = (text: string): string[] => plain(text).split(' ').filter(Boolean)
 const named = (text: string, who: string): boolean => ` ${plain(text)} `.includes(` ${plain(who)} `)
@@ -99,3 +99,65 @@ export const givesView = (one: string, heard: string, options: readonly string[]
   const said = plain(one), its = new Set(content(one.split(/[,;]? (?:since|because|as|so|for) /iu)[0]!))
   return isQuestion(heard) && ASKS_WHICH.test(plain(heard)) && !one.trim().endsWith('?') && !TAKEN.test(said) && !names.some((name) => named(one, name)) && options.some((option) => content(option).some((word) => its.has(word)))
 }
+
+/** Who was ever sent or told anything, as far back as is known: that nothing went there is not so. */
+export const everTold = (past: readonly Exchange[], nameOf: (id: string) => string): string[] => past.flatMap(({ sent, knows }) => [...(sent ?? []), ...(knows ?? [])].map(({ agent }) => nameOf(agent)))
+const ORDER = '(?:it|that|this|(?:the|that|your) (?:order|message|word|words)|lời (?:đó|này|nhắn)|lệnh (?:đó|này)|tin (?:đó|nhắn))', GETS = '(?:x|it|them|nó)'
+/** The whole of it, with x for the agent: "Lamp never got the crates." is of the crates, and nobody here knows that. */
+const NOT_WENT = new RegExp(`^(?:(?:no|nope|sorry|not yet|không|chưa|dạ|xin lỗi) )*(?:${[
+  `${ORDER} (?:never|didn t|did not|hasn t|has not) (?:reach|reached|get to|got to|make it to|made it to) ${GETS}`, `${ORDER} (?:never|didn t|did not) (?:go|went)(?: out| through)?(?: to x)?`, `${ORDER} (?:was never|wasn t|was not) sent(?: to x)?`,
+  `x (?:never|didn t|did not) (?:get|got) (?:it|that|(?:the|that|your) (?:order|message|word))`, `nothing (?:went|was sent|has gone) to x`, `nothing (?:has |ever )?reached x`, `i (?:haven t|have not|didn t|did not) (?:told|tell|sent|send) x anything`,
+  `${ORDER} (?:chưa|không) (?:tới|đến)(?: được)? ${GETS}`, `x (?:chưa|không) nhận được (?:lời|lệnh|tin) (?:đó|này|nhắn)`, `chưa (?:gửi|nhắn|nói) gì (?:cho|với|tới) x`,
+].join('|')})$`, 'u')
+const NOTHING = /(?:^| )(?:nothing|anything|gì)(?= |$)/u
+/** What was sent is asked of with these, and they say nothing of what it was. */
+const OF_SENDING = new Set('order orders message messages word words reach arrive go went gone come happen happened through lately last exactly lời lệnh tin nhắn gửi báo tới đến nhận được chưa rồi'.split(' ').flatMap((word) => [word, ...content(word)]))
+/** "The order never reached it.", and that is so: what went of what they ask about is known to be lost, all of it, or there was never anything for that one, and it says just that: "it never went out" may be of a newsletter. Anything else the judge has. */
+export function tellsNotWent(one: string, heard: string, went: readonly Went[], all: readonly string[], ever: readonly string[] = [], { near = '', fell = [] }: { /** The sentence that it is a part of: "it" is the one named there. */ near?: string; fell?: readonly Fell[] } = {}): boolean {
+  const inIt = all.filter((who) => named(one, who)), inNear = all.filter((who) => named(near, who)), [who, more] = inIt.length ? inIt : inNear.length ? inNear : all.filter((who) => named(heard, who))
+  if (more !== undefined || /\?/u.test(one) || !NOT_WENT.test(` ${plain(one)} `.replace(` ${plain(inIt[0] ?? 'x')} `, ' x ').trim())) return false
+  const its = went.filter((sent) => who === undefined || sent.who === who), asked = content(heard).filter((word) => who === undefined || !plain(who).split(' ').includes(word)), of = its.filter((sent) => content(sent.went).some((word) => asked.includes(word)))
+  // "Is the new map printed yet?": of two that went there, the one about the map counts, and not the last. Where none is of what they name, nobody here knows which they mean.
+  const about = of.length ? of : who === undefined || asked.some((word) => !ASKING.has(word) && !OF_SENDING.has(word)) ? [] : its
+  // "It never went out." may be of the thing itself: only what names that one, or says that it got nothing, is of the order.
+  const isOfOrder = who !== undefined && (named(one, who) || /(?:^| )(?:reach(?:ed)?|got|get|received?|arrived?|heard|told|asked|nhận|tới|đến)(?= |$)/u.test(plain(one)))
+  if (who !== undefined && isOfOrder && !of.length && !ever.includes(who) && its.every(({ isLost }) => isLost) && fell.some((order) => order.who === who && content(order.heard).some((word) => asked.includes(word)))) return true
+  return about.length ? about.every(({ isLost }) => isLost) : who !== undefined && NOTHING.test(plain(one)) && !its.length && !ever.includes(who)
+}
+/** An order of theirs for [who] of which nothing went to that one. */
+export interface Fell { who: string; heard: string; t: string }
+/** Where an order begins: at the head of what they said, or of a part of it. "Tell Site to ask Garden for the map." is none for Garden. */
+const HEAD = '(?:^|(?<= )(?:and|then|but|so|và|rồi|còn) )(?:(?:and|then|but|so|và|rồi|còn|please|also|now|just|hey|chief|ok|okay|yes|no|em|hãy|giúp|nhớ|go ahead|(?:can|could|would|will) you|i(?= (?:want|need|d like|would like) )|d(?= like)|would(?= like)) )*'
+const TELLS = '(?:tell|ask|have|let|get|want|need|like|message|remind|nhắn|bảo|hỏi|nhờ|kêu|để|cho|dặn|báo)(?: (?:both|cả|for|với|cho))?'
+/** Whom [heard] is for, and not whom it only speaks of: "Tell Site that Garden is at it." is for Site, and "Garden Two" is not Garden. One too few does no harm here: of one too many they
+ *  would hear that nothing went there. */
+export function orderedOf(heard: string, all: readonly string[]): string[] {
+  const names = [...all].sort((a, b) => b.length - a.length).map(plain).filter(Boolean).join('|')
+  if (!names) return []
+  const said = plain(heard.replace(/[.!?;,:]+(?=\s|$)/gu, ' và ')).replace(/(?: (?:and|và))+(?= (?:and|và) |$)/gu, ''), list = `((?:${names})(?: (?:and|và)(?: the)? (?:${names}))*)(?= |$)`
+  // "… to publish the map and Bakery to publish the menu": not "send it to Docs and Garden to read".
+  const lists = [...said.matchAll(new RegExp(`${HEAD}${TELLS} (?:the )?${list}`, 'gu')), ...said.matchAll(new RegExp(`(?<!(?:^| )(?:${names})) (?:and|và) (?:the )?(${names}) to (?=\\S)`, 'gu'))].map(([, its]) => its!)
+  const its = new Set(lists.flatMap((one) => [...one.matchAll(new RegExp(`(?:^| )(${names})(?= |$)`, 'gu'))].map(([, name]) => name!)))
+  return all.filter((who) => its.has(plain(who)))
+}
+/** The last that they told in one breath to several: whom it was for. */
+export const lastForSeveral = (past: readonly Exchange[], all: readonly string[], now: number): { t: string; who: string[] } | undefined => past.flatMap(({ t, heard, sent }) => { const who = orderedOf(heard, all); return now - Date.parse(t) < LATELY_MS && who.length > 1 && (sent?.length || isOrder(heard)) ? [{ t, who }] : [] }).at(-1)
+/** "Ask Garden to publish the map and Bakery to publish the menu.", and only Garden got something: of Bakery's part nobody had told them, and the model that did was struck (2027-01-01).
+ *  [typedAt]: when they last wrote there themselves. */
+export const fellOf = (past: readonly Exchange[], nameOf: (id: string) => string, all: readonly string[], now: number, typedAt: (who: string) => string | undefined = () => undefined): Fell[] => past.filter(({ t, heard, sent }) => now - Date.parse(t) < LATELY_MS && (sent?.length || isOrder(heard)))
+  // Read back first, it went with their yes: whoever got anything since is none of these.
+  .flatMap(({ t, heard }) => orderedOf(heard, all).filter((who) => !((typedAt(who) ?? '') > t) && !past.some((one) => one.t >= t && [...(one.sent ?? []), ...(one.knows ?? [])].some(({ agent }) => nameOf(agent) === who))
+    // Said a second time, and the first had gone there.
+    && !past.some((one) => one.t < t && plain(one.heard) === plain(heard) && one.sent?.some(({ agent }) => nameOf(agent) === who))).map((who) => ({ who, heard, t })))
+/** What is left of [sentence] for a judge, without the part that the record bears out: "Bakery says the draft is ready, but nothing was published — the order never reached it." */
+export function leftToJudge(sentence: string, isSo: (part: string) => boolean, isWhole: (left: string) => boolean): string {
+  const parts = sentence.split(/\s*[–—;]\s*|,\s+/u).map((part) => part.trim()).filter(Boolean), so = parts.map((part) => isSo(part.replace(/^(?:but|and|as|so|since|because|nhưng|và|vì) /iu, '')))
+  if (!so.includes(true)) return sentence
+  const left = parts.filter((part, i) => !so[i] && !/^(?:(?:but|and|so) )?nothing (?:was|has been|is) (?:sent|told|published|passed on)[.!]?$/iu.test(part)).join(', ')
+  // "Garden did, nothing went to Site.": by itself the first half says nothing that a judge could take for what it is.
+  return left && !isWhole(left) ? sentence : left
+}
+const BACK = /(?:^| )(?:back(?: (?:now|again|here|go ahead))?$|back (?:on|with you)(?= )|back (?:on|with you)$|listening|all ears|speaking up|(?:talk|talking|here) again|(?:quiet|silence) is over|nói lại đây|nghe đây|nghe lại|em (?:đây|nghe)|hết im lặng)(?= |$)/u
+/** "Back on, and listening.", where code has just ended the quiet: every word of it is of that. "It is back on." may be of a printer. */
+export const isBack = (one: string, all: readonly string[]): boolean => !all.some((who) => named(one, who)) && BACK.test(plain(one)) && !/(?:^| )(?:it|all) (?:s|is) /u.test(plain(one))
+  && plain(one).split(' ').every((word) => /^(?:hi|hello|i|m|am|we|re|are|is|the|and|ok|okay|yes|good|great|sure|right|alright|all|ears|now|again|here|on|back|with|you|can|talk|go|ahead|listening|speaking|talking|up|quiet|silence|over|em|chief|đây|rồi|dạ|vâng|nói|nghe|lại|hết|im|lặng|nhé|ạ|anh|chị|được)$/u.test(word))

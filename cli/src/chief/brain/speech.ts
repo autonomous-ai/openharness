@@ -564,6 +564,8 @@ export const optionsSaid = (options: string[], tongue: Tongue): string => {
   return sayable(`${each.slice(0, -1).join(', ')}, ${tongue === 'vi' ? 'hay' : 'or'} ${each.at(-1)}?`)
 }
 /** Whether their last word arrived, from what the delivery answered and what is in the agent's conversation since. */
+/** Asked about one that got nothing, where something did go to another: "Nothing was sent lately." was not so (2027-01-01). */
+export const noneWentSaid = (who: string, tongue: Tongue, isLately = false): string => (tongue === 'vi' ? `${isLately ? 'Gần đây chưa' : 'Chưa'} gửi gì cho ${who}.` : `Nothing went to ${who}${isLately ? ' lately' : ''}.`)
 export function arrivedSaid(last: { who: string[]; how: 'has' | 'held' | 'asks' | 'not' | 'unknown' } | undefined, tongue: Tongue): string {
   if (!last) return tongue === 'vi' ? 'Gần đây chưa gửi gì.' : 'Nothing was sent lately.'
   return sendingSaid(({ has: 'gone', held: 'busy', asks: 'waits', not: 'failed', unknown: 'unknown' } as const)[last.how], last.who, tongue, { isAsked: true })

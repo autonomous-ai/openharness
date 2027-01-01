@@ -155,6 +155,13 @@ describe('beside a question', () => {
       expect(await more('Why is Site so slow?')).toEqual(['they wrote to Site: "Get the export ready, please."', 'Site wrote to them: "It waits for the ink."'])
       expect(await more('Why?', 'Site has not begun yet.')).toContain('Site wrote to them: "It waits for the ink."')
     })
+    // "When are we going on air?" was answered with the last message to Shop, as the line before had named Shop (2027-01-01).
+    it('is not of who was named in the line before, where they ask of something else', async () => {
+      ago(2, site, 'agent', 'One nickname for the host: Captain.')
+      expect(await more('When does the show open?', 'Your last message to Site was at 20:51.')).toEqual([])
+      for (const heard of ['And the price?', 'How far along are they?', 'Còn giá vé?']) expect((await more(heard, 'Site has finished the sign.')).join(), heard).toContain('Captain')
+      expect((await more('When was that?', 'Your last message to Site was at 20:51.')).join()).toContain('Captain')
+    })
     it('is nothing that stood beside it already, and nothing of an agent for another', async () => {
       ago(2, site, 'other', 'The export waits.')
       const given = await beside(reader, 'Is the export ready?', { nameOf: ({ name }) => name, now: Date.now() })

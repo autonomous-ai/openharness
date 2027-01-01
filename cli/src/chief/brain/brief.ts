@@ -31,6 +31,8 @@ import type { Notes } from './notes.js'
 import { isBehind, type Behind } from './speech.js'
 import { makeRoom, sectionsOf, stamp, type Left, type Section } from './page.js'
 import { aloudOf } from './passing.js'
+import { asksOfSending } from './claims.js'
+import { fellOf } from './trueWords.js'
 
 /** How many exchanges a new session is told. */
 export const EXCHANGES = 6
@@ -54,6 +56,8 @@ const MOST_NAMED = 500, MOST_STOPPED = 20
 /** What they lately decided or ordered, and what came of it. */
 const DONE_SHOWN = 6
 export const LATELY_MS = 24 * 60 * 60_000
+/** So many orders of which an agent got nothing are told of, the newest. */
+const FELL = 2
 /** A pause this long and they are talking again, not still. */
 const PAUSE_MS = 10 * 60_000
 const NEWS = 8
@@ -441,10 +445,12 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         return `${call} ${d.outcome ? `What came of it: ${oneLine(d.outcome, 160)}` : d.sent?.some((one) => one.held) ? 'It gets this when its turn ends.' : since(sides(d), d.called!)}`
       }
       const lately = (t: string): boolean => at - Date.parse(t) < LATELY_MS
+      // "Ask Docs to print the map and Shop to count the chairs.", and only Docs was told: that Shop had it too was read out of their own words (2027-01-01).
+      const fell = fellOf(past, nameOf, [...new Set(all.map(({ id }) => nameOf(id)))], at, (who) => all.find(({ id }) => nameOf(id) === who)?.personAt), nothingFor = ({ t }: Exchange): string => { const who = fell.filter((one) => one.t === t).map((one) => one.who); return who.length ? ` Of this nothing went to ${who.join(' or ')}.` : '' }
       const done: Array<[at: string, key: string, text: string]> = [
         ...[...decisions.all(), ...decisions.ideas()].filter((d) => d.called !== undefined && d.how !== undefined && d.how !== 'moved_on' && lately(d.called)).map((d): [string, string, string] => [d.called!, d.id, `${d.id} · ${isIdea(d) ? `your own idea, for ${who(d)}` : who(d)}: ${d.question} ${isIdea(d) && d.call === d.no ? `They want none of it: "${oneLine(d.words ?? '', 120)}" Do not bring it up again.` : became(d)}`]),
         ...past.filter((one) => took(one).length && !one.table && lately(one.t))
-          .map((one): [string, string, string] => [one.t, `the order of ${stamp(one.t)}`, `${stamp(one.t)} · they told ${took(one).map(nameOf).join(' and ')}: "${oneLine(one.heard, 160)}" ${since(took(one), one.t)}`]),
+          .map((one): [string, string, string] => [one.t, `the order of ${stamp(one.t)}`, `${stamp(one.t)} · they told ${took(one).map(nameOf).join(' and ')}: "${oneLine(one.heard, 160)}" ${since(took(one), one.t)}${nothingFor(one)}`]),
       ].sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-DONE_SHOWN)
 
       const { theirs, asking, failed } = cannot()
@@ -487,6 +493,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       if (isBehind(behind)) {
         text += `You have not looked at ${behind.agents ? `${behind.agents} of their agents` : 'all of their agents'} yet${behind.since ? `, since ${stamp(behind.since)}` : ''}. More may wait for them: never say that nothing does, or that all is well.\n`
       }
+      if (asksOfSending(turn.heard)) for (const one of [...new Set(fell.map(({ heard }) => heard))].slice(-FELL)) text += `Nothing has gone to ${fell.filter(({ heard }) => heard === one).map(({ who }) => who).join(' or ')} of "${oneLine(one, 160)}": it was neither told nor asked. Say so where they ask of it.\n`
       if (quietUntil !== undefined) text += `You are quiet${quietUntil ? ` until ${stamp(quietUntil)}` : ''}, as they asked.\n`
       else if (turn.speaksUp) text += 'You were quiet, as they asked, and with this that is over.\n'
       // What this turn needs stands right before what they said, where a small model heeds it.

@@ -10,6 +10,7 @@ import { codeLine, markIn, newCode, withoutCode, withoutOffers, withoutTags, typ
 import { leaving } from '../letgo.js'
 import { asksIn, OTHERS_LETTERS, outward } from '../outward.js'
 import type { Decision } from '../../types.js'
+import { stamp } from '../page.js'
 import { EVERYDAY, EXCHANGES, LAST_WORDS, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
 import { alike, isBreach, isIdea } from '../check.js'
 import { asksOfSending, mayClaim } from '../claims.js'
@@ -47,7 +48,7 @@ import { speaksOfIt } from '../could.js'
 import { inTime, ORDER_WAIT_MS } from '../orders.js'
 import type { Missed } from '../saidWhom.js'
 import { picksOne } from '../choice.js'
-import { givesView, hasItNow, tellsWhatWent, wentTo, settlesOn } from '../trueWords.js'
+import { everTold, fellOf, leftToJudge, givesView, hasItNow, isBack, tellsNotWent, tellsWhatWent, wentTo, settlesOn } from '../trueWords.js'
 import { undoneIn, undoneSaid } from '../undone.js'
 import { loudness } from '../volume.js'
 import type { Unheard } from './early.js'
@@ -79,6 +80,8 @@ function onlyQuestions(text: string): string {
 /** An answer that is there is asked for in plainer words for so long, while they wait. */
 const AGAIN_MS = 4_000
 /** What an agent is held to where Chief has it say something: so many of its last messages and questions, each with so many letters; and the model is shown the last of them. */
+/** Of what they ordered lately so many stand beside a question that is looked up further. */
+const ORDERED = 4
 const QUOTED_MESSAGES = 12, QUOTED_ASKS = 3, QUOTED_LETTERS = 600, QUOTED_LINES = 40, QUOTED_AGAIN = 8
 const STILL = /^(?:(?:so|and|well|but|okay|ok)[ ,]+)*(?:the|my) (?:open )?question (?:is )?(?:still )?(?:is )?(?:whether )?:?|^câu hỏi (?:vẫn )?(?:là|còn)(?: là)?:?/iu
 /** Words of small talk: Chief itself, a joke, the day. It is known by these and never by what is missing: "tell me about it" speaks of
@@ -529,15 +532,17 @@ export function openByModel(talk: Talking): ByModel {
       const said = plain(sentence.replace(/\[\w+\]\s*/g, '')), lead = names_().map((name) => new RegExp(`^${plain(name)} (?:wrote|said|says|viết|nói) `, 'u').exec(said)?.[0]).find(Boolean) ?? '', one = said.slice(lead.length)
       return one.split(' ').length >= 2 && [...written, ...wrote, ...turn.found ?? [], ...talk.past.slice(-3).map(({ said }) => said)].some((its) => ` ${plain(its.replace(/\[\w+\]\s*/g, ''))} `.includes(` ${one} `))
     }
+    const typedAt = (who: string): string | undefined => talk.reader.agents().find(({ id }) => talk.nameOf(id) === who)?.personAt
     /** Whether each sentence is so: of what went, and of what it has an agent say. */
     const readOf = (sentence: string): Read => {
-      const its = isJustSo(sentence) ? IS_SO : claimOf(sentence), one = sentence.replace(/\[\w+\]\s*/g, '').trim(), who = talk.wroteSo === undefined || did() ? [] : quotedIn(one, names_())
+      const one = sentence.replace(/\[\w+\]\s*/g, '').trim(), left = did() || talk.delivery.isSending?.() ? one : leftToJudge(one, (part) => tellsNotWent(part, turn.left ?? heard, wentTo(talk.past, talk.nameOf, talk.now()), names_(), everTold(talk.past, talk.nameOf), { near: one, fell: fellOf(talk.past, talk.nameOf, names_(), talk.now(), typedAt) }), (part) => quotedIn(part, names_()).length > 0)
+      const its = left === '' || isJustSo(sentence) ? IS_SO : claimOf(left === one ? sentence : left), who = talk.wroteSo === undefined || did() ? [] : quotedIn(left, names_())
       if (!who.length) return its
       const had = quotes.get(one)
       if (had) return had
       const both: Read = { word: Promise.all([its.word, wroteOf(who).then(async (wrote) => {
         // That it is there, and where, is so: what it is the judge does not see.
-        const isIts = (saysKept(one) && wrote.some(hasLeftOut)) || await talk.wroteSo!({ asked: heard, sentence: one, who, wrote }, signal)
+        const isIts = (saysKept(one) && wrote.some(hasLeftOut)) || await talk.wroteSo!({ asked: heard, sentence: left, who, wrote }, signal)
         if (!isIts) misquoted.set(one, { who, wrote })
         return isIts
       })]).then(([isSo, isIts]) => both.isSo = isSo && isIts) }
@@ -556,6 +561,8 @@ export function openByModel(talk: Talking): ByModel {
       // "Folded it is, and did you want the gold edge too?", "Going with the dice.", and nothing had gone: the reader took the one for a question, and let the other through (2026-12-31, 2027-01-01).
       if (!did() && isUnsent(one)) return NOT_SO
       if (!talk.claims || ONLY_ASKS.test(one) || (sentBefore && isToldSo) || (did() && !turn.left)) return IS_SO
+      // What code did, or knows that it did not: "Back on, and listening." was struck as done by nobody, and of an order that fell they never heard (2027-01-01).
+      if (turn.speaksUp && isBack(one, names_())) return IS_SO
       // What the record of what went bears out, and the pick that they ask for: true words had been thrown away as a claim.
       const went = acting || maybe ? [] : wentTo(talk.past, talk.nameOf, talk.now()), isNoneOpen = !turn.second && !turn.stands.offer && !turn.stands.crowd
       if (isNoneOpen && hasItNow(one, said, went, (who) => { const its = talk.reader.agents().find(({ id, state }) => state === 'working' && talk.nameOf(id) === who); return its && talk.brief.line(its) })) return IS_SO
@@ -789,17 +796,19 @@ export function openByModel(talk: Talking): ByModel {
         const isOver = namesPast(heard), more = isOver ? undefined : await further(talk.reader, heard, { nameOf: (agent) => talk.nameOf(agent.id), now: talk.now(), before: turn.before, given: readsAgain ? [] : [...written, ...wrote, ...asks], of: ofWhom })
         // Agents write in English, whatever is spoken here: the model has the other words for it.
         const isAll = isOfIts || (more?.isAll === true && talk.tongue === 'en')
+        // What they ordered of late tells it as well: "start the show at seven thirty", to "When are we going on air?". And it is asked that very question again: it had answered the one before.
+        const ordered = talk.past.flatMap(({ t, sent }) => (talk.now() - Date.parse(t) < LATELY_MS ? (sent ?? []).filter(({ ok, went, held, asks, unknown, unwanted }) => ok && went && !held && !asks && !unknown && !unwanted).map(({ agent, went }) => `${stamp(t)} · they had Chief tell ${talk.nameOf(agent)}: "${outward(went!, { flat: true })}"`) : [])).slice(-ORDERED)
         if (more?.lines.length) {
           code.push('nothing that it was given tells that: code looks further, and it answers from that')
           talk.hold(turn, true)
           turn.hasFound = true
-          ;(turn.found ??= []).push(...more.lines)
-          reply = await (isAll ? askPlain : askMore)(`They have not heard that. This is what else was written of it, the newest last:\n${more.lines.map((line) => `- ${line}`).join('\n')}\nAnswer from it at once, with no tool. ${isAll ? 'Where none of it tells that, say that nobody has said.' : 'Only where none of it tells that, look once more with other words.'} Answer ${inSay(talk.tongue)}`)
+          ;(turn.found ??= []).push(...more.lines, ...ordered)
+          reply = await (isAll ? askPlain : askMore)(`They asked: "${heard}" They have not heard that, and what you say now is to that question and to none before it. This is what else was written of it, the newest last:\n${[...more.lines, ...ordered].map((line) => `- ${line}`).join('\n')}\nAnswer from it at once, with no tool. ${isAll ? 'Where none of it tells that, say that nobody has said.' : 'Only where none of it tells that, look once more with other words.'} Answer ${inSay(talk.tongue)}`)
         } else if (isAll) code.push('nothing that it was given tells that, and nothing else was written of it')
         else {
           code.push('nothing that it was given tells that: it looks further')
           talk.hold(turn, true)
-          reply = await askMore(`They have not heard that. Look now: call search, or read_agent${isOver ? ', or look_back for what is over' : ''}. Then answer ${inSay(talk.tongue)}`)
+          reply = await askMore(`They asked: "${heard}" They have not heard that.${ordered.length ? ` What they ordered of late may tell it: ${ordered.join(' ')}` : ''} Look now: call search, or read_agent${isOver ? ', or look_back for what is over' : ''}. Then answer ${inSay(talk.tongue)}`)
         }
       }
     }
