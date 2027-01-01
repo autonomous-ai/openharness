@@ -58,8 +58,9 @@ export type Line = Pick<Exchange, 't' | 'heard' | 'sent' | 'landed'>
 export interface News {
   how: 'done' | 'part' | 'cannot' | 'says'
   what: string
-  /** They asked for words. `whole`: these are they, as the agent wrote them. `heart`: what they are about, and there is more of them. */
-  words?: 'whole' | 'heart'
+  /** They asked for words. `whole`: these are they, as the agent wrote them. `heart`: what they are about, and there is more of them. `written`: so too, and something at their end may
+   *  be the agent's word that not all is done: that the text is there is all that is said. */
+  words?: 'whole' | 'heart' | 'written'
 }
 export const HOW: Record<News['how'], Record<Tongue, string>> = {
   done: { en: 'is done', vi: 'xong rồi' }, part: { en: 'is partly done', vi: 'xong một phần' }, cannot: { en: 'could not do it', vi: 'không làm được' },
@@ -70,6 +71,8 @@ export const HOW: Record<News['how'], Record<Tongue, string>> = {
 const NAMELESS: Record<News['how'], Record<Tongue, string>> = {
   done: { en: 'Done: ', vi: 'Xong rồi: ' }, part: { en: 'Partly done: ', vi: 'Xong một phần: ' }, cannot: { en: 'It could not be done: ', vi: 'Không làm được: ' }, says: { en: '', vi: '' },
 }
+/** Of a long text that is there, where code cannot tell whether that was all of the order. */
+const WRITTEN: Record<Tongue, string> = { en: 'has written it', vi: 'viết xong rồi' }, NAMELESS_WRITTEN: Record<Tongue, string> = { en: 'It is written: ', vi: 'Viết xong rồi: ' }
 
 export interface Report {
   /** The same on every computer and after a restart: the line of the talk that tells it keeps this. */
@@ -155,8 +158,11 @@ function withThose(news: string, words: string, its: string): string {
   return `${those}${/[!?…]$/u.test(those) ? '' : '.'} ${news.replace(/^./u, (first) => first.toUpperCase())}`
 }
 const linesOf = (text: string): string[] => text.split('\n').filter((line) => line.trim())
-/** Whether what stands first or at the end of a long text is the agent's word that it is not through: "we cannot" is the letter's, and "Not sent: could not reach the server" behind it is no part of it. */
-const isLeft = (text: string): boolean => { const all = linesOf(text); return [all[0] ?? '', ...all.slice(-2)].some((line) => !/(?<![\p{L}\p{N}])(?:we|our|us|chúng)(?![\p{L}\p{N}])/iu.test(line) && (LEFT.test(line) || WAITS.test(line))) }
+/** Whether a line is an agent's word that its own work is not through, as it begins with that: "Not sent: could not reach the server", "I could not send it". "The van cannot come" is a letter's. */
+const OPENS = /(?:^|[:;–—]\s*)(?:(?:I|em|tôi)\s+)?$/iu
+const isOwnLeft = (line: string): boolean => [LEFT, WAITS].some((of) => { const found = of.exec(line); return !!found && !/^we /iu.test(found[0]) && OPENS.test(line.slice(0, found.index)) })
+/** Whether a long text has such a line first or at its end. Not at the end where it is signed: that is the letter's to the last. */
+const isLeft = (text: string): boolean => { const all = linesOf(text); return [all[0] ?? '', ...(/[.!?…]["”’)*_]*\s*$/u.test(text) ? all.slice(-2) : [])].some(isOwnLeft) }
 /** Whether an agent's answer ends there, with nothing that it asks or still does: a question before that is of a text that they asked for, or a decision's (isAsking). */
 const isEnd = (words: string, after: string): boolean => { const last = linesOf(words).at(-1) ?? ''; return !asks(last.replace(COURTESY, ' ')) && !WAITS.test(last) && !after.includes('?') && !WAITS.test(after) }
 
@@ -172,7 +178,7 @@ export function readReport(written: string, { order, words, after = '', all: eve
   const wanted = typeof found.words === 'string' ? found.words.replace(ROW, '').trim() : '', asked = how === 'done' ? wanted : '', whole = asked && asked !== 'long' ? wholeWords(asked, every) ?? (only ? undefined : eachOf(asked, every)) : undefined
   // What a joke says cannot be done is nothing that was left undone.
   if (whole && !LEFT.test(whole.rest)) return { how, what: whole.said, words: 'whole' }
-  const isLong = (asked === 'long' || asked.length > ASKED_LETTERS) && words.length > ASKED_LETTERS && !isLeft(words) && !after.includes('?') && !LEFT.test(after)
+  const isLong = (asked === 'long' || asked.length > ASKED_LETTERS) && words.length > ASKED_LETTERS && !after.includes('?')
   // What they ordered and what failed of it is told, whatever the letter asks that it did write.
   if (only && !isLong && (how === 'done' || !isEnd(words, after))) return no(only)
   const all = typeof found.said === 'string' ? found.said.replace(/\s+/g, ' ').trim() : '', heard = withoutHoles(all), own = heard.replace(/^[^:.!?]{0,60}?(?: is (?:partly )?done| could not do it| xong(?: rồi| một phần)?| không làm được):\s*/iu, '')
@@ -193,7 +199,7 @@ export function readReport(written: string, { order, words, after = '', all: eve
   // What a letter is about is said in words of the model's own.
   if (!isLong && !wrongTongue(words, tongue) && !factHolds(what, { text: source, at: new Date(0).toISOString() })) return no('the agent has not said that')
   if (how === 'done' && !isLong && LEFT.test(`${words}\n${after}`) && !NOT.test(what)) return no('it hides that something was left undone')
-  return { how, what: how === 'part' && wanted !== 'long' ? withThose(what, wanted, every) : what, ...(isLong && { words: 'heart' as const }) }
+  return { how, what: how === 'part' && wanted !== 'long' ? withThose(what, wanted, every) : what, ...(isLong && { words: isLeft(words) || LEFT.test(after) ? 'written' as const : 'heart' as const }) }
 }
 
 /** The first of the agent's words that is about what they asked for and that a person can listen to. */
@@ -263,8 +269,8 @@ export async function writeReport({ who, heard, given, since, wrote, tongue, oth
 
 /** What came of the newest of [rows], in words, and of how many more something came. [names]: those that a person can be told by. */
 export function reportSaid(rows: ReadonlyArray<Pick<Report, 'agent' | 'news'>>, names: ReadonlyMap<string, string>, tongue: Tongue): string {
-  const { agent, news: { how, what, words } } = rows.at(-1)!, end = `${words === 'whole' && /[.!?…]["”’)]?$/u.test(what) ? '' : '.'}${words === 'heart' ? ` ${MORE[tongue]}` : ''}`, who = names.get(agent), more = countSaid(rows.length - 1, tongue)
-  const said = who === undefined ? `${NAMELESS[how][tongue]}${how === 'says' ? what.replace(/^./u, (first) => first.toUpperCase()) : what}${end}` : `${who} ${HOW[how][tongue]}: ${what}${end}`
+  const { agent, news: { how, what, words } } = rows.at(-1)!, end = `${words === 'whole' && /[.!?…]["”’)]?$/u.test(what) ? '' : '.'}${words === 'heart' || words === 'written' ? ` ${MORE[tongue]}` : ''}`, who = names.get(agent), more = countSaid(rows.length - 1, tongue)
+  const said = who === undefined ? `${words === 'written' ? NAMELESS_WRITTEN[tongue] : NAMELESS[how][tongue]}${how === 'says' ? what.replace(/^./u, (first) => first.toUpperCase()) : what}${end}` : `${who} ${words === 'written' ? WRITTEN[tongue] : HOW[how][tongue]}: ${what}${end}`
   return rows.length > 1 ? `${said} ${tongue === 'vi' ? `Và ${more} việc nữa` : `And ${more} more`}.` : said
 }
 
