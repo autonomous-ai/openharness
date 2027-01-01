@@ -104,10 +104,11 @@ describe('whether a sentence claims that, asked of both servers at once', () => 
 })
 
 describe('an order that nothing was sent of', () => {
-  let devices: FakeDevices, decisions: Decisions, talk: Talk, says: string[], judged: Claimed[], unread: boolean
+  let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, says: string[], judged: Claimed[], unread: boolean
   beforeEach(async () => {
     unread = false
-    const book = new Book(folder()), reader = new FakeReader()
+    const book = new Book(folder())
+    reader = new FakeReader()
     devices = new FakeDevices()
     for (const name of ['Harbor map', 'Docs']) reader.add(name)
     decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
@@ -170,6 +171,23 @@ describe('an order that nothing was sent of', () => {
   ])('with such a word, or where they want a thing done, it is read as ever: "%s" "%s"', async (words, answer) => {
     says = [answer]; await say(words); expect(judged.length).toBeGreaterThan(0)
   })
+  it('nor while an order that was read back waits for their yes', async () => {
+    says = ['Blue it is.']
+    await say('tell Docs to delete the old title')
+    expect(devices.clips.at(-1)!.text).toContain('?')
+    judged.length = 0
+    says = ['The blue line.']
+    await say('Which line is the longest?')
+    expect(judged.flatMap(({ sentences }) => sentences)).toContain('The blue line.')
+  })
+  it('nor is it left out while an agent waits for their answer: that would sound as if it had it', async () => {
+    const [docs] = reader.agents().filter(({ name }) => name === 'Docs'), d = decisions.add({ kind: 'design', agent: docs!.id, message: reader.write(docs!, 'agent', 'Open the sale tonight?').n, question: 'Open the sale tonight?', options: ['Yes, open it', 'Keep it closed'], facts: [], spoken: 'The sale is ready. Open it tonight?', pick: 0, yes: 0, no: 1, why: '' })
+    talk.line({ touch: 'next', decision: d.id })
+    await devices.says()
+    says = ['The sale opens tonight.']
+    await say('When does the sale open?')
+    expect(judged.flatMap(({ sentences }) => sentences)).toContain('The sale opens tonight.')
+  })
   it('and who is asked for the order and says it once more has it sent', async () => {
     says = ['Blue it is.']
     await say('tell Docs to make the title blue')
@@ -178,7 +196,7 @@ describe('an order that nothing was sent of', () => {
   })
 })
 
-it.each(NEVER)('has a word of a sending: "%s"', (one) => expect(mayClaim(one)).toBe(true))
+it.each([...NEVER, 'Switched to red.', 'Added to the map.', 'Reminder set.', 'Queued for Docs.', 'Docs has been briefed.', 'Site has my answer.', 'Đã giao cho Docs.', 'Đã đổi thành đỏ.', 'Docs lo vụ đó.'])('has a word of a sending: "%s"', (one) => expect(mayClaim(one)).toBe(true))
 
 // It said that it had asked, and nobody was: 3 of 340 orders with the real model (2026-12-30).
 describe('what it says went, and did not', () => {

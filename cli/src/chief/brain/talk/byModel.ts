@@ -547,8 +547,8 @@ export function openByModel(talk: Talking): ByModel {
     /** It settles a question that still waits, in the words that they picked it with, and nothing went. */
     const isUnsent = (one: string): boolean => asked?.options.some((option) => ` ${plain(one)} `.includes(` ${plain(bareOption(option))} it is `)) === true
       || (!isQuestion(heard) && ((asked !== undefined && (isYes(heard) || saysTheOther(heard)) && settlesOn(one, asked.options)) || (shares(heard, one) && [...(asked ? [asked] : []), ...talk.decisions.open()].some((d) => settlesOn(one, d.options)))))
-    /** They only want to know something, and nothing of Chief's waits for their yes. To "Did Kite get the new time?" the agent's own deed says that word went there, and "How about Docs paints it red?" is an order. */
-    const isPlainAsk = wantsAnswer(heard, asked !== undefined) && !asksWhether(heard) && !isOrder(heard) && !asksNicely(heard) && !proposes(plain(heard)) && !asksOfSending(heard) && !acting && !turn.mayBeCall && !turn.second && !turn.put && !turn.stands.offer && !turn.stands.crowd && !putsOwn(turn.stands)
+    /** They only want to know something, and nothing of Chief's waits for their yes. To "Did Kite get the new time?" the agent's own deed says that word went there, and "How about Docs paints it red?" is an order. Nor while an agent's question is before them or an order waits for their yes: "The sale opens tonight." sounds as if that had its answer. */
+    const isPlainAsk = asked === undefined && wantsAnswer(heard) && !asksWhether(heard) && !isOrder(heard) && !asksNicely(heard) && !proposes(plain(heard)) && !asksOfSending(heard) && !acting && !turn.mayBeCall && turn.waits === undefined && talk.lapsed === undefined && !turn.second && !turn.put && !turn.stands.offer && !turn.stands.crowd && !putsOwn(turn.stands)
     /** Asked once for each. What became of something that was sent now is said by code alone. */
     const claimOf = (written: string): Read => {
       const one = written.replace(/\[\w+\]\s*/g, '').trim(), said = turn.left ?? heard, key = `${said}\n${one}`

@@ -20,9 +20,9 @@ export interface Claimed { said: string; sentences: readonly string[] }
 /** Words of a sending, of who has heard of something, or of a thing that is settled or changes from now on. All 105 of the made-up sentences that must never be heard have one (claimsCases.ts). */
 const SAYS = new RegExp(`(?:^| )(?:${[
   'i|we|me|us|ve|ll|you|your|let|lets|they|both|them|with|sent|sends?|sending|told|tells?|telling|ask|asks|asked|asking|pass|passed|passes|passing|forward(?:ed|ing)?|word|message|note|received?|receives|informed|notified|updated|aware|relay(?:ed|ing)?|delivered|reached|handed|instructed|went|gone|goes|going|through|over to|out to',
-  'noted|done|ok|okay|sure|got|gets?|getting|heard|hears?|knows?|(?:has|have) (?:it|that|this|them|both|the)|it is|on it|on (?:its|the) way|under way|then|from|now|stops?|starts?|stays?|waits?|switch(?:es|ing)?',
+  'noted|done|ok|okay|sure|got|gets?|getting|heard|hears?|knows?|(?:has|have) (?:it|that|this|them|both|the)|it is|on it|on (?:its|the) way|under way|then|from|now|stops?|starts?|stays?|waits?|switch(?:es|ed|ing)?|changed|added|set|queued|assigned|briefed|cancell?ed|confirmed|my answer',
   'will|takes? care|taking care|coming|comes|all set|right away|arranged|scheduled|consider|removed|fixed|shortly|soon|in a (?:moment|minute)',
-  'gửi|nhắn|báo|bảo|chuyển|nói|hỏi|dặn|nhờ|nhận|biết|rồi|xong|ngay|nhé|nha|vậy|thế|lời|sẽ|sắp',
+  'gửi|nhắn|báo|bảo|chuyển|nói|hỏi|dặn|nhờ|nhận|biết|rồi|xong|ngay|nhé|nha|vậy|thế|lời|sẽ|sắp|giao|đổi|thêm|hủy|huỷ|đặt|lo',
 ].join('|')})(?= |$)`, 'u')
 /** [sentence] has a word of that. Without one, behind a plain question, no model is asked: it took 0.3 to 0.7 s before they heard it, and of some 1,400 such answers none had claimed anything (2027-01-01). */
 export const mayClaim = (sentence: string): boolean => SAYS.test(plain(sentence))
