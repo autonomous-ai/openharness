@@ -301,7 +301,7 @@ describe('what they say right behind an open question, as the only voice', () =>
     await say('Yes.'); expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual([expect.stringContaining(part)])
   })
   it('and so where they surely speak to Chief: "Garden has to see them first."', async () => {
-    await inEnglish(); odds = 4; expect(await say('Garden has to see them first.')).toContain('Got it.')
+    await inEnglish(); odds = 4; expect(await say('Garden has to see them first.')).toMatch(/^Should I ask Garden to look at .* first\?$/)
     expect(await say('Delete them.')).toContain('Garden has to see them first'); expect(devices.sends).toEqual([])
     await say('Yes.'); expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual([expect.stringContaining('Garden has to see them first')])
   })

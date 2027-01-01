@@ -142,6 +142,8 @@ export interface Stands {
   tookLeft?: string[]
   /** One of them that they may want another way: it goes so with their yes. */
   redo?: { id: string; option?: number; /** Without an option of its own, what they want in their words. */ words?: string }
+  /** It asked whether another one is to look at it first: of which question. Only a yes or a no alone is to that (talk.ts). */
+  looks?: string
   /** It read the whole of what cannot be taken back, and just that goes with their yes (second.ts). */
   second?: ReadBack
   /** The report they were just asked about. It has no order to approve. */

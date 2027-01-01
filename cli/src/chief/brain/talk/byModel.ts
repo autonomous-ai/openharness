@@ -1,6 +1,6 @@
 /** What only the model can answer, held to what was done: nothing of it is said that code did not see happen. */
 import { eachAsked, eachIn, joined } from '../eachOwn.js'
-import { isUntold, stillOpenSaid } from '../speech.js'
+import { isUntold, heardOpenSaid } from '../speech.js'
 import { callsSomebody } from '../room.js'
 import { standsWith } from '../standsWith.js'
 import { lastingOf } from '../lasting.js'
@@ -455,7 +455,7 @@ export function openByModel(talk: Talking): ByModel {
       const isKnown_ = talk.put.has(d.id)
       code.push('they said that to the question that is open: they hear that it was heard, and that the question still is')
       talk.put.add(d.id)
-      await talk.finish(turn, stillOpenSaid(d.spoken, isKnown_, talk.tongue), { heardBySession: true, asks: d.id })
+      await talk.finish(turn, heardOpenSaid(d.spoken, isKnown_, talk.tongue), { heardBySession: true, asks: d.id })
     }
     /** They have heard the question that is before them, know what it is about, and do not ask to hear it. */
     const isKnown = asked !== undefined && !background && !talk.table?.broke && !asksToHear(heard) && !ASKS_IT.test(plain(heard)) && !asksTheQuestion(heard, talk.nameOf(asked.agent)) && talk.hasHeard(asked.id)

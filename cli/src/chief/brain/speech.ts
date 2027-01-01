@@ -964,6 +964,8 @@ export function hoursSaid(until: number, now: number, tongue: Tongue): string {
   const hours = (until - now) / 3_600_000
   return Math.abs(hours - 1) < 0.02 ? SHORT.later[tongue] : thenSaid(until, now, tongue)
 }
+/** A yes, and nothing is open: [then]: when that is asked again which they had put off. */
+export const noYesSaid = (then: string, tongue: Tongue): string => `${tongue === 'vi' ? 'Giờ không có gì chờ trả lời.' : 'Nothing waits for a yes now.'} ${then.replace(/^\[\w+\] /u, '')}`
 /** What is said when there is no answer to give. */
 export const SAID = {
   open: { en: 'Got it. Still open: {question}', vi: 'Nghe rồi. Vẫn còn câu này: {question}' },
@@ -1038,7 +1040,7 @@ export const needlessSaid = (topic: string | undefined, tongue: Tongue): string 
 /** Chief asks for their words again, and nothing else: whatever was asked before is not what a yes to this is to. "Which one is that?" "Say that
  *  once more?" "Okay." deleted a banner (2026-12-29). Half of what they said is asked for in the same words, and is still to what was asked before. */
 /** That it was heard, and the question once more: no more than that it is open where they know it ([isKnown]), or where it says nothing by itself ("Okay?"). */
-export function stillOpenSaid(spoken: string, isKnown: boolean, tongue: Tongue): string {
+export function heardOpenSaid(spoken: string, isKnown: boolean, tongue: Tongue): string {
   const question = sentences(spoken).findLast((one) => one.endsWith('?')) ?? ''
   return isKnown || content(question).length < 2 || tongueOf(question, tongue) !== tongue ? SAID.openStill[tongue] : SAID.open[tongue].replace('{question}', () => question)
 }

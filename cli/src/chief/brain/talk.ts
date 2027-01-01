@@ -30,7 +30,8 @@ import { bringsNothing, halts, mayLeave, needless, STOP_MS, maybeStops, stopsTha
 import { limitsIt, turnsRound } from './behindIt.js'
 import { isBreach, isIdea, isOpen } from './check.js'
 import { lowered, withLimit } from './second.js'
-import { saysStillOpen } from './speech.js'
+import { heardOpenSaid, saysStillOpen } from './speech.js'
+import { isToLook } from './orderToOne.js'
 import { standsWith } from './standsWith.js'
 import { ideaOpening, asksForIdea, wantsNew } from './initiative.js'
 import { hasAsked, takeByName } from './byName.js'
@@ -1110,6 +1111,16 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const stood = talk.recent(), isGiven = !!stood?.step && stood.step === given()
     let asked = isSince ? undefined : talk.onTable()
     let last = isSince || isGiven ? undefined : stood
+    // "Should I ask Garden to look at the folders first?": "Yes, delete them." and "Leave them." behind that are to what Attic asked, as if nothing had come in between.
+    const looksAt = last?.looks === undefined ? undefined : talk.openOf([last.looks])[0]
+    const isLook = last?.offer === undefined || looksAt === undefined ? undefined : isToLook(whole ?? heard, nameOf(last.offer.agent), talk.reader.agents(), looksAt)
+    // "Yes, ask Garden.", read anew, had Garden do what Attic asked about.
+    if (isLook === 'alone' && !isYesOrNo(whole ?? heard)) { heard = talk.tongue === 'vi' ? 'Có.' : 'Yes.'; whole = unsure = undefined }
+    if (last && looksAt && !isLook) {
+      talk.table = { id: looksAt.id, at: talk.now() }
+      asked = looksAt
+      last = { text: heardOpenSaid(looksAt.spoken, false, talk.tongue), at: last.at, step: last.step, asks: looksAt.id }
+    }
     // A yes to what was read back a minute ago, or was cut off before its last word: that is asked anew, once, and the yes to that counts.
     const { lapsed } = talk
     // How something else stands may be asked in between. All that they say else ends it (anew.ts), once these are their words and no guess at a pause (isSaid).
@@ -1161,7 +1172,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       whole = unsure = undefined
     }
     // What was read back waits on behind what they only asked since: "send it through" is to that.
-    const waited = isSince || isGiven || last?.second || putsOwn(last) || last?.near ? undefined : waitingFor(talk.past, talk.now()), ofIt = waited?.stands?.asks, itsOne = ofIt === undefined ? undefined : talk.openOf([ofIt])[0]
+    const waited = isSince || isGiven || (looksAt && !isLook) || last?.second || putsOwn(last) || last?.near ? undefined : waitingFor(talk.past, talk.now()), ofIt = waited?.stands?.asks, itsOne = ofIt === undefined ? undefined : talk.openOf([ofIt])[0]
     const waits = waited && (ofIt === undefined || itsOne) ? asHeard(waited.said, waited.stands?.advice).text : undefined, isRecalled = waits !== undefined && sendsOff(whole ?? heard)
     if (isRecalled) {
       last = { ...waited!.stands, text: waits, at: last?.at ?? talk.now(), step: last?.step ?? '' }

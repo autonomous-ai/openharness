@@ -49,6 +49,44 @@ export function orderToOne(words: string, agents: ChiefAgent[], matter: string):
   }
   return undefined
 }
+/** What is to be looked at, by the question alone: "Delete the 9 old photo folders?". Undefined where it names no thing ("Is it okay to go live?"). */
+function thingOf(spoken: string): string | undefined {
+  const asks = (sentences(spoken).at(-1) ?? '').normalize('NFC').trim()
+  if (tongueOf(asks) === 'vi') {
+    const all = /^(?:(?:em|mình|có|để|cho) )?(?!(?:có|đã|đang|sẽ|được|nên|cần|là|bao|mấy|ai|sao) )\p{L}+ (?:hết |luôn )?([^?,;:]+)\?$/iu.exec(asks)?.[1]
+    const thing = all?.split(/ (?=(?:cho|sang|vào|lên|ra|với|trên|từ|đến|tới|thành|bằng|lúc|hôm|tối|ngay|bây giờ) )/u)[0]!.replace(/(?: (?:đi|nhé|nha|được|không|chưa|luôn|ngay|anh|em|chị|ạ|hả|à|giờ|bây giờ))+$/u, '').trim()
+    return thing && !/^(?:đi|nhé|nha|được|không|chưa|luôn|nó|lại)(?= |$)/u.test(thing) && !/ (?:hay|và) /u.test(thing) ? thing : undefined
+  }
+  const all = /^(?:(?:should|shall|can|may) i )?(?!(?:is|are|was|were|do|does|did|can|could|should|shall|will|would|has|have|want|need|may|who|what|which|when|how|why)\b)\p{L}+ (?:(?:off|on|up|out|down|away|over) )?((?:the|those|these|our|all|\d+) [^?,;:]+)\?$/iu.exec(asks)?.[1]
+  // "Delete the folder with the backups?" says which. "Replace the map with the new one?" does not.
+  const ends = REMOVES.test(plain(asks)) ? /(?: (?:now|tonight|today|tomorrow|first|again|instead|too))+$/iu : / (?:with|to|into|in|on|at|from|for|by|as|now|tonight|today|tomorrow|first|again|instead|too)(?: .*)?$/iu, thing = all?.replace(ends, '')
+  return thing && / /u.test(thing) && !/ (?:or|and) /iu.test(thing) ? thing : undefined
+}
+/** What the one that looks first is asked to do. */
+export const lookAt = (spoken: string): string | undefined => { const thing = thingOf(spoken); return thing && (tongueOf(spoken) === 'vi' ? `xem ${thing} trước` : `look at ${thing} first`) }
+const LOOKS = '(?:see|look(?: at| over)?|(?:have|take) a look(?: at)?|check|review|read|go (?:through|over)|xem|coi|kiểm tra|đọc)', BEHIND = '(?:(?:no|yes|yeah|ok|okay|sure|first|i think|wait|hold on|not yet|but|and|well|leave (?:them|it)|ừ|không|khoan|chưa|nhưng|đã|thôi) )*'
+/** "Garden has to see them first.", to what Attic asks ([spoken]): no "later", and no answer. Garden is to look, and the question waits for them (2027-01-01). Undefined where it is to see something else, or to do more than look. */
+export function looksFirst(words: string, others: ChiefAgent[], spoken: string): string | undefined {
+  const all = plain(words), at = mentioned(others, words).filter(({ score }) => score >= NAMED)
+  if (isQuestion(words) || at.length !== 1) return undefined
+  // "Garden không" is heard as that name too.
+  const own = plain(at[0]!.agent.name), heard = plain(at[0]!.heard), name = heard.startsWith(`${own} `) ? own : heard
+  const rest = new RegExp(`^${BEHIND}${name} (?:(?:still|also|vẫn|còn) )?(?:has to|have to|s got to|needs to|must|wants to|had better|phải|cần|muốn) ${LOOKS}(?= |$)(.*)$`, 'u').exec(all)?.[1]
+    // As an order it is said of these things only with its "first".
+    ?? new RegExp(`^${BEHIND}(?:(?:let|have) ${name}|i (?:want|need) ${name} to|(?:để|cho) ${name}|${name}(?: should| ought to| nên)?) ${LOOKS}(?= |$)(.* (?:first|trước)(?: (?:đã|nhé|nha|đi))*)$`, 'u').exec(all)?.[1]
+  // "The photo" is another thing than "the 9 old photo folders".
+  const its = plain(thingOf(spoken) ?? '').split(' '), said = rest?.trim().split(' ').filter((word) => word !== '' && !/^(?:it|them|those|these|that|this|the|all|of|first|before|though|too|lại|qua|trước|đã|nó|chúng|cái|mấy|đó|này|hết|nhé|nha|đi)$/u.test(word))
+  return said && (said.length === 0 || (said.every((word) => its.includes(word)) && (tongueOf(words) === 'vi' || said.at(-1) === its.at(-1)))) ? at[0]!.agent.id : undefined
+}
+/** Their words are to "Should I ask Garden to look at it first?", and not to what [d] asks: a yes, a no, "Ask Garden.", or a yes with more that is of neither the other question nor another agent. 'alone': there is nothing more in them. */
+export function isToLook(words: string, name: string, agents: ChiefAgent[], d: Pick<Decision, 'options' | 'spoken'>): 'alone' | 'more' | undefined {
+  const does = plain(sentences(d.spoken).at(-1) ?? '').split(' ')[0]!, its = `${d.options.filter((one) => !isYesOrNo(one)).join(' ')} ${/^(?:ask|tell)$/u.test(does) ? '' : does}`
+  if (isYesOrNo(words)) return 'alone'
+  if (shares(words, its) || mentioned(agents, words).some(({ agent, score }) => score >= NAMED && agent.name !== name)) return undefined
+  const [, yes, more] = /^((?:(?:yes|yeah|yep|yup|sure|ok|okay|ừ|ờ|vâng|được|có) )*)(.*)$/u.exec(`${plain(words)} `)!, rest = more!.replace(new RegExp(`(?:^| )(?:${plain(name)}|nó)(?= )`, 'u'), ' it ').trim()
+  const isPlain = rest.split(/ +/).every((word) => /^(?:|please|ask|tell|let|have|do|that|it|them|to|look|first|go|ahead|now|then|bảo|hỏi|nhờ|cho|để|xem|trước|đi|nhé|nha|đã)$/u.test(word))
+  return isPlain && (yes !== '' || /^(?:please )?(?:ask|tell|bảo|hỏi|nhờ|để|cho) it(?= |$)/u.test(rest)) ? 'alone' : yes !== '' && !isQuestion(words) ? 'more' : undefined
+}
 /** "Garden has to see them first.", "Garden wants two of them.": what one has to do with what is asked of another, and no order to it. "Garden needs to stop." is of Garden alone. */
 const OF_THOSE = /(?:^| )(?:ones?|them|those|these|rest|others?|(?:see|check|read|use|have|need|needs|want|wants|keep) it|xem|dùng|mấy cái|chúng|còn lại)(?= |$)/u
 export const saysOfOne = (words: string, others: ChiefAgent[], matter: string): boolean => orderToOne(words, others, matter) === undefined && !isQuestion(words) && mentioned(others, words).some(({ heard, score }) => {

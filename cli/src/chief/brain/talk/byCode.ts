@@ -45,9 +45,10 @@ import { afterPutOff, asksWhatSaid, asksOfItself, asksWhatsNew, BUSY_MS, busyUnt
 import { couldDo, wantsOf } from '../could.js'
 import { inTime } from '../orders.js'
 import { answersThem, justOf, isForMore, notItsAsker, saidYesToWhom, saysAllDo, talkOfWhom } from '../saidWhom.js'
+import { heardOpenSaid, noYesSaid } from '../speech.js'
 import { givenWith } from '../handedWith.js'
 import { givesPlainly, isGraveVerb, CHANGE_MS, namesOther, othersNamed, yesOrNoIn, ordersOther, whomTold, takesYesBack, isLimit, isMoreOfIt, isOfTheYes, isToOther, limitNaming, yesAnd, onlyOther, yesForOther, answeredLately, whoSaid } from '../other.js'
-import { limitThen, matterOf, noAhead, orderToOne, othersThan, saysKept, withoutOrders } from '../orderToOne.js'
+import { limitThen, lookAt, looksFirst, matterOf, noAhead, orderToOne, othersThan, saysKept, withoutOrders } from '../orderToOne.js'
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stillOpenSaid, stuckSaid, topicIn, wantsTopic } from '../picking.js'
 import { asksOfWork, asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { asksOwn, asksReady, sinceSaid, whetherDone } from '../plain.js'
@@ -241,6 +242,8 @@ const GARBLED_TIMES = 3
 const SAID_OF_IT = 40
 /** To which of them, or to all of them. */
 const NONE = /^(?:none|neither|nobody|no one|không cái nào|không ai)(?: |$)/u
+/** A yes and no word beside it: "Okay." takes note. */
+const YES_ALONE = /^(?:(?:oh|well) )?(?:yes|yeah|yep|yup|ừ|vâng|có)(?: (?:please|sure))?$/u, AGAIN_THEN = /\bask (?:again|you)\b|hỏi lại/iu
 /** And of these, what is a yes all the same. */
 const SAYS_YES = /^(?:yes|yeah|yep|yup|ừ|có)(?= |$)/u
 /** Chief said that something waits (speech.ts), and not whose it is. */
@@ -1375,6 +1378,17 @@ export function openByCode(talk: Talking): ByCode {
     if (turn.mayBeCall) return false
     if (turn.second && asksBack(turn.whole ?? turn.heard)) return await askAnew(turn, did)
     if (!turn.isCall && !turn.isRooms) {
+      // Before any reader, and before what stands behind their yes is taken apart: "Yes, but Garden has to see them first." too.
+      // Read as "later", it was put off for an hour, nobody was told to look, and two yeses behind that met silence (2027-01-01).
+      const looks_ = !putsOwn(turn.stands) && turn.asked && !isIdea(turn.asked) && !turn.forRoom && !turn.isWhose && !turn.signal.aborted ? looksFirst(turn.whole ?? turn.heard, othersThan(talk.reader.agents(), turn.asked), turn.asked.spoken) : undefined
+      if (looks_ && turn.asked && ((await talk.oddsOf(turn)) ?? 0) >= 0) {
+        const its = turn.asked, words = lookAt(questionsIn(its.spoken) || its.question)
+        if (!words) return did('another one is to look at it first, and the question does not say at what: they hear that it is open', () => talk.finish(turn, heardOpenSaid(its.spoken, false, talk.tongue), { asks: its.id }))
+        return did('another one is to look at it first: they are asked whether it is told to, and the question waits', async () => {
+          await talk.askSecond(turn, { key: keyOf([looks_], words), agents: [looks_], words })
+          if (talk.before) talk.before = { ...talk.before, looks: its.id }
+        })
+      }
       // What cannot be taken back was read back for more of them than they say yes for: it is read back for these. With the bare names of these it goes to them, and the others wait.
       if (turn.only && turn.second && isYesOrNo(heard)) {
         const { put, offer, crowd } = turn.stands, { only: agents, second, others } = turn, decision = offer ? offer.decision : crowd ? undefined : asked?.id, words = offer?.words ?? crowd?.message ?? heard
@@ -2296,6 +2310,10 @@ export function openByCode(talk: Talking): ByCode {
       if (told.length) return did('a yes to what is answered at its own screen: nothing is sent', () => talk.finish(turn, SAID.okay[talk.tongue]))
     }
     // "Okay", "great", with nothing asked: they heard it.
+    // "I'll ask again in an hour." "Yes." "Yes.": two had met silence, and they thought that something had gone (2027-01-01). Only right behind that, and with nothing else open.
+    const isYesToNone = !asked && YES_ALONE.test(plain(heard)) && !turn.stands.offer && !turn.second && !turn.sent.length && !turn.before.includes('?') && AGAIN_THEN.test(turn.before) && !talk.decisions.open().length
+    const putOff_ = isYesToNone ? talk.decisions.all().findLast((d) => isOpen(d) && !isIdea(d) && d.how === 'later' && d.until !== undefined && talk.now() - Date.parse(d.called ?? d.t) < TABLE_MS) : undefined
+    if (putOff_ && ((await talk.oddsOf(turn)) ?? 0) >= 0) return did('a yes, and what it could be to was put off: they hear that nothing waits for it, and when that is asked again', () => talk.finish(turn, noYesSaid(hoursSaid(Date.parse(putOff_.until!), talk.now(), talk.tongue), talk.tongue)))
     const isNote = TAKES_NOTE.test(plain(heard)), at = asked && isAt(turn, asked)
     // "Yes, go ahead." behind "Sent!" is to "Got a minute?" as well: there is nothing else to go on with.
     const goesOnWith = isNote || (SAYS_YES.test(plain(heard)) && wantsIt(heard) && talk.past.at(-1)?.sent?.some(({ ok }) => ok) === true)

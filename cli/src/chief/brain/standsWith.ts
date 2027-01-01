@@ -73,12 +73,12 @@ function asPart(one: string, d: Asked, tongue: Tongue): string {
   return goes === undefined ? one : `${tongue === 'vi' ? 'nhưng chỉ' : 'but only'} ${goes.replace(tongue === 'vi' ? /^\p{Lu}(?=\p{Ll}+ \p{Ll})/u : /^(?:The|That|Those|This|These|My|Our)(?= )/u, (word) => word.toLowerCase())}`
 }
 /** Their words of a part of [d], in what was said since it was put to them. "Delete all of them." ends that, and so does a no to the whole. */
-export function standsWith(d: Asked, since: ReadonlyArray<{ heard: string; said: string }>, tongue: Tongue): string | undefined {
+export function standsWith(d: Asked, since: ReadonlyArray<{ heard: string; said: string; /** Another one is to look first: the question is as open as before. */ isOpen?: boolean }>, tongue: Tongue): string | undefined {
   const of = ofIt(d), words: string[] = []
-  for (const { heard, said } of since) {
+  for (const { heard, said, isOpen } of since) {
     const one = behindAnswer(heard).trim().replace(/[\s.!…]+$/u, ''), stays = staysOf(heard, of)
     // "Not all of them." and "Just the ski trip." name a part too.
-    const isUnmet = saysStillOpen(said), isBack = takesBack(heard, words), isPart = !isBack && REMOVES.test(plain(of)) && (notThose(one, of) || limitsIt(one.replace(/^just (?=(?:the|those|these|my|our) )/iu, 'only ')))
+    const isUnmet = isOpen === true || saysStillOpen(said), isBack = takesBack(heard, words), isPart = !isBack && REMOVES.test(plain(of)) && (notThose(one, of) || limitsIt(one.replace(/^just (?=(?:the|those|these|my|our) )/iu, 'only ')))
     if (!isPart && ((stays === 'all' && !(isUnmet && !isBack && NEEDS_IT.test(plain(heard)) && !isYesOrNo(heard))) || wantsAll(heard) || TAKES_ALL.test(plain(heard)) || isAllNine(one, of) || isBack)) { words.length = 0; continue }
     // "I still need some of them." has no word that the question has not, and says all of it.
     const isNeeded = isUnmet && NEEDS_IT.test(plain(one)) && !NEEDS_GONE.test(plain(one)) && mayBePart(one, `${d.question} ${d.spoken}`)

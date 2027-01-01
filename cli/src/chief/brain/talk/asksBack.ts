@@ -1,7 +1,7 @@
 /**
  * What Chief asks back where their words could be to something else: one of the options, which of them, or whether it is to this.
  */
-import { isNoWithAnother, keepsIts, orderToOne, othersThan, saysOfOne, withoutOrders } from '../orderToOne.js'
+import { isNoWithAnother, keepsIts, looksFirst, matterOf, orderToOne, othersThan, saysOfOne, withoutOrders } from '../orderToOne.js'
 import { isAgainst } from '../oneOrder.js'
 import type { ChiefAgent, Decision } from '../../types.js'
 import { isIdea } from '../check.js'
@@ -459,10 +459,11 @@ export function openAsksBack(talk: Talking): AsksBack {
     const others = othersThan(talk.reader.agents(), d), ofIt_ = `${d.question} ${d.spoken} ${d.options.join(' ')}`
     // "Docs still needs the boat folder" has another's name, and is of what is asked: only an order to that one is not.
     // And "Garden has to see them first.", where they were told that it was heard: only an order to that one is not (2027-01-01).
-    const isOfIts = (heard: string, said: string): boolean => keepsIts(heard, others, ofIt_) || (orderToOne(heard, others, ofIt_) === undefined && !isNoWithAnother(heard, others, ofIt_) && (!isToAnother(heard, d) || (saysStillOpen(said) && saysOfOne(heard, others, ofIt_)) || (mentioned(others, heard).length > 0 && saysWhatStays(heard, ofIt_) && !whomTold(heard, others).length)))
+    const isLooked = (heard: string): boolean => looksFirst(heard, others, d.spoken) !== undefined
+    const isOfIts = (heard: string, said: string): boolean => keepsIts(heard, others, ofIt_) || isLooked(heard) || (orderToOne(heard, others, ofIt_) === undefined && !isNoWithAnother(heard, others, ofIt_) && (!isToAnother(heard, d) || (saysStillOpen(said) && saysOfOne(heard, others, ofIt_)) || (mentioned(others, heard).length > 0 && saysWhatStays(heard, ofIt_) && !whomTold(heard, others).length)))
     // "Louder", "Lamp, use only the first two." and "The rest tomorrow." are of something else, and half a limit is none. So is "sorry, white", put to them for the one who got the last answer.
     // With an order for another in it, what was put to them then is of that order, and the rest is of this.
-    const partsOf = (all: Exchange[]): string | undefined => standsWith(d, all.map((one) => { const heard = withoutOrders(one.heard, talk.reader.agents(), d); return { ...one, heard, ...(heard !== one.heard && { stands: undefined }) } }).filter((one) => (one.stands === undefined || isToIts(one.stands, d)) && one.stands?.later === undefined && one.stands?.rest === undefined && !setsLoudness(one.heard) && !asksRest(one.said) && isOfIts(one.heard, one.said) && (needsNone(one.heard) || !isHalfLimit(behindAnswer(one.heard), talk.reader.agents().map(({ name }) => name)))), talk.tongue)
+    const partsOf = (all: Exchange[]): string | undefined => standsWith(d, all.map((one) => { const heard = withoutOrders(one.heard, talk.reader.agents(), d); return { ...one, heard, isOpen: isLooked(one.heard), ...(heard !== one.heard && { stands: undefined }) } }).filter((one) => (one.stands === undefined || isToIts(one.stands, d) || one.isOpen) && one.stands?.later === undefined && one.stands?.rest === undefined && !setsLoudness(one.heard) && !asksRest(one.said) && isOfIts(one.heard, one.said) && (needsNone(one.heard) || !isHalfLimit(behindAnswer(one.heard), talk.reader.agents().map(({ name }) => name)))), talk.tongue)
     // What Chief gave no answer to is there too: "Ben needs Christmas." was taken for half a sentence, and two yeses deleted all nine (2027-01-01). Behind the read-back, which has the rest, only what was said since brings it up once more.
     const since = [...talk.past.slice(at + 1), ...talk.unanswered.filter(({ t }) => t > talk.past[at]!.t)].sort((a, b) => (a.t < b.t ? -1 : 1)), back = since.findLastIndex((one) => isReadBack(one, d))
     return back >= 0 && partsOf(since.slice(back + 1)) === undefined ? undefined : partsOf(since)
