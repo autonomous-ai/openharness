@@ -233,6 +233,11 @@ void ph_live_key(pod_out_frame_t *f, const pod_model_t *m, const pod_agent_t *a,
     const unsigned ink = ph_mix(NAME_INK, green > 127 ? GREEN : CRYSTAL, (unsigned)(seen * (m->linked ? 100 : 45) + .5f));
 #endif
     for (int i = 0; i < 2; i++) words(s, cx - wide(row[i]) / 2, cy + (i ? SECOND : first), LETTERS, LETTER, ink, seen > 0 ? row[i] : "");
+#ifndef POD_KEY_ROUND   // a pinned one's bar, 3 px under the letters that go lowest
+    enum { BAR_W = 48, BAR_H = 5, BAR = 68 };
+    if (a->pinned && seen > 0) ht_pro_rect_aa(s, cx - BAR_W / 2, cy + BAR, BAR_W, BAR_H, BAR_H / 2, C(ink));
+    else pod_key_nothing(s);
+#endif
     if (sends || (does == PH_PET_LISTENS && k->light.on && since >= GOES)) pets[sends] = (ph_pet_at_t){a, cx, cy + MIDDLE};
     if (light && !k->pet && !sends) ph_agent_light(f, m, cx, cy + MIDDLE, light, now);
     else pod_key_nothing(s);
@@ -331,12 +336,13 @@ void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uin
     const uint32_t since = now - nav->slides_at;
     bool slides = nav->slides_at && since < POD_SLIDE_MS && !moved;
     const float t = slides ? ease(since / (float)POD_SLIDE_MS) : 1;
+    const int by = (int)(nav->slides_by * (1 - t));   // the grid goes there with them, to a key that was pinned
     for (int way = 0; slides && way < 3; way++) {
         for (int i = 0; i < n && slides; i++) {
-            const int was = list[i]->live_was ? list[i]->live_was - 1 : i, goes = was == i ? 0 : was < i ? 1 : 2;
+            const int was = list[i]->live_was ? list[i]->live_was - 1 : i, goes = was < i ? 1 : was > i ? 2 : nav->slides_by ? 1 : 0;
             if (goes != way) continue;
             const int x0 = was % POD_LIVE_COLS, y0 = was / POD_LIVE_COLS, x1 = i % POD_LIVE_COLS, y1 = i / POD_LIVE_COLS;
-            const int x = LEFT + (int)(POD_KEY_W * (x0 + (x1 - x0) * t) + .5f), y = POD_LIVE_TOP - scroll + (int)(POD_LIVE_STEP * (y0 + (y1 - y0) * t) + .5f);
+            const int x = LEFT + (int)(POD_KEY_W * (x0 + (x1 - x0) * t) + .5f), y = POD_LIVE_TOP - scroll - by + (int)(POD_LIVE_STEP * (y0 + (y1 - y0) * t) + .5f);
             if (y + POD_LIVE_STEP <= POD_LIVE_TOP || y >= BOTTOM) continue;
             if (count == MOST) slides = false;   // more than can be drawn: they stand at their new places in one picture
             else seen[count++] = (seen_t){list[i], (int16_t)x, (int16_t)y};
@@ -353,7 +359,8 @@ void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uin
         for (int i = 0; i < count; i++) there |= !strcmp(f->keys[k].id, seen[i].a->id);
         if (!there) f->keys[k].id[0] = 0;
     }
-    plate(s, moved, scroll < 0 || scroll > limit);
+    const int off = slides ? (scroll + by) % POD_LIVE_STEP : moved;   // from a whole row
+    plate(s, off, scroll < 0 || scroll > limit);
     const bool there = rests % POD_LIVE_STEP == 0 && nav->away <= POD_NEARLY && nav->away >= -POD_NEARLY;
     ph_pet_at_t pets[2] = {{0}};   // who listens, and who sends
     for (int i = 0; i < count; i++) ph_live_key(f, m, seen[i].a, seen[i].x, seen[i].y, i >= stand, now, pets);
@@ -362,7 +369,7 @@ void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uin
         if (there && at >= POD_LIVE_TOP && at < BOTTOM) pod_hit_add_id(f, x, at, POD_KEY_W, POD_LIVE_STEP, POD_A_FOLLOW, (int)(list[i] - m->agents), list[i]->id);   // all of its place is the finger's
     }
     ph_live_pets(s, m, pets, now);
-    const int under = moved * 2 < POD_LIVE_STEP ? moved : POD_LIVE_STEP - moved;
+    const int under = off * 2 < POD_LIVE_STEP ? off : POD_LIVE_STEP - off;
     for (int top = 0; top < 2; top++) pod_key_shade(s, top ? POD_LIVE_TOP : BOTTOM, top, under < UNDER ? (unsigned)(255 * under / UNDER) : 255);
     if (moved || count > stand) {   // they go under the edges of the plate
         pod_key_plate(s, 0, POD_LIVE_TOP, 0);

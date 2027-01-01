@@ -967,6 +967,52 @@ static void a_key_goes_down_and_comes_up(void)
 }
 
 // Before its pictures are unpacked, in the first moment after a start, nothing of Live is drawn, and it is asked for again at once.
+// A pinned key has a white bar under its name, clear of a name of two rows. It goes down with the face, and away with the name while the key records or plays.
+static const ht_run_t *bar_of(const char *id)
+{
+    const pod_hit_t *h = hit_of(id);
+    for (int i = 0; i < S.count; i++) if (S.runs[i].w == 48 && S.runs[i].pro_height == 5 && inside(h, &S.runs[i])) return &S.runs[i];
+    return NULL;
+}
+static void a_pinned_key_has_its_bar(void)
+{
+    people(20);
+    C->ready = C->lines = true;
+    CHECK(pod_pin(&M, "a4") && pod_pin(&M, "a7") && pod_is_pinned(&M, "a4"));
+    snprintf(M.agents[4].name, sizeof M.agents[4].name, "Weekly typography grouping");   // both rows go below the line
+    pod_live_arrange(&M);
+    settle(1000);
+    for (int i = 0; i < 9; i++) CHECK(!bar_of(F.hits[i].id) == (i > 1));
+    const pod_hit_t *h = hit_of("a4");
+    const ht_run_t *b = bar_of("a4");
+    CHECK(h->x == 12 && h->y == 78 && b->x == h->x + 92 && b->y == h->y + 156 && b->fg == ht_rgb(0xFFFFFF));
+    // Between the letters and the bar there is a row of bare cap at least.
+    static uint16_t with[POD_W * POD_W], without[POD_W * POD_W];
+    ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, with);
+    snprintf(M.agents[4].name, sizeof M.agents[4].name, " ");
+    render(1400);
+    ht_raster(&S, (ht_rect_t){0, 0, POD_W, POD_W}, without);
+    for (int x = 12; x < 244; x++) CHECK(with[(78 + 155) * POD_W + x] == without[(78 + 155) * POD_W + x]);
+    snprintf(F.finger, sizeof F.finger, "a4");
+    render(1500);
+    CHECK(bar_of("a4")->y == h->y + 156 + 15);
+    F.finger[0] = 0;
+    settle(2000);
+    C->talk = C->recording = true;
+    snprintf(C->line, sizeof C->line, "a4");
+    snprintf(C->direct, sizeof C->direct, "a4");
+    settle(3000);
+    CHECK(!bar_of("a4") && bar_of("a7"));
+    C->talk = C->recording = false;
+    C->direct[0] = 0;
+    settle(4000);
+    CHECK(bar_of("a4"));
+    CHECK(pod_pin(&M, "a4"));
+    pod_live_arrange(&M);
+    settle(5000);
+    CHECK(!bar_of("a4") && bar_of("a7"));
+}
+
 static void live_waits_for_its_pictures(void)
 {
     fresh();
@@ -1132,6 +1178,7 @@ int main(void)
     its_pet_listens_and_sends();
     they_blink_together();
     a_key_goes_down_and_comes_up();
+    a_pinned_key_has_its_bar();
     what_changed_is_drawn_anew();
     a_note_is_its_keys();
     the_update_screen_fits();

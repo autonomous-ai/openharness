@@ -17,6 +17,7 @@ enum { POD_CAP_S = 1, POD_CAP_V = 2, POD_CAP_F = 4, POD_CAP_A = 8, POD_CAPS_ALL 
 
 #define POD_FAMILIAR_MAX 100   // ids in Live's order: as many as one frame of the cable holds for sure
 #define POD_NEWS_MAX POD_FAMILIAR_MAX
+#define POD_PINS_MAX 32   // agents that the person pinned to the front of Live, there or not
 // Agent records live in PSRAM. The Pro holds everybody's, of every app, so that a tap on an app of Live waits for nothing. The Max holds the one ring that it shows, and its
 // build says so.
 #ifndef POD_AGENTS_MAX
@@ -88,6 +89,7 @@ typedef struct {
     // daemon sent no caps, and for every other agent that came from the library or a tab's members.
     bool live_question;
     uint8_t caps, live_order;   // frozen on entry to Live, 0 for new arrivals
+    bool pinned;                // its key stands among the pinned ones, and has their bar: as of the last pod_live_arrange
     uint8_t live_was;           // where its key stood before they last changed places, from 1 on; 0 nowhere
 } pod_agent_t;
 
@@ -139,6 +141,8 @@ typedef struct {
     char familiar[POD_FAMILIAR_MAX][ID_MAX];
     char news[POD_NEWS_MAX][ID_MAX];     // the agents with something new for them, the newest first: their tiles on Live are green
     uint8_t news_count;
+    char pins[POD_PINS_MAX][ID_MAX];     // the pinned agents, the first pinned first. One that is not there keeps its pin, and leaves no gap
+    uint8_t pin_count;
     // Chief (docs/chief.md), as his light shows it.
     struct pod_chief {
         bool ready;                      // Chief is there: the light is lit, else grey and still (Live needs none of it)
@@ -377,6 +381,9 @@ const ht_need_t *pod_home_request(const pod_model_t *, const pod_agent_t *);
 bool pod_home_key(const pod_model_t *, const pod_agent_t *);
 int pod_home_keys(const pod_model_t *);
 void pod_live_arrange(pod_model_t *m);
+bool pod_is_pinned(const pod_model_t *m, const char *id);
+// Pins that agent behind the others, or unpins it. Where all places are taken the oldest pin whose agent has no key makes room; false: each of them has one, and nothing changed.
+bool pod_pin(pod_model_t *m, const char *id);
 // Words that were surely theirs, so loud: a note that they ended themselves, or what they said to Chief. They are mostly as loud as the louder part of the last four, .7 of the way
 // from the softest on, as the computer has it (chiefPro.ts): one soft "Yes." makes nobody farther off near, and one shout does not make themselves far.
 void pod_chief_was(struct pod_chief *, unsigned level);

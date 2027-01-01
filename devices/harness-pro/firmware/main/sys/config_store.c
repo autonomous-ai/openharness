@@ -24,6 +24,13 @@ static bool s_bright_pending;            // s_bright is not yet in NVS
 static bool s_bright_tried;              // a brightness commit tried since boot, the last at s_bright_at_ms
 static int64_t s_bright_at_ms;
 
+// The pins as they are to be. s_pins_lock is held for a copy alone, never over a write: whoever saves them holds the app's lock, which a touch waits for.
+static char s_pins[CFG_PINS_MAX][CFG_PIN_BYTES];
+static int s_pin_count;
+static bool s_pins_pending;              // not yet in NVS
+static SemaphoreHandle_t s_pins_lock;
+static int64_t s_pins_failed_ms;         // when their last write failed, 0 it did not. Under s_lock
+
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 
 static void lock(void) { if (s_lock) xSemaphoreTake(s_lock, portMAX_DELAY); }
@@ -36,6 +43,18 @@ static void read_str(nvs_handle_t h, const char *key, char *dst, size_t cap)
     if (nvs_get_str(h, key, dst, &len) != ESP_OK) dst[0] = '\0';
 }
 
+// How many there are in what the store gave: `len` bytes, 0 where there is anything odd.
+static int pins_in(char ids[][CFG_PIN_BYTES], size_t len)
+{
+    const int n = (int)(len / CFG_PIN_BYTES);
+    if (len % CFG_PIN_BYTES || n > CFG_PINS_MAX) return 0;
+    for (int i = 0; i < n; i++) {
+        if (!ids[i][0] || !memchr(ids[i], 0, CFG_PIN_BYTES)) return 0;
+        for (int k = 0; k < i; k++) if (!strcmp(ids[i], ids[k])) return 0;
+    }
+    return n;
+}
+
 void config_store_init(void)
 {
     esp_err_t err = nvs_flash_init();
@@ -45,15 +64,21 @@ void config_store_init(void)
     }
     ESP_ERROR_CHECK(err);
     if (!s_lock) s_lock = xSemaphoreCreateMutex();
+    if (!s_pins_lock) s_pins_lock = xSemaphoreCreateMutex();
     uint8_t bright = 220, muted = 1;
     uint64_t speech = 0;
     char lang[CFG_VLANG_MAX] = "";
+    size_t pins = sizeof s_pins;
+    s_pin_count = 0;
+    s_pins_pending = false;
+    s_pins_failed_ms = 0;
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READONLY, &h) == ESP_OK) {
         nvs_get_u8(h, "bright", &bright);   // each leaves its default if its key is absent
         nvs_get_u8(h, "muted", &muted);
         nvs_get_u64(h, "speech", &speech);
         read_str(h, "vlang", lang, sizeof lang);
+        if (nvs_get_blob(h, "pins", s_pins, &pins) == ESP_OK) s_pin_count = pins_in(s_pins, pins);
         nvs_close(h);
     }
     lock();
@@ -121,6 +146,51 @@ void config_save_speech(uint64_t kept)
     unlock();
 }
 
+int config_load_pins(char ids[CFG_PINS_MAX][CFG_PIN_BYTES])
+{
+    memcpy(ids, s_pins, sizeof s_pins);   // the app's start: nobody saves yet
+    return s_pin_count;
+}
+
+void config_save_pins(const char (*ids)[CFG_PIN_BYTES], int n)
+{
+    if (!s_pins_lock || n > CFG_PINS_MAX) return;
+    xSemaphoreTake(s_pins_lock, portMAX_DELAY);
+    if (n) memcpy(s_pins, ids, (size_t)n * sizeof *ids);
+    s_pin_count = n;
+    s_pins_pending = true;
+    xSemaphoreGive(s_pins_lock);
+}
+
+// Under s_lock. What is saved meanwhile goes with the next tick.
+static void commit_pins(bool now)
+{
+    static char ids[CFG_PINS_MAX][CFG_PIN_BYTES];
+    if (!s_pins_lock || (!now && s_pins_failed_ms && now_ms() - s_pins_failed_ms < CONFIG_BRIGHT_COMMIT_MS)) return;
+    xSemaphoreTake(s_pins_lock, portMAX_DELAY);
+    const bool due = s_pins_pending;
+    const int n = s_pin_count;
+    if (due) memcpy(ids, s_pins, sizeof ids);
+    s_pins_pending = false;
+    xSemaphoreGive(s_pins_lock);
+    if (!due) return;
+    nvs_handle_t h;
+    bool ok = nvs_open(NS, NVS_READWRITE, &h) == ESP_OK;
+    if (ok) {
+        if (n) ok = nvs_set_blob(h, "pins", ids, (size_t)n * sizeof *ids) == ESP_OK;
+        else (void)nvs_erase_key(h, "pins");   // there may be none
+        ok = ok && nvs_commit(h) == ESP_OK;
+        nvs_close(h);
+    }
+    s_pins_failed_ms = ok ? 0 : now_ms();
+    if (!ok) {
+        xSemaphoreTake(s_pins_lock, portMAX_DELAY);
+        s_pins_pending = true;
+        xSemaphoreGive(s_pins_lock);
+    }
+    ESP_LOGI(TAG, "save_pins %d: %s", n, ok ? "ok" : "FAILED, tried again in a second");
+}
+
 uint8_t config_load_brightness(void) { return atomic_load(&s_bright); }
 
 // The level held, committed when the bound lets it: not within CONFIG_BRIGHT_COMMIT_MS of the last brightness commit
@@ -156,6 +226,7 @@ void config_store_tick(void)
 {
     lock();
     commit_bright(false);
+    commit_pins(false);
     unlock();
 }
 
@@ -163,6 +234,7 @@ void config_store_flush(void)
 {
     lock();
     commit_bright(true);
+    commit_pins(true);
     unlock();
 }
 

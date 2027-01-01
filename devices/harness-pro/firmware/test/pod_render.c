@@ -7,7 +7,7 @@
 //   waiting                                   the computer is locked and its screen is asked to wake
 //   decisions[:off][:none|:1|:3|:6|:49][:long|:viet][:calm][:lit][:green][:down|:drag|:end][:advice|:auto|:ask][:pick]   the list, 20 rows if not said, one row slid to by
 //                                             a finger
-//   live[:note|:sending][:needs][:hundred][:app][:alone][:empty][:news][:finger][:names][:still][:offline][:marks][:slides[:all]]   every agent; :slides, one of them comes up, :all, each goes elsewhere; :news, one has something new; :finger, on
+//   live[:note|:sending][:needs][:hundred][:app][:alone][:empty][:news][:finger][:names][:still][:offline][:marks][:slides[:all]][:pinned<1-3>[:to[:far]]]   every agent; :pinned, so many are, :to, the newest is on its way there, :far, from down the list; :slides, one of them comes up, :all, each goes elsewhere; :news, one has something new; :finger, on
 //                                             a key
 //   live…:line[:listen[:low|:loud]|:think|:waits|:speak]   they are on the line with one: they talk, their words are on their way, it is to say what is new, it speaks
 //   ota:<pct>|ota:restart                     the update
@@ -230,6 +230,25 @@ static bool build(const char *screen, uint32_t *now, bool relative)
             snprintf(M.agents[i].name, sizeof M.agents[i].name, "%s", STILL[i].name);
             snprintf(M.agents[i].engine, sizeof M.agents[i].engine, "%s", STILL[i].engine);
             pod_model_turn(&M, M.agents[i].id, STILL[i].works ? "started" : "done", NULL, 0, T0);
+        }
+        // The last of the nine, the one with two rows, and the first green one, in the order of their pins; :pinned1, :pinned2 or :pinned3 of them. `:to`: the newest on its way there.
+        const char *const PINS[] = {M.agents[8].id, M.agents[3].id, "be"};
+        const char *const pinned = strstr(screen, ":pinned");
+        if (pinned) M.chief.lines = true;
+        for (int pin = 0; pinned && pin < pinned[7] - '0'; pin++) {
+            if (has(screen, ":to") && pin == pinned[7] - '1') pod_live_arrange(&M);
+            (void)pod_pin(&M, PINS[pin]);
+        }
+        if (pinned) {
+            const pod_agent_t *all[POD_AGENTS_MAX];
+            const int n = pod_members(&N, &M, all);
+            for (int i = 0; i < n; i++) M.agents[all[i] - M.agents].live_was = (uint8_t)(i + 1);
+            pod_live_arrange(&M);
+            if (has(screen, ":to")) N.slides_at = *now - POD_SLIDE_MS * 2 / 5;
+            if (has(screen, ":far")) {
+                N.live_y = 0;
+                N.slides_by = 5 * POD_LIVE_STEP;
+            }
         }
         if (has(screen, ":slides")) {   // halfway to other places: the first nine come from the end, all others go down for them
             const pod_agent_t *all[POD_AGENTS_MAX];

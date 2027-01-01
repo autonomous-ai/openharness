@@ -1213,13 +1213,44 @@ bool pod_is_green(const pod_model_t *m, const pod_agent_t *a)
     return m->chief.ready && m->chief.lines ? pod_has_news(m, a->id) : pod_home_request(m, a) || pod_model_eff(m, a) == POD_ASKING;
 }
 
-// Who has something new stands first, as the computer has them, then whom they had to do with last, and then all others as they came. Who only works or only asks stands nowhere special.
+static int pin_of(const pod_model_t *m, const char *id)
+{
+    for (int i = 0; i < m->pin_count; i++) if (!strcmp(m->pins[i], id)) return i;
+    return -1;
+}
+bool pod_is_pinned(const pod_model_t *m, const char *id) { return pin_of(m, id) >= 0; }
+
+bool pod_pin(pod_model_t *m, const char *id)
+{
+    int goes = pin_of(m, id);
+    const bool was = goes >= 0;
+    for (int i = 0; goes < 0 && m->pin_count == POD_PINS_MAX; i++) {
+        if (i == POD_PINS_MAX) return false;
+        if (!pod_has_tile(m, m->pins[i])) goes = i;
+    }
+    if (goes >= 0) memmove(m->pins[goes], m->pins[goes + 1], (size_t)(--m->pin_count - goes) * sizeof m->pins[0]);
+    if (!was) pod_copy_str(m->pins[m->pin_count++], ID_MAX, id);
+    m->revision++;
+    return true;
+}
+
+// Pinned ones stand first, in the order in which they were pinned. Then who has something new, as the computer has them, then whom they had to do with last, and then all others as they
+// came. Who only works or only asks stands nowhere special. A computer that knows no voice notes has no pins.
 void pod_live_arrange(pod_model_t *m)
 {
     unsigned pos = 0;
     for (int i = 0; i < m->agent_count; i++) {
         m->agents[i].live_order = 0;
+        m->agents[i].pinned = false;
         if (m->chief.lines) m->agents[i].live_question = false;
+    }
+    for (int k = 0; m->chief.lines && k < m->pin_count; k++) {
+        for (int i = 0; i < m->agent_count; i++) {
+            pod_agent_t *a = &m->agents[i];
+            if (strcmp(a->id, m->pins[k]) || !pod_home_key(m, a)) continue;
+            a->live_order = (uint8_t)++pos;
+            a->pinned = true;
+        }
     }
     for (int list = m->chief.lines ? 0 : 1; list < 2; list++) {
         for (int k = 0; k < (list ? POD_FAMILIAR_MAX : m->news_count); k++) {
