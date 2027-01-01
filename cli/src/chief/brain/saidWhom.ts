@@ -3,7 +3,7 @@
  * "everyone" is only for words that say all of them, and whom they leave out gets nothing.
  */
 import type { ChiefAgent } from '../types.js'
-import { partOfEach } from './eachOwn.js'
+import { leftAlone, partOfEach } from './eachOwn.js'
 import { afterYes, content, isQuestion, isYes, isYesOrNo, plain, saysNot, tongueOf } from './heard.js'
 import { handles, mentioned, NAMED, SURE } from './names.js'
 import { questionsIn } from './speech.js'
@@ -72,10 +72,11 @@ const placeOf = (said: string, some: string): number => (some === '' ? -1 : ` ${
 
 /** Whom their words name, and whom they say it is not for. Of one called as a word is that may be the word alone, so what rests on it is only asked. */
 export function namesIn(agents: ChiefAgent[], words: string): { named: string[]; not: string[]; at: number } {
-  const said = plain(words), all = mentioned(agents, words, () => true).filter(({ score }) => score >= NAMED)
+  const said = plain(words), all = mentioned(agents, words, () => true).filter(({ score }) => score >= NAMED), none = leftAlone(agents, words).ids
   const isNot = (heard: string): boolean => { const at = placeOf(said, plain(heard)); return at > 0 && NOT_IT.test(said.slice(0, at).trimEnd()) }
-  const named = all.filter(({ heard }) => !isNot(heard)), places = named.map(({ heard }) => placeOf(said, plain(heard))).filter((at) => at >= 0)
-  return { named: [...new Set(named.map(({ agent }) => agent.id))], not: [...new Set(all.filter(({ heard }) => isNot(heard)).map(({ agent }) => agent.id))], at: places.length ? Math.min(...places) : Infinity }
+  const isOut = ({ agent, heard }: { agent: ChiefAgent; heard: string }): boolean => none.includes(agent.id) || isNot(heard)
+  const named = all.filter((one) => !isOut(one)), places = named.map(({ heard }) => placeOf(said, plain(heard))).filter((at) => at >= 0)
+  return { named: [...new Set(named.map(({ agent }) => agent.id))], not: [...new Set(all.filter(isOut).map(({ agent }) => agent.id))], at: places.length ? Math.min(...places) : Infinity }
 }
 
 /** Where an order to somebody begins in a breath that has several. */

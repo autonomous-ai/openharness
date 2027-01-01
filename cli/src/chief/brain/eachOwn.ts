@@ -44,10 +44,30 @@ const IN_ORDER = /(?:^| )(?:respectively|in that order|lần lượt|theo thứ 
 /** Those named in [text], and the words of it that are their names: "all three, Garden" was heard as "three garden". One that runs no more is named all the same. */
 const namedIn = (agents: ChiefAgent[], text: string): Array<{ id: string; heard: string }> => mentioned(agents, text, () => true).filter(({ score }) => score >= NAMED).map(({ agent, heard }) => ({ id: agent.id, heard: ` ${heard} `.includes(` ${plain(agent.name)} `) ? plain(agent.name) : heard }))
 
+/** Nobody is told anything by it: "don't ask Docs yet", "nothing for Docs", "Docs thì khỏi". */
+const NOT_TOLD = String.raw`(?:please\s+)?(?:don['’]?t|do not|no need to|đừng|khoan(?:\s+hãy)?|chưa cần|không cần|khỏi(?:\s+cần)?)\s+(?:ask|tell|bother|hỏi|bảo|nhắn|nhờ|kêu|nói với|nói)`
+const NOTHING_TO = String.raw`(?:nothing|none|not yet|không có gì|chưa có gì)\s+(?:for|to|cho)`
+const HAS_NONE = String.raw`(?:(?:(?:gets?|has|have|does|do|to get)\s+)?nothing|not|(?:doesn['’]?t|does not|don['’]?t|do not)\s+(?:need|have)\s+(?:to(?:\s+do\s+(?:it|that|this|anything|so))?|it|that|anything)|(?:(?:thì|là|cũng)\s+)?(?:khỏi|không cần|chưa cần)(?:\s+cần)?(?:\s+(?:phải\s+)?(?:làm|xóa|xoá))?|(?:thì|là)\s+(?:thôi|chưa|khoan|không|để sau))`
+const YET = String.raw`(?:\s+(?:yet|now|today|at all|for now|for today|though|please|vội|đã|gì|cả|hết|nữa|bây giờ|hôm nay|nhé|nha|nhá|ạ|đâu))*`
+const AND = String.raw`(?:and|but|then|while|so|còn|nhưng|riêng|và|rồi|mà)`
+/** Who is left out in so many words, and [heard] without that: "Ask Garden and Bakery to delete their drafts, Docs not yet." is an order for two. "Docs thì khỏi" had been read back as what Docs is to
+ *  do, and went to it (2027-01-01). To be told not to do a thing is an order: "tell Docs not to print it". "Except Docs" stays, as it may be a thing. */
+export function leftAlone(agents: ChiefAgent[], heard: string): { ids: string[]; rest: string } {
+  const named = namedIn(agents, heard)
+  if (!named.length) return { ids: [], rest: heard }
+  const name = `(?:(?:the|con|bên|cái)\\s+)?(?:${named.map(({ heard: one }) => one.split(' ').join(String.raw`\s+`)).sort((a, b) => b.length - a.length).join('|')})`, names = String.raw`${name}(?:(?:\s*,\s*|\s+)(?:(?:and|or|và|với|hay|hoặc|lẫn)\s+)?${name})*`
+  const none = new RegExp(String.raw`(?:^\s*|[\s,;]*(?<=[,.;:!?…]\s*)|\s+(?=${AND}\s))(?:${AND}\s+)*(?:${NOT_TOLD}\s+${names}(?![\p{L}\p{N}])(?:(?!\s${AND}\s)[^,.;:!?…])*(?=\s${AND}\s|[,.;:!…]|$)|(?:${NOTHING_TO}\s+${names}|(?:leave|keep)\s+${names}\s+out(?:\s+of\s+(?:it|this|that))?|${names}\s+${HAS_NONE})${YET}(?=\s*(?:[,.;:!…]|$)))`, 'giu')
+  const rest = heard.replace(none, '').replace(/([.!…])\.+$/u, '$1').replace(/^[\s,;.]+/u, '')
+  if (rest === heard) return { ids: [], rest }
+  const still = new Set(namedIn(agents, rest).map(({ id }) => id))
+  return { ids: named.map(({ id }) => id).filter((id) => !still.has(id)), rest }
+}
+
 interface Word { raw: string; is: string; at: number; to: number; ends: boolean }
 
 /** What [heard] has for each of those it names. 'unsure': names in several parts, and whose a part is cannot be told. Undefined: one order, for whoever is named. */
-export function eachIn(agents: ChiefAgent[], heard: string): Each | 'unsure' | undefined {
+export function eachIn(agents: ChiefAgent[], said_: string): Each | 'unsure' | undefined {
+  const heard = leftAlone(agents, said_).rest
   const words: Word[] = [...heard.matchAll(/\S+/gu)].map(({ 0: raw, index }) => ({ raw, is: plain(raw), at: index, to: index + raw.length, ends: /[,.;:!?…]$/u.test(raw) })).filter(({ is }) => is !== '')
   const named = namedIn(agents, heard).sort((a, b) => b.heard.length - a.heard.length)
   if (new Set(named.map(({ id }) => id)).size < 2) return undefined

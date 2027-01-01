@@ -188,3 +188,41 @@ describe('one thing for both is one order', () => {
     expect(went()).toEqual(['Bakery: Write the menu.', 'Garden: Rest.', 'Harbor: Rest.'])
   })
 })
+
+describe('who is left out gets nothing', () => {
+  const VI: Tell[] = [['Garden,Bakery', 'Xóa bản nháp.']], EN: Tell[] = [['Garden,Bakery', 'Delete the drafts.']]
+  const LEFT: Array<[string, Tell[]]> = [
+    ...['Docs thì khỏi.', 'Docs khỏi cần.', 'Docs thì thôi.', 'Docs không cần.', 'đừng hỏi Docs vội.', 'còn Docs thì khỏi nhé.', 'khoan bảo Docs.', 'đừng bảo Docs xóa vội.'].map((left): [string, Tell[]] => [`Bảo Garden với Bakery xóa bản nháp, ${left}`, VI]),
+    ...['Docs not yet.', 'not Docs.', "but don't ask Docs yet.", 'Docs gets nothing for now.', 'and nothing for Docs.', "Docs doesn't need to.", 'leave Docs out.', "but don't ask Docs to delete anything yet.", "don't ask Docs or Harbor."].map((left): [string, Tell[]] => [`Ask Garden and Bakery to delete their drafts, ${left}`, EN]),
+  ]
+  it.each(LEFT)('"%s": also where the model lets it lie', async (heard, tells) => {
+    for (const all of [[tells], [[['Garden,Bakery', heard] as Tell]], []]) {
+      devices.sends.length = 0; writes = all
+      const back = await say(heard)
+      expect(back).not.toMatch(/(?:and|còn) Docs (?:to|xóa)/)
+      await say(/^Bảo/.test(heard) ? 'Ừ.' : 'Yes.')
+      expect(went().filter((one) => one.startsWith('Docs')), back).toEqual([])
+      await say('Thanks.')
+    }
+  })
+  it.each(LEFT)('"%s": nor where the model gives it to that one too', async (heard, [[, message]]) => {
+    writes = [[['Garden,Bakery,Docs', message!]]]
+    const back = await say(heard); await say(/^Bảo/.test(heard) ? 'Ừ.' : 'Yes.')
+    expect(went().filter((one) => one.startsWith('Docs')), back).toEqual([])
+  })
+  it('of one with an order, and one without', async () => {
+    writes = [[['Garden', 'Xóa bản nháp.']]]
+    expect([await say('Bảo Garden xóa bản nháp, Docs thì khỏi.'), went()]).toEqual(['Bảo Garden xóa bản nháp, đúng không?', []])
+    await say('Ừ.'); expect(went()).toEqual(['Garden: Xóa bản nháp.'])
+  })
+  it('what each of the others has goes to it still', async () => {
+    writes = [[['Garden', 'Publish the trail map.'], ['Bakery', 'Publish the muffin menu.']]]
+    expect(await say('Ask Garden to publish the trail map and Bakery to publish the muffin menu, Docs not yet.')).toBe(ASKED)
+    await say('Yes.'); expect(went()).toEqual(BOTH)
+  })
+  it.each(['Ask Garden to print the map, and tell Docs not to print anything.', 'Ask Garden to print the map, and Docs to stop.', 'Ask Garden to print the map, and Docs not to print the menu.'])('but to be told not to do a thing is an order: "%s"', async (heard) => {
+    writes = [[['Garden', 'Print the map.'], ['Docs', /stop/.test(heard) ? 'Stop.' : /menu/.test(heard) ? 'Do not print the menu.' : 'Do not print anything.']]]
+    await say(heard); await say('Yes.')
+    expect(went().map((one) => one.split(':')[0])).toEqual(['Docs', 'Garden'])
+  })
+})
