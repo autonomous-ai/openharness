@@ -272,11 +272,18 @@ describe('what changes the order that has just gone', () => {
     model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: heard, words: talk.turn()!.heard }); await say(heard)
     expect([went().filter((one) => one.startsWith('Mill')), isOpen(decisions.get(d.id)!)]).toEqual([[], true])
   })
-  it.each(['Actually, make it all the loaves on the list.', 'And add a few raisins.', 'Thêm ít nho khô nữa.'])('"%s": they are asked whether that is for Oven, and the yes brings it there', async (heard) => {
-    await order(); takes = () => OWN
-    expect(await say(heard)).toMatch(/Oven.*\?$/); expect(went()).toHaveLength(1)
-    takes = undefined; await say('Yes.')
-    expect(went().slice(1)).toEqual([expect.stringMatching(/^Oven: /)])
+  it.each(['Actually, make it all the loaves on the list.', 'And add a few raisins.', 'Make it three.', 'Thêm ít nho khô nữa.'].flatMap((heard) => [[heard, OWN], [heard, ELSE]] as const))('"%s", read as %s: it goes to Oven at once, and they hear so', async (heard, is) => {
+    await order(); takes = () => is
+    model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: heard, words: talk.turn()!.heard })
+    expect(await say(heard)).not.toMatch(/\?$/); expect(went().slice(1)).toEqual([expect.stringMatching(/^Oven: /)])
+  })
+  it('behind an order that cannot be taken back they are asked first', async () => {
+    const d = add(SHELF, mill); await read(d)
+    model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: 'Delete the old recipes.', words: talk.turn()!.heard }); await say('Tell Oven to delete the old recipes.')
+    if (!went().length) await say('Yes.')
+    expect(went()).toEqual([expect.stringMatching(/^Oven: Delete/)])
+    takes = () => OWN; model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: 'Make it all of them.', words: talk.turn()!.heard })
+    expect(await say('Actually, make it all of them.')).toMatch(/Oven.*\?$/); expect(went()).toHaveLength(1)
   })
   it.each(['No, for all of them.', 'Không, cho tất cả luôn.'])('"%s", which the model itself gives to Mill: they are asked whether it is for Oven, and not once more what Mill asks', async (heard) => {
     const d = await order(); takes = () => ELSE; model = () => delivery.decide(talk.turn(), { decision: d.id, words: talk.turn()!.heard })

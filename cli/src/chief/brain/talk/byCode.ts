@@ -2329,6 +2329,12 @@ export function openByCode(talk: Talking): ByCode {
       }
       if (isFirst && to.length === 1 && to[0] !== asked.agent && !named_ && !mentioned(talk.reader.agents(), heard).length && !isForNext(heard, asked) && !(holdsBack(plain(heard)) && isAt(turn, asked))) {
         if (isTwice(to[0], heard)) return false
+        // It changes what has just gone, and the model knows of both: they are asked only behind what cannot be taken back.
+        // "Not right now." changes nothing: it puts off the one or the other, and only they know which.
+        if (ofOrder(turn, asked) && !hasNoTime(heard) && !last?.sent?.some(({ went }) => went !== undefined && lastingOf(went, ours) !== undefined) && lastingOf(heard, ours) === undefined) {
+          turn.code.push('it may change the order that has just gone, and that can be taken back: the model has both, and nobody is asked')
+          return false
+        }
         return did('it says nothing of what was put to them in the same breath as "sent": they are asked whether it is for the one before', () => talk.finish(turn, tellSaid(talk.nameOf(to[0]), heard, talk.tongue), { offer: { agent: to[0], words: heard, goesOn: true }, asks: asked.id }))
       }
       if (!named_?.isIt && yesOrNoIn(heard) !== undefined && !isYesOrNo(heard) && !isQuestion(heard) && namesOther(heard, asked, [...talk.decisions.open(), ...answeredLately(talk.decisions.all(), talk.now())], talk.reader.agents())) {
