@@ -128,7 +128,7 @@ const EITHER = /(?<![\p{L}\p{N}])(?:or|nor|hoặc)(?![\p{L}\p{N}])|(?:^|\s)hay\s
 /** [words], which they asked for, as they can be said, and what the agent wrote beside them. Undefined where its own sentence around them is no giving of them ("Early Heron or Low Tide", "not
  *  Early Heron", "Early Heron?"), where they are one row of several and not [isRow], and where nobody could listen to them or something of them would not be heard. */
 function wholeWords(words: string, its: string, isRow = false): { said: string; rest: string } | undefined {
-  const bare = (text: string): string => text.replaceAll(/[‘’]/gu, "'").replace(SILENT, ' ').replace(/["“”]+/gu, ' '), said = aloud(words)
+  const bare = (text: string): string => text.replaceAll(/[‘’]/gu, "'").replaceAll('|', ' ').replace(SILENT, '').replace(/["“”]+/gu, ''), said = aloud(words)
   const all = bare(its), one = bare(words).trim().replace(/(?:\.|…)+$/u, ''), isEnded = /[!?]$/u.test(one)
   const found = one && new RegExp(`(?<![\\p{L}\\p{N}])${one.split(/\s+/u).map((word) => word.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')).join('\\s+')}${isEnded ? '' : "(?![\\p{L}\\p{N}]|-\\p{L}|'\\p{L}|[^\\S\\n]+\\p{Lu})"}`, 'u').exec(all)
   if (!found || said.length > ASKED_LETTERS || sayable(said, Infinity) !== said || withoutHoles(said) !== said || unsayable(said) || FILE.test(said)) return undefined
@@ -166,7 +166,7 @@ export function readReport(written: string, { order, words, after = '', all: eve
   const how = ENDED[String(found.done)]
   if (!how) return { not: 'unreadable', why: 'it did not say whether it is done' }
   const no = (why: string): { not: 'unsayable'; why: string; is: News['how'] } => ({ not: 'unsayable', why, is: how })
-  const wanted = typeof found.words === 'string' ? found.words.trim() : '', asked = how === 'done' ? wanted : '', whole = asked && asked !== 'long' ? wholeWords(asked, every) ?? (only ? undefined : eachOf(asked, every)) : undefined
+  const wanted = typeof found.words === 'string' ? found.words.replace(ROW, '').trim() : '', asked = how === 'done' ? wanted : '', whole = asked && asked !== 'long' ? wholeWords(asked, every) ?? (only ? undefined : eachOf(asked, every)) : undefined
   // What a joke says cannot be done is nothing that was left undone.
   if (whole && !LEFT.test(whole.rest)) return { how, what: whole.said, words: 'whole' }
   const isLong = (asked === 'long' || asked.length > ASKED_LETTERS) && words.length > ASKED_LETTERS && !isLeft(words) && !after.includes('?') && !LEFT.test(after)
