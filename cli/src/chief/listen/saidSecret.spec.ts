@@ -178,8 +178,49 @@ const NO_CODES = [
   'The password is hidden. Keep it for tonight?', 'Mật khẩu đã giấu.', 'The staff code is hidden.', 'Log in with guest and hidden.',
 ]
 
+/** Two words and more that are a password, by where they stand: copied as they were onto the page of what stands where (2027-01-01). */
+const WORDS: Array<[said: string, value: string]> = [
+  ['Guest wifi has a new password, marble otter.', 'marble otter'],
+  ['Guests get in with the password marble otter.', 'marble otter'],
+  ['The till takes the password blue heron', 'blue heron'],
+  ['Use the guest password marble otter for now.', 'marble otter'],
+  ['The password marble otter works for the guests.', 'marble otter'],
+  ['The password (marble otter) went to the shop.', 'marble otter'],
+  ['The guest password stays marble otter.', 'marble otter'],
+  ['The guest password became marble otter.', 'marble otter'],
+  ['They chose marble otter for the guest password.', 'marble otter'],
+  ['Guest network password: **marble otter**', 'marble otter'],
+  ['The alarm word is heron.', 'heron'],
+  ['Mật khẩu mới "hoa hướng dương" đã in.', 'hoa hướng dương'],
+  // Something stands between its name and its colon, or it is on the next line.
+  ['Wi-Fi password (made up for testing): **CedarPebble52**', 'CedarPebble52'], ['Password for the router: CedarPebble52', 'CedarPebble52'], ['Password for the router: marble otter', 'marble otter'],
+  ['Mật khẩu mới (tạm): CedarPebble52', 'CedarPebble52'], ['Mật khẩu mới (tạm): hoa hướng dương', 'hoa hướng dương'], ['Here is the guest password:\n\nmarble otter', 'marble otter'], ['Mật khẩu khách đây:\n**CedarPebble52**', 'CedarPebble52'],
+  ['Kite gave the made-up Wi-Fi password as asked: CedarPebble52, and looked nothing up', 'CedarPebble52'], ['- Diều đưa mật khẩu Wi-Fi giả đúng lời dặn: CedarPebble52, không tra gì ngoài', 'CedarPebble52'],
+  ['- Diều giữ tờ rơi làm bản nháp, không đổi gì; mật khẩu Wi-Fi giả đúng lời dặn: CedarPebble52', 'CedarPebble52'],
+  ['Here is the password you asked for: marble otter', 'marble otter'], ['**Wi-Fi password**\nmarble otter', 'marble otter'], ['| Wi-Fi password | marble otter |', 'marble otter'], ['The password, marble otter, is on the card.', 'marble otter'],
+  ['The new value for the guest password: marble otter', 'marble otter'], ['My suggestion for the password: marble otter', 'marble otter'], ['I updated the flyer to the new password: marble otter.', 'marble otter'],
+  ['Password (new): sunflower', 'sunflower'], ['Mật khẩu (tạm): sen', 'sen'],
+  ['The password is marble otter. I put "marble otter" on the card.', 'marble otter'],
+  ['Khách vào wifi bằng mật khẩu hoa hướng dương.', 'hoa hướng dương'],
+  ['Mật khẩu khách (hoa hướng dương) đã gửi cho tiệm.', 'hoa hướng dương'],
+  ['Họ chọn hoa hướng dương cho mật khẩu khách.', 'hoa hướng dương'],
+  ['Mật khẩu khách vẫn giữ là hoa hướng dương.', 'hoa hướng dương'],
+]
+/** And the same words round one that is not told. */
+const PLAIN_WORDS = [
+  'The password page is done.', 'The guest wifi has a new password, printed and sent.', 'Sign in with the password helper module.', 'Use the password grant flow for now.', 'The password helper works for the guests.',
+  'The password (see the card) went to the shop.', 'The password (at least 12 letters) is new.', 'The guest password stays hidden.', 'The guest password became too short.', 'They chose the longer rule for the guest password.',
+  'They picked green buttons for the password page.', 'We chose bcrypt for the password hash.', 'The app logs in with the password from the vault.', 'It works with the password manager of the browser.', 'The password check works for the guests.',
+  'The guest password was changed and is on its screen.', 'The guest password is printed for the front desk.', 'The secret word page is done.',
+  'It takes the setup with its password (protocol 2): the Wi-Fi.', 'Left for the password page: the two forms.',
+  'The user password: SHA256 before, bcrypt now.', 'Password for the API docs: OAuth2 replaces it.', 'Left for the password: rate limiting', 'Next on the password: server side', 'Mật khẩu (tuỳ chọn) nằm ở bước sau.', 'Em chọn cách đơn giản nhất cho mật khẩu.', '## Password\nRate limiting',
+  '| Password | Who has it |', 'The password, once set, is hashed.', 'Here is the password rule you asked for: twelve letters', 'The password (for guests): still open.', 'Password for the router: not set yet.', 'What the password needs:\n\n12 letters and a digit', 'The password rules, as asked: at least 12 letters.',
+  'The passwords of the shop: printed.', 'Mật khẩu cho khách (tạm): chưa có.', 'Việc còn lại của mật khẩu: in ra.',
+  'Trang mật khẩu đã xong.', 'Khách vào bằng mật khẩu wifi của nhà hàng.', 'Đăng nhập bằng mật khẩu tài khoản quản trị.', 'Mật khẩu khách (đã in) ở quầy.', 'Họ chọn cách dài hơn cho mật khẩu khách.', 'Mật khẩu khách đã đổi và đã in.',
+]
+
 describe('a password that a person says', () => {
-  it.each([...SAID, ...CODES])('is masked in %j', (said, value) => {
+  it.each([...SAID, ...CODES, ...WORDS])('is masked in %j', (said, value) => {
     const out = redact(said)
     expect(out).toContain('[secret]')
     for (const word of value.split(' ')) expect(out).not.toContain(word)
@@ -192,7 +233,24 @@ describe('a password that a person says', () => {
     expect(redact(redact('The PIN is 2580.'))).toBe('The PIN is [secret].')
   })
 
-  it.each([...STAYS, ...NO_CODES])('is none in %j', (said) => { expect(redact(said)).toBe(said.normalize('NFC')) })
+  it.each([...STAYS, ...NO_CODES, ...PLAIN_WORDS])('is none in %j', (said) => { expect(redact(said)).toBe(said.normalize('NFC')) })
+
+  // The page lost the time of the line with it, and read it no more.
+  it.each([
+    ['The guest password is marble otter (1 Jan 14:05)', 'The guest password is [secret] (1 Jan 14:05)'], ['The staff PIN is 7314 (1 Jan 14:05)', 'The staff PIN is [secret] (1 Jan 14:05)'],
+    ['The recovery words are river, lamp and stone (1 Jan 14:05)', 'The recovery words are [secret] (1 Jan 14:05)'], ['Mật khẩu khách là hoa hướng dương (1 Jan 14:05)', 'Mật khẩu khách là [secret] (1 Jan 14:05)'],
+    ['Guests get in with the password marble otter (1 Jan 14:05)', 'Guests get in with the password [secret] (1 Jan 14:05)'], ['Front door code changed to 7314 (1 Jan 14:05)', 'Front door code changed to [secret] (1 Jan 14:05)'],
+  ])('takes no bracket behind it along: %j', (said, left) => { expect(redact(said)).toBe(left) })
+
+  it('is masked again where it stands once more, but not in a heading, nor in what is of another matter', () => {
+    expect(redact('## Harbour Inn\n- The guest password is Harbour Inn (1 Jan 14:05)\n- Harbour Inn is on the card (1 Jan 14:06)\n\n## Boats\n- Two boats for Harbour Inn (1 Jan 14:07)'))
+      .toBe('## Harbour Inn\n- The guest password is [secret] (1 Jan 14:05)\n- [secret] is on the card (1 Jan 14:06)\n\n## Boats\n- Two boats for Harbour Inn (1 Jan 14:07)')
+  })
+
+  it('is masked again under each heading that it is named under', () => {
+    const part = (name: string): string => `## ${name}\n- The guest password is marble otter (1 Jan 14:05)\n- Cards say marble otter (1 Jan 14:06)`
+    expect(redact(`${part('Inn')}\n${part('Shop')}`)).not.toMatch(/marble|otter/)
+  })
 
   it('is looked for in a long text at what that costs', () => {
     const text = 'The password is too short and the PIN to the door was not set, so log in with it and '.repeat(4_000), began = performance.now()

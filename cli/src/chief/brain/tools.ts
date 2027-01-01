@@ -24,7 +24,7 @@ import { around } from './outward.js'
 import { withoutOrders } from './describe.js'
 import { withoutTags } from './offerMark.js'
 import { findAgent, handles, madeBy } from './names.js'
-import { veiled, veiledFound, VEILED_BY } from './notAloud.js'
+import { foundWithoutKept, veiled, veiledFound, VEILED_BY, withoutKept } from './notAloud.js'
 import type { Notes } from './notes.js'
 import { linesOf, nameIn, noMoreIn, sectionsOf, stamp, standsIn, writeSection, type Section } from './page.js'
 import { readRule } from './rules.js'
@@ -133,7 +133,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const limit = count(input.limit, 1, 60, session === 'talk' ? 12 : 20)
         const before = count(input.before, 1, Number.MAX_SAFE_INTEGER, 0)
         // With what stood before them: that tells what of its words is never said aloud.
-        const read = await reader.read(agent.id, { limit: session === 'think' ? limit : limit + VEILED_BY, ...(before && { before }) }), lines = (session === 'think' ? read : veiled(read).slice(-limit)).map((message) => messageLine(message, nameOf(agent), session !== 'think'))
+        const read = await reader.read(agent.id, { limit: limit + VEILED_BY, ...(before && { before }) }), lines = (session === 'think' ? withoutKept(read) : veiled(read)).slice(-limit).map((message) => messageLine(message, nameOf(agent), session !== 'think'))
         let letters = 0
         let from = lines.length
         while (from > 0 && letters + lines[from - 1].length <= LETTERS[session]) letters += lines[--from].length
@@ -160,7 +160,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const said = await reader.search(words, { ...where, by: WRITERS }), seen = new Set<string>()
         // What was written twice is told once.
         const hits = said.length ? said : await reader.search(words, where)
-        const found = (session === 'think' ? hits : await veiledFound(reader, hits)).flatMap(({ agent, message, part }) => {
+        const found = (await (session === 'think' ? foundWithoutKept : veiledFound)(reader, hits)).flatMap(({ agent, message, part }) => {
           // Masked before it is cut: half a key is no key to the mask. For a model of others the code goes too, before the cut (outward.ts).
           const said = message.from === 'person' ? message.text : withoutOrders(message.text)
           const shown = session === 'think' ? around(redact(said), words) : outward(said, { near: words })
@@ -227,7 +227,8 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const page = writeSection(notes.page(), text(input.project), kept.join('\n'), now())
         if (!page.ok) throw new Refused(page.why)
         notes.writePage(page.page)
-        notes.give(sectionsOf(page.page, now()).filter(its))
+        // As it stands there: masked.
+        notes.give(sectionsOf(notes.page(), now()).filter(its))
         // It keeps nothing of the rounds before but the page: what it leaves out by writing of other news is known to nobody any more. Once a round, or it would
         // give now these and now those.
         const { over, named } = round() ?? { over: [], named: new Set<string>() }

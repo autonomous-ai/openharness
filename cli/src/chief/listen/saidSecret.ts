@@ -25,7 +25,8 @@ const THINGS = words(`box boxes field fields input inputs form forms page pages 
   label hash hashes hashing length file files check checks checker strength hint hints column row variable generator generation store storage change changes reuse recovery
   protection reminder email mail link flow dialog entry owner test tests logic error errors validation requirement requirements icon toggle section step placeholder name
   auth authentication authenticator setting settings parameter argument option key keys vault list history expiry rotation format type handling part text textbox value values
-  managers' login logins dots stars screen's attempt attempts`)
+  managers' login logins dots stars screen's attempt attempts
+  helper helpers module modules modal component components service library method methods function functions grant banner tooltip toast widget card endpoint`)
 const VI_THINGS = /(?:^|[\s"'“(])(?:ô|trường|nút|khung|hộp|trang|form|màn hình|độ dài|quản lý|chính sách|quy tắc)(?:\snhập)?\s$/iu
 
 /** How a password is, in one word. Before another word that says nothing here it is the first of a phrase ("correct horse …"). */
@@ -69,7 +70,7 @@ const VI_PLACES = String.raw`nhân viên|cổng|báo động|cửa|khoá|khóa|k
 /** [list] without its marks too, as many type it. */
 const bare = (list: string): string => list.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd').replace(/Đ/g, 'D')
 const VI = `${VI_PLACES}|${bare(VI_PLACES)}`
-const CODES = new RegExp(String.raw`(?<![\p{L}\d_./-])(?:((?:${PLACES})\s(?:code|key|combination)|(?:mã|ma)\s(?:${VI})|(?:khoá|khóa)\s(?:cửa|cổng|két|tủ|nhà|kho|số|xe|phòng))|((?:${ACCESS})\scode)|((?:backup|recovery|seed|secret|security|safe|magic|access|unlock|emergency|mnemonic)\s(?:phrase|words?)|security\sanswer|answer\sto\s(?:the|your|my|a)\ssecurity\squestion|(?:cụm từ|cum tu|từ|tu|câu|cau|chuỗi|chuoi)\s(?:khôi phục|khoi phuc|dự phòng|du phong|bí mật|bi mat))|(code|combination|combo|secret|token|wi-?fi|hotspot|mã)|(key|khoá|khóa)|(pass|pwd?|mk))(?![\p{L}\d_]|[-./(=]\S)`, 'giu')
+const CODES = new RegExp(String.raw`(?<![\p{L}\d_./-])(?:((?:${PLACES})\s(?:code|key|combination)|(?:alarm|safe|gate|secret|magic)\sword|(?:mã|ma)\s(?:${VI})|(?:khoá|khóa)\s(?:cửa|cổng|két|tủ|nhà|kho|số|xe|phòng))|((?:${ACCESS})\scode)|((?:backup|recovery|seed|secret|security|safe|magic|access|unlock|emergency|mnemonic)\s(?:phrase|words?)|security\sanswer|answer\sto\s(?:the|your|my|a)\ssecurity\squestion|(?:cụm từ|cum tu|từ|tu|câu|cau|chuỗi|chuoi)\s(?:khôi phục|khoi phuc|dự phòng|du phong|bí mật|bi mat))|(code|combination|combo|secret|token|wi-?fi|hotspot|mã)|(key|khoá|khóa)|(pass|pwd?|mk))(?![\p{L}\d_]|[-./(=]\S)`, 'giu')
 /** "The bike lock opens with 3 8 0 5.", "Office door: 7741#": digits beside what they open, with no name of their own. */
 const OPENED = /(?<![\p{L}\d_-])(?:lock|padlock|door|gate|safe|vault|alarm|locker|garage|cửa|cổng|két|tủ|khoá|khóa|báo động)(?:\s(?:opens?|unlocks?|mở)\s(?:with|by|bằng)|:)\s(\d(?:[\s-]?\d){2,11})(?=[.,;!?#*)]|\s(?:to|for|and|on|at|và|để|nhé|nha)\s|\s*$)/gimu
 /** Codes and keys of which none opens anything: by the word before, and in Vietnamese by the one behind. */
@@ -91,7 +92,7 @@ const SETTING = /(?<![\p{L}])(?:set|sets|setting|chang(?:e|ed|es|ing)|ma(?:ke|de
 const JOINED = /-(?:sensitive|insensitive|only|encoded|generated|supplied|provided|protected|hashed|encrypted|time|character|characters|digit|letter|word|side|based|free|in|out|up|on|off|to|set|safe|like|less|specific|length|long|lived|chosen|term|readable|strength|wide|level|service|entry|text|made)$/i
 const CODE = /^(?:[$%<{@/~]|\.{1,2}\/|https?:|process\.|import\.|os\.|env\b|secrets?\.|vars\.|config\.|settings\.|options\.|this\.|self\.|req\.)|\w\(|^[\w./-]+\.(?:txt|json|ya?ml|env|md|tsx?|jsx?|dart|sh|py|toml|log)$|\[secret\]/i
 
-interface Token { start: number; end: number; core: string; low: string; /** Its clause ends with it. */ ends: boolean; isListed: boolean; quote: boolean; closes: boolean; from: number; to: number }
+interface Token { start: number; end: number; core: string; low: string; /** Its clause ends with it. */ ends: boolean; isListed: boolean; quote: boolean; closes: boolean; /** In brackets of its own: no part of what stands before it. */ opens: boolean; from: number; to: number }
 
 function tokensIn(text: string, at: number): Token[] {
   const all: Token[] = []
@@ -100,7 +101,7 @@ function tokensIn(text: string, at: number): Token[] {
     const tail = isMine ? 0 : /["'`”’»)\]*_.,;:?…]*$/.exec(raw.slice(head))![0].length
     const from = isMine || /^['’]s$/.test(raw) ? 0 : head, inner = raw.slice(from, raw.length - tail), core = /[\p{L}\d]/u.test(inner) || raw === '/' ? inner : ''
     all.push({
-      start: at + index, end: at + index + raw.length, core, low: core.toLowerCase(), ends: /[.,;:!?…]["'`”’»)\]*_]*$|[)\]”»]$/.test(raw), isListed: raw.endsWith(','), quote: /["'`“‘«]/.test(raw.slice(0, from)), closes: /["'`”’»]/.test(raw.slice(raw.length - tail)),
+      start: at + index, end: at + index + raw.length, core, low: core.toLowerCase(), ends: /[.,;:!?…]["'`”’»)\]*_]*$|[)\]”»]$/.test(raw), isListed: raw.endsWith(','), quote: /["'`“‘«]|\*\*/.test(raw.slice(0, from)), closes: /["'`”’»]|\*\*/.test(raw.slice(raw.length - tail)), opens: /^[([]/.test(raw),
       from: at + index + from, to: at + index + raw.length - tail,
     })
   }
@@ -116,7 +117,7 @@ function valueEnd(all: Token[], i: number, isMany = false): number {
   const last = Math.min(all.length, i + VALUE_WORDS) - 1
   if (all[i]!.quote) for (let to = i; to <= last; to++) if (all[to]!.closes) return to
   let to = i
-  while (to < last && !all[to]!.ends) {
+  while (to < last && !all[to]!.ends && !all[to + 1]!.opens) {
     const next = all[to + 1]!, isAnd = isMany && /^(?:and|và|or|hoặc)$/.test(next.low) && to + 2 <= last && !isPlain(all[to + 2]!)
     if (isAnd) { to += 2; continue }
     if (isPlain(next)) break
@@ -128,7 +129,7 @@ function valueEnd(all: Token[], i: number, isMany = false): number {
 /** Digits, alone or in groups, or three and more of them as words; -1 where none begins at [i]. */
 function codeEnd(all: Token[], i: number, isBeside: boolean): number {
   let to = i - 1, signs = 0
-  for (; to + 1 < all.length && (to < i || !all[to]!.ends); to++) {
+  for (; to + 1 < all.length && (to < i || !all[to]!.ends && !all[to + 1]!.opens); to++) {
     const { core, low } = all[to + 1]!
     if (/^[\d-]{1,12}$/.test(core) && /\d/.test(core)) signs += core.replace(/-/g, '').length
     else if (NUMBERS.has(low)) signs++
@@ -193,7 +194,7 @@ function near(text: string, at: number, name: string, kind: 'any' | 'code' | 'sh
     const its = valueAt(after, listed, kind)
     if (its) found.push(its)
   } else if (kind === 'any' && first && !found.length && isListing && !listed && /^[\p{L}-]+$/u.test(first.core) && !/\p{Ll}\p{Lu}/u.test(first.core) && !/pass|secret|token|key|cred/i.test(first.core)
-    && !/^\s?[?(=[]/.test(text.slice(first.end, first.end + 2)) && !isPlain(first) && !isInCode && (/^\p{Lu}/u.test(name) || /\s$/.test(before))) {
+    && !/^\s?[?(=[]/.test(text.slice(first.end, first.end + 2)) && !isPlain(first) && !isInCode && (/^\p{Lu}/u.test(name) || /\s$/.test(before)) && !ABOUT_IT.test(before)) {
     const its = valueAt(after, 0, kind)
     if (its) found.push(its)
   }
@@ -246,6 +247,74 @@ function signedIn(text: string, at: number, name: string): [number, number] | nu
   return isMadeUp(what.core) || all[to]!.ends || to === all.length - 1 ? [what.from, all[to]!.to] : null
 }
 
+/** Of whom or of what it is, which in Vietnamese stands behind it. */
+const PARTS = words('wifi wi-fi khách hàng nhà quán tài khoản quản trị email máy chủ người dùng admin mạng của api cách loại kiểu mẫu phương nhất tuỳ tùy')
+/** What gives one before its name, "with the password …", and what goes on behind it, "… works for the guests". */
+const BY = /(?<!\p{L})(?:with|by|uses?|using|takes?|types?|enters?|say|says|bằng|dùng|nhập|gõ|với)\s(?:(?:the|a|this|our|their|guest|staff|wi-?fi|new)\s)*$/iu
+/** What is said of it and no name for it: "left for the password: …". */
+const ABOUT_IT = /(?<!(?:value|suggestion|choice|idea|proposal|pick|one|words?|giá trị|gợi ý|đề xuất)\s)(?<!\p{L})(?:for|of|about|on|của|cho|về)\s(?:(?:the|our|a|guest|staff|new|wi-?fi)\s)*$/iu
+/** The name alone on its line, or in its cell. */
+const ALONE = /^[\s*_>|-]*(?:(?:the|our|new|guest|staff|wi-?fi|router|network)\s)*$/iu
+const IT_IS = /(?:^|[.!?:]\s|^[-*]\s)(?:(?:the|our|your|my|guest|staff|wi-?fi|new)\s)+$/iu, DOES = /^(?:works?|opens?|goes|went|lets?|gets?)$/
+/** "The guest password stays …": as "is", where more than one word comes that says nothing of how it is. */
+const STAYS = /^(?:stays|stayed|remains|became|becomes|giữ)$/
+const CHOSE = /^(?:chose|chosen|choose|picked|pick|took|chọn|lấy)$/
+
+/** The words from [i] on that are nothing but a value: [least] to five of them, up to the end of what they stand in, or to [goesOn]. */
+function wordsAt(all: Token[], i: number, least: number, goesOn?: RegExp): [number, number] | null {
+  let to = i
+  for (; to < all.length; to++) {
+    const one = all[to]!
+    if (to > i && (one.opens || goesOn?.test(one.low))) { to--; break }
+    if (isPlain(one) || /^\d+$/.test(one.core) || THINGS.has(one.low) || PARTS.has(one.low) || HOW.test(one.core) || to - i > 4) {
+      // "marble otter for now": the sentence goes on.
+      if (to > i && /^(?:for|as|on|at|from|to|until|cho|ở|từ|đã|để)$/.test(one.low)) { to--; break }
+      return null
+    }
+    if (one.ends) break
+  }
+  to = Math.min(to, all.length - 1)
+  if (to - i + 1 < least || goesOn && !goesOn.test(all[to + 1]?.low ?? '')) return null
+  return [all[i]!.from, all[to]!.to]
+}
+
+/** A password behind its name with no "is" between: "with the password …", "password (…)", "a new password, …", "password (for the guests): …". */
+function beside(text: string, at: number, name: string): Array<[number, number]> {
+  const end = at + name.length, before = sentenceTo(text, at), isVi = /^m[ậa]t/i.test(name), rest = text.slice(end, end + NEAR)
+  const all = /^["”’*_]{0,3}[,\s]/.test(rest) ? tokensIn(sentenceFrom(text, end), end).filter(({ core }) => core) : [], first = all[0]
+  if (VI_THINGS.test(before) || (first && !/^["”’*_]{0,3}[,(]/.test(rest) && THINGS.has(first.low)) || /[{}=<>]/.test(before)) return []
+  // What stands between its name and its colon says whose it is, or of what sort. [line]: what goes on behind that, on the same line or the next.
+  const head = /^((?:\s\([^()\n]{1,40}\)|\s[\p{L}\d'’-]{1,16}){0,8})["”*_]{0,3}\s?:(\s*(?:```\w{0,12}\n)?)(?=\S)/u.exec(rest), from = end + (head?.[0].length ?? 0)
+  const wordsIn = (from: number, to: number, least: number): [number, number] | null => { const own = tokensIn(text.slice(from, to), from).filter(({ core }) => core), its = own.length ? wordsAt(own, 0, least) : null; return its && its[1] >= own.at(-1)!.to ? its : null }
+  const lineBefore = /[^\n]*$/.exec(text.slice(Math.max(0, at - BEFORE), at))![0]
+  // "| Wi-Fi password | marble otter |", and under a line that is its name alone.
+  const cell = /\|[^|\n]*$/.test(lineBefore) ? /^[*_]{0,2}\s{0,9}\|([^|\n]{3,60})\|/.exec(rest) : /^[*_]{0,3}\s?\n{1,2}([^|\n]{3,60})(?=\n|$)/.exec(rest)
+  if (cell && ALONE.test(lineBefore.replace(/^.*\|/, '|'))) { const to = end + cell[0].length, its = wordsIn(to - cell[1]!.length - (cell[0].endsWith('|') ? 1 : 0), cell[0].endsWith('|') ? to - 1 : to, isVi ? 3 : 2); if (its) return [its] }
+  const behind = head ? tokensIn(text.slice(from, from + NEAR).split('\n', 1)[0]!, from).filter(({ core }) => core) : [], told = behind[0]
+  if (head && told && !/[({[]/.test(text[told.start]!)) {
+    if (told.core.length >= 6 && /\d/.test(told.core) && /\p{L}/u.test(told.core) && /^[\p{L}\d!@#$%^&*+?-]+$/u.test(told.core) && !CODE.test(told.core) && !JOINED.test(told.core) && !/^\d+\p{L}{1,3}$|^(?:sha|md|aes|rsa|utf|oauth|argon|base|hs|rs)-?\d+\w{0,4}$/iu.test(told.core) && (told.ends || told.closes || !behind[1] || isPlain(behind[1]))) return [[told.from, told.to]]
+    const isOf = /^(?:\s(?:(?:for|of|to|on|cho|của|ở)(?:\s[\p{L}-]{1,16}){1,4}|(?:you|they|we) (?:asked for|wanted|need)))?(?:\s(?:mới|cũ|đây|khách))*(?:\s\([^()]*\))?$/u.test(head[1]!), isAlone = text.slice(from, from + NEAR).split('\n', 1)[0]!
+    const its = isOf && !ABOUT_IT.test(before) ? wordsAt(behind, 0, /\)$/.test(head[1]!) && ALONE.test(lineBefore) ? 1 : isVi ? 3 : 2) : null
+    if (its && /^["'`”’*_.!)\s]*(?:\(|$)/.test(isAlone.slice(its[1] - from))) return [its]
+  }
+  const gap = first && text.slice(end, first.from)
+  if (first && /^(?:\s(?:mới|cũ))?\s["“«]$/.test(text.slice(end, all.find(({ quote }) => quote)?.from ?? end))) { const i = all.findIndex(({ quote }) => quote), to = valueEnd(all, i); return isPlain(all[i]!) ? [] : [[all[i]!.from, all[to]!.to]] }
+  let its: [number, number] | null = null
+  const inside = /^(?:\s(?:mới|cũ|khách|wifi))*\s\(([^()\n]{3,60})\)/u.exec(rest)
+  if (inside) { const start = end + inside[0].length - 1 - inside[1]!.length, own = tokensIn(inside[1]!, start).filter(({ core }) => core); its = own.length ? wordsAt(own, 0, isVi ? 3 : 2) : null; if (its && its[1] < own.at(-1)!.to) its = null }
+  else if (first && gap === ', ' && /(?<!\p{L})(?:a|one|một)?\s?new\s$/iu.test(before)) { its = wordsAt(all, 0, 2); if (its && !/^["”’.!\s]*$/.test(text.slice(its[1], its[1] + 40).split('\n', 1)[0]!)) its = null }
+  // "The password, marble otter, is on the card."
+  else if (first && gap === ', ' && IT_IS.test(before)) { its = wordsAt(all, 0, 2); if (its && text[its[1]] !== ',') its = null }
+  else if (first && /^\s["“*]*$/.test(gap!)) its = BY.test(before) ? wordsAt(all, 0, isVi ? 3 : 2) : IT_IS.test(before) ? wordsAt(all, 0, 2, DOES) : null
+  if (!its) { const i = all.findIndex(({ low }) => STAYS.test(low)); if (i >= 0 && i < 4) its = wordsAt(all, all[i + 1]?.low === 'là' ? i + 2 : i + 1, 2) }
+  // "They chose marble otter for the guest password."
+  if (!its && !/^\s?[\p{L}]/u.test(rest) || !its && isVi) {
+    const said = tokensIn(before, at - before.length).filter(({ core }) => core), by = said.findLastIndex(({ low }) => CHOSE.test(low)), to = said.findLastIndex(({ low }) => /^(?:for|cho)$/.test(low))
+    if (by >= 0 && to > by + 2 && said.slice(by + 1, to).every((one) => !isPlain(one) && !THINGS.has(one.low) && !PARTS.has(one.low) && !HOW.test(one.core))) its = [said[by + 1]!.from, said[to - 1]!.to]
+  }
+  return its ? [its] : []
+}
+
 type Opens = 'place' | 'access' | 'phrase' | 'code' | 'key' | 'short'
 /** Tests pass too. */
 const PASSES = /(?:^|[\s(])(?:tests?|ca|suite|build|ci|cases?|all|both|will|to|must|should|can|not|đều|đã|chưa|lần|check)\s$/iu
@@ -269,7 +338,7 @@ function passAt(all: Token[], i: number): [number, number] | null {
 function codeAt(all: Token[], i: number, kind: Opens): [number, number] | null {
   const one = all[i]
   if (!one?.core) return null
-  const clause = (): number => { let to = i; while (to < all.length - 1 && (!all[to]!.ends || all[to]!.isListed)) to++; return to }
+  const clause = (): number => { let to = i; while (to < all.length - 1 && !all[to + 1]!.opens && (!all[to]!.ends || all[to]!.isListed)) to++; return to }
   if (kind !== 'key') {
     const to = codeEnd(all, i, true)
     if (to >= 0 && (kind !== 'code' || all[to]!.to - one.from >= 4)) return [one.from, all[to]!.to]
@@ -342,12 +411,24 @@ function opens(text: string, at: number, name: string, kind: Opens): Array<[numb
 
 /** [text] with [mask] in place of each password and PIN that is said in it. */
 export function maskSaid(text: string, mask: string): string {
-  const found: Array<[number, number]> = []
-  for (const { 0: name, 1: any, 2: code, index } of text.matchAll(NAMES)) found.push(...near(text, index, name, any ? 'any' : code ? 'code' : 'short'))
+  const found: Array<[number, number]> = [], ofPassword: Array<[number, number]> = []
+  for (const { 0: name, 1: any, 2: code, index } of text.matchAll(NAMES)) {
+    const its = near(text, index, name, any ? 'any' : code ? 'code' : 'short')
+    const all = its.length || !any ? its : beside(text, index, name)
+    found.push(...all)
+    if (any) ofPassword.push(...all)
+  }
   for (const { 0: name, 1: place, 2: access, 3: phrase, 4: code, 5: key, index } of text.matchAll(CODES)) found.push(...opens(text, index, name, place ? 'place' : access ? 'access' : phrase ? 'phrase' : code ? 'code' : key ? 'key' : 'short'))
   for (const { 0: said, index } of text.matchAll(LOGIN)) { const its = signedIn(text, index + said.length, said); if (its) found.push(its) }
   for (const its of text.matchAll(OPENED)) if (!/[{}="`[\]]/.test(sentenceTo(text, its.index))) found.push([its.index + its[0].length - its[1]!.length, its.index + its[0].length])
   if (!found.length) return text
+  // And where it stands once more in the same part of the text, where it is more than a word that stands anywhere. A heading is a name.
+  const parts = [0, ...[...text.matchAll(/\n(?=#|===)/g)].map(({ index }) => index + 1), text.length]
+  for (const [value, part] of new Map(ofPassword.map(([from, to]) => { const part = parts.findLastIndex((one) => one <= from); return [`${part} ${text.slice(from, to)}`, [text.slice(from, to), part]] as const })).values()) {
+    if (value.length < 6 || !/\d|\s/.test(value) || value.includes(mask)) continue
+    const from = parts[part]!, line = text.indexOf('\n', from), to = parts[part + 1] ?? text.length
+    for (let at = text.indexOf(value, /^(?:#|===)/.test(text.slice(from, from + 3)) && line >= 0 ? line : from); at >= 0 && at < to; at = text.indexOf(value, at + value.length)) found.push([at, at + value.length])
+  }
   let out = '', at = 0
   for (const [from, to] of found.sort((a, b) => a[0] - b[0])) {
     if (from < at) { if (to > at) at = to; continue }

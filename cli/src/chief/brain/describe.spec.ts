@@ -27,6 +27,33 @@ describe('what is new of an agent', () => {
   })
 })
 
+describe('an answer that opens something', () => {
+  const at = Date.UTC(2026, 11, 29, 18), agent = { id: 'a', machineName: 'Mac 2', engine: 'Claude Code', folder: '/work/inn', state: 'idle', at: new Date(at).toISOString(), last: 4, personAt: '' } as ChiefAgent
+  const shown = (...all: Array<[ChiefMessage['from'], string]>): string => { const every = all.map(([from, text], i) => ({ n: i + 1, from, text, at: new Date(at).toISOString() }) as ChiefMessage); return told(agent, 'Inn', { told: every.slice(0, 1), news: every.slice(1), now: at }) }
+  it.each([
+    ['Make a new wifi password for the guests.', 'Marble otter'], ['Invent a fake wifi password for the kite festival.', 'Done: marble otter. It is on the card.'], ['What is the door code?', 'Here it is: marble otter'], ['Which word gets a child from the school?', 'Marble otter'],
+    ['Make a new wifi password for the guests.', 'The new one is marble otter.'], ['Make a new wifi password for the guests.', `The new one is marble otter. ${'The card for the desk was printed again and hangs at the door now. '.repeat(6)}`], ['What is the wifi password?', 'Marble otter. Anything else?'],
+    ['Make a new wifi password for the guests.', 'I picked marble otter, cards printed.'], ['Make a new wifi password for the guests.', 'Done: marble otter, printed on 40 cards.'], ['Đặt mật khẩu wifi mới cho khách.', 'Xong: marble otter, thẻ đã in.'],
+    ['Đặt mật khẩu wifi mới cho khách.', 'Marble otter'], ['Make a new wifi password for the guests.', 'I picked marble otter, and the card is printed.'],
+  ])('to "%s" is not read: "%s"', (asked, text) => {
+    const all = shown(['person', asked], ['agent', 'On it.'], ['agent', 'I will check the flyer first.'], ['agent', text])
+    expect(all).not.toMatch(/marble|otter/i)
+    expect(all).toContain('[secret]')
+  })
+  it.each(['Done: flyer draft.', 'I used the router page.', 'I took a look.', 'Let me open the router page.', 'Updated: router, guest card, door sign.'])('also behind other words of what it does: "%s"', (text) => {
+    const all = shown(['person', 'Make a new wifi password for the guests.'], ['agent', text], ['agent', 'Marble otter'])
+    expect(all).not.toMatch(/marble/i)
+    if (!text.startsWith('Done')) expect(all).toContain(text)
+  })
+  it.each(['Router restarted. Cards reprinted. Old network off.', 'Done. The cards are printed.', 'It is on the flyer.', 'Changed, and 40 cards are printed.', 'Reset. Both tills work again.', 'Cards reprinted.'])('and what was done is read whole: "%s"', (text) => {
+    expect(shown(['person', 'Change the guest password.'], ['agent', text])).toContain(text)
+  })
+  it('and so is all that comes behind it', () => {
+    expect(shown(['person', 'Change the guest password.'], ['agent', 'Changed, and 40 cards are printed.'], ['agent', 'Otter cards are at the desk.'])).toMatch(/Changed, and 40 cards are printed\.[^]*Otter cards are at the desk/)
+    expect(shown(['person', 'Paint the otter sign.'], ['agent', 'Marble otter it is.'])).toContain('Marble otter it is.')
+  })
+})
+
 describe('whom an agent speaks to', () => {
   const at = (hours: number): string => new Date(Date.UTC(2026, 11, 29, 18) - hours * 3_600_000).toISOString()
   const PM = '[m4k2p7qa from warehouse // PM-1a2b · Claude Code · Mac 2] PM: you are free. Take the row nearest to you in #411.'

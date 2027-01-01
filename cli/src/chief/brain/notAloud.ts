@@ -3,7 +3,7 @@
  * room. Its value may be any words ("Sunflower Mill"), and no mask tells these from a title. So it goes by what was asked for and by what the agent wrote
  * round it: where one of the two speaks of such a thing, they hear only that it is there. In doubt it is taken for one: to look at a screen is a small thing.
  */
-import { redact } from '../listen/redact.js'
+import { MASK, redact } from '../listen/redact.js'
 import type { ChiefAgent, ChiefMessage, Reader } from '../types.js'
 import { content, isYes, isYesOrNo, plain } from './heard.js'
 
@@ -206,7 +206,42 @@ export function veiled<M extends Said>(messages: readonly M[]): M[] {
   })
 }
 
+/** What stands before the thing itself in an answer: "Done: …", "Here it is: …", "I picked …", "The new one is …". */
+const GAVE = /^\s*(?:[-*>]\s+)?(?:(?:done|sure|ok|okay|yes|got it|here (?:it is|you go|['’]s one)|xong|đây)\s?[:,]\s*(?:it is |it['’]s )?|(?:i|we)(?:['’]ve| have)? (?:picked|chose|made|took|used|went with) (?:it |you )?|(?:tôi|em|mình) (?:chọn|lấy|đặt)(?: là)? |nó là )/iu
+const WENT = /(?:ed|ing)\s*$/iu, WHERE = /^(?:a|an|the|my|our|your|let me|on|in|at|by|under|behind|with|for|to|from|next|ở|trên|trong|tại|dưới)(?!\p{L})/iu
+/** Whether [said], of an answer to one who wants it, is the thing itself and no word of what was done. */
+const isIt = (said: string): boolean => { const bare = said.replace(/[*_"“”`]/g, '').trim(); return bare !== '' && !WENT.test(bare) && !WHERE.test(bare.replace(LEAD, '')) && !isJustDone(bare) && isOdd(bare) }
+/** [messages], oldest first, for a model that thinks over all that agents write: it has to hear what was done, so only what is the thing itself goes. What names it is
+ *  masked already, wherever it stands (listen/saidSecret.ts). An answer names nothing ("Here it is: marble otter"), so what was asked before it tells. */
+export function withoutKept<M extends Said>(messages: readonly M[]): M[] {
+  const open = veiled(messages)
+  // Two at most behind what they said last: "Flyer draft." looks like one, and what comes after it is the news of hours.
+  let left = 0
+  return messages.map((message, i) => {
+    if (message.from === 'person') { left = 2; return message }
+    if (message.from !== 'agent' || !left || !isLeftOut(open[i]!.text) || STARTS.test(message.text.trim())) return message
+    const said = message.text.split(/(?<=[.!?])(?=\s)|(?=\n)/u), isAlone = said.filter((one) => one.trim() && !one.trim().endsWith('?') && !isJustDone(one)).length === 1
+    const text = said.map((one) => {
+      const by = (GAVE.exec(one) ?? NEW_IS.exec(one)), from = by ? by.index + by[0].length : isAlone ? 0 : -1
+      if (from < 0) return one
+      const [, space = '', its = ''] = /^([\s*_"“`]*)([^,;.!?\n]*)/u.exec(one.slice(from)) ?? []
+      // "Updated: router, guest card, door sign."
+      const isList = /^,(?!\s*(?:and|it|so|but|which|on|in|at|as|for|và|đã|ở|trên)(?!\p{L}))[^,.!?\n]*,/iu.test(one.slice(from + space.length + its.length))
+      return isIt(its) && !isList ? `${one.slice(0, from)}${space}${MASK}${one.slice(from + space.length + its.length)}` : one
+    }).join('')
+    if (text !== message.text) left--
+    return text === message.text ? message : { ...message, text }
+  })
+}
+
 export const isLeftOut = (text: string | undefined): boolean => text === LEFT_OUT
+/** As withoutKept, of what a search found. */
+export async function foundWithoutKept<F extends { agent: ChiefAgent; message: ChiefMessage }>(reader: Reader, found: readonly F[]): Promise<F[]> {
+  return await Promise.all(found.map(async (one) => {
+    const { agent: { id }, message } = one, its = withoutKept(await reader.read(id, { before: message.n + 1, limit: VEILED_BY })).find(({ n }) => n === message.n)
+    return its ? { ...one, message: { ...message, text: its.text } } : one
+  }))
+}
 /** As veiled, of what a search found: each stands alone there, and "Here it is: Early Rain" is told by what they had asked. */
 export async function veiledFound<F extends { agent: ChiefAgent; message: ChiefMessage }>(reader: Reader, found: readonly F[]): Promise<F[]> {
   const ids = [...new Set(found.flatMap(({ agent, message }) => (message.from === 'agent' ? [agent.id] : [])))]

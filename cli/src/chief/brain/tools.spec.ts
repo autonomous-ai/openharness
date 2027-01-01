@@ -77,7 +77,8 @@ describe('an order for several, with one call for each of them', () => {
     const site = reader.agents().find(({ name }) => name === 'Site')!
     reader.write(site, 'person', 'Which word gets a child from the school?'); reader.write(site, 'agent', 'Copper heron')
     expect((await use('talk', 'read_agent', { agent: 'Site', limit: 1 })).text).not.toContain('heron')
-    expect((await use('think', 'read_agent', { agent: 'Site', limit: 1 })).text).toContain('heron')
+    // Think reads that it is there: what it writes on the page is read by the one that talks.
+    for (const [name, input] of [['read_agent', { agent: 'Site', limit: 1 }], ['search', { words: 'heron' }]] as const) { const { text } = await use('think', name, input); expect(text).toContain('[secret]'); expect(text).not.toContain('Copper') }
   })
   it('is one for all of them, and goes to each once', async () => {
     const words = 'tell Site and Docs to stop', [first, second] = calling(words, [call('Site', 'Stop.', words), call('Docs', 'Stop.', words)])
@@ -364,6 +365,17 @@ describe('Think', () => {
     expect(decisions.all().map((d) => d.how)).toEqual(['moved_on', undefined])
   })
 
+  it('is written again after a password in it was masked: nobody else wrote it', async () => {
+    const at = `(${stamp(Date.now())})`
+    for (const more of ['one', 'two', 'three', 'four']) expect(await use('think', 'write_page', { project: 'Night ferries', text: `The guest password is marble otter ${at}\nBoat ${more} sails ${at}` })).toMatchObject({ refused: false, text: expect.stringMatching(/^Written/) })
+    expect(notes.page()).toContain('The guest password is [secret] (')
+  })
+  it('a hit far back is read by what was asked before it', async () => {
+    const site = reader.agents().find(({ name }) => name === 'Site')!
+    reader.write(site, 'person', 'Which word gets a child from the school?'); reader.write(site, 'agent', 'Copper heron')
+    for (let i = 0; i < 70; i++) reader.write(site, 'agent', `Step ${i} is done.`)
+    expect((await use('think', 'search', { words: 'heron' })).text).not.toContain('Copper')
+  })
   it('opens no second project with the lines of one that stands on the page, and says where they stand', async () => {
     const at = (text: string): string => `${text} (${stamp(Date.now())})`, write = async (project: string, ...lines: string[]): Promise<{ refused: boolean; text: string }> => await use('think', 'write_page', { project, text: lines.map(at).join('\n') })
     const page = (): string[] => sectionsIn(notes.page(), Date.now()).map(({ project }) => project)
