@@ -99,6 +99,8 @@ export function notFor(agents: ChiefAgent[], heard: string): string[] {
   return [...ids, ...out.map(({ id }) => id)]
 }
 
+/** What begins so, with a comma behind it, is no order yet. */
+const WHEN = /^(?:when|whenever|if|where|once|after|before|until|while|unless|as soon as|khi|nếu|sau khi|trước khi|lúc|chừng)(?= )/u
 const ASKS_YOU = /^(?:have|had|did|are|were|do|can|could|will|would) you(?= )/iu
 /** "Garden, buy the seeds. Bakery, more flour.": so much of a thing is no doing. */
 const isAmount = (word: string): boolean => A_NUMBER.test(word) || /^(?:more|less|fewer|some|any|another|extra|new|both|all|half|enough|plenty|lots)$/u.test(word)
@@ -209,7 +211,10 @@ export function eachIn(agents: ChiefAgent[], said_: string): Each | 'unsure' | u
     const isTo = from > group.to && to > from && (to - from > 1 || !/\sto \S+$/iu.test(each.at(-1)?.words ?? '')) && /^(?:to|should|must|can|could)$/u.test(words[from - 1]!.is)
     // And so is "Bakery, email Dana.", where that one is called by its name. "Bakery, the menu." and "Bakery, only the menu." borrow the one before.
     const does = words.slice(from, to).map(({ is }) => is).join(' '), isHead = (at: number): boolean => at < 0 || words[at]!.ends || (TURNS.has(words[at]!.is) && isHead(at - 1))
-    const isAlone = from === begins(group.to, to).from && to - from > 1 && words[group.to - 1]!.ends && isHead(group.from - 1) && tongueOf(heard) === 'en' && (!KEEPS.test(does) || /^(?:do not|don t) /u.test(does)) && !isAmount(words[from]!.is), behind = begins(from, to)
+    // "Garden, when you are done, tell Bakery to start.": that is when, and what is to be done then comes behind it. All of it is Garden's.
+    const isWhen = words[group.to - 1]!.ends && WHEN.test(does) && !words.slice(from, to - 1).some(({ ends }) => ends) && !/[.!?…]$/u.test(words[to - 1]!.raw), next = groups[n + 1]?.from ?? 0
+    if (isWhen && next && (TELLS.has(words[next - 1]!.is) || (THE.has(words[next - 1]!.is) && TELLS.has(words[next - 2]!.is)))) return undefined
+    const isAlone = from === begins(group.to, to).from && to - from > 1 && words[group.to - 1]!.ends && isHead(group.from - 1) && tongueOf(heard) === 'en' && (!KEEPS.test(does) || /^(?:do not|don t) /u.test(does)) && !isWhen && !isAmount(words[from]!.is), behind = begins(from, to)
     from = behind.from
     isAsked ||= behind.isAsked
     // "Ask Bakery how long it takes." borrows no doing: it had been "delete how long it takes" (2027-01-02).
@@ -401,12 +406,14 @@ function callsOther(agents: ChiefAgent[], text: string, to: string): boolean {
   const isOrdered = (does: string): boolean => /^(?:not )?to (?=\S)/iu.test(does) || ASKS_IT.test(does) || (startsDoing(does, tongueOf(does)) && !/^(?:know|là|rằng|biết)(?![\p{L}\p{M}])/iu.test(does))
   if (isToo) {
     const all = said.split(/(?<=[.!?;…])\s+/u)
-    if (all.some((one) => toldIn(mine, one).length || isCalled(one)) && all.some((one) => !isCalled(one) && toldIn(pattern(others), one).some(isOrdered))) return true
+    // "Tell Site to stop the cleaning … tell Docs the same": Docs is told that very thing.
+    if (!all.some((one) => toldIn(mine, one).some((does) => /^(?:to )?(?:do )?(?:the same|that too|như vậy|y vậy|vậy luôn)(?![\p{L}\p{M}])/iu.test(does))) && all.some((one) => toldIn(mine, one).length || isCalled(one)) && all.some((one) => !isCalled(one) && toldIn(pattern(others), one).some(isOrdered))) return true
   }
   return [...said.matchAll(heads)].some(({ 1: start = '', 2: cut, 3: behind = '', index }) => {
     // "Garden, Bakery, stop the work." calls both.
     if (start.startsWith(',') && isBehindOne.test(said.slice(0, index))) return false
-    const does = behind.replace(/^(?:(?:please|just|also)\s+)+/iu, ''), isDoing = ASKS_YOU.test(does) || FORBIDS.test(does) || startsDoing(does, tongueOf(does))
+    // "Garden, when you are done, print the map." orders it as "Garden, print the map." does.
+    const whole = behind.replace(/^(?:(?:please|just|also)\s+)+/iu, ''), does = (WHEN.test(plain(whole)) ? /^[^,.!?]+,\s+(?:(?:please|just|then)\s+)*(\S.*)$/u.exec(whole)?.[1] : undefined) ?? whole, isDoing = ASKS_YOU.test(does) || FORBIDS.test(does) || startsDoing(does, tongueOf(does))
     // "Bakery test results are in." calls nobody either.
     if (!cut) return isDoing && isToo && !start.startsWith(',')
     const [first = ''] = plain(does).split(' ')

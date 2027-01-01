@@ -432,6 +432,16 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     expect(decisions.get(beta.id)).toMatchObject({ call: 1 })
   })
 
+  it.each([
+    ['Yes', 'Tell Site yes, and tell Docs to delete the old lists.'], ['Yes', 'Yes, open it, and tell Docs to delete the old lists.'],
+    [undefined, 'Tell Site to open it at nine, and tell Docs to delete the old lists.'],
+  ])('tells the one that asked nothing of what they order another beside their answer: %s, "%s"', async (option, heard) => {
+    const given = await delivery.decide(turn(heard, { table: beta.id }), { decision: beta.id, ...(option && { option }), words: heard }), texts = devices.sends.map(({ text }) => text)
+    expect([given.ok || given.why, texts.length]).toEqual([true, 1])
+    expect(texts[0]).toMatch(/^\S.*\n\nThat is my answer to "Open the beta/u)
+    expect(texts[0]).not.toMatch(/Docs|delete/u)
+  })
+
   it('sends their own words when they want none of the options', async () => {
     await delivery.decide(turn('open it for the US, Europe next week', { table: beta.id }), { decision: beta.id, words: 'open it for the US' })
     expect(devices.sends[0].text).toBe('open it for the US\n\nThat is my answer to "Open the beta to the testers tonight?" What I said aloud to Chief: "open it for the US, Europe next week"')

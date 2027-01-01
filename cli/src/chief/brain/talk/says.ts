@@ -731,11 +731,7 @@ export function openSays(talk: Talking): Says {
       turn.answer = undefined
       const letters = (stands.second ? MOST_WHOLE : MOST_LETTERS) - said_.length - 1, its = letters > 0 ? few(await inQuick(turn, answer()), { ...FEW, letters, clip: letters }) : ''
       if (turn.spoken || turn.signal.aborted) return
-      if (its && its.length <= letters) {
-        said_ = `${its} ${said_}`
-        // What Chief has answered itself is asked of nobody behind that.
-        if (stands.second?.next && !endsUntold(its, talk.reader.agents().map(({ id }) => talk.nameOf(id)))) stands.second.next = stands.second.next.filter((one) => !one.words.endsWith('?'))
-      }
+      if (its && its.length <= letters) said_ = `${its} ${said_}`
     }
     const whole = mark && mark !== 'broken' ? talk.lostIn(turn, mark) : undefined
     if (whole) return await whole()

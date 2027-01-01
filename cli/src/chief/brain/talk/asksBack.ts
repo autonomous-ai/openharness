@@ -715,7 +715,8 @@ export function openAsksBack(talk: Talking): AsksBack {
     if (turn.mustHave !== undefined) { const has = new Set(content([all_.words, ...turn.sent.filter(({ ok }) => ok).flatMap(({ agent, text }) => [talk.nameOf(agent), text ?? ''])].join(' '))); if (content(turn.mustHave).some((word) => !has.has(word))) return sayNotIn(turn) }
     // "Yes, but ..." of a whole page had gone with one short question of it read back (2027-01-01).
     if (d && !isIdea(d) && all_.option === undefined && isTooLong(d, all_.words)) return askAll(turn, d)
-    const { text, stands } = secondOf(turn, all_), left = all_.left ?? was.filter((one) => !out.includes(one) && all_.words.includes(`, ${one}`)).join(', ')
+    let { text, stands } = secondOf(turn, all_)
+    const left = all_.left ?? was.filter((one) => !out.includes(one) && all_.words.includes(`, ${one}`)).join(', ')
     if (left && stands.second) stands.second.left = left
     turn.code.push('that needs a second yes: the whole of it is read back first, and goes with their next yes')
     const whole = plain(text) === plain(turn.before) ? askWhole(turn, decision === undefined ? undefined : talk.decisions.get(decision)) : undefined
@@ -725,8 +726,15 @@ export function openAsksBack(talk: Talking): AsksBack {
     // What is not in that question is asked behind its answer: they had been told to say it again, and where the first was long not even that (2027-01-01).
     const seconds = [...rest, ...(turn.seconds?.all ?? []).slice(1).filter((one) => !isIn(one) && !rest.some((its) => its.agents.join() === one.agents.join()))]
     const had = [...all_.agents, ...turn.sent.map(({ agent }) => agent), ...seconds.flatMap((one) => one.agents)], beside = isFirst ? askedLeft(talk.reader.agents(), said, had) : []
-    const next = isFirst && (isOrder(said) || askedLeft(talk.reader.agents(), said, []).length) ? [...seconds, ...beside, ...partsLeft(talk.reader.agents(), said, [...had, ...beside.flatMap((one) => one.agents)])] : [...seconds, ...(turn.second?.next ?? [])]
-    if (next.length && stands.second) stands.second.next = next
+    let next = isFirst && (isOrder(said) || askedLeft(talk.reader.agents(), said, []).length) ? [...seconds, ...beside, ...partsLeft(talk.reader.agents(), said, [...had, ...beside.flatMap((one) => one.agents)])] : [...seconds, ...(turn.second?.next ?? [])]
+    // Where nobody can tell what the first is to do, they are asked that behind the others.
+    const canAsk = (one: { agents: string[]; words: string }): boolean => ownWordsFor(talk.reader.agents(), one.words, one.agents) !== undefined, first = stands.second ? undefined : next.find(canAsk)
+    if (first) {
+      ({ text, stands } = secondOf(turn, { key: keyOf(first.agents, first.words), ...first }))
+      next = [...next.filter((one) => one !== first), { agents: all_.agents, words: all_.words }].sort((one, other) => Number(canAsk(other)) - Number(canAsk(one)))
+    }
+    if (!stands.second) next = []
+    else if (next.length) stands.second.next = next
     // What is asked of them goes with their yes: a call of the model's that comes late sends none of it beside that. An everyday one that is asked about next may go with such a call (byCode.ts takes it out then).
     turn.putTo = new Set([...(turn.putTo ?? []), ...all_.agents, ...next.filter((one) => lastingOf(one.words) !== undefined || one.words.endsWith('?')).flatMap((one) => one.agents)])
     return talk.finish(turn, text, { ...stands, heardBySession: true })
