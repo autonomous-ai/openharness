@@ -7,6 +7,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { plain } from './heard.js'
 import { openNotes } from './notes.js'
+import { keptBy } from './standsWith.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 
@@ -1145,6 +1146,24 @@ describe('a yes or a no alone behind something small they had asked is never met
       const heard = [await then('Xóa đi.')]; while (!wentNow().length && heard.length < 4) heard.push(await then('Ừ.'))
       expect([heard, wentNow()]).toEqual([heard, [expect.stringMatching(/món chay/)]])
     })
+    it.each([['So keep the meatless ones — should Otter delete the other six?', 'Yes.', 'Delete them, but keep the meatless ones'], ['Then the meatless ones stay — should Otter keep those and delete the rest?', 'Yes.', 'Delete them, but keep the meatless ones'], ['So the meatless ones stay — keep all twelve, or just those?', 'Delete them.', 'Delete them, but keep the meatless ones']])('behind a dash it goes on with something else: "%s"', async (answer, next, goes) => {
+      judge = () => false; await asked(RECIPES); says = [answer]; await then('Mum still cooks the meatless ones.'); says = ['I see.']
+      const heard = [await then(next), ...(await yeses())]; expect([heard, wentNow()]).toEqual([heard, [goes]])
+    })
+    it.each([
+      [RECIPES, 'Keep the cake ones and the soup, delete the rest?', 'Delete them, but keep the cake ones and the soup'], [RECIPES, 'So the cake ones and the soup stay, and the rest goes?', 'Delete them, but keep the cake ones and the soup'],
+      [RECIPES, 'So keep the cake ones, the soup and the pie, and delete the others?', 'Delete them, but keep the cake ones and the soup and the pie'], [RECIPES, 'Delete all but the cake ones and the soup?', 'Delete them, but keep the cake ones and the soup'],
+      [RECIPES, 'Everything except the cake ones and the soup goes?', 'Delete them, but keep the cake ones and the soup'], [RECIPES, 'Should the cake ones stay?', 'Delete them, but keep the cake ones'], [RECIPES, 'Keep everything except the fish ones?', 'Delete them, but keep everything except the fish ones'],
+      [CONG_THUC, 'Vậy giữ món chay và món bánh, còn lại xóa nhé?', 'Xóa hết, nhưng để lại món chay và món bánh'], [CONG_THUC, 'Trừ món chay với món bánh, còn lại xóa nhé?', 'Xóa hết, nhưng để lại món chay với món bánh'], [CONG_THUC, 'Để em giữ món chay, còn lại xóa nhé?', 'Xóa hết, nhưng để lại món chay'],
+      [RECIPES, 'Should the cake ones and the soup stay?', 'Delete them, but keep the cake ones and the soup'], [CONG_THUC, 'Vậy món chay thì giữ, mấy món kia xóa?', 'Xóa hết, nhưng để lại món chay'],
+      [RECIPES, 'So only delete the fish ones, and keep the soup?', 'Delete them, but only the fish ones'], [RECIPES, 'Delete just the fish ones and the pie, and keep the others?', 'Delete them, but only the fish ones and the pie'],
+    ])('all of what stays is there, and only that: $question "%s"', async (d, answer, goes) => {
+      judge = () => false; await asked(d); says = [answer]; await then(d === RECIPES ? 'Mum still cooks some of those.' : 'Má còn nấu mà.'); says = ['I see.']
+      const yes = d === RECIPES ? 'Yes.' : 'Ừ.', heard = [await then(yes)]; while (!wentNow().length && heard.length < 4) heard.push(await then(yes))
+      // What Má still cooks has no name there, and stands too.
+      expect([heard, wentNow()]).toEqual([heard, [d === RECIPES ? goes : `${goes}, Má còn nấu mà`]])
+    })
+    it.each([[RECIPES, "I'll keep an eye on it."], [RECIPES, "I'll keep it in mind."], [RECIPES, "I'll keep you posted."], [CONG_THUC, 'Để em nhớ.'], [RECIPES, 'Delete the fish ones and keep the rest?'], [RECIPES, 'The question stays open.'], [RECIPES, 'Otter asked whether the cake ones should stay.'], [CONG_THUC, 'Để nhớ.'], [CONG_THUC, 'Giữ câu hỏi này lại.']])('no thing that stays: $question "%s"', (d, answer) => { expect(keptBy(answer, { ...d, options: [...d.options] } as never, 'en')).toBeUndefined() })
     it('with no name for what stays, it is their own words that say it', async () => {
       await asked(CONG_THUC); says = ['Vậy giữ hai cái đó và xóa phần còn lại?']; await then('Anh cần hai cái cho cuốn lịch.'); says = ['I see.']
       const heard: string[] = []; while (!wentNow().length && heard.length < 4) heard.push(await then('Ừ.'))

@@ -548,7 +548,8 @@ describe('what they say of their own day beside a question goes to no agent', ()
     const heard = [await say(words)]; reply = 'I see.'; takes = option; ways = way && { ...way }; sure = 0.95
     if (does !== 'none') model = acts(async (turn) => { const d = decisions.open()[0]; if (!d) return; await (does === 'tells' ? delivery.tell(turn, { agents: ['Shop'], message: 'Yes.', words: turn.heard }) : delivery.decide(turn, { decision: d.id, ...(does === 'picks' && { option: 0 }), words: turn.heard })) })
     heard.push(await say('Yes.'))
-    expect([heard, went()]).toEqual([[heard[0], expect.stringMatching(new RegExp(`delete.*${words.slice(1, -1)}`, 'u'))], []])
+    // Where Chief named it in its own sentence, the yes is to that, and it stands there so.
+    expect([heard, went()]).toEqual([[heard[0], expect.stringMatching(new RegExp(`delete.*${says.startsWith('Keep the beach ones') ? 'but keep the beach ones' : words.slice(1, -1)}`, 'u'))], []])
   })
   const NOT = ["Don't delete Christmas.", 'Not Christmas.', 'Just not Paris.', "Don't touch Rome.", 'Never delete the wedding.', "Please don't delete Paris.", 'Đừng xóa Tết.', 'Không xóa Tết nhé.']
   it.each(['I need a coffee.', 'The dog needs a walk.', 'We need milk.', 'My son needs new shoes.', 'Con chó cần đi dạo.'])('and where nobody can be asked about it, this much is known: "%s"', async (words) => {
