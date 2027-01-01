@@ -65,7 +65,7 @@ export function openByList(talk: Talking): ByList {
       const { did: _, ...left } = turn.stands
       // With a question beside it nothing was said of what is done.
       if (turn.stands.did && !opens && asksWhichOnes(heard)) return did('they ask whose work that was', () => talk.finish(turn, whoseSaid([...new Set(counted().map(({ agent }) => talk.nameOf(agent.id)))], talk.tongue), { ...left, did: true }))
-      const named = mentioned(talk.reader.agents(), heard).map(({ agent }) => agent.id), isTold = named.length > 0 && named.every((id) => talk.finished.some(({ agent }) => agent.id === id))
+      const named = mentioned(talk.reader.agents(), heard).map(({ agent }) => agent.id), isTold = named.length > 0 && named.every((id) => talk.finished.some(({ agent }) => agent.id === id && talk.reader.agent(id)?.last === agent.last))
       // With a question beside it "what did it say?" may be of either: whose they mean, they say.
       if (asksWhatSaid(heard) ? isTold || (turn.stands.did && !named.length && !opens) : turn.stands.did && asksMore(heard) && !opens && talk.finished.some((one) => !one.isTold)) return did('they want to hear what was answered', () => talk.finish(turn, tellAnswers(isTold ? new Set(named) : undefined, !asksWhatSaid(heard)), { ...left, did: true }))
     }

@@ -170,6 +170,45 @@ describe('what they had asked for and is done', () => {
     await back(() => { reader.write(agents[0]!, 'person', 'Run the tests.', { state: 'working' }); reader.write(agents[0]!, 'harness', 'API Error: 500', { state: 'failed' }); return two() })
     await hears(); expect(await say('Which ones?')).not.toMatch(/Docs/)
   })
+  const bothAnswered = async (): Promise<void> => { await say('Yes.'); await hears(); await say('Raise them.'); await hears(); await say('The torch.'); await hears() }
+  it('once told, "What did Docs say?" gets what it wrote since, and not that', async () => {
+    await pass(10 * MINUTE); await back(two); await hears(); await bothAnswered()
+    expect(last()).toBe('Docs says: The poster is ready.')
+    reader.write(agents[1]!, 'person', 'Make it blue.', { state: 'working' }); reader.write(agents[1]!, 'agent', 'The poster is blue now.', { state: 'idle' }); await pass(1_000)
+    expect(await say('What did Docs say?')).not.toMatch(/poster is ready/)
+  })
+  it('"What did Docs say?" has it also after a second time away, and then not once more', async () => {
+    await pass(10 * MINUTE); await back(two); await hears(); talk.line({ over: 'silence' }); await pass(MINUTE); await goesAndComes(); await hears()
+    expect(await say('What did Docs say?')).toBe('Docs says: The poster is ready.')
+    await hears(); const from = devices.clips.length
+    await bothAnswered()
+    expect(said(from)).not.toMatch(/Docs|poster/)
+  })
+  it('of several the newest is said', async () => {
+    await pass(10 * MINUTE)
+    await back(() => { reader.write(agents[0]!, 'person', 'Use the photo.', { state: 'working' }); reader.write(agents[0]!, 'agent', 'The new photo is on the page.', { state: 'idle' }); return two() })
+    await hears(); await bothAnswered()
+    expect(last()).toBe('Site says: The new photo is on the page. And one more.')
+  })
+  it('is told once the time they took to answer made it two hours old', async () => {
+    await pass(10 * MINUTE); await back(two, 110 * MINUTE); await hears(); talk.line({ over: 'silence' }); await pass(12 * MINUTE)
+    const from = devices.clips.length
+    for (const [of, words] of [[2, 'Raise them.'], [3, 'The torch.']] as const) { reader.write(agents[of]!, 'person', words, { state: 'working' }); reader.touches() }
+    await pass(MINUTE); talk.line({ over: 'silence' }); await pass(MINUTE); reader.touches(); await pass(MINUTE)
+    expect(said(from)).toMatch(/Docs says: The poster is ready\.$/)
+  })
+  it('an order through Chief that ended as they came is counted once', async () => {
+    await pass(MINUTE); talk.line({ touch: 'talk' }); await pass(50)
+    await say('Tell Docs to check the poster.'); await hears(); talk.line({ over: 'end' }); await pass(MINUTE)
+    const left = iso(), docs = agents[1]!
+    reader.write(docs, 'person', devices.sends[0]!.text, { state: 'working' })
+    reader.goes({ there: false, since: left, lastWord: left, deskAt: left }); await pass(24 * MINUTE); two(); await pass(MINUTE)
+    reader.write(docs, 'agent', 'The poster is checked and ready.', { state: 'idle' }); await pass(1_000)
+    reader.goes({ there: true, since: iso(), lastWord: left, deskAt: iso(), wentAt: left }); reader.touches(); await pass(5_000)
+    expect(last()).toBe(TWO); await hears(); const from = devices.clips.length
+    await bothAnswered()
+    expect(said(from)).toMatch(/Docs (?:says|is done): .*ready\.$/); expect(said(from)).not.toMatch(/one more/)
+  })
   it('with nothing that waits it is the welcome, as before', async () => {
     await pass(10 * MINUTE); await back(() => [])
     expect(said(0)).toBe('Welcome back. Docs is done. Docs says: The poster is ready.')

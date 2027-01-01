@@ -75,7 +75,7 @@ describe('a question that is put at once', () => {
     expect(decisions.open()).toHaveLength(1)
   })
   // What was not heard is answered by nothing: a yes had gone to the agent (the review, 2027-01-01).
-  it.each([0, 300, 1_200].flatMap((ms) => ['Yes.', 'Okay.', 'No.'].map((words) => [ms, words] as const)))('cut after %s ms, "%s" answers nothing that they had not heard', async (ms, words) => {
+  it.each([0, 300, 1_200, 1_900, 2_600].flatMap((ms) => ['Yes.', 'Okay.', 'No.'].map((words) => [ms, words] as const)))('cut after %s ms, "%s" answers nothing that they had not heard', async (ms, words) => {
     await opens({ topic: 'Round logo', question: 'Take the round logo?', spoken: 'Shall we take the round logo?', options: ['Yes, take it', 'No, leave it'], yes: 0, no: 1 })
     expect(last()).toBe('Quick one from Shop: shall we take the round logo?')
     const { id } = devices.clips.at(-1)!
@@ -180,7 +180,7 @@ describe('what of a question is heard at once', () => {
     ['more than fifteen words', { spoken: 'Keep the old prices for all of the phones that we have on the first page, or raise them?' }], ['no question', { spoken: 'Keep the old prices, or raise them.' }],
     ['something deleted', { question: 'Delete the old page, or keep it?', spoken: 'Delete the old page, or keep it?', options: ['Delete the old page', 'Keep it'] }],
     ['something published', { question: 'Publish the page, or wait?', spoken: 'Publish the page, or wait?', options: ['Publish the page', 'Wait'] }], ['what costs', { kind: 'spend' }], ['a sum', { question: 'Keep $40, or raise it?', spoken: 'Keep $40, or raise it?', options: ['Keep $40', 'Raise it'] }],
-    ...[['what goes live', 'Go live', 'wait'], ['a roll-out', 'Roll out tonight', 'wait'], ['a form sent in', 'Submit the form', 'wait'], ['an answer to somebody outside', 'Reply to the customer', 'wait'], ['money', 'Wire the money', 'wait'],
+    ...[['what goes live', 'Go live', 'wait'], ['what is ordered', 'Order the chairs', 'wait'], ['what is renewed', 'Renew the plan', 'wait'], ['a post', 'Tweet it', 'wait'], ['a call', 'Call the school', 'wait'], ['an offer', 'Accept the offer', 'wait'], ['what is lent', 'Lend her the car', 'wait'], ['bucks', 'Forty bucks', 'fifty bucks'], ['a roll-out', 'Roll out tonight', 'wait'], ['a form sent in', 'Submit the form', 'wait'], ['an answer to somebody outside', 'Reply to the customer', 'wait'], ['money', 'Wire the money', 'wait'],
       ['a sum in words', 'Forty dollars', 'fifty dollars'], ['a pension', 'Move the pension', 'keep it'], ['what is sold', 'Sell the car', 'keep it'], ['what is booked', 'Book the flight', 'wait'], ['what is in the way of another', 'Replace the old file', 'keep both'],
       ['health', 'Weight loss plan', 'sleep plan'], ['a surgeon', 'Ask the surgeon', 'ask the nurse'], ['how they feel', 'Depression page', 'anxiety page'], ['who is hired', 'Hire Anna', 'hire Ben'], ['their job', 'Quit the job', 'stay'], ['who they live with', 'Settle with the ex wife', 'wait'],
     ].map(([name, one, other]) => [name, { question: `${one}, or ${other}?`, spoken: `${one}, or ${other}?`, options: [one, other] }] as [string, Partial<Decision>]),

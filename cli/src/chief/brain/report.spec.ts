@@ -331,6 +331,8 @@ describe('several', () => {
   it('are the newest in words, and the rest as a number', () => {
     expect(say([['Shelf', 'done', 'the new photo is up']])).toBe('Shelf is done: the new photo is up.')
     expect(say([['Shelf', 'done', 'the new photo is up'], ['Porch', 'done', 'all six letters are out']])).toBe('Porch is done: all six letters are out. And one more.')
+    // One that is done, with no words that can be said.
+    for (const [names, text] of [[new Map([['a', 'Docs']]), 'Docs is done.'], [new Map<string, string>(), 'Done.']] as const) expect(reportSaid([{ agent: 'a', news: { how: 'done', what: '' } }], names, 'en')).toBe(text)
     expect(say([['Porch', 'done', 'all six letters are out'], ['Kettle', 'says', 'It has 40 pages'], ['Shelf', 'cannot', 'none of the sizes fits']])).toBe('Shelf could not do it: none of the sizes fits. And two more.')
     expect(say([['Porch', 'done', 'danh sách sạch rồi'], ['Kettle', 'done', 'thư đã gửi'], ['Shelf', 'done', 'hình mới đã lên']], 'vi')).toBe('Shelf xong rồi: hình mới đã lên. Và hai việc nữa.')
   })

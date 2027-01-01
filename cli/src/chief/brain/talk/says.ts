@@ -191,7 +191,9 @@ export function openSays(talk: Talking): Says {
     if (news && !talk.before?.tookLeft && heard < Math.min(text.length, TOOK_LETTERS)) talk.untold(news)
     const question = questionsIn(text), at = question ? text.lastIndexOf(question) : -1
     const before = talk.before?.step === step ? talk.before : undefined
-    const needsWhole = before?.second !== undefined || before?.offer?.fact !== undefined
+    // One that Chief began a talk with has words before it that are none of the question: all of it is to be heard.
+    const isPut = !asking.has(step) && before?.asks !== undefined && before.asks === talk.table?.id
+    const needsWhole = isPut || before?.second !== undefined || before?.offer?.fact !== undefined
     if (at < 0 || heard >= at + question.length / (needsWhole ? 1 : 2)) {
       // What Chief would do counts where they heard it. How many letters that was is known to a second.
       const last = talk.before, { advice } = last?.step === step && last.full ? last : {}, from = advice ? text.length - advice.said.length : 0
@@ -201,11 +203,11 @@ export function openSays(talk: Talking): Says {
     }
     if (asking.has(step)) { if (takeOff(step)) broke.isOff = true }
     else if (talk.before?.step === step) {
-      const { asks, cameFor = [], text: said, at: then } = talk.before, isPut = asks !== undefined && asks === talk.table?.id
+      const { asks, cameFor = [], text: said, at: then } = talk.before
       talk.lapse()
       // A question that Chief began a talk with, and that they did not hear, is not before them: a yes had gone to its agent (2027-01-01). They were only asked for a minute.
       if (isPut) talk.table = undefined
-      talk.before = isPut ? { opens: [asks, ...cameFor], text: said, at: then, step } : undefined
+      talk.before = isPut ? { opens: [asks!, ...cameFor], text: said, at: then, step } : undefined
     }
   }
   /** What was begun in this turn, and waits for its rest: what waits had come in a clip of its own behind "Sent!", and the Pro took none (2026-12-30). */
@@ -917,7 +919,7 @@ export function openSays(talk: Talking): Says {
     const told = text.includes('?') ? gone : [...gone, ...took?.told ?? [], ...namedIn(talk.reader.agents(), text).flatMap((agent) => talk.reports.ended(agent.id) ?? []).filter(talk.isNews)]
     if (!text.includes('?')) told.push(...forget(turn, text))
     // What an agent answered is told where it is said, and not where its name is.
-    told.push(...talk.owedNow().filter(({ agent, news }) => { const own = content(news.what), said = new Set(content(text)); return namedIn(talk.reader.agents(), text).some(({ id }) => id === agent) && own.length > 0 && own.filter((word) => said.has(word)).length * 2 > own.length }).map(({ id }) => id))
+    told.push(...talk.owedNow(true).filter(({ agent, news }) => { const own = content(news.what), said = new Set(content(text)); return namedIn(talk.reader.agents(), text).some(({ id }) => id === agent) && own.length > 0 && own.filter((word) => said.has(word)).length * 2 > own.length }).map(({ id }) => id))
     told.push(...talk.reports.rows().filter(({ id }) => told.includes(id)).map(({ agent, since }) => finishOf(agent, since)))
     talk.keep({ ...exchange(turn, behind(text)), ms: talk.now() - turn.since, ...(view && { view: true }), ...(busy ? { busy: talk.iso(busy) } : notNow && { notNow }), ...(after !== undefined && { hush: true }), ...(told.length && { told }), stands: its }, heardBySession)
     // It was for Chief, and there is nothing to say to it: they are listened to anew.

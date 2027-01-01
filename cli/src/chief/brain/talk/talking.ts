@@ -434,8 +434,8 @@ export interface State {
   queue: string[]
   /** What else Chief named as it began, where they said yes to that: the next comes once the one before it is through, as long as they stayed with it, [of], since [at]. */
   after?: { ids: string[]; of: string; at: number }
-  /** As they came back something waited, [ids]: what they had asked for and is done comes once that is through (owed.ts). [reports]: what went through Chief, [finished]: what they had typed themselves. */
-  then?: { ids: string[]; reports: string[]; finished: Talking['finished'] }
+  /** As they came back something waited, [ids]: what they had asked for and was done by then, [at], comes once that is through (owed.ts). */
+  then?: { ids: string[]; at: number }
   /** Of more they were asked a minute for so many: that these are done with is said after the last. */
   some?: number
   /** Those the session has not been told of: a new one, what code answered by itself, or what was said at another computer. */

@@ -465,7 +465,7 @@ export function anotherSaid(spoken: string, tongue: Tongue): string | undefined 
 /** Their own last call. [topic]: as a person says it. */
 export const decidedSaid = (topic: string, words: string, tongue: Tongue): string => { const said = few(words, { sentences: 1, letters: 80 }).replace(/[.!?…]+$/, ''); return tongue === 'vi' ? `[calm] Về ${topic}: đã trả lời "${said}".` : `[calm] On ${topic}, you said "${said}".` }
 /** The letter or number that an option stood under, with what it says behind it: "A: one family ticket", and not "Gate A: open", "A. Keller", "E. coli", the drive "C:", a list of its own or a bare "B". */
-const LABEL = /^(?!E\. coli|C: (?:drive|disk|is|has)(?!\p{L})|1[.)].*\s2[.)]\s)(?:(?:[Oo]ption|[Cc]hoice|[Pp]hương án|[Ll]ựa chọn) )?(?:\(?(?:[A-Ha-h]|[1-9])[:)]|(?:[A-Ha-h]|[1-9])\.(?=\s+\p{Ll})|[1-9]\.(?=\s+\p{L}))\s+(?=\S)/u
+const LABEL = /^(?!E\. coli|C\. (?:elegans|diff)|[CD]: (?:drive|disk|is|has)(?!\p{L})|1[.)].*\s2[.)]\s)(?:(?:[Oo]ption|[Cc]hoice|[Pp]hương án|[Ll]ựa chọn) )?(?:\(?(?:[A-Ha-h]|[1-9])[:)]|(?:[A-Ha-h]|[1-9])\.(?=\s+\p{Ll})|[1-9]\.(?=\s+\p{L}))\s+(?=\S)/u
 export const unlabelled = (option: string): string => option.replace(LABEL, '')
 /** An option without its label, and the yes or no it begins with, as it is said back. */
 export const bareOption = (option: string): string => unlabelled(option).replace(/^(?:yes|no|có|không|ừ|vâng|dạ|thôi)\s*[,:–-]\s*(?=\S)/iu, '').replace(/[.!?…]+$/, '').replace(/^\p{Ll}/u, (first) => first.toUpperCase())
