@@ -1088,14 +1088,17 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (!turn.isOffered && isOnlyLimit(d, turn.heard)) return askLimit(turn, d)
       const held = turn.isOffered ? undefined : holdsIt(turn, d)
       if (held) return held
-      return give(turn, d, option, { first: d.options[option], heard: turn.heard, words: turn.heard })
+      // "Tell Shop to use the paper cones." says no more than that option: read back with it, they heard it twice.
+      const isJust = !turn.isOffered && !isIdea(d) && takesOne(d.options, turn.heard, reader.agent(d.agent)?.name ?? '') === option
+      return give(turn, d, option, { first: d.options[option], heard: isJust ? d.options[option] : turn.heard, words: turn.heard })
     },
     async handOver(turn, decision) {
       const d = decisions.get(decision)
       if (turn.signal.aborted || !d || !isOpen(d) || isUntold(d)) return no('It is not open any more. Nothing was sent.')
       // "Tell Shop to take the lighthouse.", to "The lighthouse, or the harbor?", is that option, and not words of theirs to be read back.
       const takes = turn.isOffered || isIdea(d) ? undefined : takesOne(d.options, turn.heard, reader.agent(d.agent)?.name ?? '')
-      return give(turn, d, takes ?? null, { first: takes === undefined ? turn.heard : d.options[takes]!, heard: turn.heard, words: turn.heard })
+      const its = takes === undefined ? turn.heard : d.options[takes]!
+      return give(turn, d, takes ?? null, { first: its, heard: its, words: turn.heard })
     },
     async entrust(turn, decision, agent) {
       const d = decisions.get(decision)

@@ -676,15 +676,17 @@ export function askedOf(message: string, said: string, names: readonly string[],
   const known = take(`^hỏi (?:${whom} )?(?:(?:xem|coi|thử|là) )*(\\S.*)$`)
   return known === undefined ? undefined : whole('Cho biết', known)
 }
+/** "Tell Kite not to print it.", to Kite: "do not print it." [name]: for a RegExp. */
+const notTo = (words: string, name: string): string => words.replace(new RegExp(`^(?:please )?(?:tell|ask) ${name} (?:not to|to not) (?=\\S)`, 'iu'), 'do not ')
 /** What [who] is to do, of all they said: "Shall I tell Kite: tell Kite to print it., Go ahead?" said whom it is for twice (2026-12-30). */
 export function partOf(whole: string, who: string): string {
   const words = askedOf(whole, whole, [who], true) ?? whole
-  const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = words.trim().replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name}(?: to |: ?)|(?:nhờ |bảo |nhắn |nói (?:với )?)${name}(?:: ?| )|${name}(?: ơi)?[,:] )(?=\\S)`, 'iu'), '')
+  const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = notTo(words.trim(), name).replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name}(?: to |: ?)|(?:nhờ |bảo |nhắn |nói (?:với )?)${name}(?:: ?| )|${name}(?: ơi)?[,:] )(?=\\S)`, 'iu'), '')
   return own.replace(/[.!…]+,\s+(\p{L})/gu, (_, first: string) => `, ${first.toLowerCase()}`)
 }
 /** "Tell Kite to print it.", to Kite: "Print it." They said it of Kite, to Chief, and Kite had got it as it was (2027-01-01). "Kite, tell them to wait" and "nói với Kite là mình đóng cửa" stay as they are. */
 export function orderTo(words: string, who: string): string {
-  const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = words.replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name} to |(?:nhờ|bảo|kêu|nhắn|nói với) ${name} (?!(?:là|rằng) ))(?=\\S)`, 'iu'), '')
+  const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = notTo(words, name).replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name} to |(?:nhờ|bảo|kêu|nhắn|nói với) ${name} (?!(?:là|rằng) ))(?=\\S)`, 'iu'), '')
   return own === words ? words : own.replace(/^\p{Ll}/u, (one) => one.toUpperCase())
 }
 /** "Remember to ask Kite for the bill": what Kite is asked or told, and nothing of the asking, for it is not to ask itself. Undefined: they said it another way. */

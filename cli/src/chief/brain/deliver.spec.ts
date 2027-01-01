@@ -487,10 +487,15 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
 
   // "Ask Docs how much space it needs. Don't delete anything." went to Docs as it was, and Docs wrote that it had sent a message to Docs (2026-12-30).
   it.each([
-    'ask Docs not to use the blue picture', 'Docs, tell the sellers to wait', 'tell Docs we are going to close the shop', 'tell Docs I want to stop', 'Let Docs know that the demo moved to Friday.', 'Nói với Docs là mình sắp đóng cửa hàng.',
+    'Docs, tell the sellers to wait', 'tell Docs we are going to close the shop', 'tell Docs I want to stop', 'Let Docs know that the demo moved to Friday.', 'Nói với Docs là mình sắp đóng cửa hàng.',
   ])('gets their words as they were said, and that it is the one they are for, where its own name is in them: "%s"', async (heard) => {
     expect(await delivery.tell(turn(heard), { agents: ['Docs'], message: heard, words: heard })).toMatchObject({ ok: true })
     expect(devices.sends).toEqual([{ agentId: docs.id, text: `${heard}\n\nThis is for you, Docs. I said it aloud to Chief.` }])
+  })
+  it('gets what it is not to do as that, and not that it is to be asked so', async () => {
+    const heard = 'ask Docs not to use the blue picture'
+    expect(await delivery.tell(turn(heard), { agents: ['Docs'], message: heard, words: heard })).toMatchObject({ ok: true })
+    expect(devices.sends).toEqual([{ agentId: docs.id, text: 'Do not use the blue picture\n\nThis is for you, Docs. I said it aloud to Chief.' }])
   })
   // What it is asked for it reads as that, and not that it is to go and ask (2026-12-31).
   it.each([
