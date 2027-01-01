@@ -55,6 +55,16 @@ describe('a yes is for one question', () => {
     expect(deps.words).not.toHaveBeenCalled()
   })
 
+  // Chief asked its agent something, and it asked for the same choice in other words: Chief had read both, and the choice goes (2027-01-01).
+  it.each<[string, PlaceSaid[], string[], boolean]>([
+    ['in other words, which Chief had read', [from('to', 'How long?'), from('agent', 'Still your pick: open it?')], ['How long?', 'Still your pick: open it?'], true],
+    ['in the very same words, which Chief had not read yet', [from('to', 'How long?'), from('agent', 'Built. Shall I open it?')], [], true],
+    ['in other words, which Chief had not read', [from('agent', 'Still your pick: open it?')], [], false],
+  ])('it asks once more since, %s', async (_name, since, read, goes) => {
+    const { gate } = setup({}, { place: { ...PLACE, said: [...PLACE.said, ...since] } })
+    expect(await gate.take(yes({ ...IN_WORDS, read: [...IN_WORDS.read, ...read.map(digest)] }))).toEqual(goes ? SENT : over('changed'))
+  })
+
   it('to one that Chief sees is another goes nowhere, be that in the very same words', async () => {
     const asked = askedDigest('Tea?', ['Yes', 'No'])
     for (const about of [{ ...ON_SCREEN, screen: { words: asked } }, { ...ON_SCREEN, screen: undefined, asked }] as About[]) {

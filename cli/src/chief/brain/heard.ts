@@ -1099,6 +1099,12 @@ export function ruleWords(heard: string, unsure?: string[], isToAsk = false): st
   return directive.test(body) && has('today|tomorrow|tonight|until|till|through|for now|temporarily|hôm nay|ngày mai|tối nay|đến|tới|tạm thời').test(body) ? rule : undefined
 }
 
+/** "Which sound would work better after dark?" is for Chief to weigh, and "Which of them sold best?" is not. */
+const WEIGHS = [
+  /\b(?:which|what)(?: [\p{L}-]+){0,3} (?:(?:would|will|might|should|does|do) (?:[\p{L}-]+ )?(?:be|work|look|sound|fit|suit|feel|go|do|seem)|is|are|works|looks|sounds|fits|suits|feels|goes|seems)(?: [\p{L}-]+){0,2} (?:better|best|nicer|nicest)(?= (?:for|after|at|in|on|up|with|here|there|now|then|to|as|by|during|before)(?!\p{L})|\W*$)/iu,
+  /(?:^|\s)nào (?:(?:sẽ|thì|có vẻ|trông|nghe|là) )*(?:hợp|tốt|hay|đẹp|ổn|phù hợp) (?:hơn|nhất)(?!\p{L})/iu,
+]
+export const asksToWeigh = (text: string): boolean => { const said = text.normalize('NFC'); return WEIGHS.some((one) => one.test(said)) }
 const VIEW = [
   /\bwhat (?:would you|should (?:i|we)|do you say|(?:do|did) you (?:think|recommend|suggest|prefer|advise|reckon|make of))\b/i, /\b(?:which|how) (?:one |option )?(?:would|do|should) (?:you|i|we)\b/i,
   /\byour (?:own )?(?:pick|choice|call|view|opinion|advice|take|recommendation|suggestion|thoughts?|gut|preference)\b/i,

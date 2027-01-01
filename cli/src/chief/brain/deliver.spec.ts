@@ -129,6 +129,37 @@ describe('an answer says what it is to, and its agent\'s computer holds it to th
     expect(devices.abouts.at(-1)!.read.includes(digest(wrote))).toBe(isKnown || wrote === 'Drop the video?')
   })
 
+  // "Which should it be, a cricket or rain?", and worded anew since: "It's still your pick: cricket or rain?". Their cricket was refused as if it asked something else (2027-01-01).
+  it.each<[string, string, string, boolean]>([
+    ['the same choice in other words', "It's still your pick: green or white?", 'Green', true], ['and as a question of its own', 'Which color do you want, green or white?', 'White', true], ['with what it did before it', 'The hinges are on. So, green or white for the door?', 'Green', true],
+    ['their choice is not in it any more', "It's still your pick: blue or white?", 'Green', false], ['one way more', "It's still your pick: green, white or blue?", 'Green', false], ['the same two for something else', 'Green or white for the gate?', 'Green', false],
+    ['only theirs, to another end', 'Is the green paint dry?', 'Green', false], ['which of them is to go', 'Which should go, green or white?', 'Green', false], ['what it was', 'Was it green or white?', 'White', false], ['another question behind it', "It's still your pick: green or white? And shall I send the letter out?", 'Green', false],
+  ])('a choice: %s', async (_, wrote, option, isKnown) => {
+    reader.change(docs, { conversation: 's1' })
+    const question = 'Should the door be green or white?', { n } = reader.write(docs, 'agent', question), message = reader.said.get(docs.id)!.at(-1)!, tableAt = Date.now()
+    const d = decisions.add({ kind: 'other', agent: docs.id, message: n, saw: sawOf(message, 's1'), question, options: ['Green', 'White'], facts: [], spoken: question, pick: 0, why: 'x' })
+    reader.write(docs, 'agent', wrote); Object.assign(reader.said.get(docs.id)!.at(-1)!, { at: new Date(tableAt + 1_000).toISOString() })
+    await delivery.decide(turn(option, { table: d.id, tableAt }), { decision: d.id, option, words: option })
+    expect(devices.abouts.at(-1)!.read.includes(digest(wrote))).toBe(isKnown)
+  })
+  it('a choice, and Chief had asked that agent something in between', async () => {
+    reader.change(docs, { conversation: 's1' })
+    const question = 'Should the door be green or white?', { n } = reader.write(docs, 'agent', question), message = reader.said.get(docs.id)!.at(-1)!, tableAt = Date.now()
+    const d = decisions.add({ kind: 'other', agent: docs.id, message: n, saw: sawOf(message, 's1'), question, options: ['Green', 'White'], facts: [], spoken: question, pick: 0, why: 'x' })
+    await delivery.ask(turn('How long does the paint dry?'), { agents: [docs.id], words: 'How long does the paint dry?' }); const ours = devices.sends.at(-1)!.text, wrote = ["It's still your pick: green or white?", 'It dries in an hour.']
+    for (const [i, [from, text]] of ([['person', ours], ['agent', wrote[1]!], ['agent', wrote[0]!]] as const).entries()) { reader.write(docs, from, text); Object.assign(reader.said.get(docs.id)!.at(-1)!, { at: new Date(tableAt + 1_000 * (i + 1)).toISOString() }) }
+    await delivery.decide(turn('Green', { table: d.id, tableAt }), { decision: d.id, option: 'Green', words: 'Green' })
+    expect([ours, ...wrote].map((text) => devices.abouts.at(-1)!.read.includes(digest(text)))).toEqual([true, true, true])
+  })
+  it('a choice told apart by a letter alone: "Plan B or plan C?" gets no "Plan A"', async () => {
+    reader.change(docs, { conversation: 's1' })
+    const question = 'Plan A or plan B?', { n } = reader.write(docs, 'agent', question), message = reader.said.get(docs.id)!.at(-1)!, tableAt = Date.now()
+    const d = decisions.add({ kind: 'other', agent: docs.id, message: n, saw: sawOf(message, 's1'), question, options: ['Plan A', 'Plan B'], facts: [], spoken: question, pick: 0, why: 'x' })
+    reader.write(docs, 'agent', 'Plan B or plan C?'); Object.assign(reader.said.get(docs.id)!.at(-1)!, { at: new Date(tableAt + 1_000).toISOString() })
+    await delivery.decide(turn('Plan A', { table: d.id, tableAt }), { decision: d.id, option: 'Plan A', words: 'Plan A' })
+    expect(devices.abouts.at(-1)!.read.includes(digest('Plan B or plan C?'))).toBe(false)
+  })
+
   it.each<[string, string, string, 'person' | 'agent', number | undefined, boolean]>([
     ['what they typed there, not looked at yet', 'Drop the video?', 'Not yet.', 'person', undefined, false], ['what they typed there, and it waits still', 'Drop the video?', 'The logo is fine.', 'person', 2_000, true],
     ['a word of its agent before what cannot be taken back, not looked at yet', 'Delete the old videos for good?', 'Done: the title is blue.', 'agent', undefined, false], ['the same, and it waits still', 'Delete the old videos for good?', 'Done: the title is blue.', 'agent', 2_000, true],

@@ -66,6 +66,21 @@ describe('a question about their own mind', () => {
     const said = await say('Which shape am I leaning toward now?', 'You are leaning toward squares now, though you have not told Falcon yet.')
     expect([said, sent()]).toEqual(['You are leaning toward squares now, though you have not told Falcon yet.', []])
   })
+  // "Which sound would work better after dark?" went to the agent that had asked it, which asked anew, and their choice right behind it was refused (2027-01-01).
+  it.each([
+    ['Which shape would work better at night?', 'Circles feel softer to me, but nobody has said which would work better.'], ['Which one works best on a small badge?', 'Circles, I think, though Falcon has not said.'], ['Which would look nicer up there?', 'Circles, to me. Nobody has said, though.'],
+    ['Which shape is better for a small badge?', 'Circles to me. Falcon has not said.'], ['Hình nào hợp hơn vào ban đêm?', 'Em thấy hình tròn hợp hơn, mà chưa ai nói gì.'], ['Cái nào tốt hơn cho huy hiệu nhỏ?', 'Em nghiêng về hình tròn. Falcon chưa nói gì.'],
+  ])('"%s" is for Chief to say, and no agent gets it', async (words, answer) => {
+    const spoken = 'The badges for the night walk are next. Squares or circles?', d = decisions.add({ kind: 'other', agent: falcon.id, message: reader.write(falcon, 'agent', spoken).n, question: 'Should the badges for the night walk be squares or circles?', spoken, options: ['Squares', 'Circles'], facts: [], pick: 1, why: '' })
+    talk.line({ touch: 'next', decision: d.id }); await pass(1_000)
+    const said = await say(words, answer); expect([said, sent(), ASKS.test(said)]).toEqual([expect.stringMatching(/Circles|hình tròn/), [], false])
+  })
+  // What only its agent can tell is still asked there.
+  it.each([['Which badge works best on the old jacket?', "Nobody has said. Should I ask Falcon?"], ['How long should I bake them?', 'Falcon hasn\'t said how long. Should I ask Falcon?'], ['Which does Falcon think is better?', "Falcon hasn't said."]])('"%s", and nobody has said: that is for its agent', async (words, answer) => {
+    const spoken = 'The badges for the night walk are next. Squares or circles?', d = decisions.add({ kind: 'other', agent: falcon.id, message: reader.write(falcon, 'agent', spoken).n, question: 'Should the badges for the night walk be squares or circles?', spoken, options: ['Squares', 'Circles'], facts: [], pick: 1, why: '' })
+    talk.line({ touch: 'next', decision: d.id }); await pass(1_000)
+    const said = await say(words, answer); expect([said, sent().length > 0 || ASKS.test(said)]).toEqual([said, true])
+  })
   // Whatever the model makes of it: that nobody said it, that it asks, that it offers to, or nothing at all.
   it.each([
     'Which shape am I leaning toward for Falcon?', 'What did I say to Falcon about the badges?', 'Which one do I want from Falcon?', 'Tao đang nghiêng về cái nào cho Falcon?', 'Mình muốn Falcon vẽ hình nào nhỉ?',

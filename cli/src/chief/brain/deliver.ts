@@ -396,6 +396,13 @@ const WHICH_OPEN = (heard: string): string => `"${heard}" says a place or a yes,
 /** How an agent says that it waits for what it has asked. */
 const WAITS_FOR_IT = 'wait waits waiting still need needs pick answer choice call decision reply word hear tell let know want ready go ahead continue once chờ đợi cần câu trả lời chọn quyết định ý kiến cho biết'
 const wordsOfOne = (d: Decision): string => `${d.topic ?? ''} ${d.question} ${d.spoken} ${d.options.join(' ')}`
+const CHOOSES = 'it s its still your you i m we re for on just so and or which what do want would like prefer pick choice call answer decision a an the one way color colour kind type waiting wait please then vẫn đang còn chờ đợi cần em anh chị mình muốn thích chọn màu kiểu loại cái nào là hay hoặc gì vậy thì ạ nhé'.split(' ')
+/** [text] has them choose between the very same as [d] does, in other words: "It's still your pick: green or white?". No way more, and nothing else that it is for. */
+const sameChoice = (d: Decision, text: string): boolean => {
+  // To the letter: to "Plan B or plan C?" their "Plan A" is no answer, and "Which should go?" and "Did they run on staging?" ask for something else.
+  const ways = d.options.map((one) => plain(bareOption(one)).replace(/^(?:the|an?) /u, '')), words = plain(text).split(' '), known = new Set([...plain(wordsOfOne(d)).split(' '), ...CHOOSES])
+  return ways.length > 1 && new Set(ways).size === ways.length && ways.every((way) => way !== '' && !isYesOrNo(way) && ` ${words.join(' ')} `.includes(` ${way} `)) && !/^(?:(?:so|and|ok|okay) )*(?:did|does|do|was|were|is|are|has|have|had|can|could|will) /u.test(words.join(' ')) && words.every((word) => known.has(word))
+}
 const ASKS: ReadonlySet<string | symbol> = new Set<keyof Turn>(['onUnread', 'onEither', 'onUnclear', 'onAsked', 'onSecond', 'onBroke', 'onUnheard', 'onOther', 'onShaky', 'onEnding', 'onCrowd', 'onWhich', 'onWhichOpen', 'onHeld'])
 /** Whom that is about, by what it was told: a decision, an order, or the agents. */
 const aboutWhom = (told: unknown[]): string[] => told.flatMap((one) => {
@@ -1096,7 +1103,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     if (heardAt === undefined || !side.message) return heardAt
     const still = Date.parse(decisions.get(d.id)?.still ?? '')
     // "I wait for your pick on the tickets." asks for this very one. Any other question of its own, or a word that is not of this one, is another.
-    const isOfIt = (text: string): boolean => !asks(text) || asksSame(d.question, text) || (!text.includes('?') && text.split(/[,;:–—]\s+|\s+(?:and|but|so|và|nhưng)\s+/u).every((part) => !asks(part) || within(part, `${wordsOfOne(d)} ${WAITS_FOR_IT}`)))
+    const isOfIt = (text: string): boolean => !asks(text) || asksSame(d.question, text) || sameChoice(d, text) || (!text.includes('?') && text.split(/[,;:–—]\s+|\s+(?:and|but|so|và|nhưng)\s+/u).every((part) => !asks(part) || within(part, `${wordsOfOne(d)} ${WAITS_FOR_IT}`)))
     let until = heardAt
     for (const one of await writtenSince(reader, side.agent, side.message, true)) {
       const at = Date.parse(one.at)
