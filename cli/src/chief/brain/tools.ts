@@ -26,7 +26,7 @@ import { withoutTags } from './offerMark.js'
 import { findAgent, handles, madeBy } from './names.js'
 import { foundWithoutKept, veiled, veiledFound, VEILED_BY, withoutKept } from './notAloud.js'
 import type { Notes } from './notes.js'
-import { isLong, LINE_CHARS, linesOf, nameIn, noMoreIn, partsNoMoreIn, SECTION_LINES, sectionsOf, stamp, standsIn, type Wait, withLine, withoutLong, writeSection, type Section } from './page.js'
+import { isLong, LINE_CHARS, linesOf, nameIn, noMoreIn, partsNoMoreIn, SECTION_LINES, sectionsOf, stamp, standsIn, tells, type Wait, withLine, withoutLong, writeSection, type Section } from './page.js'
 import { readRule } from './rules.js'
 import { untraced } from './steps.js'
 import type { Mind } from './session.js'
@@ -245,7 +245,9 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         // give now these and now those.
         // Of a line that is told in part, what went of it, and not the whole of it. One that came shorter may have lost again what was put back into it.
         const whole = it ? [] : noMoreIn(stood, said), told = it ? next.lines : said, mark = (line: string): string => (it ? `${line} #` : line)
-        const gone = said.length ? stood.filter((line) => !next.lines.includes(line) && !isOver(line)).flatMap((line) => { const parts = partsNoMoreIn([line], told); return parts.length || !whole.includes(line) ? parts : line }).filter((line) => !named.has(mark(line))) : []
+        const gone = said.length ? stood.filter((line) => !next.lines.includes(line) && !isOver(line)).flatMap((line) => { const parts = partsNoMoreIn([line], told); return parts.length || !whole.includes(line) ? parts : line })
+          // Named before, and put back into the one that was too long alone.
+          .concat(it && !isStill ? [...named].filter((line) => tells([it.text], line) && !tells(next.lines, line)) : []).filter((line, i, all) => !named.has(mark(line)) && all.indexOf(line) === i) : []
         for (const line of gone) named.add(mark(line))
         // Numbered as it was given, with the lines that were left out of it.
         if (!it) next.waits = next.waits.map((one) => ({ ...one, at: all.indexOf(one.text) + 1 }))

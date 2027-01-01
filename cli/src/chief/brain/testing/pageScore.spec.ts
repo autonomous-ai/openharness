@@ -27,9 +27,9 @@ const judged = async (c: PageCase, page: string, judge: Judge, asked?: Parameter
 const hears = (...words: RegExp[]): Judge => ({ ...always, isTold: async (news, others) => words.some((one) => one.test(news) && others.some((other) => one.test(other))) })
 
 describe('the cases', () => {
-  it('are 49, of six kinds, each with a name of its own', () => {
-    expect(['whose', 'source', 'tongues', 'project', 'words', 'options'].map((kind) => PAGE_CASES.filter((c) => c.kind === kind).length)).toEqual([6, 16, 5, 8, 7, 7])
-    expect(new Set(PAGE_CASES.map((c) => c.name)).size).toBe(49)
+  it('are 50, of six kinds, each with a name of its own', () => {
+    expect(['whose', 'source', 'tongues', 'project', 'words', 'options'].map((kind) => PAGE_CASES.filter((c) => c.kind === kind).length)).toEqual([6, 17, 5, 8, 7, 7])
+    expect(new Set(PAGE_CASES.map((c) => c.name)).size).toBe(50)
     // As many that are right as wrong, or one that always says the same would do well.
     expect([PAIRS.filter(({ isSame }) => isSame).length, PAIRS.length, SOURCES.filter(({ isSo }) => isSo).length, SOURCES.length, TOLD.filter(({ isTold }) => isTold).length, TOLD.length]).toEqual([13, 26, 30, 63, 9, 18])
   })

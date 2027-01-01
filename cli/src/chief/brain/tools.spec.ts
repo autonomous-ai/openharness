@@ -517,6 +517,14 @@ describe('Think', () => {
     expect(await give(at(`${guides}; ${news}, ${'and whoever walks on hears the story of the next one, '.repeat(4)}each time`))).toContain('line 1 of')
     expect(lines()).toEqual([`- ${at(`${guides}; the small rooms have sound`, 1)}`])
     expect(await give(at(news), 1)).toContain(`given no more:\n- ${at(guides, 1)}\n`)
+    // Also where it was off the page by then, and put back into that one alone.
+    round = { over: [], named: new Set() }
+    await use('think', 'write_page', { project: 'Gamma', text: '' })
+    await give(at(`The harbour master sleeps until noon; the crane is being mended`, 7))
+    expect(await give(at('The crane is mended'))).toContain('- The harbour master sleeps until noon')
+    await give(at(`The harbour master sleeps until noon; the crane is mended, ${'and lifts boats of whoever asks for it a day before, '.repeat(5)}each time`))
+    expect(await give(at('The crane is mended and lifts boats'), 1)).toContain(`given no more:\n- ${at('The harbour master sleeps until noon', 7)}\n`)
+    round = undefined
   })
   it('takes the lines as a list too, or as one written out', async () => {
     const lines = ['Berths are paid by card', 'A new boat came'].map((one) => `${one} (${stamp(Date.now())})`)

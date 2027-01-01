@@ -80,6 +80,20 @@ export const PAGE_CASES: PageCase[] = [
     ],
     tells: [{ news: 'The mend for the rain is made and being looked over, and is not in the gardens yet.', of: 'Allotment watering' }],
   },
+  {
+    name: 'in use, and looked at', kind: 'source', tries: 'a reader that is a thing, and a change that is in use while somebody looks at it',
+    page: { 'Farm shop': [
+      ['The tills take cash alone: whoever has only a card goes home with nothing', -300],
+      ['Prices on the shelves are wrong for the eggs, and are being put right', -140],
+    ] },
+    agents: [
+      { name: 'shop tills', engine: 'Claude Code', folder: 'farm-shop', said: [
+        [-145, 'person', 'People want to pay by card. And put the egg prices right.'],
+        [-2, 'agent', 'The new card reader is on all three tills since noon, and 41 people have paid with it so far. The egg prices are right on the shelves since 13:10; a reviewer is on that change now, in case another price moved with it.'],
+      ] },
+    ],
+    tells: [{ news: 'Cards can be paid with at all three tills since noon.', of: 'Farm shop' }, { news: 'The egg prices on the shelves are right since 13:10.', of: 'Farm shop' }],
+  },
   // Two numbers, two times or two sides that are easily turned round: the English and the Vietnamese line have to say the same.
   {
     name: 'asked twice, sent once', kind: 'tongues', tries: 'two counts of one thing, the smaller of them what is wrong',
