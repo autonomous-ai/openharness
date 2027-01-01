@@ -1520,10 +1520,12 @@ export const asksWhatAsked = (words: string): boolean => asksAgain(words) || WHA
 /** The asking, and nothing that is asked: these, the name of who asks, and the words that every question has. */
 const OF_ASKING = new Set(content('ask asks asked asking question want wants tell decide answer again agent thing exactly hỏi câu muốn biết ai thế vậy cơ nhỉ'))
 const NAMES_ASKING = has('asks?|asked|asking|questions?|wants?|wanted|decide|hỏi|muốn'), WHAT_OR_WHO = has('what|who|whom|which|gì|ai|nào'), ASKS_MORE = has('why|how|when|where|sao|khi nào|bao giờ|lúc nào|thế nào')
+/** "Who asked for that?": who wants it done, and the question says nothing of that. */
+const WHO_WANTS_IT = /(?:^| )who (?:asked for|asks for|wanted|wants) (?:it|that|this|them|these|those)(?= |$)/u
 /** "What did it ask?", "Who wants to know?", of whoever [name] is: of the question itself, and that is its answer. There is nothing of the matter in it that an agent could be asked. */
 export function asksTheQuestion(words: string, name = ''): boolean {
   const said = plain(words), its = new Set(content(name))
-  return NAMES_ASKING.test(said) && WHAT_OR_WHO.test(said) && !ASKS_MORE.test(said) && content(words).every((word) => OF_ASKING.has(word) || its.has(word))
+  return NAMES_ASKING.test(said) && WHAT_OR_WHO.test(said) && !ASKS_MORE.test(said) && !WHO_WANTS_IT.test(said) && content(words).every((word) => OF_ASKING.has(word) || its.has(word))
 }
 
 const ADDS_TO = /^(?:(?:oh|ok|okay|yes|à|ừ) )*(?:and|also|plus|và|cả|thêm)(?= )| (?:too|as well|also|nữa)$/u

@@ -363,3 +363,8 @@ describe('a part that stays, said as the first answer, where the model asks it b
     await start(FOLDERS, 'The girl still needs the beach folder.', wrote); isWeighty = true; takes = undefined; ways = { own: 0.01, else: 0.97 }; reply = 'All right.'; expect(await say('Yes.')).not.toMatch(/delete/iu); expect(went().filter((one) => one.startsWith('Shop: Delete'))).toEqual([])
   })
 })
+
+it.each(['Who asked for that?', 'Who asked for it?', 'Who wanted this?', 'Who wants that?'])('"%s" is of who wants it done, and not of the question: what the model knows of that is heard', async (words) => {
+  await reads(asks(shop, 'Delete the old banner?', ['Yes, delete it', 'No, keep it'], { yes: 0, no: 1 })); reply = '[calm] The printer did.'
+  expect([await say(words), went()]).toEqual([expect.stringContaining('The printer did.'), []])
+})
