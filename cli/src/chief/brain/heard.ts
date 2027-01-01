@@ -870,6 +870,11 @@ export function asksNamed(words: string, names: string[]): boolean {
   const its = names.length ? new RegExp(`^(?:(?:em|chief|rồi|ừ|ok|giúp|hãy|nhờ em) )*hỏi (?:con |bên )?(?:${names.map(plain).filter(Boolean).join('|')}) (.+)$`, 'u').exec(plain(words)) : null
   return its !== null && !/^(?:chưa|rồi)(?= |$)/u.test(its[1]!) && tellsWhat(its[1]!, names)
 }
+/** They want one of [names] asked for something, and not told to do it: "Ask Shop when it opens.", "Hỏi Shop có mấy trang." "Again" wants it asked whatever is known. */
+export function isToAskOf(words: string, names: string[]): boolean {
+  const said = plain(words), name = names.map(plain).filter(Boolean).join('|')
+  return name !== '' && !/(?:^| )(?:again|once more|lại|lần nữa)(?= |$)/u.test(said) && new RegExp(`(?:^| )(?:ask (?:the |my )?(?:${name}) (?!(?:please |kindly |not )*(?:to|for) )|hỏi (?:con |bên )?(?:${name}) )`, 'u').test(said)
+}
 /** Words an answer begins with, and no order does. */
 const JOINS = set('yes no but if when once until unless after before with without for instead rather either neither both all none half except not nhưng nếu khi sau trước cho cả không')
 /** The order is for one of [names], and not only about it: "Docs should wait", "stop Docs", "I want Docs to wait", "Docs, use the

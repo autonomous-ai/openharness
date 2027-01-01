@@ -10,6 +10,8 @@ import { limitsIt } from './second.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
+/** What the model says stands in what it was told. */
+let isBorne = false, isAnswered = true, judged: Array<{ heard: string; said: string }> = []
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, docs: ChiefAgent, clock: number, voices: number, odds: number, isWeighty: boolean, isPuzzled: boolean
 /** The option that the reader of answers takes their words for. */
 let reads: number | 'over' | 'later' | 'own' | undefined
@@ -19,13 +21,13 @@ let model: (() => Promise<unknown>) | undefined, reply: string
 let settles: 'send' | 'hold' | 'later'
 const now = (): number => clock
 beforeEach(async () => {
-  clock = Date.now(); voices = 0; odds = 4; isWeighty = isPuzzled = false; model = undefined; reply = 'I see.'; reads = undefined; settles = 'send'
+  clock = Date.now(); voices = 0; odds = 4; isWeighty = isPuzzled = isBorne = false; isAnswered = true; judged = []; model = undefined; reply = 'I see.'; reads = undefined; settles = 'send'
   const book = new Book(folder(), now)
   reader = new FakeReader(now); devices = new FakeDevices()
   ;[docs] = ['Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
   delivery = openDelivery({ reader, decisions, devices, lasts: async ({ isNamed }) => isNamed === true || isWeighty, settles: async ({ said }) => (isPuzzled && /quiet|im lặng/iu.test(said) ? 'unsure' : settles) })
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => { await model?.(); return { text: reply && `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now, whom: async () => odds, reads: async ({ d }) => (reads === undefined ? undefined : { options: d.options.map((_, i) => (i === reads ? 0.97 : 0.01)), ways: { own: reads === 'own' ? 0.97 : 0.005, later: reads === 'later' ? 0.97 : 0.005, over: reads === 'over' ? 0.97 : 0.005, else: 0.005 } }), bears: async () => [] })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => { await model?.(); return { text: reply && `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now, whom: async () => odds, reads: async ({ d }) => (reads === undefined ? undefined : { options: d.options.map((_, i) => (i === reads ? 0.97 : 0.01)), ways: { own: reads === 'own' ? 0.97 : 0.005, later: reads === 'later' ? 0.97 : 0.005, over: reads === 'over' ? 0.97 : 0.005, else: 0.005 } }), bears: async ({ sentences }) => (isBorne ? [...sentences] : []), tells: async (one) => { judged.push(one); return isAnswered } })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
   for (let n = 0; n < 6; n++) await say('how is Docs')
 })
@@ -944,6 +946,33 @@ describe('an order to ask an agent, where the model writes nothing', () => {
   ])('and how things are is the answer where they ask for just that: "%s"', async (words, wrote) => {
     reply = wrote
     expect(await say(words)).toBe(wrote)
+  })
+  // "Shop says there are nine pages. Nothing went to Shop yet. Should I tell Shop to tell me how many pages there are?" had asked for what was just said (2027-01-02).
+  const SAID_IT = [
+    ['Ask Shop how many pages there are.', 'Shop says there are nine pages.'], ['Can you ask Shop how many pages there are?', 'Shop says nine.'], ['Ask Shop when the show starts.', 'Shop says the show starts at seven thirty.'],
+    ['Ask Shop what color the gate is.', 'The gate is red.'], ['Ask Shop if the bell has come.', 'It has come, Shop says.'], ['Hỏi Shop có mấy trang.', 'Shop nói có chín trang.'], ['Hỏi Shop cái đèn ở đâu.', 'Đèn ở trong kho.'],
+  ] as const
+  it.each(SAID_IT)('and what was just said is asked of nobody: "%s" "%s"', async (words, wrote) => {
+    const from = devices.sends.length; reply = wrote; isBorne = true
+    expect(await say(words)).toBe(wrote)
+    expect([goes(from), judged]).toEqual([[], [{ heard: words, said: wrote }]]); reply = 'I see.'
+    await say('Yes.')
+    expect(goes(from)).toEqual([])
+  })
+  it.each([...SAID_IT, ['Ask Shop how many pages there are.', 'Shop is on page two.'], ['Hỏi Shop có mấy trang.', 'Shop đang ở trang hai.']] as const)('but where that is not surely what they wanted to know, it is asked for: "%s" "%s"', async (words, wrote) => {
+    const from = devices.sends.length; reply = wrote; isBorne = true; isAnswered = false
+    expect(await say(words)).toMatch(/^.+ (?:Nothing went to Shop yet[.] Should I|Chưa gửi gì cho Shop[.] (?:Bảo|Hỏi) Shop) .*[?]$/u)
+    expect(goes(from)).toEqual([])
+  })
+  it.each([
+    ['Ask Shop to close the window.', 'The window is closed.'], ['Ask Shop for the list of pages.', 'There is a list of pages.'], ['Tell Shop to print nine pages.', 'There are nine pages.'], ['Ask Shop again how many pages there are.', 'There are nine pages.'], ['Bảo Shop đóng cửa sổ.', 'Cửa sổ đóng.'],
+  ])('and an order to do something, or to ask again, is never done with by what is known: "%s"', async (words, wrote) => {
+    reply = wrote; isBorne = true
+    expect([await say(words), judged]).toEqual([expect.stringMatching(/(?:Should I|Bảo) .*Shop.*[?]$|I didn't send "Ask Shop again/u), []])
+  })
+  it('and what nothing bears out settles nothing', async () => {
+    reply = 'There are nine pages.'
+    expect(await say('Ask Shop how many pages there are.')).toMatch(/^Nothing went to Shop yet[.] Should I tell Shop .*how many pages there are[?]$/u)
   })
   it.each(['How is Shop?', 'Did Shop close the window?', 'Is Shop closing the window?', 'I told Shop to close the window.', 'Hỏi Shop chưa?', 'Hỏi Shop rồi à?', 'Đã hỏi Shop chưa?'])('and what they ask Chief is no order: "%s"', async (words) => {
     const from = devices.sends.length; reply = ''

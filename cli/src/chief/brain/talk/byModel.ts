@@ -16,7 +16,7 @@ import { EVERYDAY, EXCHANGES, LAST_WORDS, LATELY_MS, oneLine, took, type Since, 
 import { alike, isBreach, isIdea } from '../check.js'
 import { asksOfSending, mayClaim } from '../claims.js'
 import { orderToOne } from '../orderToOne.js'
-import { asksTheQuestion, asksNamed, clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, promisesEach, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, asksAgain, asksOfIt, asksOptions, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, asksHowOneIs, asksWhether, asksNicely, saysTheOther } from '../heard.js'
+import { isToAskOf, asksTheQuestion, asksNamed, clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, promisesEach, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, asksAgain, asksOfIt, asksOptions, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, asksHowOneIs, asksWhether, asksNicely, saysTheOther } from '../heard.js'
 import { asksJustSo } from '../heard.js'
 import { callsChief, asSaid, withJoin } from '../lead.js'
 import { hasLeftOut, saysKept, veiled, VEILED_BY } from '../notAloud.js'
@@ -888,6 +888,14 @@ export function openByModel(talk: Talking): ByModel {
     const byName_ = turn.orderToOne ?? (isQuestion(heard) ? undefined : orderToOne(heard, talk.reader.agents(), '')), isToAsk = !told_.length && (byName_ !== undefined || asksNamed(heard, mentioned(talk.reader.agents(), heard).map((one) => one.heard)))
     /** [text] only tells how things are. "The window is open.", to "Tell Shop to close the window.", has a word of the order, and says as little of it as any other (2027-01-02). To "ask Shop how it is going" that is the answer, and so is "Shop already closed the window." */
     const isBesideIt = (text: string): boolean => !questionsIn(text) && !ASKS_HOW_IT_STANDS.test(plain(heard)) && !(IS_DONE.test(plain(text)) && shares(text, mentioned(talk.reader.agents(), heard).reduce((words, one) => words.replaceAll(one.heard, ' '), plain(heard))))
+    /** What of its words is so, by what it was told, and whether that is all that they wanted an agent asked for: "Ask Docs when the show starts." "Docs says it starts at seven thirty." Then nothing is left
+     *  to go (2027-01-02). Not surely so, and it is asked for. */
+    const toldOfIt = async (): Promise<{ says: string[]; isAll: boolean }> => {
+      const all = sentences(reply.text), isToAskOne = all.length > 0 && isToAskOf(heard, mentioned(talk.reader.agents(), heard).map((one) => one.heard))
+      const [says, tells] = await Promise.all([bearsOut(all), isToAskOne ? talk.tells?.({ heard, said: reply.text }, signal).catch(() => false) : false]), isAll = tells === true && says.length === all.length
+      if (isAll) code.push('what they wanted asked was just said, as it was told: nobody is asked for it')
+      return { says, isAll }
+    }
     /** [text] asks about that order. What waits for them is no answer to it: they gave one to Shop, heard the question of Bakery once more, and Shop got nothing (2026-12-31). */
     const asksOfOrder = (text: string): boolean => { const asks = questionsIn(text); return asks !== '' && !asksTheirs(text) && talk.decisions.open().every((d) => !talk.isItsQuestion(d, asks) && !nearTo([d], asks, 2).length) && asks !== questionsIn(turn.before) }
     /** What they ordered beside their question: all they said, without a plain question at its end. One that names an agent, or asks for something to be done, stays. */
@@ -999,7 +1007,10 @@ export function openByModel(talk: Talking): ByModel {
       code.push('it only thought: it is asked once more, with no tool to choose')
       reply = await askPlain(`They heard nothing of that, and they are waiting. Answer what they said now, in one short sentence. Where you do not know it, say so. Answer ${inSay(talk.tongue)}`)
     }
-    if (isToAsk && !carried() && !reply.claimed && !turn.isRefused && !turn.words && isBesideIt(reply.text) && await asksOrder((await bearsOut(sentences(reply.text))).join(' '))) return
+    if (isToAsk && !carried() && !reply.claimed && !turn.isRefused && !turn.words && isBesideIt(reply.text)) {
+      const { says, isAll } = await toldOfIt()
+      if (!isAll && await asksOrder(says.join(' '))) return
+    }
     if (turn.left && !isLeftSent() && did() && !turn.spoken && !turn.words && !reply.text) {
       code.push('it did what they ordered, and said nothing to what they asked with it: it is asked for that')
       reply = await askMore(`They also said: "${turn.left}" Answer that now, from what you know, in one short sentence. Answer ${inSay(talk.tongue)}`)
@@ -1074,9 +1085,12 @@ export function openByModel(talk: Talking): ByModel {
           }
           // How things are is no answer to an order that an agent is named in: that it did not go is said behind what of it is so, and they are asked for it (2027-01-01).
           if (told_.length && verdict !== false && !answer && reply.text && (isLeft || isBesideIt(reply.text))) {
-            code.push('it only told how things are, and the order did not go: they hear that')
-            answer = (await bearsOut(sentences(reply.text))).filter((one) => !echoes(one, heard)).join(' ')
-            reply.text = ''
+            const { says, isAll } = await toldOfIt()
+            if (!isAll) {
+              code.push('it only told how things are, and the order did not go: they hear that')
+              answer = says.filter((one) => !echoes(one, heard)).join(' ')
+              reply.text = ''
+            }
           }
           // "So Shop starts at nine." to "Shop starts at eight, I mean nine." only gives their order back, and sounds as if it was done.
           if (verdict) reply.text = sentences(reply.text).filter((one) => one.endsWith('?') || !echoes(one, heard)).join(' ')

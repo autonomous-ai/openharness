@@ -21,10 +21,12 @@ const begin = async (): Promise<void> => {
   const session = { ask: async (text: string) => { asks++; put = text; const turn = talk.turn(); if (asksIt && turn) { const { words, to } = asksIt; asksIt = undefined; await delivery.ask(turn, { agents: [to], words, isWanted: true }) } if (found) Object.assign(talk.turn()!, { looks: ['read_agent'], hasFound: true }); return { text: written(`${says.length > 1 ? says.shift()! : says[0]!}`, text), tokens: 1 } }, close: async () => {} }
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {},
-    reads: async ({ d }) => (reading === undefined ? undefined : { options: d.options.map(() => 0.01), ways: { own: 0.01, later: 0.01, over: 0.01, else: 0.95 } }), orders: async () => isOrder, touches: async ({ heard }) => { judged.push(heard); return judge(heard) }, whom: async () => odds, claims: async ({ sentences }) => sentences.filter((one) => !struck.test(one)), wroteSo: async ({ sentence, who, wrote }) => { read = { who, wrote }; return !made.includes(sentence) }, bears: async ({ sentences }) => sentences.filter(borne),
+    reads: async ({ d }) => (reading === undefined ? undefined : { options: d.options.map(() => 0.01), ways: { own: 0.01, later: 0.01, over: 0.01, else: 0.95 } }), orders: async () => isOrder, touches: async ({ heard }) => { judged.push(heard); return judge(heard) }, whom: async () => odds, claims: async ({ sentences }) => sentences.filter((one) => !struck.test(one)), wroteSo: async ({ sentence, who, wrote }) => { read = { who, wrote }; return !made.includes(sentence) }, bears: async ({ sentences }) => sentences.filter(borne), tells: async () => isTold,
   })
 }
 let reading: 'else' | undefined
+/** What the model says is the answer that they wanted an agent asked for. */
+let isTold = false
 /** What the judge of whether their words bear on what is asked says: undefined where it says nothing in time. */
 let judge: (heard: string) => boolean | undefined = () => true, judged: string[] = []
 beforeEach(() => { judge = (heard) => !/noodles|dentist|dog needs|nha sĩ|last bus|What is Lamp|What time|lunch|game last/.test(heard); judged = [] })
@@ -74,6 +76,11 @@ it.each([['Otter, paint the gate red. How many crates are painted?', 'Four crate
   // What nothing bears out is not said, as before.
   borne = () => false
   expect(await say(heard)).not.toContain(answer)
+})
+it.each([['Ask Otter how many crates are painted.', 'Otter says four crates are painted.'], ['Ask Otter how many crates there are.', 'There are four crates.'], ['Hỏi Otter có mấy thùng.', 'Otter nói có bốn thùng.']])('and a count that was just said is heard whole, and asked of nobody: "%s"', async (heard, answer) => {
+  isOrder = isTold = true; says = [answer]
+  const all = await say(heard); isTold = false
+  expect(all).toBe(answer); expect(devices.sends).toEqual([])
 })
 it.each([['how is it going', 'Ribbon found two wrong labels.', 'Tell Otter to fix them. How many crates are painted?', 'Four crates are painted.', 'Fix what?'], ['sao rồi', 'Ribbon thấy hai nhãn sai.', 'Bảo Otter sửa nó đi. Sơn được mấy thùng rồi?', 'Bốn thùng sơn xong rồi.', 'Sửa cái gì?']])('and where that order says no more than "them" of what another had, they are asked what behind it: "%s" "%s" "%s"', async (before, told, heard, answer, which) => {
   says = [told]; await say(before)

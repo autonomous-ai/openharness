@@ -47,6 +47,7 @@ import type { Ends, MaybeGone } from '../gone.js'
 import type { OnQuiet } from '../quietOver.js'
 import type { MaybeOrder } from '../orders.js'
 import type { TwoInOne } from '../oneOrder.js'
+import type { MaybeTells } from '../tellsIt.js'
 import type { MaybeTouches } from '../touchesIt.js'
 import type { Ideas } from '../initiative.js'
 import type { HeardThere } from '../line/whose.js'
@@ -362,6 +363,8 @@ export interface TalkOptions {
   claims?: (asked: Claimed, signal: AbortSignal) => Promise<string[]>
   /** Whether what they said beside a question bears on it (touchesIt.ts). Left out, or with no answer in time, it does. */
   touches?: (asked: MaybeTouches, signal: AbortSignal) => Promise<boolean | undefined>
+  /** Whether what Chief knows is the very thing that they want an agent asked for (tellsIt.ts). Left out, or with no answer in time, it is not. */
+  tells?: (asked: MaybeTells, signal: AbortSignal) => Promise<boolean | undefined>
   /** Whether an order for an agent is in what they said, where nothing in the words shows it (orders.ts). Left out, nobody could say. */
   orders?: (asked: MaybeOrder, signal: AbortSignal) => Promise<boolean | undefined>
   /** Whether what stands where a name does is an agent's, misheard, or a word of its own (nearName.ts). Left out, nobody could say. */
