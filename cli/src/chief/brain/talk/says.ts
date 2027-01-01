@@ -27,6 +27,7 @@ import { isOfTheYes, isToOther, takesYesBack, toldTo, whomTold } from '../other.
 import { narrows } from '../narrows.js'
 import { inside, limitsIt as limitsYes } from '../second.js'
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
+import { tellsWhatWent, wentTo } from '../trueWords.js'
 import { withoutWhatBefore, withoutWhatOf } from '../thatOne.js'
 import { asksWhatWaits, leftSaid, thoseSaid } from '../picking.js'
 import { bringsUp, nearTo } from '../near.js'
@@ -638,8 +639,11 @@ export function openSays(talk: Talking): Says {
     if (words === undefined || isNo(heard) || beginsNo(heard) || saysNot(heard) || leavesIt(heard) || doubts(heard)) return false
     // Another order is no word on the one that is open: "Shall I send it to Docs?" behind "make the title green" would have sent the blue.
     if (isOrder(heard) && !plain(heard).endsWith(plain(words))) return false
-    const whom = offer ? [offer.agent] : crowd?.agents ?? turn.second?.agents ?? [], says = sentences(text)
+    const whom = offer ? [offer.agent] : crowd?.agents ?? turn.second?.agents ?? []
+    let says = sentences(text)
     if (!isQuestion(heard) && !isForChief(heard) && says.some((one) => !saysNot(one) && (shares(one, words) || namedIn(talk.reader.agents(), one).some(({ id }) => whom.includes(id))))) return true
+    const record = wentTo(talk.past, talk.nameOf, talk.now())
+    says = says.filter((one) => !tellsWhatWent(one, heard, record))
     const so = await talk.claims?.({ said: heard, sentences: says }, turn.signal).catch(() => [])
     return so !== undefined && so.length < says.length
   }
