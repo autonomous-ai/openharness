@@ -335,9 +335,9 @@ describe('in the talk', () => {
     expect(await say('The old font, Otter has it. What was it called?')).toBe("I'm asking Otter.")
     expect([devices.sends.map((one) => one.text.split('\n')[0]), asks]).toEqual([['What is the old font called?'], 1])
   })
-  it('and where it does nothing with it twice, they hear that', async () => {
+  it('and where it does nothing with it twice, they hear that, and are asked for just that', async () => {
     says = ['Nothing new from Ribbon.']
-    expect(await say('Otter keeps the round corners. What is Ribbon up to?')).toMatch(/^I didn't send "Otter keeps the round corners/)
+    expect(await say('Otter keeps the round corners. What is Ribbon up to?')).toBe('Nothing went to Otter yet. Should I tell Otter to keep the round corners?')
     expect(devices.sends).toEqual([])
   })
   it('and where it is the order that it asks back about, that is what they hear', async () => {
