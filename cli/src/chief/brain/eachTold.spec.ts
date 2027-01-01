@@ -386,6 +386,28 @@ describe('who has an order of their own in that breath is never left out', () =>
     writes = [[['Garden,Bakery', message]]]
     await say(heard); expect(went()).toEqual([`Bakery: ${message}`, `Garden: ${message}`])
   })
+  // That holds inside that order's own clause: in a sentence of its own, or behind "for Anna", it takes them out.
+  it.each<[string, string, string]>([
+    ...['No, not Bakery.', 'Ah no, not Bakery.', 'Not Bakery.', 'Wait, not Bakery.', 'Oh, except Bakery.', 'Actually, not for Bakery.', 'No, without Bakery.', 'On second thought, not Bakery.', 'Hm, not Bakery.', 'I mean, not Bakery.', 'Okay, not Bakery.', 'No, not for Bakery today.', 'No. Not Bakery.'].map((behind): [string, string, string] => [`Ask Garden to draw the map and Bakery to draw the lake. ${behind}`, 'Draw the map.', 'Draw the lake.']),
+    ['Ask Garden to draw the map, and ask Bakery to draw the lake, no, not Bakery.', 'Draw the map.', 'Draw the lake.'],
+    ...['À không, trừ Bakery.', 'Không, trừ Bakery ra.', 'Trừ Bakery nhé.', 'Ừm, trừ Bakery ra.'].map((behind): [string, string, string] => [`Bảo Garden vẽ bản đồ, và bảo Bakery vẽ cái hồ. ${behind}`, 'Vẽ bản đồ.', 'Vẽ cái hồ.']),
+  ])('but taken back behind it, it is: "%s"', async (heard, one, other) => {
+    writes = [[['Garden', one], ['Bakery', other]]]
+    await say(heard); expect(went()).toEqual([`Garden: ${one}`])
+  })
+  it('and where they say that it was wrong, they get nothing either', async () => {
+    writes = [[['Garden', 'Vẽ bản đồ.'], ['Bakery', 'Vẽ cái hồ.']]]
+    await say('Bảo Garden vẽ bản đồ, và bảo Bakery vẽ cái hồ. À nhầm, không phải Bakery.'); expect(went().filter((one) => one.startsWith('Bakery'))).toEqual([])
+  })
+  it('nor is it read back to them', async () => {
+    writes = [[['Garden', 'Delete the drafts.'], ['Bakery', 'Publish the menu.']]]
+    expect(await say('Ask Garden to delete the drafts, and Bakery to publish the menu. No, not Bakery.')).toBe('Should I ask Garden to delete the drafts?')
+    await say('Yes.'); expect(went()).toEqual(['Garden: Delete the drafts.'])
+  })
+  it.each(['Ask all of them to draw a map for Anna, not Bakery.', 'Ask everybody to draw a map with Anna, not Bakery.'])('"%s"', async (heard) => {
+    writes = [[['Garden,Bakery', 'Draw a map for Anna.']]]
+    await say(heard); expect(went()).toEqual(['Garden: Draw a map for Anna.'])
+  })
   it.each(['Tell everybody the menu is for Bakery, except Docs.', 'Tell Garden and Bakery the menu is from me, not Docs.'])('and who is left out is, whatever the order says of another: "%s"', async (heard) => {
     writes = [[['Garden,Bakery,Docs', 'The menu is ready.']]]
     await say(heard); expect(went()).toEqual(['Bakery: The menu is ready.', 'Garden: The menu is ready.'])
