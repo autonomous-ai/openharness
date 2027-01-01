@@ -464,6 +464,8 @@ describe('an order to another agent is no answer to what one waits for, whatever
 
 /** "The dog needs a walk.", beside "Delete the 9 old photo folders?": "and say: the dog needs a walk?" was read back, and two yeses sent it to the agent (2027-01-01). Only what a rule knows for a part or a limit goes along. */
 describe('what they say of their own day beside a question goes to no agent', () => {
+  const WANTED = ['Ben needs Christmas.', 'Ben needs Christmas for his school book.', 'Anna wants Paris.', 'Anna still wants Rome.', 'We use Paris for the invitations.', 'Mom wants Paris and Rome.', 'Ben wants summer.', 'My boss needs proof of the damage.', 'The insurance needs evidence from May.', 'Sam wants stuff from the beach.', 'Ben needs more time with them.', 'I need ten.', 'I need time to sort them first.', 'My sister needs hers.', 'I need Rome for the calendar.', 'We need them for the calendar.', 'I need to print a few first.', 'Anna wants to print the wedding first.', 'Anna wants to see them first.', 'I need to show Anna the boat.']
+  const CAN = ['Mẹ cần xem lại mấy tấm.', 'Anh cần in mấy tấm trước.', 'Mẹ muốn in ảnh cưới.', 'Chị Na cần Tết năm ngoái.', 'Con bé cần Đà Lạt để làm bài.', 'Em cần lưu lại ảnh cưới đã.']
   const DAY = ["I'll stay at the beach house tonight.", 'The dog needs a walk.', "I'm done with lunch.", 'My sister comes on Sunday.', 'It is so hot in here.', 'Thanks for the help yesterday.', 'I have to see the dentist at four.', "I can't find my glasses.", 'My knee still hurts.', 'The kids want ice cream.', 'I need a coffee.', 'We need milk.', 'My brother still has the keys.', 'I want to go home.', 'Leave the door open, Ben.']
   const NGAY = ['Chị tôi chủ nhật mới về.', 'Trời nóng quá.', 'Tôi ăn trưa xong rồi.', 'Con chó cần đi dạo.', 'Bé Na cần uống sữa.', 'Anh phải đi nha sĩ lúc bốn giờ.']
   const READS = [[undefined, undefined], [undefined, { own: 0, else: 0 }], [undefined, { own: 0, else: 0.95 }]] as const, SAYS = ['Good luck there.', 'Good luck there. So, delete all nine?', 'So, delete all nine?', ''] as const
@@ -473,10 +475,16 @@ describe('what they say of their own day beside a question goes to no agent', ()
     for (let i = 0; i < 3 && !went().length; i++) heard.push(await say(yes))
     expect([heard, went()]).toEqual([heard, [`Shop: ${options[0]}`]])
   })
-  it.each(['The girl still needs the beach folder.', 'Dana wants two of them.', 'Sam uses the blue one.', 'Dad needs the soups.', 'Ben wants a copy of the photos.', 'Everybody uses the last one.', "Grandma needs Dana's.", 'Ben still needs May.', 'Ben uses some of them.', 'Mom wants a few.', 'We need at least two.', 'Sam needs boat pictures for the club.', 'Nora wants a copy first.', 'Dad needs what Sam took.'])('but what somebody needs of it does: "%s"', async (words) => {
+  it.each(['The girl still needs the beach folder.', 'Dana wants two of them.', 'Sam uses the blue one.', 'Dad needs the soups.', 'Ben wants a copy of the photos.', 'Everybody uses the last one.', "Grandma needs Dana's.", 'Ben still needs May.', 'Ben uses some of them.', 'Mom wants a few.', 'We need at least two.', 'Sam needs boat pictures for the club.', 'Nora wants a copy first.', 'Dad needs what Sam took.', 'Dad wants the car pictures.', ...WANTED])('but what somebody needs of it does: "%s"', async (words) => {
     await reads(asks(shop, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true; ways = { own: 0, else: 0.95 }
     const heard = [await say(words)]; takes = 0; ways = undefined; sure = 0.95
     for (let i = 0; i < 3 && !went().length; i++) heard.push(await say('Yes.'))
+    expect([heard, went()]).toEqual([heard, [expect.stringContaining(words.slice(1, -1))]])
+  })
+  it.each(CAN.flatMap((words) => [undefined, { own: 0, else: 0 }, { own: 0, else: 0.95 }].map((way) => [words, way] as const)))('nor does "%s" get lost', async (words, way) => {
+    await reads(asks(shop, 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại'], { yes: 0, no: 1 })); isWeighty = true; ways = way && { ...way }
+    const heard = [await say(words)]; takes = 0; ways = undefined; sure = 0.95
+    for (let i = 0; i < 3 && !went().length; i++) heard.push(await say('Ừ.'))
     expect([heard, went()]).toEqual([heard, [expect.stringContaining(words.slice(1, -1))]])
   })
   it.each(['Ben uses some of them.', 'Nora wants a copy first.', 'We need at least two.'])('and behind the read-back it is read back once more, and never goes unheard: "%s"', async (words) => {
