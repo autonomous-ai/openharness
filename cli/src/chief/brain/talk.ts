@@ -127,6 +127,8 @@ export interface Talk {
  *  has read: 0.7 s at 5,000 to 10,000 and at 25,000 to 30,000 alike, over six talks of 119 turns (measured 2026-12-30); at 60,000 it was 3.7 s. */
 export const TALK_HOLDS = 30_000
 /** A talk in which nothing is heard or said for so long holds the looks no longer. */
+/** So many of what got no answer are kept. */
+const UNANSWERED = 8
 const TALK_IDLE_MS = 60_000
 /** How long what an agent in another app asks is left to them alone, where it is the one they wrote to last. */
 const WITH_APP_MS = 2 * 60_000
@@ -215,6 +217,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     isQuiet: (): boolean => !talk.current?.speaksUp && !talk.hushed?.isOver && (talk.pro?.quiet === true || (talk.hushed !== undefined && now() < talk.hushed.until)),
     toldTheirs: false,
     past: [],
+    unanswered: [],
     tongue: 'en',
     opened: [],
     underWay: new Map<string, NonNullable<Exchange['sent']>[number]>(),
@@ -779,6 +782,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // Not with what others say who are further away than the person, and whom the judge took for that: of them it is known that they said nothing to it (2027-01-01).
     const { before } = talk, isOfOthers = silent.as === 'room' && (before?.second !== undefined || isBetweenOthers(turn))
     if (before && !signal.aborted && !turn.isGuess && (putsOwn(before) || before.second || before.put) && !isOfOthers && content(turn.heard).length > 0 && !isHum(turn.heard) && !isWait(turn.heard) && !thinksAloud(turn.heard)) talk.before = { ...before, isPast: true }
+    if (!signal.aborted && !turn.isWithNext && !isBetweenOthers(turn) && content(turn.heard).length > 0) talk.unanswered = [...talk.unanswered, { t: new Date(talk.now()).toISOString(), heard: turn.whole ?? turn.heard, said: '' }].slice(-UNANSWERED)
     if (silent.as === 'room' && !signal.aborted) its!.passedAt = talk.now()
     if (silent.as === 'heard' && !signal.aborted && isPlainYes(turn.heard)) talk.nodded = talk.past.at(-1)?.t
     talk.trace({ id: turn.step, code: [...turn.code, `nothing was said: ${may}`] })

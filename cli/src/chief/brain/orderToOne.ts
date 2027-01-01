@@ -6,6 +6,7 @@ import type { ChiefAgent, Decision } from '../types.js'
 import { isQuestion, isYesOrNo, plain, shares, tongueOf } from './heard.js'
 import { mentioned, NAMED } from './names.js'
 import { REMOVES } from './second.js'
+import { sentences } from './speech.js'
 
 /** What leads up to it. */
 const LEADS = String.raw`(?:(?:and|also|but|then|please|so|ok|okay|oh|uh|um|hmm|hey|well|right|now|maybe|perhaps|by the way|wait|hold on|for|khoan|này|và|rồi|còn|nhưng|mà|với lại|à|ờ|ừm|tiện thể|thì)[\s,]+)*`
@@ -55,6 +56,11 @@ export function noAhead(words: string, others: ChiefAgent[], matter: string): { 
   const [, first, then] = NO_FIRST.exec(words.normalize('NFC').trim()) ?? [], order = then === undefined ? undefined : orderToOne(then, others, matter)
   // "Không, để Lamp xóa đi.", "No, let Lamp pay now." name nothing of their own: it is what was asked.
   const does = plain(order?.words ?? '').replace(/(?: (?:đi|nhé|nha|ạ|em|luôn|giúp|hộ|please|now|today|then|instead|too|for me|up|out|off|away|down))+$/u, '').split(' ')
-  if (!order || does.length < (tongueOf(order.words) === 'vi' ? 3 : 2) || shares(order.words.split(/[,;]|\s(?=(?:but|nhưng)\s)/iu)[0]!, matter) || (REMOVES.test(plain(order.words)) && REMOVES.test(plain(matter))) || THOSE.test(plain(order.words)) || /^\S+ (?:it|that|this|nó)(?= |$)/u.test(plain(order.words)) || OF_TURN.test(plain(order.words))) return undefined
+  if (!order || does.length < (tongueOf(order.words) === 'vi' ? 3 : 2) || shares(does[0]!, matter) || (REMOVES.test(plain(order.words)) && REMOVES.test(plain(matter))) || THOSE.test(plain(order.words)) || /^\S+ (?:it|that|this|nó)(?= |$)/u.test(plain(order.words)) || OF_TURN.test(plain(order.words))) return undefined
   return { first: `${first!}.`, then: `${then!.charAt(0).toUpperCase()}${then!.slice(1)}`, order }
+}
+/** [words] without what is ordered of another agent in them: "I want Lamp to print the map" is nothing that they need of the matter, and it had gone to the one that asks (2027-01-01). */
+export function withoutOrders(words: string, agents: ChiefAgent[], d: Pick<Decision, 'agent' | 'question' | 'spoken' | 'options'>): string {
+  const others = othersThan(agents, d), then = NO_FIRST.exec(words.normalize('NFC').trim())?.[2] ?? words, all = sentences(then), kept = all.filter((one) => orderToOne(one, others, matterOf(d)) === undefined)
+  return kept.length === all.length ? words : `${words.slice(0, words.normalize('NFC').lastIndexOf(then))}${kept.join(' ')}`.trim()
 }

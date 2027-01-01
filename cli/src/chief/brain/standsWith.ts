@@ -6,7 +6,7 @@ import type { Decision } from '../types.js'
 import { content, isOrder, isQuestion, isYesOrNo, plain, shares, within, type Tongue } from './heard.js'
 import { wantsAll } from './narrows.js'
 import { asksThemAgain, sentences } from './speech.js'
-import { behindAnswer, isMore, limitsIt, REMOVES, staysOf } from './second.js'
+import { behindAnswer, isMore, limitsIt, notThose, REMOVES, staysOf } from './second.js'
 
 type Asked = Pick<Decision, 'question' | 'spoken' | 'options'>
 const LEAVES = /(?:^| )(?:nothing (?:is|gets|goes)|hold|for now|not yet|wait|để sau|khoan|đợi|chờ|hoãn)(?= |$)/u
@@ -17,10 +17,12 @@ const ofIt = ({ question, spoken, options }: Asked): string => `${question} ${sp
 const lastOf = (before: string): string => sentences(before).at(-1)?.split(/\s[–—-]\s/u).at(-1) ?? ''
 const newIn = (part: string, d: Asked): string => { const of = new Set(content(ofIt(d))); return content(part).filter((word) => !of.has(word)).join(' ') }
 
-/** Chief's sentence speaks of that part. */
-export const speaksOf = (d: Asked, part: string, before: string): boolean => shares(newIn(part, d), before)
+/** Chief's sentence speaks of that part, or keeps one: "Then keep those two and delete the rest?", to "I need two of those for the calendar." */
+export const speaksOf = (d: Asked, part: string, before: string): boolean => shares(newIn(part, d), before) || staysOf(lastOf(before), ofIt(d)) === 'part' || (REMOVES.test(plain(ofIt(d))) && REMOVES.test(plain(lastOf(before))))
+/** "Then keep those two and delete the rest?": whatever stays, the others go. */
+const TAKES_REST = /(?:^| )(?:delete|remove|erase|clear|drop|throw away|wipe|trash|xóa|xoá|gỡ|bỏ|dọn) (?:(?:all|of|the|hết|mấy|những|các|cái|phần) )*(?:rest|others?|remaining|còn lại|kia)(?= |$)/u
 /** Chief's own sentence [before] leaves all of it as it is, or for later: a yes to that is a yes to no part of the order. */
-export const leavesAll = (d: Asked, before: string): boolean => LEAVES.test(plain(lastOf(before))) || ['all', 'unsure'].includes(staysOf(lastOf(before), ofIt(d)) ?? '')
+export const leavesAll = (d: Asked, before: string): boolean => LEAVES.test(plain(lastOf(before))) || (!TAKES_REST.test(plain(lastOf(before))) && ['all', 'unsure'].includes(staysOf(lastOf(before), ofIt(d)) ?? ''))
 /** Their words as they stand behind the order: what goes is all that goes. */
 function asPart(one: string, d: Asked, tongue: Tongue): string {
   const goes = REMOVES.test(plain(ofIt(d))) ? GOES.map((way) => way.exec(one)?.[1]).find((it) => it !== undefined) : undefined
@@ -35,7 +37,7 @@ export function standsWith(d: Asked, since: ReadonlyArray<{ heard: string; said:
     if (!isMore(one) || isYesOrNo(heard) || isQuestion(heard) || within(one, of) || (stays === undefined && isOrder(one))) continue
     // Where no rule knows it for a limit, Chief took it up in its own sentence, and not to have it said once more.
     const isNew = newIn(one, d), part = asPart(one, d, tongue)
-    if ((stays !== undefined || limitsIt(heard) || (isNew !== '' && !asksThemAgain(said) && shares(isNew, said))) && !words.some((had) => plain(had) === plain(part))) words.push(part)
+    if ((stays !== undefined || limitsIt(heard) || (REMOVES.test(plain(of)) && notThose(one)) || (isNew !== '' && !asksThemAgain(said) && shares(isNew, said))) && !words.some((had) => plain(had) === plain(part))) words.push(part)
   }
   return words.length ? words.join(', ') : undefined
 }
