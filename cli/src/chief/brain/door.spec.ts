@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { untilFree } from './reason.js'
+import { isCutOff, sawLine, untilFree } from './reason.js'
 import { accessOf, openDoor, openMindDoor, openTalkDoor, PASS, type Door } from './door.js'
 
 let model: Server, door: Door, isPlain: boolean, answers: (request: IncomingMessage, response: ServerResponse) => void
@@ -462,6 +462,235 @@ describe('between Talk and the model', () => {
         await expect.poll(() => logged.length).toBe(1)
         went[0]!()
         expect([await said, asks.length]).toEqual(['ours', 1])
+      })
+    })
+
+    // One call of many hangs at a server whose others are there after a second: 16 to 20 s of silence, three times in 180 sentences (2027-01-01).
+    describe('where nobody has a word', () => {
+      const STREAM = { 'content-type': 'text/event-stream' }, whole = (text: string): string => BEGINS + TEXT + says(`<say>${text}</say>`) + ENDS
+      const TELLS = 'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"tell","input":{}}}\n\n'
+      type Does = (response: ServerResponse) => void
+      const hangs: Does = (response) => { response.writeHead(200, STREAM); response.write(BEGINS) }
+      const gives = (all: string, after = 0): Does => (response) => { response.writeHead(200, STREAM); response.write(BEGINS); setTimeout(() => response.end(all.slice(BEGINS.length)), after) }
+      const tells = (text: string, after = 0): Does => gives(whole(text), after)
+      const refuses = (after = 0, status = 500): Does => (response) => { setTimeout(() => response.writeHead(status, { 'retry-after': '9' }).end('full'), after) }
+      const breaks = (after = 0): Does => (response) => { setTimeout(() => response.destroy(), after) }
+      /** Its words come one by one, and its sentence is whole only after twice [hungMs]. */
+      const slowly: Does = (response) => { response.writeHead(200, STREAM); response.write(BEGINS + TEXT); ['<say>The', ' lamp', ' is', ' on.</say>'].forEach((word, n) => setTimeout(() => response.write(says(word)), 200 * (n + 1))); setTimeout(() => response.end(ENDS), 850) }
+      let three: Door | undefined, does: { first: Does[]; second: Does[] }, ended: string[]
+      const post = (signal?: AbortSignal) => fetch(`${three!.url}/v1/messages`, { method: 'POST', headers: { [PASS]: three!.pass }, body: JSON.stringify(asked), signal })
+      const ask = async (): Promise<string> => (await post()).text()
+      const calls = (): number[] => [got.length, asks.length]
+      const open = async (hungMs = 100, lateMs = 60_000): Promise<void> => {
+        const at = (server: Server): string => `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+        await three?.close()
+        three = await openDoor({ baseUrl: at(model), instead: { baseUrl: at(ours), model: 'our own' }, isPlain: () => false, log: (line) => logged.push(line), now: () => time, writes: () => { writes++ }, lateMs, besideMs: 20, hungMs })
+      }
+      /** The first has refused, and is left alone. */
+      const isAway = async (hungMs?: number, lateMs?: number): Promise<void> => {
+        await open(hungMs, lateMs)
+        does = { first: [refuses(), refuses()], second: [tells('Before.')] }
+        await ask()
+        got = []; asks = []; ended = []; logged = []; writes = 0
+      }
+      beforeEach(() => {
+        three = undefined; ended = []
+        // One that a test leaves behind ends in the next one, and is none of its.
+        const next = (who: 'first' | 'second', response: ServerResponse): void => { const its = ended; response.once('close', () => { if (!response.writableFinished) its.push(who) }); (does[who].shift() ?? hangs)(response) }
+        answers = (_, response) => next('first', response)
+        ours.removeAllListeners('request')
+        ours.on('request', (request: IncomingMessage, response: ServerResponse) => { request.resume(); asks.push('asked'); next('second', response) })
+      })
+      afterEach(() => three?.close())
+
+      describe('while the first is left alone', () => {
+        it('it is asked beside ours all the same, its answer is given on, and ours is ended', async () => {
+          await isAway()
+          does = { first: [tells('The lamp is on.')], second: [hangs] }
+          expect([await ask(), calls(), writes]).toEqual([whole('The lamp is on.'), [1, 1], 1])
+          await expect.poll(() => ended).toEqual(['second'])
+          expect(logged).toEqual([expect.stringContaining('no word yet')])
+        })
+
+        it('ours is given on where it is there sooner after all, and the first is ended', async () => {
+          await isAway()
+          does = { first: [hangs], second: [tells('Ours.', 180)] }
+          expect([await ask(), calls()]).toEqual([whole('Ours.'), [1, 1]])
+          await expect.poll(() => ended).toEqual(['first'])
+        })
+
+        it('nobody is asked beside ours once it writes, however long its sentence takes', async () => {
+          await isAway(400)
+          does.second = [slowly]
+          expect(await ask()).toContain(' on.</say>')
+          expect(calls()).toEqual([0, 1])
+        })
+
+        it('of two that call a tool one call alone is given on', async () => {
+          await isAway()
+          does = { first: [gives(BEGINS + TELLS + ENDS, 40)], second: [gives(BEGINS + TELLS + ENDS, 160)] }
+          expect((await ask()).split('"tool_use"')).toHaveLength(2)
+        })
+
+        it('the first is asked at once where ours breaks off before its first sentence', async () => {
+          await isAway(60_000)
+          does = { first: [tells('The lamp is on.')], second: [gives(BEGINS)] }
+          expect([await ask(), calls()]).toEqual([whole('The lamp is on.'), [1, 1]])
+        })
+
+        it('a refusal of ours ends no call that may still answer', async () => {
+          await isAway()
+          does = { first: [tells('The lamp is on.', 200)], second: [refuses(180), refuses()] }
+          expect(await ask()).toBe(whole('The lamp is on.'))
+        })
+
+        // Its day may be used up: Claude Code and the door both read that from the refusal itself.
+        it('what ours refuses is told as it is where the first refuses too', async () => {
+          await isAway(60_000)
+          does = { first: [refuses()], second: [refuses(0, 429), refuses(0, 429)] }
+          const answer = await post()
+          expect([answer.status, answer.headers.get('retry-after'), await answer.text()]).toEqual([429, '9', 'full'])
+        })
+
+        it('an answer with nothing in it is an answer where nobody has more', async () => {
+          await isAway(60_000)
+          does = { first: [gives(BEGINS + ENDS)], second: [gives(BEGINS + ENDS), gives(BEGINS + ENDS)] }
+          const answer = await post()
+          expect([answer.status, await answer.text()]).toEqual([200, BEGINS + ENDS])
+        })
+
+        it('ours is asked anew where the first hangs as well, and both others are ended', async () => {
+          await isAway()
+          does = { first: [hangs], second: [hangs, tells('Ours.')] }
+          expect([await ask(), calls()]).toEqual([whole('Ours.'), [1, 2]])
+          await expect.poll(() => [...ended].sort()).toEqual(['first', 'second'])
+        })
+
+        it('and at once where the first refuses again', async () => {
+          await isAway(300)
+          does = { first: [refuses()], second: [hangs, tells('Ours.')] }
+          const at = performance.now()
+          expect([await ask(), calls()]).toEqual([whole('Ours.'), [1, 2]])
+          expect(performance.now() - at).toBeLessThan(590)
+        })
+      })
+
+      describe.each([['while the first is left alone', true], ['while it is not', false]])('%s', (_, isLeft) => {
+        const opens = (hungMs?: number, lateMs?: number): Promise<void> => (isLeft ? isAway(hungMs, lateMs) : open(hungMs, lateMs))
+        /** The first refuses this turn too, asked at its beginning or not. */
+        const refused = (...more: Does[]): Does[] => [...(isLeft ? [] : [refuses()]), ...more]
+
+        // What the last one says counts only once nobody else may still answer.
+        it.each([['refuses', refuses(0, 429)], ['breaks off', gives(BEGINS)], ['says that it is too busy', gives(BEGINS + event('error', { error: { type: 'overloaded_error' } }))], ['has nothing to say', gives(BEGINS + ENDS)]])('ours is still waited for where its second call %s', async (_, last) => {
+          await opens()
+          does = { first: refused(refuses()), second: [tells('Ours.', 350), last] }
+          expect([await ask(), asks.length]).toEqual([whole('Ours.'), 2])
+        })
+
+        it('ours has twice the time of the first for its first word', async () => {
+          await opens(50, 200)
+          does = { first: [], second: [tells('Ours.', 300)] }
+          expect(await ask()).toBe(whole('Ours.'))
+        })
+
+        it('and whoever writes has all of it, word by word', async () => {
+          await opens(250, 300)
+          does = { first: isLeft ? [slowly] : [hangs, slowly], second: [] }
+          expect(await ask()).toContain(' on.</say>')
+          await opens(250, 300)
+          does = { first: [], second: [slowly] }
+          expect(await ask()).toContain(' on.</say>')
+        })
+
+        it('that there is no line is known by it', async () => {
+          await opens()
+          sawLine()
+          for (const server of [model, ours]) { server.closeAllConnections(); await new Promise((done) => server.close(done)) }
+          expect((await post()).status).toBe(502)
+          expect(isCutOff()).toBe(true)
+          sawLine()
+        })
+
+        it('nothing is told of a call that is not asked, as they stopped the turn', async () => {
+          await opens(60_000)
+          does = { first: [], second: [] }
+          const stop = new AbortController(), waits = post(stop.signal)
+          await expect.poll(calls).toEqual(isLeft ? [0, 1] : [1, 1])
+          stop.abort()
+          await expect(waits).rejects.toThrow()
+          await expect.poll(() => ended).toHaveLength(isLeft ? 1 : 2)
+          expect(logged).toEqual([])
+        })
+      })
+
+      it('the looks wait for ours that is asked anew, also where the first had begun and then hangs', async () => {
+        await open(60)
+        let held: boolean | undefined
+        does = { first: [(response) => { response.writeHead(200, STREAM); response.write(BEGINS + TEXT + says('<say>The')) }], second: [hangs, (response) => { held = !!untilFree(); tells('Ours.')(response) }] }
+        expect([await ask(), held]).toEqual([whole('Ours.'), true])
+      })
+
+      it('an answer of ours that was ended by its time is given to nobody', async () => {
+        await open(60_000, 100)
+        const words: Does = (response) => { response.writeHead(200, STREAM); response.write(BEGINS + TEXT + says('<say>The')); for (let n = 1; n < 7; n++) setTimeout(() => response.write(says(' lamp')), 50 * n); setTimeout(() => response.destroy(), 350) }
+        does = { first: [words, tells('The lamp is on.')], second: [(response) => { response.writeHead(200, STREAM); response.write(BEGINS + TEXT + says('<say>One. Two')) }] }
+        expect(await ask()).toBe(whole('The lamp is on.'))
+      })
+
+      it('the first is asked once more where both hang, and is not left alone for a silence behind which it answered', async () => {
+        await open(60, 150)
+        for (let n = 1; n < 4; n++) {
+          does = { first: [hangs, tells('The lamp is on.')], second: [hangs] }
+          expect([await ask(), calls()]).toEqual([whole('The lamp is on.'), [2 * n, n]])
+          await expect.poll(() => [...ended].sort()).toEqual([...Array<string>(n).fill('first'), ...Array<string>(n).fill('second')])
+        }
+        expect(logged.join()).not.toContain('for a minute')
+      })
+
+      it.each([['the first', { first: [slowly], second: [hangs] }], ['ours', { first: [hangs], second: [slowly] }]])('but not once %s writes', async (_, both) => {
+        await open(400)
+        does = { first: [...both.first], second: [...both.second] }
+        expect(await ask()).toContain(' on.</say>')
+        expect(calls()).toEqual([1, 1])
+      })
+
+      it('and is ended where another one is there sooner', async () => {
+        await open()
+        does = { first: [hangs, hangs], second: [tells('Ours.', 180)] }
+        expect(await ask()).toBe(whole('Ours.'))
+        // Only the first of its two has its own time still.
+        await expect.poll(() => ended).toEqual(['first'])
+      })
+
+      it('ours is not asked again once the first has answered behind its own refusal', async () => {
+        await open()
+        does = { first: [refuses(), tells('The lamp is on.')], second: [hangs] }
+        expect(await ask()).toBe(whole('The lamp is on.'))
+        await expect.poll(() => ended).toEqual(['second'])
+        await new Promise((done) => setTimeout(done, 20))
+        expect(calls()).toEqual([2, 1])
+      })
+
+      it.each([['while the first is left alone', true], ['while it is not', false]])('no call is waited for without an end: where all of them hang that is told, %s', async (_, isLeft) => {
+        if (isLeft) await isAway(40, 120)
+        else await open(40, 120)
+        does = { first: [], second: [] }
+        const at = performance.now(), answer = await post()
+        expect([answer.status, calls()]).toEqual([502, isLeft ? [1, 2] : [2, 2]])
+        expect(performance.now() - at).toBeLessThan(1_500)
+        await expect.poll(() => ended).toHaveLength(isLeft ? 3 : 4)
+      })
+
+      it.each([['while the first is left alone', true], ['while it is not', false]])('nobody is asked any more once they stopped the turn, and all are ended, %s', async (_, isLeft) => {
+        if (isLeft) await isAway()
+        else await open()
+        does = { first: [], second: [] }
+        const stop = new AbortController(), waits = post(stop.signal).then((answer) => answer.text())
+        await expect.poll(calls).toEqual(isLeft ? [1, 2] : [2, 2])
+        stop.abort()
+        await expect(waits).rejects.toThrow()
+        await expect.poll(() => ended).toHaveLength(isLeft ? 3 : 4)
+        expect(calls()).toEqual(isLeft ? [1, 2] : [2, 2])
       })
     })
 
