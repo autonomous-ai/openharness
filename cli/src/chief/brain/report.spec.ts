@@ -703,6 +703,11 @@ describe('what opens something', () => {
     order(lamp, 'tell Lamp to change the guest wifi password'); mind = () => done(`the password is still ${VALUE}`, 'cannot'); ends(lamp, `I could not change it. It is still ${VALUE}.`); await pass(10_000)
     expect(said()).toEqual(['Lamp could not do it. More on its screen.'])
   })
+  it.each([['tell Lamp to change the guest wifi password', 'Done.', 'Lamp has done it.'], ['tell Lamp to delete the old door code', 'I changed the password.', 'Lamp has done it.'], ['bảo Lamp đổi mật khẩu wifi', 'Đổi xong rồi.', 'Lamp làm xong rồi.']])('but that a change of one is done is told, and nothing of a screen: "%s" "%s"', async (heard, words, told) => {
+    const lamp = reader.add('Lamp')
+    order(lamp, heard); mind = () => done('it is changed'); ends(lamp, words); await pass(10_000)
+    expect(said()).toEqual([told])
+  })
   it('nor as it is made longer, which names it no more', async () => {
     const lamp = reader.add('Lamp')
     order(lamp, 'tell Lamp to make me a password for the guest wifi'); mind = whole(VALUE); ends(lamp, `Here it is: ${VALUE}`); await pass(60_000)

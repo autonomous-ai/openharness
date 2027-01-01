@@ -22,7 +22,9 @@ const OF_KEY = [
   one('(?:tell|give|get|read|send|find|show|what(?: is|[\'’]?s| was)) (?:me |us )?(?:the|my|our) (?:[\\p{L}\\d-]+ )?(?:log-?in|sign-?in)') + String.raw`(?=\s*(?:[.,!?;:]|$)| (?:for|to|of)(?!\p{L}))`,
   one('log-?in|sign-?in') + ' (?:details|data|codes?)', one('(?:log-?in|sign-?in)') + FOR('wi-?fi'), one('(?:get|log|sign)(?:ging|ning)? (?:on|onto|into|in to)') + String.raw` ${THE}(?:[\p{L}\d-]+ )?wi-?fi(?!\p{L})`,
   // "Pin it to the top", a pin board and a rolling pin.
-  one('pins?') + FOR(DOORS), one('pin (?:codes?|numbers?)'), one('(?:four|five|six|[4-8])[ -]digit pin'),
+  one('pins?') + FOR(DOORS), one('pin (?:codes?|numbers?)'), one('pins?') + FOR('(?:cards?|sim)'), one('(?:sim|card|bank|phone) pins?|puk(?: codes?)?|mã puk|cvv|cvc'),
+  one('seed') + ` (?:of|for|to) ${THE}(?:[\\p{L}\\d-]+ ){0,2}wallet(?!\\p{L})`, one('access numbers?|dial-?in numbers?|security (?:question|answer)s?|serial (?:numbers?|keys?)|serial(?= (?:i|we) need| to activate| for(?! the (?:story|magazine)))'),
+  one(String.raw`(?:make|create|set up|add) (?:me |us )?(?:a|an|the|another) (?:new )?(?:log-?in|sign-?in)`) + String.raw` for ${THE}(?![^.?!]*(?:page|site|app|form|screen|shop)(?!\p{L}))`, one('(?:(?:ba|bốn|3|4|các|mấy|dãy) )?số (?:ở )?(?:sau|mặt sau|trên)(?: mặt sau)?(?: của)? thẻ'), one('(?:four|five|six|[4-8])[ -]digit pin'),
   // An enamel pin and one on a map are drawn and counted: this one is asked for, changed, or said.
   one(String.raw`(?:what(?: is|['’]?s| was)|forg[eo]t|lost|need|change|reset|remember|(?:tell|give|send|show|read|remind|make|pick|set)(?: me| us)?) (?:of )?(?:the |my |our |your |a )?(?:new )?pin`) + String.raw`(?=\s*(?:[.,!?;:]|$)| (?:is|was|again|please|now)(?!\p{L}))`, one('pin (?:is|was)') + String.raw`:? ?\d`, one(String.raw`(?:two|three|four|five|some|new|\d+) pins?`) + String.raw` (?:for|cho) ${THE}(?:cleaners?|guests?|staff|team|visitors?|painters?|new)(?!\p{L})`,
   one('(?:api|access|private|secret|ssh|gpg|signing|licen[sc]e|encryption|recovery|backup|security|master|auth|authentication|deploy|wi-?fi|network|activation|product|serial|unlock|webhook|admin) keys?') + THINGS,
@@ -32,7 +34,8 @@ const OF_KEY = [
   one('(?:api|access|auth|bearer|refresh|session|login|secret|bot|deploy|security) tokens?') + THINGS, one('tokens?') + FOR('(?:api|server|service|account|bots?|app|cloud|login)'),
   one('(?:client|app|api|webhook|shared|signing) secrets?|secret (?:key|code|word|phrase)'),
   one('(?:door|gate|access|entry|security|verification|confirmation|unlock|one-time|2fa|lock|locker|padlock|keypad|garage|wi-?fi|recovery|backup|(?:four|five|six|eight|[4-8])[ -]digit) codes?|(?<!(?:memory|type|thread) )(?:alarm|safe|building) code'),
-  '(?<!(?:memory|type|thread) )' + one(`${DOORS}(?:['’]s)? (?:code|combinations?)`), one('codes?|combinations?') + FOR(DOORS), one('code') + ' to (?:get in|open|unlock|enter)(?![\\p{L}])',
+  '(?<!(?:memory|type|thread) )' + one(`${DOORS}(?:['’]s)? (?:code|combinations?)`), one('codes?|combinations?') + FOR(DOORS), one('locker number(?: code)?'), one('(?:từ|chữ) (?:của|trong|khôi phục)(?: cái)? ví'), one('(?:cho|xin|đọc)(?: (?:xin|tôi|em|anh|chị|mình))* wi-?fi') + String.raw`(?=\s*(?:[.,!?;:]|$)| (?:nhà|khách|đi|nhé|với))`,
+  one('(?:what(?: is|[\'’]?s)|(?:give|tell|send)(?: me| us)) (?:the |our |my |your )?(?:guest |office |home )?wi-?fi') + String.raw`(?=\s*(?:[.,!?;:]|$))`, one('which (?:log-?in|sign-?in)') + String.raw`(?! (?:page|screen|form|button|flow|test))`, one(`(?:the |my |our )?(?:alarm|safe|vault|lock|locker|gate|door|keypad|garage|lift|elevator)(?:['’]s)? (?:numbers?|digits)`), one('code') + ' to (?:get in|open|unlock|enter)(?![\\p{L}])',
   one('(?:recovery|seed|backup|mnemonic|wallet) (?:words?|phrases?)|words (?:of|for|to) (?:the|my|our) (?:wallet|backup)'), one('(?:two|2)[ -]factor(?: codes?)?|unlock patterns?'), one('patterns?') + String.raw` (?:of|for|to|on) ${THE}(?:phone|tablet|lock|screen)(?!\p{L})`,
   one('codes?') + String.raw` (?:that|which|I|they|you)[^.?!\n]{0,20} (?:came|come|sent|got|texted|arrived)(?!\p{L})`, one('numbers?|digits') + String.raw` (?:for|of|to|on) ${THE}(?:back of ${THE})?(?:safe|vault|alarm|lock|locker|padlock|gate|garage|lift|elevator|keypad|(?:bank |credit )?card)(?!\p{L}| (?:shop|company|people|service|repair|firm|man)(?!\p{L}))`, one('wi-?fi log-?in|log-?in (?:name|name and)'),
   one('số (?:để )?(?:mở )?(?:két|khoá|khóa|báo động)|số mở (?:cửa|cổng)|mã[^.?!]{0,12} (?:nhắn|gửi)(?: tới| đến| về)?'),
@@ -56,24 +59,31 @@ const MARK = /\p{L}\d|\d\p{L}|\d-\p{L}|\p{L}-\d/u
 export const mayHold = (order: string, words: string): boolean => pointsBack(order) && MARK.test(words)
 /** To work on a page or a program for them is no wish for one. */
 const WORKS_ON = /^(?:(?:please|can you|and|now) )*(?:fix|style|restyle|move|review|refactor|debug|document|sửa|dời)(?= )/iu
+/** "How many passwords are too short?" */
+const HOW_MANY = /(?<!\p{L})(?:how many|bao nhiêu(?! là)|mấy (?:cái|mật khẩu|mã))(?!\p{L})/iu
 /** "What is the test key for?" */
 const WHAT_FOR = /^(?:\p{L}+,? )*what(?: .*)? for[\s?.!]*$/iu
-export const ordersKey = (order: string): boolean => !WORKS_ON.test(order.trim()) && !WHAT_FOR.test(order.trim()) && isNotAloud(order)
+export const ordersKey = (order: string): boolean => !WORKS_ON.test(order.trim()) && !WHAT_FOR.test(order.trim()) && !HOW_MANY.test(order) && isNotAloud(order)
 /** What the model that talks reads in the place of an agent's words. */
 const LEFT_OUT = '(a password, a key or a code is in this, so it is never said aloud: it is ready on its screen, and that is all there is to tell)'
 const KIND = '(?:(?:api|access|guests?|wi-?fi|door|gate|client|login|old|new|right|secret|private|recovery|backup|wifi cho khách) )*', NOUN = '(?:pass ?(?:words?|phrases?|codes?|keys?)|pins?|keys?|tokens?|secrets?|codes?|credentials|combinations?|mật khẩu|mã(?: pin| cửa)?|kho[áa](?: api)?|khóa(?: api)?)'
 const ITS = `(?:(?:the|a|an|any|your|our|its|no|this|that) )?${KIND}${NOUN}`
+/** That it was changed, set or sent, and nothing more. */
+const DONE = ['(?:all |it is |it’s |that is )?(?:done|finished|changed|updated|set|saved|sent|reset)(?= ?(?:[.,!;]|$))', `(?:I|we)(?: have|['’]ve)? (?:changed|updated|reset|set|sent|saved) (?:it|that|${ITS})(?= ?(?:[.,!;]|$))`, `${ITS} (?:is|has been|was) (?:changed|updated|reset|set|sent|saved)(?= ?(?:[.,!;]|$))`, '(?:đã )?(?:xong|đổi|gửi|đặt)(?: rồi| xong)*(?= ?(?:[.,!;]|$))']
 /** That there is none, or that it does not work: no word of it is the thing itself. */
 const NONE = [
   String.raw`(?:I|we) (?:do not|don['’]?t|did not|didn['’]?t) (?:yet )?(?:know|have)(?: (?:it|that|one|${ITS}))?(?: yet| either)?`, String.raw`(?:I|we) have no ${KIND}${NOUN}`, String.raw`there(?:['’]s| is| are) no ${KIND}${NOUN}(?: yet)?`, `(?:nobody|no one) (?:gave|told|sent) me(?: one| it| ${ITS})?`,
   String.raw`${ITS} (?:is|are|was|were|has|have)(?: been| still| now)? (?:missing|gone|needed|required|wrong|invalid|expired|refused|rejected|not (?:set|found|valid|there|here)(?: yet)?)`, String.raw`(?:I |we |it |still )*(?:needs?|needed|lacks?|miss(?:es|ing)?|without|waiting for|waits? for) ${ITS}`,
+  ...DONE,
   `(?:thiếu|cần|chưa có|không có|không biết|chưa biết) ${NOUN}(?: wifi)?`, `${NOUN} (?:bị )?(?:sai|thiếu|hết hạn)`,
 ].map((words) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words})(?![\\p{L}\\p{N}])`, 'giu'))
+/** "Done.", "I changed the password.", to an order about one. */
+export const isJustDone = (text: string): boolean => text.trim() !== '' && content(DONE.reduce((left, one) => left.replace(new RegExp(one, 'giu'), ' '), text.normalize('NFC'))).length === 0 && !/[\d"“`*]/u.test(text)
 /** "How long should it be?" asks for what is to be made. "Shall I print it?" says nothing of what stands before it. */
 const ASKS_HOW = /(?<=^|[.!?\n]\s*)(?:(?:and|so|ok|okay) )?(?:how (?:long|many|strong|often)|which|what|who|whom|when|where)(?![\p{L}])[^.!?\n]*\?|(?<=^|[.!?\n]\s*)[^.!?\n]*(?:bao nhiêu|mấy|gì|nào)[^.!?\n]*\?/giu
 /** Where nobody had asked for one, what stands behind its name tells: "The new password is marble otter." gives it, "All tested with the test key." and "The key is in place again." do not. */
 const SAYS_IT = new RegExp(String.raw`(?<![\p{L}\p{N}])${NOUN}(?![\p{L}\p{N}])(?:(?: (?:of|for|to|cho|của) (?:\p{L}+ ){0,3}?\p{L}+)?(?: now| đã)? ?(?:[:=]|(?:is|are|was|be|to|as|là|thành)(?= )) ?(?! ?(?:missing|needed|required|wrong|right|correct|invalid|expired|ready|set|there|here|in|on|off|up|at|not|still|gone|hidden|safe|stored|kept|saved|changed|updated|fine|ok|okay|too|never|only|now|the|a|an|no|work|be|được|sai|xong)(?!\p{L}))|(?! (?:of|for|to|in|on|at|and|or|but|so|is|are|was|were|be|has|have|had|now|works?|expired?s?|changed|that|from|again|with|too|before|after|by|as|which|when|where|if|will|would|can|could|should|must|needs?|cho|của|và|là|đã|sẽ|thì|mới|sai|hết|xong|rồi|khi|ở|trên|để|cũ|api|pin|wi-?fi|cửa|nên|này|đó)(?!\p{L})) \p{L}+)|(?<!\p{L})(?:you (?:need|want|use|type|enter)|type|enter) (?:the |a )?(?!to |${KIND}${NOUN}(?!\p{L}))(?:\p{L}+ ){1,4}${NOUN}(?!\p{L})`, 'iu')
-const NEW_IS = /(?<!\p{L})(?:(?:new|other|right|current) one(?: is|['’]s)|it['’]?s (?:now )?|it is (?:now )?|changed (?:it )?to|set (?:it )?to|là)(?! ?(?:missing|needed|wrong|right|ready|there|here|in|on|off|up|at|not|still|gone|safe|fine|ok|okay|done|for|the|a|an|no)(?!\p{L}))/iu
+const NEW_IS = /(?<!\p{L})(?:(?:new|other|right|current) one(?: is|['’]s)|it['’]?s (?:now )?|it is (?:now )?|changed (?:it )?to|set (?:it )?to|là)(?! ?(?:missing|needed|wrong|right|ready|there|here|in|on|off|up|at|not|still|gone|safe|fine|ok|okay|done|changed|updated|set|reset|saved|sent|for|the|a|an|no)(?!\p{L}))/iu
 /** Whether [text], of an agent, gives no such thing: "The key is missing", "I don't know", "How long should it be?". [isAsked]: it answers one who wants one, and whatever else stands there may be the thing itself. In doubt it gives one. */
 export function holdsNone(text: string, isAsked = false): boolean {
   const all = text.normalize('NFC')
@@ -82,29 +92,38 @@ export function holdsNone(text: string, isAsked = false): boolean {
   const left = [ASKS_HOW, ...NONE].reduce((some, none) => some.replace(none, ' '), all)
   return left !== all && content(left).length === 0
 }
-/** What lets somebody in, whatever they call what it takes. */
-const OPENS = /(?<![\p{L}\p{N}])(?:doors?|gate|garage|shed|cellar|gym|apartment|building|storage|lift|elevator|safe|vault|alarm|lock(?:er|box|s)?|padlock|keypad|wallet|wi-?fi|router|laptop|tablet|phone|accounts?|log(?:ging)?[ -]?in|sign(?:ing)?[ -]?in|két|cửa|cổng|báo động|máy|tài khoản|đăng nhập)(?![\p{L}\p{N}])/iu
-/** They ask how one gets in there: "What do I type at the side door?", "How do the visitors get on the wifi?" To paint a gate or to build a login page is no such thing. */
-const ASKS_IN = /(?<![\p{L}\p{N}])(?:what (?:do|does|should|must|can|to|opens?|unlocks?|gets?|lets?)|which (?:keys?|buttons?|numbers?|digits?)|how (?:do|can|could|should|would|to)|bằng gì|bằng cách nào|làm sao|cách nào|(?:gõ|nhập|bấm) (?:gì|số (?:gì|nào|mấy)))(?![\p{L}\p{N}])/iu
-/** Or for a code, and not for the code of a program: that is checked, written and read. */
-const ASKS_CODE = /(?<![\p{L}\p{N}])(?:what(?: is|['’]?s| was| are)|(?:get|read|give|tell|send|show) (?:me|us)|i (?:need|forgot|lost)|remind (?:me|us) of) (?:the|that|this|my|our) (?:(?!(?:zip|area|dress|discount|promo|colou?r|source|qr|bar|country|tax|voucher|error|status)(?= ))\p{L}+ ){0,2}codes?(?=\s*(?:[.,!?;:]|$)| (?:again|please|now|there|for (?:the |my |our )?(?:cleaners?|guests?|visitors?|painters?|plumbers?|staff|neighbou?rs?|delivery))(?!\p{L}))/iu
-/** They ask for a count, a price, a time, a person or a look of it. */
-const HARMLESS = /(?<![\p{L}\p{N}])(?:how (?:many|much|long|big|wide|high|old|far|often)|when|what (?:time|day|date|size)|who(?:se)?|colou?rs?|costs?|price|paid|bill|phone number|call|address|post ?code|titles?|names? for|jokes?|bao nhiêu|mấy (?:cái|giờ|người|ngày)|khi nào|ai|màu|giá|tiền|số điện thoại|địa chỉ)(?![\p{L}\p{N}])/iu
-/** What one does to get in. */
-const ENTERS = /(?<![\p{L}\p{N}])(?:types?|typing|enters?|press|dial|says? (?:at|to)|into|gets? (?:in|on|onto)|log(?:ging)?[ -]?in|sign(?:ing)?[ -]?in|unlocks?|opens?|connects?|joins?|vào|mở|gõ|nhập|bấm|đăng nhập|kết nối)(?![\p{L}\p{N}])/iu
+/** All that such a thing opens, or is called. One of these in what was asked is enough: no list will ever hold every way to ask. */
+const TOPIC = /(?<![\p{L}\p{N}])(?:pass ?(?:words?|codes?|phrases?|keys?)|pins?|puk|codes?|keys?|seed|log(?:s|ging)?[ -]?in|sign(?:s|ing)?[ -]?in|wi-?fi|router|doors?|gates?|garage|shed|cellar|gym|storage|lift|elevator|building|safe|vault|cash ?box|till|alarm|lock(?:er|box|s)?|padlock|keypad|wallet|accounts?|cards?|sim|mật khẩu|mã|kho[áa]|khóa|đăng nhập|két|cửa|cổng|báo động|tài khoản|ví|thẻ)(?![\p{L}\p{N}])/iu
+/** What does the painter need to get in?", with no door named. */
+const INTO = /(?<![\p{L}\p{N}])(?:(?:need|needs|use|uses|have|take|takes) to (?:get|log|sign) in|(?:vào|mở) (?:nhà|văn phòng|kho|phòng|tiệm) (?:ban đêm|bằng gì|kiểu gì|làm sao))(?![\p{L}\p{N}])/iu
+/** They want to be told something: nothing is to be made, painted or looked after, and no "check the code". */
+const WANTS_IT = /\?\s*$| (?:gì|mấy|nào|bao nhiêu)[\s.!]*$|^(?:(?:please|can you|could you|and|so|now) )*(?:the|my|our|mã|pin|số|kho[áa]|khóa|what|which|how|has|did|get|read|find(?: out)?|look up|tell|give|show|send|remind|cho|đọc|tìm|xem|hỏi|làm sao|nhắc)(?= )|(?<=,) please/iu
+/** "Is the door locked?" wants a yes or a no, and a few words behind one are no odd ones. */
+const YES_OR_NO = /^(?:(?:and|so) )*(?:is|are|was|were|did|does|do|has|have|can|could|will|should)(?= )/iu
+/** A count, a price, a time, a colour, a person, or the number of something that opens nothing. */
+const HARMLESS = /(?<![\p{L}\p{N}])(?:how (?:many|much|long|big|wide|high|old|far|often)|when (?:is|are|was|does|do|did|will)|what (?:time|day|date|size|year)|who(?:se)?|colou?rs?|made of|count|costs?|price|paid|bill|ports?|version|phone number|address|called|titles?|names? (?:for|of)|(?:post|zip|area|error|status|discount|promo|source|qr|bar|country|tax|voucher) ?codes?|bao nhiêu (?:cái|mật khẩu|mã|người|thẻ|cửa|tiền)|mấy (?:cái|giờ|người|ngày)|khi nào|ai|màu|giá|tiền|số điện thoại|địa chỉ|mã (?:giảm|vạch|bưu|vùng))(?![\p{L}\p{N}])/iu
+/** How one gets in, or what the code is: "What do I type at the side door?", "Get me the code for the cleaners." */
+const ASKS_IN = /(?<![\p{L}\p{N}])(?:what (?:do|does|should|must|can|to|i|we|they|opens?|unlocks?|gets?|lets?)|which (?:keys?|buttons?|numbers?|digits?)|how (?:do|can|could|should|would|to|i|we|you|they)|bằng gì|kiểu gì|thế nào|ra sao|bằng cách nào|làm sao|cách nào|(?:gõ|nhập|bấm) (?:gì|số (?:gì|nào|mấy)))(?![\p{L}\p{N}])/iu
+const ENTERS = /(?<![\p{L}\p{N}])(?:types?|typing|enters?|press|dial|says? (?:at|to)|into|gets? (?:in|on|onto)|log(?:ging)?[ -]?in|sign(?:ing)?[ -]?in|unlocks?|opens?|(?:switch|turn)(?:es|s)? (?:off|on)|tắt|connects?|joins?|vào|mở|gõ|nhập|bấm|đăng nhập|kết nối)(?![\p{L}\p{N}])/iu
+const ASKS_CODE = /(?<![\p{L}\p{N}])(?:what(?: is|['’]?s| was| are)|(?:get|read|give|tell|send|show) (?:me|us)|i (?:need|forgot|lost)) (?:the|that|my|our) (?:(?!(?:source|error|status)(?= ))\p{L}+ ){0,2}codes?(?=\s*(?:[.,!?;:]|$)| (?:again|please|now|there)(?!\p{L}))/iu
+const asksIn = (heard: string): boolean => !HARMLESS.test(heard) && (INTO.test(heard) || ASKS_CODE.test(heard) || (TOPIC.test(heard) && ASKS_IN.test(heard) && ENTERS.test(heard)))
 const TYPES = /(?<![\p{L}\p{N}])(?:type|types|enter|press|dial|use|say|gõ|nhập|bấm|dùng)(?![\p{L}\p{N}])/iu
-/** A clock, a day, a price, a length, a page, "14 issues", "31 of 32 pass": numbers that open nothing. */
-const COUNTS = /\d{1,2}[:.h]\d{2}(?! ?\d)|\d{1,2} ?(?:am|pm|giờ|o['’]clock)(?!\p{L})|[$€£] ?[\d.,]+|[\d.,]+ ?(?:%|€|\$|£)|#\d+|\d{1,3} (?:of|out of|trên|trong) \d{1,3}|\d{1,3}(?:,\d{3})* (?:\p{L}+ )?(?!(?:is|was|this|works|opens|unlocks|expires|gets|lets|yes)(?!\p{L}))(?:\p{L}{2,}s|people|cm|mm|m|km|kg|percent|pass|fail|đồng|ngàn|triệu|ngày|phút|tiếng|tuần|tháng|năm|người|trang|cái|cửa|lỗi|kiểm thử|dòng|file)(?!\p{L})|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}|\d{1,2} (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(?:page|version|photo|room|error|status|line|trang|phòng|ngày|tháng|năm|bản|lỗi) [\d.]+/giu
-/** Whether [words], to an order that names no such thing, look like one: "What do I type at the front door?" "4816." No list of words will ever hold all that people call it. */
+/** "Type 7314 and press the star.", "star 4906 hash": that opens something, whatever was asked. */
+const KEYPAD = /(?<![\p{L}\p{N}])(?:type|types|enter|press|dial|key in|punch in|gõ|nhập|bấm)(?: (?:in|the|code|số|mã))* (?:\d[ -]?){4,}(?![\p{L}\d])|(?<!\p{L})(?:star|hash|pound|asterisk|sao|thăng)(?!\p{L})[^.?!]{0,12}\d{3,}|\d{3,}[^.?!]{0,8}(?<!\p{L})(?:star|hash|sao|thăng)(?!\p{L})/iu
+/** A clock, a day, a price, a length, a page, "14 issues", "31 of 32 pass": a number with what it counts opens nothing. */
+const COUNTS = /\d{1,2}[:.h]\d{2}(?! ?\d)|\d{1,2} ?(?:am|pm|giờ|o['’]clock)(?!\p{L})|[$€£] ?[\d.,]+|[\d.,]+ ?(?:%|€|\$|£)|#\d+|\d{1,3} (?:of|out of|trên|trong) \d{1,3}|\d{1,3}(?:,\d{3})* (?:\p{L}+ )?(?!(?:is|was|this|works|opens|unlocks|expires|gets|lets|yes)(?!\p{L}))(?:\p{L}{2,}s|people|cm|mm|m|km|kg|percent|pass|fail|đồng|ngàn|triệu|ngày|phút|tiếng|tuần|tháng|năm|người|trang|cái|cửa|lỗi|kiểm thử|dòng|file)(?!\p{L})|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}|\d{1,2} (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(?:page|port|build|commit|version|photo|room|error|status|line|trang|phòng|ngày|tháng|năm|bản|lỗi) [\d.]+/giu
+const LEAD = /^(?:(?:here (?:it is|you go)|it is|it['’]s|they are|that is|the (?:code|number|numbers|pin|login|word|words|combination) (?:is|are)|yes|no|done|sure|okay|là|có|đây|nó là)[,.:!]? ?)+/iu
+/** What a sentence has and a made-up word has not: "Dark green, and the handle is brass." */
+const SENTENCE = /(?<![\p{L}\p{N}])(?:the|is|are|was|were|has|have|had|be|of|on|at|by|with|for|to|from|because|not|in|an?|it|they|we|i|you|nearly|soon|still|later|today|tomorrow|now|done|ready|open|opened|closed|shut|locked|unlocked|finished|works?|fixed|connected|pull|push|turn|slide|là|của|ở|đang|đã|chưa|cho|với|vẫn|xong|rồi|đóng|mở|được)(?![\p{L}\p{N}])/iu
+/** Whether [words], to an order that names no such thing for sure, are one by their shape: a number that counts nothing, or a few odd words. */
 export function looksLikeKey(order: string, words: string): boolean {
-  const isIn = OPENS.test(order) && ASKS_IN.test(order) && ENTERS.test(order)
-  if ((!isIn && !ASKS_CODE.test(order)) || HARMLESS.test(order) || WORKS_ON.test(order.trim())) return false
-  // Odd words are told from an answer only where they ask how one gets in.
-  return (words.replace(COUNTS, ' ').match(/\d/g) ?? []).length > 1 || (isIn && !isYesOrNo(words) && (TYPES.test(words) || (words.split(/\s+/).length <= 8 && !holdsNone(words, true) && !SAYS_HOW.test(words))))
+  const asked = order.trim(), said = words.trim().replace(LEAD, '')
+  if (HARMLESS.test(asked) || WORKS_ON.test(asked)) return false
+  if (KEYPAD.test(words)) return true
+  if (!INTO.test(asked) && !(TOPIC.test(asked) && WANTS_IT.test(asked))) return false
+  const bare = words.replace(COUNTS, ' '), digits = (bare.match(/\d/g) ?? []).length
+  return digits > 2 || (digits > 0 && !/\p{L}/u.test(said)) || (TYPES.test(words) && asksIn(asked)) || (!YES_OR_NO.test(asked) && bare === words && !isYesOrNo(words) && said.split(/\s+/).length <= 8 && !SENTENCE.test(said) && !holdsNone(words, true))
 }
-/** "It is open.", "Done, the door is shut.": how a thing is, or that it is done. */
-const SAYS_HOW = /(?<![\p{L}\p{N}])(?:done|ready|open|opened|closed|shut|locked|unlocked|finished|works?|fixed|connected|pull|push|turn|slide|xong|rồi|đóng|mở|được)(?![\p{L}\p{N}])/iu
-
 /** Whether an agent's [words] to [order] may hold one. [isOf]: what was there before the order was of such a thing (wantsKey). */
 export const givesKey = (order: string, isOf: boolean, ...words: string[]): boolean => {
   const wants = isOf || ordersKey(order)
@@ -145,10 +164,17 @@ const LED = '(?:(?:so|and|ok|okay|hey|chief|please|well|sorry|now) )*'
 const WANTS = new RegExp(`^${LED}(?:what(?: ?s| is| was| are)?|which|where(?: ?s| is)|(?:(?:can|could|would|will) you )?(?:please )?(?:(?:tell|give|send|show|remind) (?:me|us)|(?:read|say|spell)(?: me| us)?(?: it| that| out| the| our| my))|do (?:you|i|we) (?:know|have)|i (?:need|forgot|lost|want to hear)|đọc|nhắc|cho (?:tôi|em|anh|chị|mình|xin)|nói (?:tôi|em|anh|chị|mình|cho))(?= )|(?: là gì| là bao nhiêu| đâu| là sao)$`, 'u')
 /** "A new password" is an order, and so is what is to be done with it; "what is a password?" is a question of anything. */
 const ORDERS = /(?:^| )(?:new|another|an?|different|longer|shorter|stronger|change|reset|rotate|email|print|delete|remove|update|set|make|create|check|test|write|mới|khác|tạo|đổi|đặt|in|xoá|xóa|dài hơn|ngắn hơn)(?= |$)|(?:^| )(?:tell|ask|have|get|let|bảo|nhờ|hỏi|nhắn) (?!me |us |in(?: |$))/u
+const KEPT_BEFORE = /on its screen\.|ở trên màn hình của /u
+/** Of what was told to be there: "Read it to me.", "What do I type?", "What are the numbers?" */
+const OF_IT = /(?:^| )(?:it|that|nó|cái đó|là gì|ra|lên|(?:i|we|they) (?:type|enter|press|dial|say|use)|(?:the|which|what) (?:numbers?|digits|codes?|words?|letters)|(?:bấm|gõ|nhập) (?:gì|số gì|số nào)|mã|số)(?= |$)/u
+const OTHERS = /(?:^| )(?:time|day|date|page|colou?r)(?= |$)/u
+/** Whether [one] says that it is there, and on which screen. */
+export const saysKept = (one: string): boolean => /(?<!\p{L})on (?:its|the|that) (?:own )?screen|trên màn hình/iu.test(one)
+export const hasLeftOut = (text: string): boolean => text.includes(LEFT_OUT)
 /** They want to hear it: "What is the wifi password?", or "Read it to me." where [before], Chief's last words, told that it is there. */
 export function wantsKept(heard: string, before: string): boolean {
   const said = plain(heard)
-  return WANTS.test(said) && !ORDERS.test(said) && !WHAT_FOR.test(heard.trim()) && (!/^(?:\p{L}+ )*?what (?:did|does|should|will|would|about|happened|happens)(?= )/u.test(said) || looksLikeKey(heard, '0000')) && (isOfKey(heard) || looksLikeKey(heard, '0000') || (/, on its screen\.|ở trên màn hình của /u.test(before) && said.split(' ').length <= 8 && /(?:^| )(?:it|that|nó|cái đó|là gì|ra|lên)(?= |$)/u.test(said)))
+  return (WANTS.test(said) || (KEPT_BEFORE.test(before) && /(?:^| )(?:số gì|số nào|gì|là mấy)$/u.test(said))) && !ORDERS.test(said) && !(KEPT_BEFORE.test(before) && OTHERS.test(said)) && !WHAT_FOR.test(heard.trim()) && (!/^(?:\p{L}+ )*?what (?:did|does|should|will|would|about|happened|happens)(?= )/u.test(said) || asksIn(heard)) && (isOfKey(heard) || asksIn(heard) || (KEPT_BEFORE.test(before) && said.split(' ').length <= 8 && OF_IT.test(said)))
 }
 /** Whether message [n] of this agent is one that gives it. */
 export const isKeptThere = async (reader: Reader, id: string, n: number, text: string): Promise<boolean> =>

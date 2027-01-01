@@ -2343,6 +2343,15 @@ describe('it begins to speak with its first sentence', () => {
   })
 
   // The page is one write with how far it took in each agent (fresh.ts): what is newer goes to the model, a page with no marks too.
+  it('and of what came after the page no code that is never said aloud, also where its order is further back', async () => {
+    notes.writePage(`## Site\n- x (${stamp(Date.now())})\n`, takenIn(reader, `## Site\n- x (${stamp(Date.now())})\n`))
+    reader.write(site, 'person', 'What do I type at the side door?')
+    for (const one of ['4906', 'The shelf is next.', 'It will be blue.']) reader.write(site, 'agent', one)
+    mind = () => '<say>[calm] The model said it.</say>'
+    await say('is anything broken?')
+    expect(asked.at(-1)).toMatch(/<since>[^]*it is ready on its screen[^]*<\/since>/)
+    expect(asked.at(-1)).not.toContain('4906')
+  })
   it('from the page only where nothing is newer, the same on another computer, and one that is not heard from is named', async () => {
     reader.write(site, 'agent', 'The export fails on big files.')
     notes.writePage(`## Site\n- Stuck: the export fails on big files (${stamp(Date.now())})\n`, takenIn(reader, `## Site\n- x (${stamp(Date.now())})\n`))

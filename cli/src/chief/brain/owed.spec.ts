@@ -242,6 +242,19 @@ describe('what opens something, and was asked for', () => {
     answers('Amber-Kettle-58'); await pass(3_000); await heardAll(); says = 'It wrote one.'
     expect(await say(then)).not.toContain('Kettle')
   })
+  it('what was kept once is kept in all that the model reads behind it, and as they ask again', async () => {
+    await asks('What do I type at the side door?', "Falcon hasn't said."); await heardAll()
+    answers('star 4906 hash'); await pass(3_000); await heardAll()
+    answers('The shelf is next.'); answers('It will be blue.'); await pass(3_000); await heardAll(); given = []; says = '<say>It is at the shelf.</say>'
+    await say('And what colour does the shelf get?'); await heardAll()
+    await say('How is it going over there?'); await heardAll()
+    expect(given.join('\n')).not.toContain('4906')
+    const from = devices.sends.length
+    talk.line({ heard: { id: 'again', text: 'What do I type at the side door?' } }); await pass(1_000); await heardAll()
+    expect(await say('What do I type?')).toBe('Falcon has it ready, on its screen.')
+    expect(devices.sends.slice(from)).toEqual([])
+    expect(devices.clips.map(({ text }) => text).join(' ')).not.toContain('4906')
+  })
   it('an order about it is sent, though one is there', async () => {
     await asks('What is the guest wifi password?', "Falcon hasn't said."); await heardAll()
     answers('Amber-Kettle-58'); await pass(3_000); await heardAll(); says = ''
