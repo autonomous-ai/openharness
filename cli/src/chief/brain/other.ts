@@ -13,6 +13,11 @@ export function whomTold(words: string, agents: ChiefAgent[]): string[] {
   const said = plain(words), named = mentioned(agents, words).filter(({ score }) => score >= NAMED)
   return (passesOn(said.replace(/^(?:(?:and|then|also|but|và|rồi|còn) )+/u, '')) ? named : named.filter(({ heard }) => new RegExp(`(?:^| )have (?:the )?${heard} `, 'u').test(said))).map(({ agent }) => agent.id)
 }
+/** [words] are an order to others than [id]: "ask Lamp to draw the map, but keep it small", "Lamp should draw it". "Lamp still needs the map" is none. */
+export function ordersOther(words: string, agents: ChiefAgent[], id: string): boolean {
+  const said = plain(words), told = [...whomTold(words, agents), ...mentioned(agents, words).filter(({ score, heard }) => score >= NAMED && new RegExp(`(?:^| )${heard} (?:should|must|has to|needs to|phải|nên) `, 'u').test(said)).map(({ agent }) => agent.id)]
+  return told.length > 0 && !told.includes(id)
+}
 /** What may stand around a name where somebody is to do what was asked, and says nothing more of it. */
 const FILLS = /(?:^| )(?:please|just|to|do|doing|handle|take care of|it|that|this|one|them|for me|instead|then|làm|lo|đi|nhé|nha|ạ|luôn|giúp|hộ|việc|đó|này|nó|em|anh|chị)(?= |$)/gu
 const LEAD = /^(?:(?:actually|well|hmm|oh|wait|sorry|à|thật ra|yes|yeah|yep|yup|ok|okay|sure|go ahead|no|nope|nah|but|please|just|ừ+|ừa|vâng|dạ|không|thôi|nhưng|mà) )+/u, YES_LEAD = /(?:^| )(?:yes|yeah|yep|yup|ok|okay|sure|go ahead|ừ+|ừa|vâng|dạ) /u, NO_LEAD = /(?:^| )(?:no|nope|nah|không|thôi) /u

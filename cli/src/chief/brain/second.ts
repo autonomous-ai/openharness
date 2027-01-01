@@ -8,7 +8,7 @@ import { saysInstead } from './instead.js'
 import { lastingOf } from './lasting.js'
 import { ALL_OF_IT, otherThing } from './otherThing.js'
 import { namesTwoWays, startOf } from './sound.js'
-import { A_NUMBER } from './withChange.js'
+import { A_NUMBER, withoutTaken } from './withChange.js'
 import { bareOption, INSIDE, MOST_LETTERS, MOST_WHOLE, ORDERS, sayable, sentences, SAID, sendingSaid, startsDoing, partOf } from './speech.js'
 
 /** What waits for that yes. [key]: just this, to just these. */
@@ -138,7 +138,7 @@ export function saysWhole(heard: string, before: string, who: string): boolean {
 /** A limit as it stands behind an order: no capital, but of a name. */
 export const lowered = (limit: string): string => limit.replace(/^(?:Not|Only|Just|Except|Keep|Leave|Skip|The|My|We|But|Everything|Giữ|Chừa|Trừ|Chỉ|Đừng|Cái|Mấy|Vợ|Anh|Em|Mình|Vẫn|Để|Nhưng)(?=\s)/u, (one) => one.toLowerCase())
 /** [was], and with it what they said beside their yes, as one. */
-export const withLimit = (was: string, limit: string): string => `${was.replace(/[.!…]+$/u, '')}${/^(?:and|và) /iu.test(limit) ? ' ' : ', '}${limit}`
+export const withLimit = (was: string, limit: string): string => `${withoutTaken(was, limit).replace(/[.!…]+$/u, '')}${/^(?:and|và) /iu.test(limit) ? ' ' : ', '}${limit}`
 /** [words] without the yes or the no before them. In "no more steps" and "không thêm nữa" that is no answer: without it they say the contrary. */
 export const behindAnswer = (words: string): string => (isLedByAnswer(words) ? afterYes(words) : words)
 /** What they say beside their yes. */
@@ -441,6 +441,9 @@ export const sendsIt = (heard: string): boolean => SENDS_IT.test(heard.trim())
 export function yesInItsWords(heard: string, goes: string, whom: readonly string[]): boolean {
   const rest = afterYes(heard), names = new Set(whom.flatMap((name) => plain(name).split(' ')))
   if (rest === heard || isNo(heard) || isQuestion(heard) || !isYes(heard.split(/[\s,.!]/u)[0]!)) return false
+  // "Yes, keep the map.", to "…, but keep the map?": the limit that stands there, once more.
+  const bare = (words: string): string => plain(words).replace(/^(?:(?:but|and|nhưng|và|mà) )+/u, '').replace(/(?: (?:please|though|nhé|nha|ạ))+$/u, '')
+  if (goes.split(/[,;]\s+|\s(?=(?:but|nhưng)\s)/u).slice(1).some((one) => bare(one) !== '' && bare(one) === bare(rest))) return true
   // "Not the ones from May": all of that, to the end of it, is what does not go.
   const pieces = (text: string): Array<{ isNot: boolean; words: string[] }> => text.split(/[,;.!?…]+(?=\s|$)/u).flatMap((part) => {
     const all = plain(part).split(' ').filter(Boolean), at = all.findIndex((word) => LEAVES_OUT.test(word)), kept = (words: string[]): string[] => words.filter((word) => !LEAVES_OUT.test(word) && !SMALL_WORDS.test(word) && !names.has(word))

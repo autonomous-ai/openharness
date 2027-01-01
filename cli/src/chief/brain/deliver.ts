@@ -31,7 +31,7 @@ import { holdsBoth } from './withChange.js'
 import { righted } from './withChange.js'
 import { waitsInApp } from '../blocked.js'
 import { otherMeant } from './behindIt.js'
-import { eachIn, isAnothersToo, partOfEach, splitFor, toThem } from './eachOwn.js'
+import { eachIn, isAnothersToo, partOfEach, splitFor, toThem, notFor } from './eachOwn.js'
 import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, notItsAsker, saysIt, saysMany, saysThem } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
@@ -1406,6 +1406,12 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         if (!found.ok) return no(`${found.why} Nothing was sent.`)
         const all = running.includes(found.agent) ? to : resting
         if (!all.includes(found.agent)) all.push(found.agent)
+      }
+      // Whom they leave out gets nothing, whoever the model wrote it for: "Ask everybody except Garden" had gone to Garden too (2027-01-01).
+      const none = input.isById || input.isSure ? [] : notFor(reader.agents(), aloudOf(earlier, heard))
+      if ([...to, ...resting].some(({ id }) => none.includes(id))) {
+        for (const some of [to, resting]) some.splice(0, some.length, ...some.filter(({ id }) => !none.includes(id)))
+        if (!to.length && !resting.length) return no(`They left ${none.map((id) => names.get(id) ?? id).join(' and ')} out of it. Nothing was sent there, and nothing is to be.`)
       }
       const other = input.isById || input.isSure ? undefined : notBehind(said.turn, [...to, ...resting].map(({ id }) => id))
       if (other) return other

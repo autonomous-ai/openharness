@@ -37,13 +37,24 @@ describe('what is a limit to the order is put to it', () => {
     ["Bảo Garden xóa bản nháp, bản đồ thì để lại.", "bản đồ thì để lại"],
     ["Bảo Garden xóa bản nháp, nếu Bakery có bản sao.", "nếu Bakery có bản sao"],
     ["Bảo Garden trả tiền điện, nhưng đừng trả trước thứ sáu.", "nhưng đừng trả trước thứ sáu"],
-    ["Ask Garden to delete the drafts, but not the map, not the letter, not the plan, not the list.", "but not the map, not the letter"],
+    ["Ask Garden to delete the drafts, but not the map, not the letter, not the plan, not the list.", "but not the map, not the letter, not the plan, not the list"],
+    ["Ask Garden to delete the drafts, but save the map.", "but save the map"],
+    ["Ask Garden to delete the drafts, but hang on to the map.", "but hang on to the map"],
+    ["Ask Garden to delete the drafts, minus the map.", "minus the map"],
+    ["Ask Garden to delete the drafts, but not Anna's.", "but not Anna's"],
+    ["Ask Garden to pay the bill, if Anna says yes.", "if Anna says yes"],
+    ["Bảo Garden xóa bản nháp, nhưng bản đồ thì giữ.", "nhưng bản đồ thì giữ"],
   ])('"%s"', (heard, left) => { expect(lostLimit(goesOf(heard), heard, NAMES)).toBe(left) })
 })
 
 describe('what stands beside the order is not', () => {
   it.each([
     "Ask Garden to delete the drafts. Keep the door shut, Anna.",
+    "Ask Garden to delete the drafts, not my day today.",
+    "Ask Garden to delete the drafts, if the wifi ever works again.",
+    "Bảo Garden xóa bản nháp, chừa chỗ cho mẹ ngồi.",
+    "Ask Garden to delete the drafts, not that it's urgent.",
+    "Ask Garden to delete the drafts, but that's life.",
     "Ask Garden to delete the drafts. Keep the music down.",
     "Ask Garden to delete the drafts. Leave the cat alone, Max.",
     "Ask Garden to delete the drafts. Not the red cup, Anna.",
@@ -172,6 +183,8 @@ describe('and nothing is', () => {
     "Bảo Garden xóa bản nháp, trừ bản đồ. À thôi, xóa hết luôn.",
     "Ask Garden to delete the drafts, but keep the map, no, the letter.",
     "Ask Garden to pay the bill, but not before Friday. Ah no, pay it today.",
+    "Ask Garden to pay the bill, but not before Friday. Make that today.",
+    "Bảo Garden xóa bản nháp, nhưng giữ bản đồ. Mà bỏ luôn bản đồ đi.",
   ])('where they take it back: "%s"', (heard) => { expect(lostLimit(goesOf(heard), heard, NAMES)).toBeUndefined() })
   it.each([
     ["Delete every draft apart from the map.", "Ask Garden to delete the drafts, but keep the map."],

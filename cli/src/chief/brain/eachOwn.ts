@@ -53,27 +53,41 @@ const namedIn = (agents: ChiefAgent[], text: string): Array<{ id: string; heard:
 /** Nobody is told anything by it: "don't ask Docs yet", "nothing for Docs", "Docs thì khỏi". */
 const NOT_TOLD = String.raw`(?:please\s+)?(?:don['’]?t|do not|no need to|đừng|khoan(?:\s+hãy)?|chưa cần|không cần|khỏi(?:\s+cần)?)\s+(?:ask|tell|bother|hỏi|bảo|nhắn|nhờ|kêu|nói với|nói)`
 const NOTHING_TO = String.raw`(?:nothing|none|not yet|không có gì|chưa có gì)\s+(?:for|to|cho)`
-const HAS_NONE = String.raw`(?:(?:(?:gets?|has|have|does|do|to get)\s+)?nothing|not|(?:doesn['’]?t|does not|don['’]?t|do not)\s+(?:need|have)\s+(?:to(?:\s+do\s+(?:it|that|this|anything|so))?|it|that|anything)|(?:(?:thì|là|cũng)\s+)?(?:khỏi|không cần|chưa cần)(?:\s+cần)?(?:\s+(?:phải\s+)?(?:làm|xóa|xoá))?|(?:thì|là)\s+(?:thôi|chưa|khoan|không|để sau))`
+const HAS_NONE = String.raw`(?:(?:(?:gets?|has|have|does|do|to get)\s+)?nothing|not|(?:doesn['’]?t|does not|don['’]?t|do not)\s+(?:need|have)\s+(?:to(?:\s+do\s+(?:it|that|this|anything|so))?|it|that|anything)|(?:(?:thì|là|cũng)\s+)?(?:khỏi|không cần|chưa cần)(?:\s+cần)?(?:\s+(?:phải\s+)?(?:làm|xóa|xoá))?|(?:thì|là)\s+(?:thôi|chưa|khoan|không|để sau|từ từ)|(?:can|may|should)\s+skip\s+(?:it|that|this))`
 const YET = String.raw`(?:\s+(?:yet|now|today|at all|for now|for today|though|please|vội|đã|gì|cả|hết|nữa|bây giờ|hôm nay|nhé|nha|nhá|ạ|đâu))*`
-const AND = String.raw`(?:and|but|then|while|so|còn|nhưng|riêng|và|rồi|mà)`
+const AND = String.raw`(?:and|but|then|while|so|còn|nhưng|riêng|và|rồi|mà)`, OH = String.raw`(?:(?:oh|ah|no|well|wait|actually|à|ừ|thôi|không)[\s,]+)*`
+/** "Everybody except Garden", "No, not Bakery.": with the name, all of its clause. In "not the shop page" that is no agent. */
+const BUT_NOT = String.raw`(?:not|except(?:\s+for)?|excluding|without|apart from|other than|(?:ngoại\s+)?trừ|không phải|đâu phải)(?:\s+(?:for|to|cho))?`
 /** Who is left out in so many words, and [heard] without that: "Ask Garden and Bakery to delete their drafts, Docs not yet." is an order for two. "Docs thì khỏi" had been read back as what Docs is to
  *  do, and went to it (2027-01-01). To be told not to do a thing is an order: "tell Docs not to print it". "Except Docs" stays, as it may be a thing. */
 export function leftAlone(agents: ChiefAgent[], heard: string): { ids: string[]; rest: string } {
   const named = namedIn(agents, heard)
   if (!named.length) return { ids: [], rest: heard }
   const name = `(?:(?:the|con|bên|cái)\\s+)?(?:${named.map(({ heard: one }) => one.split(' ').join(String.raw`\s+`)).sort((a, b) => b.length - a.length).join('|')})`, names = String.raw`${name}(?:(?:\s*,\s*|\s+)(?:(?:and|or|và|với|hay|hoặc|lẫn)\s+)?${name})*`
-  const none = new RegExp(String.raw`(?:^\s*|[\s,;]*(?<=[,.;:!?…]\s*)|\s+(?=${AND}\s))(?:${AND}\s+)*(?:${NOT_TOLD}\s+${names}(?![\p{L}\p{N}])(?:(?!\s${AND}\s)[^,.;:!?…])*(?=\s${AND}\s|[,.;:!…]|$)|(?:${NOTHING_TO}\s+${names}|(?:leave|keep)\s+${names}\s+out(?:\s+of\s+(?:it|this|that))?|${names}\s+${HAS_NONE})${YET}(?=\s*(?:[,.;:!…]|$)))`, 'giu')
-  const rest = heard.replace(none, '').replace(/([.!…])\.+$/u, '$1').replace(/^[\s,;.]+/u, '')
-  if (rest === heard) return { ids: [], rest }
-  const still = new Set(namedIn(agents, rest).map(({ id }) => id))
-  return { ids: named.map(({ id }) => id).filter((id) => !still.has(id)), rest }
+  const none = new RegExp(String.raw`(?:^\s*|[\s,;]*(?<=[,.;:!?…]\s*)|\s+(?=${AND}\s))(?:${AND}\s+)*${OH}(?:${NOT_TOLD}\s+${names}(?![\p{L}\p{N}])(?:(?!\s${AND}\s)[^,.;:!?…])*(?=\s${AND}\s|[,.;:!…]|$)|(?:${NOTHING_TO}\s+${names}|(?:leave|keep)\s+${names}\s+out(?:\s+of\s+(?:it|this|that))?|${names}\s+${HAS_NONE})${YET}(?=\s*(?:[,.;:!…]|$)))`, 'giu')
+  const cut = [...heard.matchAll(none)].map(({ 0: part, index }) => ({ part, to: index + part.length }))
+  if (!cut.length) return { ids: [], rest: heard }
+  const isIn = (text: string, id: string): boolean => namedIn(agents, text).some((one) => one.id === id)
+  // Named again behind that, it has an order after all: "Don't tell Docs today, tell Docs tomorrow."
+  return { ids: named.map(({ id }) => id).filter((id) => { const last = cut.filter(({ part }) => isIn(part, id)).at(-1); return last !== undefined && !isIn(heard.slice(last.to), id) }), rest: heard.replace(none, '').replace(/([.!…])\.+$/u, '$1').replace(/^[\s,;.]+/u, '') }
+}
+/** Whom an order is not for, also where the model wrote it for them: those who are left out, and with others to get it "everybody except Garden" and "No, not Bakery." too. Alone in it, "delete everything
+ *  except docs" may be of a thing. */
+export function notFor(agents: ChiefAgent[], heard: string): string[] {
+  const { ids } = leftAlone(agents, heard), named = namedIn(agents, heard), isAll = /(?:^| )(?:all(?: of)?|every(?:one|body)|both|cả|tất cả|mọi)(?= |$)/u.test(plain(heard))
+  const out = named.filter(({ id, heard: name }) => {
+    if (ids.includes(id) || (!isAll && named.length < 2)) return false
+    const its = name.split(' ').join(String.raw`\s+`), last = [...heard.matchAll(new RegExp(String.raw`(?<![\p{L}\p{N}])${its}(?![\p{L}\p{N}])`, 'giu'))].at(-1)
+    return last !== undefined && new RegExp(String.raw`(?:^|\s)${BUT_NOT}\s+(?:(?:the|con|bên)\s+)?$`, 'iu').test(heard.slice(0, last.index)) && /^(?:\s+(?:ra|thôi|nhé|nha|please|though))*(?:\s*(?:[,.;:!?…]|$)|\s+(?:to|phải)\s)/iu.test(heard.slice(last.index + last[0].length))
+  })
+  return [...ids, ...out.map(({ id }) => id)]
 }
 
 interface Word { raw: string; is: string; at: number; to: number; ends: boolean }
 
 /** What [heard] has for each of those it names. 'unsure': names in several parts, and whose a part is cannot be told. Undefined: one order, for whoever is named. */
 export function eachIn(agents: ChiefAgent[], said_: string): Each | 'unsure' | undefined {
-  const heard = leftAlone(agents, said_).rest
+  const { ids: none, rest: heard } = leftAlone(agents, said_)
   const words: Word[] = [...heard.matchAll(/\S+/gu)].map(({ 0: raw, index }) => ({ raw, is: plain(raw), at: index, to: index + raw.length, ends: /[,.;:!?…]$/u.test(raw) })).filter(({ is }) => is !== '')
   const named = namedIn(agents, heard).sort((a, b) => b.heard.length - a.heard.length)
   if (new Set(named.map(({ id }) => id)).size < 2) return undefined
@@ -151,7 +165,8 @@ export function eachIn(agents: ChiefAgent[], said_: string): Each | 'unsure' | u
     each.push({ agents: [...group.agents], words: its, said: cut(group.from), ...((BUT.has(words[group.from - 1]?.is ?? '') || isOff(group.from) || KEEPS.test(said)) && { isBut: true as const }) })
   }
   const lead = /[^.!?…]*$/u.exec(heard.slice(0, first ? words[first.from]!.at : 0))![0].trim(), does = plain(lead).split(' ').filter((word) => !TELLS.has(word) && !TURNS.has(word) && !COUNTS.has(word)).join(' '), isLead = startsDoing(does, tongueOf(lead)) || content(does).length > 0
-  const own = alone(each)
+  // "… and Bakery the menu. No, Bakery not yet."
+  const own = alone(each).map((one) => ({ ...one, agents: one.agents.filter((id) => !none.includes(id)) })).filter(({ agents: its }) => its.length)
   return own.length > 1 ? { each: own, all: all.join(', '), lead: isLead ? lead : '' } : undefined
 }
 /** "Garden and Bakery to delete their drafts, but Garden should keep the trail map.": what is for both and what is for one of them are one order for that one. Apart, the second had been lost, and

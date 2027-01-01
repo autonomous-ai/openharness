@@ -6,33 +6,32 @@
 import { content, plain, shares, tongueOf } from './heard.js'
 import { lowered, REMOVES } from './second.js'
 
-const SOME = String.raw`(?:the|those|these|my|our|his|her|their|its)\s+\S+(?:\s+\S+){0,11}|(?:two|three|four|five|\d+)(?:\s+\S+){0,6}|mine|ours|(?:that|this)\s+one`
+const SOME = String.raw`(?:the|those|these|my|our|his|her|their|its)\s+\S+(?:\s+\S+){0,11}|(?:two|three|four|five|\d+)(?:\s+\S+){0,6}|mine|ours|(?:that|this)\s+one|(?!(?:it|that|he|she|what|there|let|who)['’])\p{L}+['’]s(?:\s+\S+){0,4}`
 const ALL = String.raw`all\s+of\s+(?:it|them)|everything`
-const SOME_VI = String.raw`(?!gìn|sức|cơm|làm|gì|nhà|kệ|ý|trật tự|im|yên|máy)\S+(?:\s+\S+){0,7}`
+const SOME_VI = String.raw`(?!gìn|sức|cơm|chỗ|làm|gì|nhà|kệ|ý|trật tự|im|yên|máy)\S+(?:\s+\S+){0,7}`
 const DAY = String.raw`(?:(?:this|next|the)\s+)?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|week(?:end)?|month|noon|midnight|tomorrow|tonight|january|february|march|april|may|june|july|august|september|october|november|december|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+(?:[:.]\d+)?)(?:\s+(?:am|pm|o['’]clock|morning|evening|night|noon|\d+))?`
 const DAY_VI = String.raw`(?:thứ|chủ nhật|ngày|tháng|tuần|mai|mốt|trưa|chiều|tối|sáng|\d|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười)(?:\s+\S+){0,5}`
 const shape = (source: string): RegExp => new RegExp(`^(?:${source})$`, 'iu')
 /** "Keep the map", "leave the map alone", "without touching the map". */
-const KEEPS = shape(String.raw`(?:keep|leave|spare|hold on to|without touching|(?:don['’]?t|do not) touch)\s+(?:${SOME})|(?:(?:giữ|chừa)(?:\s+lại)?|để\s+lại)\s+${SOME_VI}`)
+const KEEPS = shape(String.raw`(?:keep|leave|spare|save|(?:hold|hang) on to|without touching|(?:don['’]?t|do not) touch)\s+(?:${SOME})|(?:(?:giữ|chừa)(?:\s+lại)?|để\s+lại)\s+${SOME_VI}`)
 /** "Not the map", "except for mine", "without the photos", "only the first two". */
-const NOT = shape(String.raw`(?:not|except(?:\s+for)?|apart from|aside from|other than)\s+(?:${SOME}|${ALL})|without\s+(?:${SOME})|(?:only|just)\s+(?:(?:the|those|these)\s+\S+(?:\s+\S+){0,6}|two|three|\d+)|(?:trừ|ngoại trừ)\s+(?!khi\s|phi\s)${SOME_VI}`)
+const NOT = shape(String.raw`(?:not|minus|except(?:\s+for)?|apart from|aside from|other than)\s+(?:${SOME}|${ALL})|without\s+(?:${SOME})|(?:only|just)\s+(?:(?:the|those|these)\s+\S+(?:\s+\S+){0,6}|two|three|\d+)|(?:trừ|ngoại trừ)\s+(?!khi\s|phi\s)${SOME_VI}`)
 /** "Everything but the map." */
 const BUT = shape(String.raw`but\s+(?:${SOME})`), OF_ALL = /\b(?:all|everything|anything)(?:\s+of\s+(?:it|them))?\s*$/iu
 const WHEN = shape(String.raw`(?:not\s+(?:before|until|till|after|on)|only\s+(?:after|on|from))\s+${DAY}|(?:(?:đừng|không|chưa|khoan)(?:\s+\S+)?|chỉ)\s+(?:trước|sau|vào|quá)\s+${DAY_VI}`), HAS_DAY = /(?:^| )(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|week(?:end)?|month|noon|midnight|today|tomorrow|tonight|later|by|(?:at|until) \S+|hôm nay|mai|mốt|thứ \S+|chủ nhật|tuần|tháng|ngày)(?= |$)/u
-const STAYS = shape(String.raw`(?:the|those|these|my|our)\s+(?:\S+\s+){1,4}(?:stays?|remains?|(?:has|have) to stay|(?:must|should) stay)(?:\s+(?:there|with \S+|where (?:it is|they are)))?|\S+(?:\s+\S+){0,4}\s+(?:thì|phải)\s+(?:để|giữ|chừa)\s+lại`)
+const STAYS = shape(String.raw`(?:the|those|these|my|our)\s+(?:\S+\s+){1,4}(?:stays?|remains?|(?:has|have) to stay|(?:must|should) stay)(?:\s+(?:there|with \S+|where (?:it is|they are)))?|\S+(?:\s+\S+){0,4}\s+(?:thì|phải)\s+(?:(?:để|giữ|chừa)\s+lại|giữ|chừa)`)
 /** Of who or what it hangs on they say themselves: "if you don't mind", "if I may", "if possible" hang on nothing. */
-const HANGS = String.raw`(?:only\s+(?:if|when)|unless|as long as|trừ khi|chỉ khi|chỉ nếu)\s+(?:(?:it|they|there|nó|chúng)\s|@)|(?:if|nếu)\s+@`, NO_CONDITION = /\b(?:you|i|me|we|possible|trouble|mind)\b|(?<!\p{L})(?:em|anh|mày|được|tiện|rảnh)(?!\p{L})/iu
+const HANGS = String.raw`(?:only\s+(?:if|when)|unless|as long as|trừ khi|chỉ khi|chỉ nếu)\s+(?:(?:it|they|there|nó|chúng)\s|@)|(?:if|nếu)\s+@|if\s+\p{L}+\s+(?:says|agrees|approves|has\s+(?:read|seen|checked|approved))(?=\s|$)`, NO_CONDITION = /\b(?:you|i|me|we|possible|trouble|mind)\b|(?<!\p{L})(?:em|anh|mày|được|tiện|rảnh)(?!\p{L})/iu
 /** Things people say these words of that are no part of an order: "not the best month", "leave the door open". */
-const NO_PART = /\b(?:best|worst|point|problem|time|end|door|lights?|noise|kids?|cup of tea)\b|too (?:late|much)|\b(?:open|closed|on|off|up|down|quiet|running|coming|me|us)$/iu
+const NO_PART = /\b(?:best|worst|ever|my day|point|problem|time|end|door|lights?|noise|kids?|cup of tea)\b|too (?:late|much)|\b(?:open|closed|on|off|up|down|quiet|running|coming|me|us)$/iu
 /** They put it right, or take it back: what stood before it holds no more. */
 const TAKES_BACK = /(?:(?:^|[.,;:!?…–-])\s*(?:(?:oh|ah|well|à|ừ|mà)[\s,]+)*(?:no|wait|hm+|sorry|à|thôi|khoan|không)|\s(?:actually|scratch|forget|never ?mind|i mean(?:t)?|on second thought|instead|as well|too|nhầm|ý (?:là|anh|em|tôi)))(?=[\s,.;:!?…]|$)/iu
+/** "Make that today.", "bỏ luôn bản đồ đi": said behind it, that is another order than the one with the limit. */
+const REDOES = /(?<![\p{L}])(?:make (?:it|that)|today|now|right away|everything|bỏ|luôn|hết|hôm nay|ngay)(?![\p{L}])/iu
 /** The model has a limit in it, in whatever words, or says no to something: it is not for code to say that theirs is another. */
 const LIMITED = /(?:^| )(?:but|except|excluding|keep|keeping|leave|leaving|spare|sparing|without|unless|only|if|not|no|don t|isn t|aren t|apart|aside|other than|skip|nhưng|trừ|giữ|chừa|đừng|không|chỉ|nếu|chưa|để lại)(?= |$)/u
 const LEADS = /^(?:(?:oh|ah|well|and|but|then|just(?=\s+not)|please|yes|à|ờ|và|nhưng|mà|riêng)[\s,]+)+/iu
-const PARTS = /,\s*|;\s*|(?<!\b(?:and|và|only|even))\s+(?=(?:but|except|unless|without|apart from|aside from|other than|only if|only after|as long as|nhưng|trừ|nếu|if)\s|(?:and|và)\s+(?:keep|leave|spare|hold on|giữ|chừa)\s)/iu
-
-/** At most this many: a question with more in it is not heard to its end. */
-const MOST = 2
+const PARTS = /,\s*|;\s*|(?<!\b(?:and|và|only|even))\s+(?=(?:but|except|unless|without|minus|apart from|aside from|other than|only if|only after|as long as|nhưng|trừ|nếu|if)\s|(?:and|và)\s+(?:keep|leave|spare|save|hold on|hang on|giữ|chừa)\s)/iu
 
 /** What [heard], the words for just this order, limits it to, and [goes], the order as it was written, has no word of. [names]: of the agents. [isApart]: another order stands in the same breath, and
  *  whose a sentence behind both is cannot be told. Undefined: nothing, or it is not sure. */
@@ -77,7 +76,7 @@ export function lostLimit(goes: string, heard: string, names: readonly string[],
   if (!lost.length) return undefined
   // What they say behind it may take it back: "no, delete everything".
   const last = heard.slice(heard.lastIndexOf(lost.at(-1)!) + lost.at(-1)!.length), first = heard.slice(heard.indexOf(lost[0]!) + lost[0]!.length)
-  if (TAKES_BACK.test(first) || ` ${plain(last)} `.includes(` ${act} `)) return undefined
-  return lost.slice(0, MOST).map((one) => lowered(one.replace(/^and\s+|^và\s+/iu, ''))).join(', ')
+  if (TAKES_BACK.test(first) || REDOES.test(last) || ` ${plain(last)} `.includes(` ${act} `)) return undefined
+  return lost.map((one) => lowered(one.replace(/^and\s+|^và\s+/iu, ''))).join(', ')
 }
 const tidy = (part: string): string => part.trim().replace(/(?:[\s,]+(?:though|please|nhé|nha|nhá|ạ|đi|thôi))+$/iu, '').trim()
