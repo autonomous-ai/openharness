@@ -462,7 +462,8 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
 - Only to somebody at the desk that the Pro stands on (anh Dee, 2026-12-31): the
   keyboard or the mouse of its computer, or the Pro, was touched in the last minute. What they write to an agent is no sign of it, as it comes from a
   phone or another computer too: Chief said "Welcome back" to an empty desk by it. Who sits there and reads for longer hears it at their next touch, two
-  seconds later. After ten minutes without a touch nothing is said, and no warning either: these come with the first touch, where they
+  seconds later. What they say to Chief counts as a touch, and only once it was judged to be theirs (`seesThem` in `brain/talk.ts`): what somebody else says beside the Pro, or what may be anybody's,
+  says nothing of them, and had Chief begin again and again to a stranger (2027-01-01). After ten minutes without a touch nothing is said, and no warning either: these come with the first touch, where they
   are still of use. **The only exception (the product owner, 2026-12-31):** a time that they set themselves ("remind me at 8") is kept there all the same, as it is a promise: said once, by itself, and unanswered again at the first touch, not in between. One that Chief chose ("later", "in a bit", or moved before a deadline) waits for them. On Windows and Linux nobody can tell when the keyboard was touched: there it is said to whoever did something at any of their
   computers within the hour. What is said to an empty room is not lost.
 - Never while they speak, record or are in a talk, nor within 60 s of one; never quiet, asleep or with the computer locked; nor into

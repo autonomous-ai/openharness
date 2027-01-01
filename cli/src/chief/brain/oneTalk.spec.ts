@@ -9,6 +9,7 @@ import { KEYS } from '../listen/testing/keys.js'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision, Step, Trace } from '../types.js'
 import { isOpen } from './check.js'
+import { isSign, openPresence } from '../listen/presence.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { opensIt } from './opening.js'
@@ -220,6 +221,40 @@ it.each([['Are you coming for lunch?', 'Yes, I am coming.'], ['Đi ăn trưa kh�
   waits('Beta'); talk.changed(); await pass(21_000)
   expect(last()).toMatch(/minute|time/i)
   expect([await say(theirs), await say(words)]).toEqual(['', ''])
+})
+
+// Words that Chief had judged to be somebody else's kept the desk taken for ten more minutes, and it began again to who was not there (2027-01-01).
+describe('nobody touches the computer, and somebody talks on and on beside the Pro', () => {
+  const talksOn = async (odds: number | undefined, minutes = 45): Promise<number[]> => {
+    await talk.close()
+    whom = async () => odds
+    await start()
+    const person = openPresence((is) => { reader.goes(is) }, undefined, Date.now, () => { reader.touches() }), began: number[] = [], from = Date.now()
+    person.touched(Date.now())
+    reader.presence = person.now
+    reader.spoke = person.seen
+    const line = (one: Parameters<Talk['line']>[0]): void => { if (isSign(one)) person.seen(); talk.line(one) }
+    for (let i = 0; i < minutes * 2; i++) {
+      if (i % 20 === 0) { waits(`Beta ${i}`); talk.changed() }
+      const { length } = devices.clips
+      await pass(24_000)
+      if (devices.clips.length > length) began.push((Date.now() - from) / 60_000)
+      line({ heard: { id: `v${++voices}`, text: ['Did you watch the game last night?', 'My sister called about the garden.', 'We should leave before the rain.'][i % 3]! } })
+      await pass(5_000)
+      if (i % 3 === 2) line({ over: 'silence' })
+      await pass(1_000)
+    }
+    person.close()
+    return began
+  }
+  it('where that is for somebody else, Chief begins none once the desk was empty', async () => {
+    const began = await talksOn(-6)
+    expect(began.length).toBeGreaterThan(0)
+    expect(Math.max(...began)).toBeLessThan(3)
+  })
+  it('where that is theirs they are there, and it goes on', async () => {
+    expect(Math.max(...await talksOn(6))).toBeGreaterThan(20)
+  })
 })
 
 describe('the language of the next invitation', () => {

@@ -712,6 +712,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (why) turn.code.push(why)
     turn.silent = { as, why: why ?? turn.code.at(-1) ?? '', ...(ends && { ends }) }
   }
+  /** What they said was theirs, as far as that is known by the end of the turn: they are there. Nobody is by what was said to somebody else, nor while it is asked whose it was. */
+  const seesThem = (turn: Answering): void => {
+    if (turn.verdict && !turn.isRooms && !turn.isCall && !turn.mayBeCall && !turn.isChiefs && !turn.isWhose && turn.forRoom === undefined && turn.silent?.as !== 'room' && !turn.signal.aborted) talk.reader.spoke()
+  }
   /** The end of every turn (silence.ts). */
   const leavesNobody = async (turn: Answering, its: Talking['talking']): Promise<void> => {
     const { silent, signal } = turn, isBegun = stopsShort(turn.whole ?? turn.heard), may = maySaySoLittle({
@@ -1281,6 +1285,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         turn.spoken = false
         await talk.finish(turn, '')
       }
+      seesThem(turn)
       await leavesNobody(turn, its)
     } catch (error) {
       await failed(turn, error)

@@ -178,6 +178,8 @@ export interface Reader {
   followDesk?(touched: () => void): () => void
   /** Told how busy they are at the desk's keyboard and mouse, every five seconds while they are. */
   followHands?(did: (one: Hands) => void): () => void
+  /** They spoke to Chief: told by Talk once their words were judged to be theirs, as what is heard may be anybody's in the room. */
+  spoke(): void
   /** Each line of the devices' stream, for what it says of the person (main.ts). */
   line(line: ChiefLine): void
   close(): Promise<void>
