@@ -32,6 +32,7 @@ import 'state/app_state.dart';
 import 'stats/stats_lifecycle.dart';
 import 'viewer/viewer_services.dart';
 import 'ws/terminal_transport_plugin.dart';
+import 'ws/windows_pipe.dart';
 import 'shared/theme/app_theme.dart' as grid;
 import 'shared/theme/appearance_prefs_store.dart';
 import 'terminal/terminal_font_store.dart';
@@ -455,6 +456,12 @@ class _RootShellState extends ConsumerState<RootShell>
       await Future.wait([app.flushPaneLayout(), app.productMeasurement.flush()])
           .timeout(const Duration(seconds: 1), onTimeout: () => const []);
     } finally {
+      flushAppLog(durable: true);
+    }
+    // Last, since the batch goes over it. Windows only: a Unix socket holds no
+    // isolate, and there are no pipes to close.
+    if (!await openPipes.closeAll()) {
+      appLog.warn('app', 'quit with a pipe to the service still open');
       flushAppLog(durable: true);
     }
     return AppExitResponse.exit;
