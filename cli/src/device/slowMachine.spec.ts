@@ -17,6 +17,7 @@ import { LaneSessions } from '../gateway/lane.js'
 import { DeviceFleet } from './deviceFleet.js'
 import { DeviceLink } from './deviceLink.js'
 import { FleetRouter } from '../services/fleetRouter.js'
+import { passes } from '../testing/passingClock.js'
 
 type Frame = Record<string, unknown>
 const MACHINE = 'b1b2c3d4e5f60718293a4b5c6d7e8f90'
@@ -102,7 +103,7 @@ async function slowMachine(over: { now?: () => number } = {}) {
     const before = asked.length
     const listed = fleet.listAgents(MACHINE).catch((error: Error) => error)
     await until('the far machine to read the request', () => asked.length === before + 1)
-    await vi.advanceTimersByTimeAsync(45_000)
+    await passes(45_000)
     expect(await listed).toEqual(new Error('agents_list timed out'))
     return asked[before]!
   }
@@ -144,7 +145,7 @@ it('refuses a turn to a machine gone quiet with nothing said, 30 s after it was 
   clock += 5_000
   const listed = m.fleet.listAgents(MACHINE).catch((error: Error) => error)
   await until('the list to go out', () => m.asked.filter((a) => a.type === 'agents_list').length === 2)
-  await vi.advanceTimersByTimeAsync(24_999)
+  await passes(24_999)
   expect(router.sendTurn('agent-1', 'just after it went')).toEqual({ ok: true })
   await vi.advanceTimersByTimeAsync(1)
   clock += 25_000

@@ -34,6 +34,7 @@ import type { LaneSeal } from '../core/api.js'
 import type { MachinePeer } from '../lib/e2ee/machinePeers.js'
 import { isWrapped } from '../lib/relayFrames.js'
 import { computerName } from '../lib/computerName.js'
+import { DialTime, watchAnswers, type AnswerWatch } from '../lib/linkWatch.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import { VERSION } from '../version.js'
 import { LANE_SESSION_OVER, LANE_TOKEN_UNAVAILABLE } from '../cable/machineFleet.js'
@@ -83,6 +84,10 @@ const LIST_TIMEOUT_MS = 45_000
  */
 const QUIET_MS = 30_000
 const PING_EVERY_MS = 15_000
+/** The backend pings this socket every 15 s (backend hub.ts): its ping this late is asked after. */
+const QUIET_LANE_MS = 20_000
+/** The ping of the watch is the one question here whose answer is sure to come, and somebody waits for what was asked. */
+const PING_OVERDUE_MS = 6_000
 const BASE_DELAY_MS = 1_000
 const MAX_DELAY_MS = 30_000
 /**
@@ -179,6 +184,9 @@ interface SentUnder { session: LaneSession; frames: Array<{ n: number | null; fr
 
 export class DeviceLink {
   private ws: WebSocket | null = null
+  /** The socket's answers, watched: nothing else here notices a network that dropped. */
+  private answers: AnswerWatch | null = null
+  private readonly dialTime = new DialTime()
   private attached = ''
   private wanted = ''
   private attempts = 0
@@ -562,7 +570,7 @@ export class DeviceLink {
 
   /** `deliverable`: the frame carries what the person said or chose, so a loss is reported, never silent. */
   private enqueue(frame: DeviceFrame, deliverable: boolean): void {
-    const ws = this.ws
+    const { ws, answers } = this
     if (ws?.readyState !== WebSocket.OPEN) {
       this.opts.log(`device: dropped ${frame.type ?? '?'} — no link`)
       if (deliverable) this.undelivered(frame.machineId || this.attached, frame)
@@ -592,7 +600,6 @@ export class DeviceLink {
           return
         }
         out = sealed.frame as DeviceFrame
-        if (deliverable && session) this.noteSent(machineId, session, frame, out)
       }
       // The socket it was handed for: one closed meanwhile takes it with it, never the next connection.
       if (ws.readyState !== WebSocket.OPEN) {
@@ -600,9 +607,13 @@ export class DeviceLink {
         if (deliverable) this.undelivered(machineId, frame)
         return
       }
+      if (sealing && deliverable && session) this.noteSent(machineId, session, frame, out)
       try { ws.send(JSON.stringify(out)) } catch (err) {
         this.opts.log(`device: send ${frame.type ?? '?'} failed (${errorKind(err)})`)
+        return
       }
+      // The lane's own ping has no answer.
+      if (frame.type !== 'ping') answers?.asked()
     })
   }
 
@@ -640,6 +651,17 @@ export class DeviceLink {
     const lost = under.frames.filter((sent) => (n === null ? now - sent.at <= SENT_RECENT_MS : sent.n !== null && sent.n >= n))
     under.frames = under.frames.filter((sent) => !lost.includes(sent))
     for (const sent of lost) this.undelivered(machineId, sent.frame)
+  }
+
+  /** The lane is given up, having said nothing since [lastHeardAt]: what the person sent meanwhile may have gone with the
+   *  network, and is said so, as `refused` says it. Never sent again: some of it may have arrived. */
+  private onSilent(lastHeardAt: number): void {
+    this.opts.log(`device: no answer for ${Math.round((this.now() - lastHeardAt) / 1000)}s — terminating the lane`)
+    for (const sent of [this.sentBefore, this.sent]) {
+      for (const [machineId, under] of sent) {
+        for (const { at, frame } of under.frames) if (at >= lastHeardAt) this.undelivered(machineId, frame)
+      }
+    }
   }
 
   /**
@@ -748,7 +770,14 @@ export class DeviceLink {
    * would keep its dial's place and every machine's recap stream.
    */
   private async connect(): Promise<void> {
-    while (this.dialing) await this.dialing
+    while (this.dialing) {
+      try { await this.dialing } catch (error) {
+        // Let go before it opened, as the hold it was for ended: nothing tries that one again, so this one dials for itself.
+        // One that failed otherwise has its next try set (onClose), or its code tells the caller to try.
+        const isLetGo = !this.ws && !this.reconnectTimer && this.state !== 'error' && (error as { code?: unknown }).code === undefined
+        if (!isLetGo || !this.wantsLane()) throw error
+      }
+    }
     if (this.ws?.readyState === WebSocket.OPEN) {
       if (this.sendOnly === this.sendOnlyWanted()) return
       this.opts.log(this.sendOnly ? 'device: the lane is wanted full — dialling again' : 'device: the lane is wanted for sending only — dialling again')
@@ -836,8 +865,9 @@ export class DeviceLink {
   private open(url: string, token: string): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       const sendOnly = this.sendOnlyWanted()
-      const ws = new WebSocket(sendOnly ? `${url}&lane=send` : url, [token])
+      const ws = new WebSocket(sendOnly ? `${url}&lane=send` : url, [token], { handshakeTimeout: this.dialTime.next() })
       this.ws = ws
+      this.answers = watchAnswers(ws, PING_OVERDUE_MS, (lastHeardAt) => this.onSilent(lastHeardAt))
       this.sendOnly = sendOnly
       const onError = (err: Error): void => { cleanup(); reject(err) }
       const onOpen = (): void => {
@@ -1040,7 +1070,10 @@ export class DeviceLink {
     if (this.pingTimer) clearInterval(this.pingTimer)
     // App-level, not a WS ping: the backend refreshes device presence on any inbound frame, and a socket
     // that stops being present is dropped from every machine it is attached to.
-    this.pingTimer = setInterval(() => this.send({ type: 'ping' }), PING_EVERY_MS)
+    this.pingTimer = setInterval(() => {
+      this.send({ type: 'ping' })
+      this.answers?.ticked(PING_EVERY_MS, QUIET_LANE_MS)
+    }, PING_EVERY_MS)
   }
 
   private teardown(why: string): void {
@@ -1066,6 +1099,8 @@ export class DeviceLink {
     this.sent.clear()
     this.sentBefore.clear()
 
+    this.answers?.stop()
+    this.answers = null
     const ws = this.ws
     this.ws = null
     this.openedAt = null
@@ -1078,7 +1113,7 @@ export class DeviceLink {
 
   private onClose(code: number): void {
     this.opts.log(`device: closed (${code})`)
-    if (this.openedAt !== null && this.now() - this.openedAt >= STEADY_MS) this.attempts = 0
+    if (this.openedAt !== null && this.now() - this.openedAt >= STEADY_MS) { this.attempts = 0; this.dialTime.lost() }
     this.teardown(`socket closed (${code})`)
     if (!this.wantsLane()) return
     // 401/403 after the one refresh above is a decision, not a hiccup: stop, and let the cabled machine
@@ -1092,11 +1127,12 @@ export class DeviceLink {
   }
 
   private reconnectLater(): void {
-    const delay = Math.min(MAX_DELAY_MS, BASE_DELAY_MS * 2 ** Math.min(this.attempts++, 5))
+    // 1 to 2 s, then twice that each time: at random, or all the lanes a server ended at once would dial it at once.
+    const most = Math.min(MAX_DELAY_MS, BASE_DELAY_MS * 2 ** Math.min(1 + this.attempts++, 5))
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
       this.reconnect()
-    }, delay)
+    }, (most / 2) * (1 + Math.random()))
   }
 
   /**
