@@ -787,3 +787,23 @@ describe('what they tell of themselves, behind an open question', () => {
     expect(devices.sends.slice(from)).toEqual([])
   })
 })
+
+// "Ribbon nhé.", to Chief's own "Which one?", got "Sent to Ribbon!": the name alone had been taken for English (2027-01-01).
+describe('a name alone', () => {
+  const vi = /Shop (?:có|nhận)|cho Shop|nhắn Shop/u
+  it.each(['Shop nhé.', 'Shop.', 'Shop đi.', 'Ừ, Shop nhé.'])('leaves the language of the talk as it is: "%s"', async (name) => {
+    reply = 'Shop hay Docs?'; await say('Bảo nó nghỉ tay đi.'); reply = 'Ok.'
+    model = async () => { const turn = talk.turn(); if (turn) await delivery.tell(turn, { agents: ['Shop'], message: 'Nghỉ tay đi.', words: turn.heard }) }
+    expect(await say(name)).toMatch(vi)
+  })
+  it.each(['Shop.', 'Shop, please.'])('and so in an English one: "%s"', async (name) => {
+    reply = 'Shop or Docs?'; await say('Tell it to take a rest.'); reply = 'Ok.'
+    model = async () => { const turn = talk.turn(); if (turn) await delivery.tell(turn, { agents: ['Shop'], message: 'Take a rest.', words: turn.heard }) }
+    expect(await say(name)).toMatch(/Told Shop|Shop now|to Shop|with Shop/u)
+  })
+  it('and English behind it changes it', async () => {
+    reply = 'Shop hay Docs?'; await say('Bảo nó nghỉ tay đi.'); reply = 'Ok.'
+    model = async () => { const turn = talk.turn(); if (turn) await delivery.tell(turn, { agents: ['Shop'], message: 'Take a rest today.', words: turn.heard }) }
+    expect(await say('Tell Shop to take a rest today.')).toMatch(/^(?:\[\w+\] )?Told Shop/u)
+  })
+})

@@ -40,7 +40,7 @@ import { handsTo } from './hands.js'
 import { asksThem, afterYes, clauses, isShaky, sendsOff, thinksAloud, asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, beginsNo, breaksOff, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isBareHum, isHum, isNo, isNoRetry, isNoise, isNote, isOrder, isQuestion, isRetry, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, type Tongue, tongueOf, wantsMore, wantsQuiet, namesAThing, asksForIt, stopsShort, saysStop, leavesAsIs } from './heard.js'
 import { asSaid, bareWords, callsChief, callsEm, withJoin } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
-import { EXACT, handles, mentioned, NAMED, named, namedIn, yourComputer } from './names.js'
+import { EXACT, handles, mentioned, NAMED, named, namedIn, onlyNames as isOnlyOf, yourComputer } from './names.js'
 import { matterOf } from './matter.js'
 import { pointsAt } from './thatOne.js'
 import { asksOwn } from './plain.js'
@@ -1091,7 +1091,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (behind) { heard = behind; whole = undefined }
     const all = by?.only && by.isBare && last ? whomTo(last, asked) : undefined, others = all && { all, ids: all.filter((id) => !by!.only!.includes(id)) }
     if (by?.only && last) last = forOnly(last, by.only)
-    talk.tongue = tongueOf(heard, talk.tongue)
+    // A name alone is of no language: "Ribbon nhé.", kept as "Ribbon", had turned the talk to English (2027-01-01).
+    talk.tongue = tongueOf(isOnlyOf(talk.reader.agents(), talk.reader.agents().map(({ id }) => id), heard) ? '' : heard, talk.tongue)
     const isAfterStop = talk.talking?.isStopped, isAfterTouch = isTouched
     const turn: Answering = {
       id, heard, ...(talk.isQuiet() && { isOnQuiet: true }), theirs: [...talk.past.slice(-EXCHANGES).map((one) => one.heard), whole ?? heard].filter(Boolean).join('\n'), ...((last?.broke || (asked && talk.table?.broke && !own && !last?.second && !putsOwn(last))) && { broke: last?.broke ?? true }), ...(whole && { whole }), ...(unsure?.length && { unsure }), since: talk.now(), from: talk.now() - (ms ?? 0), over: new AbortController(), tongueWas, ...looks, isOurs: looks.isOurs || isFresh || isCalled, isSure: (looks.isSure && (!isToEm || looks.isNamed)) || isFresh || isCalled, ...(isCalled && { isHome: undefined }), ...(loud !== undefined && { loud }), ...(isFresh && { isFresh }), ...(isAfterTouch && { isAfterTouch }), ...(isAfterStop && { isAfterStop }), ...(isRecalled ? { isRecalled } : (last?.second || waits !== undefined) && { waits: waits ?? last!.text }), ...(isGiven && { isGiven }), before: last?.text ?? '', ...(own && { question: own }), ...(asked && last?.isBack && { isBack: true }), stands: last ? standsOf(last) : onlyCameFor(stood ?? {}), ...(own && talk.past.at(-1)?.heard && { wish: talk.past.at(-1)!.heard }), about: spokenOf(last, asked), ...(isBareYes(heard) && { last: lastReply(asked) }), ...(earlier && { earlier, ...(earlierDoubted(earlier) && { isEarlierDoubted: true as const }) }), ...(asked && { asked, table: asked.id, tableAt: talk.table?.at ?? last?.at ?? talk.now() }), putAt: (id) => { const put = talk.past.findLast((one) => one.stands?.asks === id); return put && Date.parse(put.t) }, ...(asked && last?.put && { put: last.put }), ...(last?.second && { second: last.second }),
