@@ -302,6 +302,26 @@ describe('what is over in the middle of a sentence', () => {
       await says(words, 0.1)
       await vi.waitFor(() => { expect(devices.clips.length).toBeGreaterThan(0) })
     })
+    // "Tell Almanac to write the morning texts." "And for the evening texts as well." met silence, and never went (2027-01-01).
+    describe('behind an order that has just gone', () => {
+      const order = async (): Promise<number> => {
+        talk.line({ touch: 'next', decision: beta().id }); await devices.says()
+        takes = 0; await says('Yes, open it.', 0.97)
+        await vi.waitFor(() => { expect(devices.sends).toHaveLength(1) })
+        isOrder = false; takes = undefined
+        return answers
+      }
+      it.each(['And for the evening texts as well.', 'And the evening texts too.', 'Also the small ones.', 'The evening texts too.', 'Và cả buổi tối nữa.', 'Thêm buổi tối nữa.'])('what adds to it is answered: "%s"', async (words) => {
+        const before = await order()
+        await says(words, 0.1)
+        expect(answers).toBeGreaterThan(before)
+      })
+      it.each(['And for the', 'And then, hmm, let me think.', 'And let me think.', 'And hang on.', 'So the thing with the kitchen is that'])('a half, or a thought, is still left to them: "%s"', async (words) => {
+        await order(); const clips = devices.clips.length
+        await says(words, 0.03)
+        expect([devices.clips.length, devices.sends.length]).toEqual([clips, 1])
+      })
+    })
     it.each([['Keep it closed, right?', 'else'], ['How many tests are there?', 'else'], ['Let me look at them first.', 'later']] as const)('and what they say behind it is of its own: "%s"', async (words, way) => {
       talk.line({ touch: 'next', decision: beta().id })
       await devices.says()

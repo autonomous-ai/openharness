@@ -1511,6 +1511,10 @@ const WHAT_WAS_ASKED = new RegExp(`^${led(['joins', 'calls', 'okays', 'stops'], 
 /** They ask what Chief has just asked them, or of whom that was: "Tell who?" It is for where Chief had offered something, and tells nothing anywhere else. */
 export const asksWhatAsked = (words: string): boolean => asksAgain(words) || WHAT_WAS_ASKED.test(plain(words))
 
+const ADDS_TO = /^(?:(?:oh|ok|okay|yes|à|ừ) )*(?:and|also|plus|và|cả|thêm)(?= )| (?:too|as well|also|nữa)$/u
+/** "And for the evening texts as well." Behind an order, it adds to that. */
+export const addsToIt = (words: string): boolean => ADDS_TO.test(plain(words))
+
 const WHAT_IT_WAS = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays'])}(?:what (?:was|is|s) (?:it|that|the question|the thing)(?: (?:about|again|then|you (?:asked|wanted)))*|what did you (?:just )?(?:ask|want)(?: me)?(?: again)?|(?:câu hỏi|chuyện đó|việc đó|cái đó|hồi nãy|nãy) (?:là )?(?:hỏi )?gì(?: (?:vậy|thế|nhỉ|đó))*)$`, 'u')
 /** "So, what was it?": the question that they had put off, and not what Chief said to that. */
 export const asksWhatItWas = (words: string): boolean => WHAT_IT_WAS.test(plain(words))
