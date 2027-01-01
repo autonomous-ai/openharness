@@ -4,14 +4,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { registry as Registry } from './registry.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+import { RENAME_WAIT_MS } from './secureState.js'
 
-const io = vi.hoisted(() => ({ file: '', namesPublished: false, failDirectorySync: false,
+const io = vi.hoisted(() => ({ file: '', namesPublished: false, failDirectorySync: false, refuse: undefined as undefined | (() => void),
   publications: [] as string[], read: undefined as undefined | (() => Promise<void>),
   prepare: undefined as undefined | (() => Promise<void>) }))
 vi.mock('node:fs', async original => {
   const actual = await original<typeof import('node:fs')>()
   return { ...actual,
     renameSync: (...args: Parameters<typeof actual.renameSync>) => {
+      if (String(args[1]) === io.file) io.refuse?.()
       actual.renameSync(...args)
       if (String(args[1]) === io.file) {
         io.publications.push(actual.readFileSync(io.file, 'utf8'))
@@ -199,4 +201,32 @@ it('still refuses malformed names when no local rename is pending', async () => 
     expect(String(failure)).not.toContain(invalid)
     expect(io.publications).toEqual([])
   } finally { writeFileSync(io.file, before) }
+})
+
+// Windows refuses a rename over a file another program holds, for a moment (#6500).
+it.each([true, false])('a rename of an agent waits for the names file Windows holds, and is saved only while its authority lasts (%s)', async lasts => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  const timers = deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS, { hold: [RENAME_WAIT_MS] })
+  const before = names()
+  let current = true
+  const refused = new Promise<void>(resolve => {
+    io.refuse = () => {
+      io.refuse = undefined
+      resolve()
+      throw Object.assign(new Error('EBUSY: fixture, rename'), { code: 'EBUSY' })
+    }
+  })
+  Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+  try {
+    const pending = track(registry!.rename(ID, 'Second name', { current: () => current }))
+    // By the next turn of the event loop the write waits; one that failed instead throws here.
+    await within(Promise.race([pending, refused.then(() => new Promise(resolve => setImmediate(resolve)))]), 'refused names rename')
+    expect(names()).toEqual(before)
+    current = lasts
+    timers.fire(RENAME_WAIT_MS)
+    if (lasts) expect(await pending).not.toBeNull()
+    else await expect(pending).rejects.toThrow('owner')
+    expect(names()).toEqual(lasts ? { [ID]: 'Second name' } : before)
+    expect(io.publications).toHaveLength(lasts ? 1 : 0)
+  } finally { Object.defineProperty(process, 'platform', platform); io.refuse = undefined }
 })
