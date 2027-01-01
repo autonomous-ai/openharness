@@ -474,12 +474,12 @@ const LEADS_LIMIT = /^(?:but|only|except|unless|until|nhưng|chỉ|trừ|miễn)
 /** What is not to be, behind a yes: "no videos", "not the big ones", "không kèm video". */
 const LEADS_NOT = /^(?:(?:just|only|but|and|with|definitely|really|please|i said|i mean|go ahead|do it|mà|nhưng|thì|là) )*(?:without|except|no(?! one )|not(?! (?:needed|used|wanted) )|none|nothing|never|don t|do not|không(?! (?:ai|còn) )|đừng|chưa|chẳng(?! ai )|khỏi)(?= )/u
 /** What is to stay: "the videos stay", "keep the May ones", "ảnh tháng Năm thì để lại". */
-const STAYS = /(?:^| )(?:stays?|remains?|để lại|giữ lại|ở lại)$|^(?:but |nhưng |mà )?(?:(?:keep|leave|spare) (?!(?:me|us|up|on|in|going|an eye|at it)(?: |$)|(?:it|that|this|them|all) (?:to|with|up)(?: |$))|(?:giữ|chừa|để lại|để dành) (?!nguyên$))\S/u
+const STAYS = /(?:^| )(?:stays?|remains?|để lại|giữ lại|ở lại)$|(?:^| )(?:(?:wants?|needs?|like|ought|have|has|prefers?) to|must|should|ll|will|muốn|cần|phải|nên) (?:(?:keep|leave|spare) (?!(?:me|us|up|on|in|going|an eye|at it|it|that|this|them|all|these|those|now|soon|early|by|for|today|tomorrow|tonight)(?: |$))|(?:giữ|chừa|để lại|để dành) (?!(?:nó|chúng)(?: |$)|(?:nguyên|hết|lại)$))\S|^(?:but |nhưng |mà )?(?:(?:keep|leave|spare) (?!(?:me|us|up|on|in|going|an eye|at it)(?: |$)|(?:it|that|this|them|all) (?:to|with|up)(?: |$))|(?:giữ|chừa|để lại|để dành) (?!nguyên$))\S/u
 /** And somebody needs it: of what is taken away that is a limit, "they need the space" a reason. */
 const NEEDS = /(?:^| )(?:needs?|wants?|uses?|cần|dùng|xài) (?!(?:(?:it|them|that|this|these|those|nó|chúng)(?: |$)|(?:to|more|the|some|thêm) ?(?:space|room|chỗ)|space|room|chỗ|to ))\S/u, NO_NEED = /(?:^| )(?:don t|do not|doesn t|does not|not|nobody|no one|never|không|chẳng|chả|hết)(?= )/u
 const REMOVES = /(?:^| )(?:delete|remove|erase|clear|drop|throw|wipe|trash|clean|xóa|xoá|gỡ|bỏ|dọn)(?= |$)/u
 /** Behind a yes to what was read back in [question], what is to be left out of it. */
-export const saysWhatStays = (words: string, question: string): boolean => (limitOf(words) ?? '').split(/[,.;!?…]+/u).some((one) => { const said = plain(one); return STAYS.test(said) || (REMOVES.test(plain(question)) && NEEDS.test(said) && !NO_NEED.test(said)) })
+export const saysWhatStays = (words: string, question: string): boolean => (limitOf(words) ?? words).split(/[,.;!?…]+/u).some((one) => { const said = plain(one); return STAYS.test(said) || (REMOVES.test(plain(question)) && NEEDS.test(said) && !NO_NEED.test(said)) })
 /** They said a yes, and a limit beside it that no option says: it has to stand in what they are asked back. "They only take up space" is none. */
 const someOf = (all: string, leads: RegExp): boolean => all.split(/[,.;!?…]+|\s(?=(?:but|nhưng)\s)/iu).some((one) => leads.test(plain(one)))
 export const limitsNot = (words: string): boolean => someOf(limitOf(words) ?? '', LEADS_NOT)

@@ -60,8 +60,9 @@ export function meantOf(d: Pick<Decision, 'options'>, heard: string, name: strin
 export function takesOne(options: string[], heard: string, name: string): number | undefined {
   const takes = new RegExp(`^(?:(?:ok|okay|yes|so|please|ừ) )*(?:(?:tell|ask|have|get|let|bảo|nhờ|nói|nhắn|kêu|để)(?: (?:với|cho))? )?${plain(name).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')} (?:(?:to|should|please|nên|cứ) )*(?:take|use|pick|choose|go (?:with|for)|lấy|dùng|chọn|xài) `, 'u')
   const all = plain(heard), words = all.replace(takes, '').replace(/ (?:please|then|đi|nhé|nha)$/u, ''), bare = (text: string): string => text.replace(/^(?:the|a|an) /u, '')
-  // "The paper cones", of "Paper cones, 12 cents each": what stands behind the comma is told of it. Of "Skip the harbor" nobody takes the harbor.
-  const its = options.flatMap((one, n) => ([one, one.split(/[,;:(–—]/u)[0]!].some((own) => bare(plain(own).replace(/^(?:take|use|pick|choose|go (?:with|for)|lấy|dùng|chọn) /u, '')) === bare(words)) ? [n] : []))
+  // "The family ticket", of "A: one family ticket covering five guests": what stands behind it, or behind a comma, is told of it. Of "Skip the harbor" and "The harbor goes" nobody takes the harbor.
+  const own = (one: string): string => plain(one.replace(/^(?:\p{Lu}|\d{1,2})[.:)]\s+/u, '')).replace(/^(?:take|use|pick|choose|go (?:with|for)|lấy|dùng|chọn) /u, '').replace(/^(?:the|an?|one|một) /u, ''), told = /^ (?:for|with|of|at|from|in|on|that|which|covering|including|costing|cho|với|có|gồm|giá) /u
+  const its = options.flatMap((one, n) => { const has = own(one), is = bare(words); return has === is || own(one.replace(/^(?:\p{Lu}|\d{1,2})[.:)]\s+/u, '').split(/[,;:(–—]/u)[0]!) === is || (is !== '' && has.startsWith(is) && told.test(`${has.slice(is.length)} `)) ? [n] : [] })
   return takes.test(all) && !isQuestion(heard) && its.length === 1 ? its[0] : undefined
 }
 /** "And the flat one?", "What about flat?", to "Folded or flat?": they ask of that option, and choose nothing. "Flat?" alone may choose. */
