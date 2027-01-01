@@ -419,6 +419,8 @@ export interface State {
   readonly brief: Brief
   /** The last of what was said, on every computer of theirs. */
   past: Exchange[]
+  /** What was heard and got no word of Chief's: judged to be for the room, or to break off. What it says of a part stands with the question all the same (asksBack.ts stoodFor). */
+  unanswered: Exchange[]
   /** The exchange that a bare yes with no word to it came behind (anew.ts, isYesPastNod). */
   nodded?: string
   tongue: Tongue

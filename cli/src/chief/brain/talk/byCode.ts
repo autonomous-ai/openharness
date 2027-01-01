@@ -46,7 +46,7 @@ import { couldDo, wantsOf } from '../could.js'
 import { inTime } from '../orders.js'
 import { answersThem, justOf, isForMore, notItsAsker, saidYesToWhom, saysAllDo, talkOfWhom } from '../saidWhom.js'
 import { givenTo, CHANGE_MS, namesOther, othersNamed, yesOrNoIn, ordersOther, whomTold, takesYesBack, isLimit, isMoreOfIt, isOfTheYes, isToOther, limitNaming, yesAnd, onlyOther, yesForOther, answeredLately, whoSaid } from '../other.js'
-import { matterOf, noAhead, orderToOne, othersThan } from '../orderToOne.js'
+import { matterOf, noAhead, orderToOne, othersThan, withoutOrders } from '../orderToOne.js'
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stillOpenSaid, stuckSaid, topicIn, wantsTopic } from '../picking.js'
 import { asksOfWork, asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { asksOwn, asksReady, sinceSaid, whetherDone } from '../plain.js'
@@ -870,6 +870,13 @@ export function openByCode(talk: Talking): ByCode {
     const { heard, stands: { place } } = turn, said = saidTo(talk.reader.agents(), heard), { rest } = said
     if (turn.stands.isPast) {
       const { isPast: _, ...stood } = turn.stands
+      // What was said since names a part of it: it is read back with that, and not as it was.
+      const second_ = turn.second ?? turn.stands.second, of_ = stood.put?.of, d = second_ && of_ !== undefined ? talk.decisions.get(of_) : undefined, part = d && !isIdea(d) && d.yes !== undefined && isYes(rest) ? talk.stoodFor(d) : undefined
+      if (d && part !== undefined) {
+        const { agents } = second_!, words = withLimit(d.options[d.yes!]!, lowered(part))
+        Object.assign(turn, { second: undefined, put: undefined })
+        return did('they named a part of it since it was read back: it is read back with that', () => talk.askSecond(turn, { key: keyOf(agents, words, d.id), agents, words, decision: d.id }))
+      }
       if (isYes(rest) || leadsWithYes(rest) || sendsOff(rest)) return did('something else was said since Chief had asked that: nothing goes, and it is asked once more', () => talk.finish(turn, turn.before, { ...stood, ...(turn.second && { second: turn.second }), ...(turn.put && { put: turn.put, asks: turn.put.of }) }))
     }
     const goes = async (d: Decision, option: number | undefined, words: string): Promise<boolean> => {
@@ -1008,7 +1015,9 @@ export function openByCode(talk: Talking): ByCode {
     const read = plainly ?? await talk.said(turn, it)
     let said = plainly ?? (read && await stated(turn, it.q, read))
     // "The soups should stay.", read as no answer: the model asked in its own words what they meant, and their yes to that was asked about once more (2027-01-01).
-    if (!it.own && asked && !isIdea(asked) && said !== 'back' && (!said || said.is === 'else') && !isOfOther && sparesPart(turn.whole ?? turn.heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`)) { said = { is: 'own' }; turn.code.push('they want a part of it kept: that is their answer, in their own words') }
+    // "Yes." is never words of their own for what cannot be taken back: read as such, the agent had been told "yes", and nobody of what goes (2027-01-01).
+    if (!it.own && asked?.yes !== undefined && !isIdea(asked) && said !== 'back' && said?.is === 'own' && isPlainYes(spoken) && lastingIn(asked, asked.yes, talk.namesIn(spoken)) !== undefined) { said = { is: asked.yes }; turn.code.push('a bare yes, read as words of their own: it is a yes') }
+    if (!it.own && asked && !isIdea(asked) && said !== 'back' && (!said || said.is === 'else') && !isOfOther && sparesPart(withoutOrders(turn.whole ?? turn.heard, talk.reader.agents(), asked), matterOf(asked))) { said = { is: 'own' }; turn.code.push('they want a part of it kept: that is their answer, in their own words') }
     // "Correct." behind "Told Docs" had answered what Docs had asked two orders before: a yes or a no alone is none to that, whoever reads it (2027-01-01). A nod is for what they
     // heard and gets no word, as the older question had come again at each of those; a yes or a no has it put again.
     if (!it.own && asked && !turn.signal.aborted && !turn.before.includes('?') && talk.past.at(-1)?.sent?.some(({ ok, decision }) => ok && decision !== asked!.id)) {
@@ -1076,7 +1085,7 @@ export function openByCode(talk: Talking): ByCode {
     // "Don't cut it yet, finish the text first." wants time for the thing and not for themselves: that is a word to its agent, and had been put off here.
     if (said.is === 'later' && !it.own && !isIdea(asked!) && turn.toldNow === 'send' && waitsForWork(turn.heard)) { said.is = 'own'; turn.code.push('they want time for it, and its agent to know that') }
     // "I want to keep the soups.", read as "Keep them": all of it would be kept, and nobody had said so.
-    if (!it.own && !isIdea(asked!) && typeof said.is === 'number' && said.is !== asked!.yes && keepsPart(turn.whole ?? turn.heard, `${asked!.question} ${asked!.spoken} ${asked!.options.join(' ')}`)) { said.is = 'own'; delete said.asks; turn.code.push('they want a part of it kept, which that option does not say: their own words go') }
+    if (!it.own && !isIdea(asked!) && typeof said.is === 'number' && said.is !== asked!.yes && keepsPart(withoutOrders(turn.whole ?? turn.heard, talk.reader.agents(), asked!), matterOf(asked!))) { said.is = 'own'; delete said.asks; turn.code.push('they want a part of it kept, which that option does not say: their own words go') }
     const { is, asks } = said, { heard } = turn, { q, own } = it, rest = turn.rest || undefined
     turn.code.push(`to what they were asked, that is ${typeof is === 'number' ? `"${q.options[is]}"` : { own: 'an answer in their own words', later: 'that they want time for it', over: 'that it is not needed any more', else: 'no answer' }[is]}${asks ? ', and nobody is sure of it' : ''}`)
     const all_ = parts ? heard : turn.whole ?? heard, isSure = is === 0 && !isUnsure(all_) && !changesIt(all_, turn.before) && (repeatsDrop(heard, turn.before) || isSureYes(heard, turn.before, plainly ? 0 : (await talk.readingOf(turn, q))?.options[0]))
