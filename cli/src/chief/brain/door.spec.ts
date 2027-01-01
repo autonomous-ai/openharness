@@ -98,6 +98,25 @@ describe('between Talk and the model', () => {
     expect((await reader.read()).done).toBe(true)
   })
 
+  it('an answer is over with its last event, though the model holds the line open, which the next request goes by', async () => {
+    const ports: Array<number | undefined> = [], cut: boolean[] = []
+    answers = (request, response) => {
+      ports.push(request.socket.remotePort)
+      response.once('close', () => cut.push(!response.writableFinished))
+      response.writeHead(200, { 'content-type': 'text/event-stream' }).write('event: content_block_delta\ndata: {"delta":{"text":"event: message_stop"}}\n\n')
+      response.write('event: message_st')
+      setTimeout(() => response.write('op\ndata: {"type":"message_stop"}\n\n'), 20)
+      setTimeout(() => response.end(), 400)
+    }
+    for (const nth of [1, 2]) {
+      const began = performance.now(), text = await (await ask()).text()
+      expect(text).toMatch(/message_stop"\}\n\n$/)
+      expect(performance.now() - began).toBeLessThan(300)
+      await expect.poll(() => cut).toEqual(Array(nth).fill(false))
+    }
+    expect(new Set(ports).size).toBe(1)
+  })
+
   it('tells of a key that the model refuses', async () => {
     answers = (_, response) => { response.writeHead(401).end('{"error":"no"}') }
     const response = await ask()

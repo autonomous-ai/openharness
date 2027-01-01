@@ -39,6 +39,8 @@ const passed = (all: Iterable<[string, string | string[] | undefined]>): Record<
 
 /** What names a thing in the request, and has to stay as it is. */
 const NAMES = new Set(['id', 'tool_use_id', 'user_id', 'signature', 'model', 'type', 'role'])
+/** What a server still sends behind the last event of an answer is waited for so long. */
+const DRAIN_MS = 5_000
 /** What was masked once is the same the next time: a conversation is sent whole with every turn. */
 const MASKED = 4_000
 
@@ -83,6 +85,29 @@ async function begun(answer: Response, goesOn: () => void, writes?: () => void):
     pull: async (all) => { const { done, value } = await reader.read(); if (done) all.close(); else all.enqueue(value) },
     cancel: (why) => reader.cancel(why),
   }), { status: answer.status, headers: answer.headers })
+}
+
+/** The same, over with its last event. The model's server holds the line open 0.2 to 0.3 s behind that, and Claude Code tells that an answer is over only once it is closed (measured with
+ *  2.1.358, 2027-01-01): each answer came so much later. What is left of it is read to its end, as the next request goes by the same connection. [isOver]: told at that event. */
+function endsItself(body: ReadableStream<Uint8Array>, isOver: () => void): ReadableStream<Uint8Array> {
+  const reader = body.getReader(), decoder = new TextDecoder()
+  let rest = ''
+  const drain = async (): Promise<void> => { while (!(await reader.read()).done); }
+  return new ReadableStream<Uint8Array>({
+    pull: async (all) => {
+      const { done, value } = await reader.read()
+      if (done) return all.close()
+      const events = (rest + decoder.decode(value, { stream: true })).split(/\r?\n\r?\n/)
+      rest = events.pop() ?? ''
+      all.enqueue(value)
+      if (!events.some((event) => /^event: ?message_stop\s*$/m.test(event))) return
+      isOver()
+      const late = setTimeout(() => { void reader.cancel().catch(() => {}) }, DRAIN_MS).unref()
+      drain().catch(() => {}).finally(() => clearTimeout(late))
+      all.close()
+    },
+    cancel: (why) => reader.cancel(why),
+  }, { highWaterMark: 0 })
 }
 
 /** One line for each call of a talk, also for the one whose answer nobody hears: which of the two it went to, when its answer began, how many tokens of the
@@ -156,7 +181,8 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
     if (!timingSafeEqual(digest(String(request.headers[PASS] ?? '')), right)) return void response.writeHead(401).end()
     const over = new AbortController()
     // Stopped by Claude Code, it is stopped at the model too.
-    response.once('close', () => over.abort())
+    let isWhole = false
+    response.once('close', () => { if (!isWhole) over.abort() })
     const parts: Buffer[] = []
     let size = 0
     for await (const part of request as AsyncIterable<Buffer>) {
@@ -269,7 +295,8 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
     // 400: the request itself is wrong, which says nothing of the model.
     if (answer.status !== 400) heard?.(answer.ok ? 'took' : answer.status === 401 || answer.status === 403 ? 'key' : 'down')
     response.writeHead(answer.status, passed(answer.headers))
-    if (answer.body) await pipeline(Readable.fromWeb(answer.body as Parameters<typeof Readable.fromWeb>[0]), response)
+    const its = answer.body && answer.headers.get('content-type')?.startsWith('text/event-stream') ? endsItself(answer.body, () => { isWhole = true }) : answer.body
+    if (its) await pipeline(Readable.fromWeb(its as Parameters<typeof Readable.fromWeb>[0]), response)
     else response.end()
   }
   const server = createServer((request, response) => {
