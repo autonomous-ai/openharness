@@ -271,6 +271,12 @@ export function besideSaid(line: string, text: string, went: string, tongue: Ton
   const isShort = more.split(/\s+/u).length <= BESIDE_WORDS[tongue] && tongueOf(more, tongue) === tongue
   return `${line.replace(/\.$/u, '')}, ${isShort ? `${tongue === 'vi' ? 'kèm' : 'with'} “${more}”` : tongue === 'vi' ? 'kèm cả phần nói thêm' : 'with all that you said behind it'}.`
 }
+/** What Chief put to an order that only points is said too, or they cannot take back what they had not said: "Told Falcon: add that, with “Thursday has the most orders”.", and behind a line that does not say the order, "Sent to Docs and Site! With “…”." Of a longer one, that it went. */
+export function alongSaid(line: string, along: string, tongue: Tongue, { isOrder, isAloud }: { isOrder: boolean; isAloud: boolean }): string {
+  const its = along.replace(/["“”]/gu, '').replace(/[\s.!…]+$/u, ''), isShort = its.split(/\s+/u).length <= BESIDE_WORDS[tongue] && tongueOf(its, tongue) === tongue && isAloud
+  const said = isShort ? `${tongue === 'vi' ? 'kèm' : 'with'} “${its}”.` : tongue === 'vi' ? 'kèm điều vừa nói ở đây.' : 'with what I had just said.'
+  return isOrder ? `${line.replace(/\.$/u, '')}, ${said}` : `${line} ${said[0]!.toUpperCase()}${said.slice(1)}`
+}
 /** What was asked for in [words] did not go, and nobody knows what else to do with it. It says whose words it means: "That is not sent yet", behind an order
  *  that had just gone, was heard of that one, and who says it again sends it twice. */
 export function notSentSaid(words: string, tongue: Tongue, why?: 'offline' | 'limited'): string {

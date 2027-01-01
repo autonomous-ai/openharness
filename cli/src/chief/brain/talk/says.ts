@@ -29,7 +29,7 @@ import { narrows } from '../narrows.js'
 import { behindAnswer, insteadSaid, inside, isMore, limitsIt as limitsYes } from '../second.js'
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
 import { tellsWhatWent, wentTo } from '../trueWords.js'
-import { withoutWhatBefore, withoutWhatOf } from '../thatOne.js'
+import { wentAlong, withoutWhatBefore, withoutWhatOf } from '../thatOne.js'
 import { asksWhatWaits, leftSaid, thoseSaid } from '../picking.js'
 import { bringsUp, nearTo } from '../near.js'
 import { findAgent, handles, mentioned, NAMED, namedIn } from '../names.js'
@@ -41,7 +41,7 @@ import { LIKELY } from '../toWhom.js'
 import { placeChosen } from '../readOut.js'
 import { restOf } from '../saidWhom.js'
 import { namesNoPart } from '../someStay.js'
-import { andKnowsSaid, INSIDE, bareOption, askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, besideSaid, wentSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, offersToDo, askingSaid, bothSaid, few, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat, withYes, sendItSaid, nothingWentSaid, list } from '../speech.js'
+import { andKnowsSaid, INSIDE, bareOption, askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, alongSaid, besideSaid, wentSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, offersToDo, askingSaid, bothSaid, few, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat, withYes, sendItSaid, nothingWentSaid, list } from '../speech.js'
 import { OF_THAT } from './asksBack.js'
 import { GOT, MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
@@ -443,12 +443,14 @@ export function openSays(talk: Talking): Says {
     // "Told Shop: use navy.": whom, and what, so that a wrong one is heard and can be taken back.
     const order = !answer && !took && told.length > 0 && went !== '' && told.every((one) => one.ok && one.held === told[0]!.held && !one.asks && one.text?.split('\n')[0] === sent) ? wentSaid(went, told.map((one) => names.get(one.agent) ?? 'it'), talk.tongue, told[0]!.held) : undefined
     const withMore = (line: string, isAnswer = false): string => { const all = besideSaid(line, told[0]?.text ?? '', went, talk.tongue, isAnswer); return unsayable(all) ? line : all }
+    const along = [...new Set(told.flatMap(({ ok, text = '' }) => (ok && wentAlong(text, turn.before)) || []))].join(' ')
+    const withAlong = (line: string, isOrder: boolean): string => (along ? alongSaid(line, along, talk.tongue, { isOrder, isAloud: !unsayable(along) }) : line)
     const became = isTheirQuestion ? askingSaid(told.map((one) => names.get(one.agent) ?? 'it'), talk.tongue)
       : took && told.every((one) => !one.held) ? took
       : turn.others && told.length && told.every((one) => one.ok && !one.held) ? othersWaitSaid(told.map((one) => names.get(one.agent) ?? 'it'), turn.others.ids.map(talk.nameOf), talk.tongue)
       : isForAloud ? withMore(answer, true)
-      : order !== undefined && !unsayable(order) ? withMore(order)
-      : told.length ? (took && `${took} `) + outcomeSaid(told.map((one) => ({ ...one, who: names.get(one.agent) ?? 'it' })), talk.tongue, talk.way++, isBrought, first)
+      : order !== undefined && !unsayable(order) ? withAlong(withMore(order), true)
+      : told.length ? withAlong((took && `${took} `) + outcomeSaid(told.map((one) => ({ ...one, who: names.get(one.agent) ?? 'it' })), talk.tongue, talk.way++, isBrought, first), false)
       // An idea they want none of: nobody was told, and they hear no more of it.
       : turn.declined ? (dropsForNow(turn.heard) ? IDEA_SAID.dropped : SAID.leave)[talk.tongue] : ''
     // Told once in a turn; it is off the talk once a clip with it is taken.

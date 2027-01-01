@@ -8,6 +8,7 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { withoutYes, thinksAloud } from './heard.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
+import { alongSaid } from './speech.js'
 import { isUnnamed, justBefore, withoutWhatBefore, withWhatBefore, withWhatOf } from './thatOne.js'
 import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 
@@ -416,14 +417,77 @@ describe('a half question goes with what it hangs on', () => {
 // "Tell Docs to add that.", behind "Thursday has the most, with 41 orders.": Docs got "Add that." and no word of what, 3 of 3 (2027-01-01).
 describe('an order that only points goes with what Chief had just told them', () => {
   it.each([
-    ['Tell Falcon to add that.', 'Add that.', 'Thursday has the most, with 41 orders.', 'About "Thursday has the most, with 41 orders.": add that.', 'Told Falcon: add that.'],
-    ['Tell Falcon to put it on the page.', 'Put it on the page.', '[calm] Thursday has the most, with 41 orders. Want to hear the rest?', 'About "Thursday has the most, with 41 orders.": put it on the page.', 'Told Falcon: put it on the page.'],
-    ['Bảo Falcon thêm cái đó vào.', 'Thêm cái đó vào.', 'Thứ năm nhiều nhất, 41 đơn.', 'Về "Thứ năm nhiều nhất, 41 đơn.": thêm cái đó vào.', undefined],
+    ['Tell Falcon to add that.', 'Add that.', 'Thursday has the most, with 41 orders.', 'About "Thursday has the most, with 41 orders.": add that.', 'Told Falcon: add that, with “Thursday has the most, with 41 orders”.'],
+    ['Tell Falcon to put it on the page.', 'Put it on the page.', '[calm] Thursday has the most, with 41 orders. Want to hear the rest?', 'About "Thursday has the most, with 41 orders.": put it on the page.', 'Told Falcon: put it on the page, with “Thursday has the most, with 41 orders”.'],
+    ['Bảo Falcon thêm cái đó vào.', 'Thêm cái đó vào.', 'Thứ năm nhiều nhất, 41 đơn.', 'Về "Thứ năm nhiều nhất, 41 đơn.": thêm cái đó vào.', 'Đã nhắn Falcon: thêm cái đó vào, kèm “Thứ năm nhiều nhất, 41 đơn”.'],
   ])('"%s"', async (words, message, told, goes, hears) => {
     says = told; await say(/[ạ-ỹ]/u.test(words) ? 'Ngày nào nhiều đơn nhất?' : 'Which day has the most orders?')
     says = 'Okay.'; order = message
     const heard = await say(words)
-    expect(sent()).toEqual([`Falcon: ${goes}`]); if (hears) expect(heard).toBe(hears); else expect(heard).not.toContain('Về "')
+    expect(sent()).toEqual([`Falcon: ${goes}`]); expect(heard).toBe(hears)
+  })
+  // "Tell Docs to put the street name on the flyer. Draw a tree beside it." went to Docs behind what Chief had last said, which was of Shop, and "Told Docs" did not say so (2027-01-01).
+  it.each([
+    ['Tell Falcon to put the street name on the flyer. Draw a tree beside it.', 'Put the street name on the flyer. Draw a tree beside it.'],
+    ['Tell Falcon to make a flyer with a map in it.', 'Make a flyer with a map in it.'], ['Tell Falcon to rename flyer page so people find it.', 'Rename flyer page so people find it.'], ['Bảo Falcon sửa tờ rơi vì nó sai.', 'Sửa tờ rơi vì nó sai.'],
+    ['Tell Falcon to proofread the flyer before printing it.', 'Proofread the flyer before printing it.'], ['Tell Falcon to make a page with photos in it.', 'Make a page with photos in it.'], ['Bảo Falcon kiểm tra tờ rơi trước khi in nó.', 'Kiểm tra tờ rơi trước khi in nó.'],
+    ['The flyer is too dark. Tell Falcon to fix it.', 'Fix it.'], ['I want a flyer for the fair, so have Falcon draw it.', 'Draw it.'], ['Tờ rơi tối quá. Bảo Falcon sửa nó đi.', 'Sửa nó đi.'], ['Tell Falcon to put the street name on the flyer. Draw a tree next to that.', 'Put the street name on the flyer. Draw a tree next to that.'],
+    ['Tell Falcon to draw a tree on the flyer with a bench under it.', 'Draw a tree on the flyer with a bench under it.'], ['Tell Falcon to scan the flyer and print it.', 'Scan the flyer and print it.'],
+    ['Bảo Falcon ghi tên đường lên tờ rơi. Vẽ cái cây cạnh nó.', 'Ghi tên đường lên tờ rơi. Vẽ cái cây cạnh nó.'], ['Bảo Falcon quét tờ rơi rồi in nó.', 'Quét tờ rơi rồi in nó.'],
+  ])('"%s" names the thing itself: "%s" goes just so', async (words, message) => {
+    const isVi = /[ạ-ỹ]/u.test(words)
+    says = isVi ? 'Thứ năm nhiều nhất, 41 đơn.' : 'Thursday has the most, with 41 orders.'; await say(isVi ? 'Ngày nào nhiều đơn nhất?' : 'Which day has the most orders?')
+    says = 'Okay.'; order = message; const heard = await say(words)
+    expect(sent()).toEqual([`Falcon: ${message}`]); expect(devices.sends[0]!.text).not.toContain('41'); expect(heard).not.toMatch(/with “|kèm “/u)
+  })
+  it.each([
+    ['When did I last write to Harbor?', 'Your last message to Harbor was at nine, about the boat list.', 'Tell Falcon to add that.', 'Add that.'], ['What is Harbor doing?', 'It counts the boats.', 'Tell Falcon to add that.', 'Add that.'],
+    ['Harbor đang làm gì?', 'Harbor đang đếm thuyền.', 'Bảo Falcon thêm cái đó vào.', 'Thêm cái đó vào.'],
+  ])('"%s" "%s" is of another agent: nothing of it goes with "%s"', async (asks, told, words, message) => {
+    says = told; await say(asks); says = 'Okay.'; order = message; await say(words)
+    expect(sent()).toEqual([`Falcon: ${message}`]); expect(devices.sends[0]!.text).not.toMatch(/boat|thuyền/u)
+  })
+  it('another agent was told of the thing in the same breath: it is of that', async () => {
+    says = 'Thursday has the most, with 41 orders.'; await say('Which day has the most orders?'); says = 'Okay.'; order = 'x'
+    const was = delivery.tell; delivery.tell = async (turn) => { const words = turn!.heard; await was(turn, { agents: ['Harbor'], message: 'Make a flyer.', words }); return await was(turn, { agents: ['Falcon'], message: 'Print it.', words }) }
+    try { await say('Tell Harbor to make a flyer, and Falcon to print it.') } finally { delivery.tell = was }
+    expect(devices.sends.map(({ text }) => text).join(' ')).not.toContain('41')
+  })
+  it.each([['When does the fair open?', 'Nobody has said when the fair opens.', 'Tell Falcon to add that.', 'Add that.'], ['Mấy giờ mở cửa?', 'Chưa ai nói mấy giờ mở cửa.', 'Bảo Falcon thêm cái đó vào.', 'Thêm cái đó vào.']])('"%s" "%s" told them nothing, and nothing goes along with "%s"', async (asks, told, words, message) => {
+    says = told; await say(asks); says = 'Okay.'; order = message; await say(words)
+    expect(sent().filter((one) => /About|Về/u.test(one))).toEqual([])
+  })
+  it('the model sends the second sentence by itself: that names nothing of the talk either', async () => {
+    says = 'Thursday has the most, with 41 orders.'; await say('Which day has the most orders?'); says = 'Okay.'; order = 'x'
+    const was = delivery.tell; delivery.tell = async (turn) => { const words = turn!.heard; await was(turn, { agents: ['Falcon'], message: 'Put the street name on the flyer.', words }); return await was(turn, { agents: ['Falcon'], message: 'Draw a tree beside it.', words }) }
+    try { await say('Tell Falcon to put the street name on the flyer. Draw a tree beside it.') } finally { delivery.tell = was }
+    expect(sent()).toEqual(['Falcon: Put the street name on the flyer.', 'Falcon: Draw a tree beside it.'])
+  })
+  it.each([
+    ['Tell Falcon to go ahead and add that.', 'Go ahead and add that.'], ['Wow, that is a lot for a Thursday. Tell Falcon to add that.', 'Add that.'], ['On the flyer page, have Falcon add that.', 'On the flyer page, add that.'],
+    ['Tell Falcon to put my name on it.', 'Put my name on it.'], ['Tell Falcon to add the date to it.', 'Add the date to it.'], ['Tell Falcon to start with that.', 'Start with that.'],
+    ['Tell Falcon to open the flyer page and add that.', 'Open the flyer page and add that.'], ['If Anna agrees, have Falcon add it.', 'If Anna agrees, add it.'], ["That's good news. Tell Falcon to put it on the page.", 'Put it on the page.'], ['Interesting, I did not expect so many. Tell Falcon to put it on the page.', 'Put it on the page.'], ['Bảo Falcon ghi tên anh lên đó, với cả cái đó nữa.', 'Ghi cái đó.'],
+  ])('"%s" does not say what it is: "%s" goes with what was told', async (words, message) => {
+    const isVi = /[ạ-ỹ]/u.test(words)
+    says = isVi ? 'Thứ năm nhiều nhất, 41 đơn.' : 'Thursday has the most, with 41 orders.'; await say(isVi ? 'Ngày nào nhiều đơn nhất?' : 'Which day has the most orders?')
+    says = 'Okay.'; order = message; const heard = await say(words)
+    expect(sent()[0]).toMatch(isVi ? /^Falcon: Về "Thứ năm/u : /^Falcon: About "Thursday/u); expect(heard).toContain('41')
+  })
+  it.each<[string, Array<[string, string]>, string]>([
+    ['Tell Falcon and Harbor to add that.', [['Falcon,Harbor', 'Add that.']], 'Told Falcon and Harbor: add that, with “Thursday has the most, with 41 orders”.'],
+    ['Tell Falcon to add that, and Harbor to put it on the page.', [['Falcon', 'Add that.'], ['Harbor', 'Put it on the page.']], 'Told Falcon: add that, with “Thursday has the most, with 41 orders”. Told Harbor: put it on the page, with “Thursday has the most, with 41 orders”.'],
+  ])('"%s": of each they hear what went along, once', async (words, tells, hears) => {
+    says = 'Thursday has the most, with 41 orders.'; await say('Which day has the most orders?'); says = 'Okay.'; order = 'x'
+    const was = delivery.tell; delivery.tell = async (turn) => { let last: Awaited<ReturnType<typeof was>> | undefined; for (const [to, message] of tells) last = await was(turn, { agents: to.split(','), message, words }); return last! }
+    try { expect(await say(words)).toBe(hears) } finally { delivery.tell = was }
+  })
+  it.each<[string, string, string, 'en' | 'vi', boolean, string]>([
+    ['Sent to Docs and Site!', 'Friday is full.', 'of a line without the order', 'en', true, 'Sent to Docs and Site! With “Friday is full”.'], ['Gửi cho Docs rồi nhé!', 'Thứ sáu kín chỗ.', 'in Vietnamese', 'vi', true, 'Gửi cho Docs rồi nhé! Kèm “Thứ sáu kín chỗ”.'],
+    ['Sent to Docs.', 'Friday is full.', 'of what cannot be said aloud', 'en', false, 'Sent to Docs. With what I had just said.'],
+  ])('"%s", with "%s", %s', (line, along, _, tongue, isAloud, is) => { expect(alongSaid(line, along, tongue, { isOrder: false, isAloud })).toBe(is) })
+  it('and of a long one they hear that it went along', async () => {
+    says = 'Thursday has the most orders, Friday has nearly as many, and on Monday there were none at all before noon.'; await say('Which day has the most orders?'); says = 'Okay.'; order = 'Add that.'
+    expect(await say('Tell Falcon to add that.')).toBe('Told Falcon: add that, with what I had just said.')
   })
   it.each([
     ['Add that.', 'Which one do you mean?', 'a question tells nothing'], ['Add that.', 'Okay.', 'nor does a nod'], ['Add that.', '', 'nor nothing'],
@@ -432,8 +496,8 @@ describe('an order that only points goes with what Chief had just told them', ()
   ])('"%s" behind "%s" goes as it is: %s', (words, before) => { expect(withWhatBefore(words, before)).toBe(words) })
   // "How much is a ticket for a child?", "Five euros.", "Have Tickets make it six.": Tickets got "Make it six." and no word of what, 2 of 3 (2027-01-01).
   it.each([
-    ['How much is a ticket for a child?', '[calm] Five euros.', 'Have Falcon make it six.', 'Make it six.', 'Told Falcon: make it six.'],
-    ['What colour are the doors?', 'The doors are dark green. Want to hear more?', 'Tell Falcon to use the same green.', 'Use the same green.', 'Told Falcon: use the same green.'],
+    ['How much is a ticket for a child?', '[calm] Five euros.', 'Have Falcon make it six.', 'Make it six.', 'Told Falcon: make it six, with “Five euros”.'],
+    ['What colour are the doors?', 'The doors are dark green. Want to hear more?', 'Tell Falcon to use the same green.', 'Use the same green.', 'Told Falcon: use the same green, with “The doors are dark green”.'],
     ['Vé trẻ em bao nhiêu?', 'Năm đồng.', 'Bảo Falcon để nó sáu đồng.', 'Để nó sáu đồng.', undefined],
   ])('"%s" "%s" "%s": what was said just before stands below it', async (asks, told, words, message, hears) => {
     says = told; await say(asks)
@@ -461,7 +525,7 @@ describe('an order that only points goes with what Chief had just told them', ()
     try { await say('Tell Harbor to paint the doors green, and Falcon to use the same green.') } finally { delivery.tell = was }
     expect(sent()).toEqual(['Falcon: Use the same green as the doors.'])
   })
-  it.each([['The health check fails on port 80.', 'Fix it.'], ['The insurance page has two typos.', 'Fix them.'], ['Harbor found two broken links on the menu page.', 'Fix them.']])('"%s" is of the work, and goes along with "%s"', async (told, message) => {
+  it.each([['The health check fails on port 80.', 'Fix it.'], ['The insurance page has two typos.', 'Fix them.'], ['There are two broken links on the menu page.', 'Fix them.']])('"%s" is of the work, and goes along with "%s"', async (told, message) => {
     says = told; await say('What is new?'); says = 'Okay.'; order = message; await say(`Tell Falcon to ${message.toLowerCase()}`)
     expect(devices.sends.at(-1)!.text).toContain(told.replace(/\.$/, ''))
   })

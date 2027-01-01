@@ -8,7 +8,7 @@ import { yesTo } from '../decide/yesTo.js'
 import type { About, ChiefAgent, Decision, Devices, Over, Reader, Trace } from '../types.js'
 import { aboutOf, askedDigest } from '../shared/saw.js'
 import { isIdea, isOpen } from './check.js'
-import { isUnnamed, justBefore, sameAs, takesOne, whichThingSaid, withWhatBefore, withWhatOf } from './thatOne.js'
+import { isUnnamed, justBefore, namesIt, sameAs, takesOne, whichThingSaid, withWhatBefore, withWhatOf } from './thatOne.js'
 import { ideaText, saysToIdea, sinceSaid } from './initiative.js'
 import { goesAhead } from './choice.js'
 import { withoutWish } from './confirmFirst.js'
@@ -545,7 +545,7 @@ const TO_ONE = /(?:^| )to (?:the )?(?:first|second|third|last|other|former|latte
 const JUST_HAD_MS = 2 * 60_000
 /** What goes to [agent], a half question of theirs with what it is of, and an order that only points with what Chief had just told them. Of a question before them only where it is that agent's own: nobody
  *  hears of another's. Who only said yes got it as Chief had put it. */
-function ofIts({ asked, heard, before, talk }: Turn, agent: string, text: string, agents: ChiefAgent[]): string {
+function ofIts({ asked, heard, before, talk, sent }: Turn, agent: string, text: string, agents: ChiefAgent[]): string {
   const [first = '', ...more] = text.split('\n\n'), isOwn = asked && !isIdea(asked) && isOpen(asked) && [asked, ...asked.also ?? []].some((one) => one.agent === agent)
   if (isOwn) return first.endsWith('?') && sentences(first).length === 1 ? [withWhatOf(first, asked), ...more].join('\n\n') : text
   const last = talk?.at(-1), has = last?.sent?.some((one) => one.agent === agent), isNew = last?.t !== undefined && Date.now() - Date.parse(last.t) < JUST_HAD_MS
@@ -555,11 +555,12 @@ function ofIts({ asked, heard, before, talk }: Turn, agent: string, text: string
   const same = sameAs(first, beside.length || !isNew ? beside : (last?.sent ?? []).flatMap(({ agent: id, ok, went }) => (ok && went && id !== agent ? [{ name: nameOf(id), words: went }] : [])))
   if (same) return [first, same, ...more].join('\n\n')
   // What is of themselves is no agent's: "Your blood test is fine." went along with "Fix it." (2027-01-01). "Falcon changed the loan page." is this one's own.
-  const were = [last?.heard, last?.said, before].filter(Boolean).join(' '), isNamedIn = (words: string, isThis: boolean): boolean => mentioned(agents, words).some((one) => one.score >= NAMED && (one.agent.id === agent) === isThis)
+  const were = [last?.heard, last?.said, before].filter(Boolean).join(' '), isNamedIn = (words: string, isThis: boolean): boolean => mentioned(agents, words, () => true).some((one) => one.score >= NAMED && (one.agent.id === agent) === isThis)
   if (has || (isOfThemselves(were) && !isNamedIn(were, true))) return text
-  const goes = last?.sent?.length ? first : withWhatBefore(first, before)
   // What was asked of another agent is none of this one's. An order of theirs to that one they name themselves: "the same green".
   const isOfOther = last !== undefined && !isOrder(last.heard) && isNamedIn(`${last.heard} ${last.said}`, false)
+  // The second sentence of theirs to it in the same breath is of the first.
+  const goes = last?.sent?.length || isOfOther || isNamedIn(before, false) || namesIt(first, heard, before) || sent.some((one) => one.agent === agent) ? first : withWhatBefore(first, before)
   const what = goes === first && isNew && !isOfOther ? justBefore(first, last) : undefined
   return [goes, ...(what ? [what] : []), ...more].join('\n\n')
 }

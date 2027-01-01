@@ -5,7 +5,7 @@
  */
 import { namesTwoWays, withDigits } from './sound.js'
 import { isOfThemselves } from './quickOne.js'
-import { bareOption, INSIDE, sentences } from './speech.js'
+import { bareOption, INSIDE, saysUntold, sentences } from './speech.js'
 import { hasAll } from './second.js'
 import { asksWhy, content, isOrder, isQuestion, isYesOrNo, plain, shares, tongueOf, within, type Tongue } from './heard.js'
 import type { Decision } from '../types.js'
@@ -210,13 +210,33 @@ export function whichThingSaid(order: string): string {
 }
 /** So many letters of what Chief said go with it, the last of them. */
 const TOLD_LETTERS = 240
-/** What Chief had told them in [before]: what it asked is none of it, nor is a nod. */
+/** What Chief had told them in [before]: what it asked is none of it, nor is a nod, or that nobody has said it. */
 function toldLast(before: string): string {
-  const told = sentences(before.replace(/\[\w+\]\s*/gu, '')).filter((one) => !one.endsWith('?') && content(one).length > 1)
+  const told = sentences(before.replace(/\[\w+\]\s*/gu, '')).filter((one) => !one.endsWith('?') && content(one).length > 1 && !saysUntold(one, []))
   while (told.join(' ').length > TOLD_LETTERS) told.shift()
   return told.join(' ').replace(/["“”]/gu, "'")
 }
 const whatBefore = (order: string, before: string): string => { const told = toldLast(before); return told && `${tongueOf(order) === 'vi' ? 'Về' : 'About'} "${told}": ` }
+/** Where another part of what they say begins: "a flyer | with a map in it", "rename the page | so people find it". "Start with that" is one. */
+const PARTS = /(?<=[.!?…,;])\s+|\s+(?=(?:and|but|then|so|because|since|until|when|if|while|before|after|và|nhưng|rồi|vì|để|nên|trước khi|sau khi|with(?:out)?(?! (?:it|them|that|this|these|those)(?![\p{L}\p{N}])))\s)/iu
+/** It says nothing of what "it" is: "go ahead and add that", "on the menu page, add that", "if Anna agrees, add it", "that's good news, so add it". */
+const NO_THING = /^(?:(?:go ahead|go on)$|(?:on|in|at|for|from|under|if|when|once|trên|trong|ở|cho|với|nếu|khi) |(?:(?:wow|oh|okay|yes|well|so|and) )*(?:it|that|this|those|they|nó|cái đó) )/u
+/** What its "it" is stands in their own words before it: "Put the street name on the flyer. Draw a tree beside it." went behind what Chief had last said, which was of another agent (2027-01-01). "That" is of what Chief
+ *  told, but behind a whole sentence of theirs. [heard]: all that they said, also to Chief or another agent, "The flyer is too dark. Tell Falcon to fix it."; what shares a word with [before] only remarks on that. */
+export function namesIt(order: string, heard: string, before: string): boolean {
+  const earlierIn = (text: string): { earlier: string[]; what: string } | undefined => {
+    const parts = text.split(PARTS), at = parts.findIndex((one) => POINTED.test(plain(one)))
+    return at < 0 ? undefined : { earlier: parts.slice(0, at), what: POINTED.exec(plain(parts[at]!))![0].trim() }
+  }
+  const its = earlierIn(order)
+  if (!its) return false
+  const isIt = /^(?:it|them|nó|chúng)$/u.test(its.what), own = isIt ? its.earlier : its.earlier.slice(0, its.earlier.findLastIndex((one) => /[.!?…]$/u.test(one)) + 1)
+  if (content(own.map(plain).filter((one) => !NO_THING.test(one)).join(' ')).length > 1) return true
+  return isIt && (earlierIn(heard)?.earlier ?? []).some((one) => {
+    const said = plain(one).replace(/^(?:bảo|nhắn|nhờ|kêu|nói với) \S+ ?/u, '')
+    return !NO_THING.test(said) && !shares(said, before) && (tongueOf(one) === 'vi' ? content(said).length > 1 : /(?:^| )(?:a|an|the|my|our|your|his|her|their) \S/u.test(said))
+  })
+}
 /** An order that only points, with what Chief had just told them. Docs got "Add that.", and nobody there knew of what (2027-01-01). */
 export const withWhatBefore = (order: string, before: string): string => {
   const what = POINTED.test(plain(order)) && !isQuestion(order) ? whatBefore(order, before) : ''
@@ -226,6 +246,12 @@ export const withWhatBefore = (order: string, before: string): string => {
 export const withoutWhatBefore = (went: string, before: string): string => {
   const what = whatBefore(went, before)
   return what && went.startsWith(what) ? went.slice(what.length).replace(/^\p{Ll}/u, (first) => first.toUpperCase()) : went
+}
+
+/** What of the talk went along with an order that only points, in [text] as it went: they hear that too, as they had not said it. */
+export function wentAlong(text: string, before: string): string | undefined {
+  const [first = ''] = text.split('\n'), what = whatBefore(first, before)
+  return what && first.startsWith(what) ? toldLast(before) : new RegExp(`\\n\\n(?:${JUST_BEFORE}[^"]*" It said: |${SAME_AS}[^"\\n]*: )"([^"]*)"`, 'u').exec(text)?.[1]
 }
 
 /** It points at a thing and does not say which, wherever that stands: "Make it six.", "Use the same green.". "Take the old menu and delete it." has named it. */
