@@ -176,6 +176,59 @@ describe('the answer to what Chief asked for them', () => {
     talk.line({ touch: 'talk' }); says = 'I do not know.'
     expect(await say('What did Falcon say?')).toContain('40 pages')
   })
+  // They wanted Chief to hold its tongue, and the agent was told to stop (2027-01-02).
+  const BARE = ['Stop.', 'Okay, stop.', 'No, stop.', 'Stop now.', 'Wait.', 'Enough.', "That's enough.", 'Dừng.'], OF_IT = ['Stop it.', 'Stop that.']
+  it.each([0, 600, 1_700].flatMap((ms) => [...BARE, ...OF_IT].map((words) => [words, ms] as const)))('"%s" %d ms into it is for Chief: no agent gets anything of it, and no model is asked', async (words, ms) => {
+    await cutAfter(ms); const sent = devices.sends.length, asked = given.length
+    const from = devices.clips.length
+    await say(words); await pass(3_000)
+    expect([devices.sends.length, given.length]).toEqual([sent, asked])
+    expect(clips(from)).not.toContain('Stop Falcon')
+  })
+  it.each(BARE)('"%s" right behind it is too', async (words) => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    talk.line({ speaking: true }); answers(ROWS[0].answer); await pass(4_000); await heardAll(); await pass(1_000)
+    const sent = devices.sends.length, asked = given.length, from = devices.clips.length
+    await say(words); await pass(3_000)
+    expect([devices.sends.length, given.length]).toEqual([sent, asked])
+    expect(clips(from)).not.toContain('Stop Falcon')
+  })
+  it.each([0, 600].flatMap((cut) => ['Stop.', 'Okay, stop.', 'No, stop.', ...(cut ? ['Stop that.'] : [])].map((words) => [words, cut] as const)))('"%s" to "Told Falcon: …" (cut after %d ms, 0: heard) asks whether Falcon is to stop, and stops nobody', async (words, cut) => {
+    const message = 'Print the map.', order = 'Tell Falcon to print the map.'
+    says = ''; does = async () => { await delivery.tell(talk.turn()!, { agents: ['Falcon'], message, words: order }) }
+    await say(order)
+    if (cut) { const { id } = devices.clips.at(-1)!; talk.line({ speaks: { id, voice: 1, began: 1 } }); await pass(cut); talk.line({ said: { id, ok: false } }) } else { await heardAll(); await pass(1_000) }
+    expect(await say(words)).toBe('Stop Falcon?')
+    expect(devices.sends).toHaveLength(1)
+    await heardAll(); await say('Yes.')
+    expect(devices.sends).toHaveLength(2)
+  })
+  it('"Wait." to an answer is for Chief too', async () => {
+    says = 'Harbor is fine.'; await say('How is Harbor?'); await heardAll()
+    const from = devices.clips.length, asked = given.length
+    await say('Wait.'); await pass(3_000)
+    expect([clips(from), given.length]).toEqual(['', asked])
+  })
+  it.each([['Stop.', 1], ['Okay, stop.', 1], ['Yes, stop.', 1], ['Please stop.', 1], ['I said stop.', 1], ['Stop it.', 1], ['Stop it now.', 1], ['Stop Falcon.', 1], ['Dừng.', 1], ['Yes.', 1], ['No.', 0], ["No, don't stop.", 0], ['Wait.', 0], ['Stop Harbor.', 0]] as const)('"%s" to "Stop Falcon?": %d told to stop', async (words, n) => {
+    const order = 'Tell Falcon to print the map.'
+    says = ''; does = async () => { await delivery.tell(talk.turn()!, { agents: ['Falcon'], message: 'Print the map.', words: order }) }
+    await say(order); await heardAll(); await pass(1_000)
+    expect(await say('Stop.')).toBe('Stop Falcon?')
+    does = undefined; await heardAll(); await say(words)
+    expect(devices.sends.slice(1).map(({ text }) => /stop that/.test(text))).toEqual(Array(n).fill(true))
+  })
+  it('"Wait." long after is no more to what Chief had said', async () => {
+    says = 'Harbor is fine.'; await say('How is Harbor?'); await heardAll(); await pass(20_000)
+    const asked = given.length
+    await say('Wait.'); await pass(3_000)
+    expect(given.length).toBe(asked + 1)
+  })
+  it('and "Stop that." behind it stops Falcon at once', async () => {
+    const order = 'Tell Falcon to print the map.'
+    says = ''; does = async () => { await delivery.tell(talk.turn()!, { agents: ['Falcon'], message: 'Print the map.', words: order }) }
+    await say(order); await heardAll(); await pass(1_000)
+    expect(await say('Stop that.')).toMatch(/I told Falcon to stop\.$/)
+  })
   it.each(['Mm.', 'And then', 'Hold on.'])('and never on top of what they say next: "%s"', async (words) => {
     await asks(ROWS[0].question, ROWS[0].first); await heardAll()
     talk.line({ speaking: true }); answers(ROWS[0].answer); await pass(4_000)

@@ -524,6 +524,10 @@ export interface State {
   speaking?: { release: () => void; late: NodeJS.Timeout; still: NodeJS.Timeout; isStill?: true }
   /** When a clip of Chief's last came to its end. */
   saidAt?: number
+  /** When the first sound of a clip was last with the Pro. */
+  soundAt?: number
+  /** What Chief said last, once that is over: news, and cut by them. */
+  saidLast?: { at: number; isNews?: true; isCut: boolean }
   /** Told as they are through, or had said nothing: what came of an order waits for that (says.ts). */
   isThrough?: (() => void) | undefined
   /** They paused in what they say, and it was no lamp, no other Chief and nobody far off. */

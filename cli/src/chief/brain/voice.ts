@@ -20,6 +20,8 @@ export interface Clip {
   isWhole: boolean
   /** Its first sound is with the Pro: before that nobody heard any of it. */
   hasSound?: true
+  /** It tells something that nobody had asked for just then. */
+  readonly isNews?: true
   /** Resolves once it was heard to its end, or is over. */
   readonly ended: Promise<void>
 }
@@ -85,7 +87,7 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
         const step = trace({ kind: 'said', title: `Said: ${felt.text}`, in: felt.text, from, ...(decision && { decision }), ...(lines.length && { code: lines }) })
         let end = (): void => {}
         const ended = new Promise<void>((done) => { end = done })
-        one = { clip: { id: number, step, text: words, isOver: false, isWhole: false, ended }, at: Date.now(), code: lines, answers, taken: Promise.resolve(true), end, felt: felt.text }
+        one = { clip: { id: number, step, text: words, isOver: false, isWhole: false, ...(isNews && { isNews }), ended }, at: Date.now(), code: lines, answers, taken: Promise.resolve(true), end, felt: felt.text }
         going.set(number, one)
       } else {
         one.clip.text = [one.clip.text, words].filter(Boolean).join(' ')

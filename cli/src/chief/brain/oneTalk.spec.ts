@@ -6666,6 +6666,16 @@ describe('a recording that was answered is not answered again', () => {
     expect(await apart('Tell Site to run the tests.', 'No, stop.', 15_000)).toMatch(/Stop Site\?$/)
     expect(went()).toHaveLength(1)
   })
+  it.each(['Yes.', 'Stop.', 'Okay, stop.', 'Stop it.', 'Stop Site.'])('"%s" to "Stop Site?" that the judge takes for the room\'s is asked again, and is no "Nothing sent."', async (then) => {
+    let odds: number | undefined
+    await talk.close(); whom = async () => odds as number; await start()
+    await apart('Tell Site to run the tests.', 'No, stop.', 15_000)
+    expect(devices.clips.at(-1)!.text).toMatch(/Stop Site\?$/)
+    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } }); odds = -3; const from = devices.clips.length
+    talk.line({ heard: { id: 'r3', text: then, ms: 300 } }); await pass(6_000)
+    expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).toMatch(/Stop Site\?$/)
+    expect(went()).toHaveLength(1)
+  })
   it.each([-3.7, undefined].flatMap((odds) => ['No, stop.', "Stop, don't do that."].map((then) => [odds, then] as const)))('alone, right behind their order, it needs no judge, who takes a bare stop for the room\'s: %s, "%s"', async (odds, then) => {
     let n = 0
     await talk.close(); whom = async () => (n++ ? odds : 6) as number; await start()

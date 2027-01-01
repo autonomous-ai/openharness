@@ -2164,7 +2164,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           if (line.said.ok && newest) newest.isHeard = true
           if (line.said.ok) endedAt = talk.saidAt = talk.now()
         }
+        if ('speaks' in line) talk.soundAt = talk.now()
         const over = talk.voice.line(line)
+        if (over) talk.saidLast = { at: talk.now(), ...(over.clip.isNews && { isNews: true }), isCut: over.heard !== Infinity }
         if (over?.heard === Infinity) { talk.heardWhole(over.clip.text); talk.saidWhole(talk.feelings.words(over.clip.text)) }
         else if (over) {
           if (!talk.dropped(over.clip, over.heard)) talk.cutOff(over.clip, over.heard)
