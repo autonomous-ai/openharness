@@ -571,6 +571,8 @@ export function arrivedSaid(last: { who: string[]; how: 'has' | 'held' | 'asks' 
   return sendingSaid(({ has: 'gone', held: 'busy', asks: 'waits', not: 'failed', unknown: 'unknown' } as const)[last.how], last.who, tongue, { isAsked: true })
 }
 
+/** "Ask Garden what the map costs": it is asked that, and not "to what the map costs". */
+export const ASKS_IT = /^(?:what|how|why|when|where|who|whom|whose|which|whether|if)(?= )/iu
 /** Up to twelve in words. */
 const SMALL = { en: ' one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' '), vi: ' một hai ba bốn năm sáu bảy tám chín'.split(' ') }
 /** Numbers in words, up to as many as wait at most: a figure before a full stop reads as the number of a list, and is dropped. */

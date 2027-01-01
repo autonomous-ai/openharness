@@ -28,7 +28,7 @@ import { STANDS } from '../refused.js'
 import { narrows, waitsForLook, wantsAll, whoLooked } from '../narrows.js'
 import { askedIn, asksNow, asTold, isRemark, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingIn, lastingOf } from '../lasting.js'
-import { askedLeft, eachAsked, eachIn, eachSaid, joined, orderedOf, owedOf, partsLeft, splitFor } from '../eachOwn.js'
+import { askedLeft, ownWordsFor, eachAsked, eachIn, eachSaid, joined, orderedOf, owedOf, partsLeft, splitFor } from '../eachOwn.js'
 import { goesToo, lostLimit } from '../lostLimit.js'
 import { justOf, saysIt, saysThem, talkOfWhom } from '../saidWhom.js'
 import { knowsIt } from '../lacksIt.js'
@@ -36,7 +36,7 @@ import { isUnnamed, offersBare, pointsAt, whichThingSaid } from '../thatOne.js'
 import { keepsNone, keptOf, namedOnly, whatStays } from '../someStay.js'
 import { behindOrder, lowered, REMOVES, staysOf, withLimit, saysWhatStays, behindAnswer, blindSaid, goesOf, goesSaid, hasAll, isHalfLimit, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, yesInItsWords, type Second, isOfDay, takesIt } from '../second.js'
 import { SessionFailed } from '../session.js'
-import { toDo, noThinkingSaid, asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, partOf, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, remindedOf, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid, saidBackTo, toWhomSaid } from '../speech.js'
+import { toDo, whatToDoSaid, noThinkingSaid, asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, partOf, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, remindedOf, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid, saidBackTo, toWhomSaid } from '../speech.js'
 import { asksOwnMind } from '../ownMind.js'
 import { unsaidOfIdea } from '../unsaid.js'
 import { BACK_LETTERS, heardFirst, inSay, TABLE_MS, type Talking, type Answering } from './talking.js'
@@ -352,7 +352,13 @@ export function openAsksBack(talk: Talking): AsksBack {
     const said = words.trim().replace(/[\s.!…]+$/u, ''), both = `${bareOption(option)}, ${said.replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase())}`
     return !isYesOrNo(option) && !hasAll(said, bareOption(option)) && back.toLowerCase().includes(both.toLowerCase()) ? both : undefined
   }
-  const secondOf: AsksBack['secondOf'] = (turn, { key: key__, agents, words: theirs, decision, option: option_, to, blind, instead }) => {
+  /** Whatever is read back, and whoever makes it: nothing in it calls another agent by name (eachOwn.ts ownWordsFor). What waited behind a yes had gone round that (2027-01-02). */
+  const secondOf: AsksBack['secondOf'] = (turn, second) => {
+    const words = second.decision !== undefined && second.option !== undefined ? second.words : ownWordsFor(talk.reader.agents(), second.words, second.agents)
+    if (words === undefined) return { text: whatToDoSaid(namesSaid(second.agents.map(talk.nameOf), talk.tongue), talk.tongue), stands: {} }
+    return readsBack(turn, words === second.words ? second : { ...second, words, key: keyOf(second.agents, words, second.decision) })
+  }
+  const readsBack: AsksBack['secondOf'] = (turn, { key: key__, agents, words: theirs, decision, option: option_, to, blind, instead }) => {
     const picked = decision === undefined || option_ === undefined ? undefined : talk.decisions.get(decision)?.options[option_], words__ = picked !== undefined && isMisheard(picked, theirs) ? bareOption(picked) : theirs
     // Their "Yes." was English, and what goes is not: one question is in one language, and that is the one of what goes.
     if (decision === undefined && wrongTongue(words__, 'en')) talk.tongue = 'vi'
@@ -696,7 +702,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     const isFirst = !turn.second && turn.earlier === undefined && decision === undefined
     if (isFirst) {
       const light = owedOf(talk.reader.agents(), said, talk.nameOf, [...second.agents, ...(turn.seconds?.all ?? []).flatMap((one) => one.agents), ...turn.sent.map(({ agent }) => agent)]).filter((one) => lastingOf(one.words) === undefined && one.agents.every((id) => orderedOf(talk.reader.agents(), said, id) === 'plain'))
-      const asks = askedLeft(talk.reader.agents(), said, [...second.agents, ...turn.sent.map(({ agent }) => agent)])
+      const asks = turn.answer ? [] : askedLeft(talk.reader.agents(), said, [...second.agents, ...turn.sent.map(({ agent }) => agent)]).filter((one) => !(turn.seconds?.all ?? []).some((its) => its.agents.some((id) => one.agents.includes(id)) && plain(its.words) !== plain(one.words)))
       if (asks.length || (light.length && (turn.sent.length || turn.seconds))) {
         await Promise.all([...light, ...asks].map((one) => talk.delivery.tell(turn, { agents: one.agents, message: one.words, words: said })))
       }
@@ -722,7 +728,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     const next = isFirst && (isOrder(said) || askedLeft(talk.reader.agents(), said, []).length) ? [...seconds, ...beside, ...partsLeft(talk.reader.agents(), said, [...had, ...beside.flatMap((one) => one.agents)])] : [...seconds, ...(turn.second?.next ?? [])]
     if (next.length && stands.second) stands.second.next = next
     // What is asked of them goes with their yes: a call of the model's that comes late sends none of it beside that. An everyday one that is asked about next may go with such a call (byCode.ts takes it out then).
-    turn.putTo = new Set([...(turn.putTo ?? []), ...all_.agents, ...next.filter((one) => lastingOf(one.words) !== undefined).flatMap((one) => one.agents)])
+    turn.putTo = new Set([...(turn.putTo ?? []), ...all_.agents, ...next.filter((one) => lastingOf(one.words) !== undefined || one.words.endsWith('?')).flatMap((one) => one.agents)])
     return talk.finish(turn, text, { ...stands, heardBySession: true })
   }
   /** An idea with a limit of theirs: the whole order, and the limit in it. */

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import { openDecisions, type Decisions } from './decisions.js'
-import { openDelivery, type Delivery } from './deliver.js'
+import { openDelivery, type Delivery, type Turn } from './deliver.js'
 import { openNotes } from './notes.js'
 import type { AskOptions, Calls } from './session.js'
 import { openTalk, type Talk } from './talk.js'
@@ -168,6 +168,28 @@ describe('named at the head of a sentence, with somebody in it who is called nea
     const all = [await say(`Garden, delete the old lists. Bakery, ${asks}`)]
     for (let n = 0; n < 3 && all.at(-1)!.endsWith('?'); n++) all.push(await say('Yes.'))
     expect([all, went()]).toEqual([all, [`bakery: ${what}`, 'garden: Delete the old lists.']])
+  })
+  const BESIDE: Array<[heard: string, garden: string, bakery: string, told: string]> = [
+    ['Garden, delete the old lists. Bakery, is the menu ready?', 'Delete the old lists.', 'Is the menu ready?', 'Is the menu ready?'], ['Bakery, is the menu ready? Garden, delete the old lists.', 'Delete the old lists.', 'Is the menu ready?', 'Is the menu ready?'],
+    ['Tell Garden to delete the old lists and ask Bakery how long it takes.', 'Delete the old lists.', 'How long it takes.', 'How long does it take?'], ['Ask Bakery how long it takes and tell Garden to delete the old lists.', 'Delete the old lists.', 'How long it takes.', 'How long does it take?'],
+    ['Tell Garden to delete the old lists. Ask Bakery how many pages there are.', 'Delete the old lists.', 'How many pages there are.', 'How many pages are there?'], ['Garden, delete the old lists. Ask Bakery when it opens.', 'Delete the old lists.', 'When it opens.', 'When do you open?'],
+    ['Hey Garden, delete the old lists. Hey Bakery, have you paid the baker?', 'Delete the old lists.', 'Have you paid the baker?', 'Have you paid the baker?'], ['Hey Garden, delete the old lists. Hey Bakery, how many muffins are left?', 'Delete the old lists.', 'How many muffins are left?', 'How many muffins are left?'],
+  ]
+  it.each(BESIDE.flatMap((one) => ['each', 'the first alone', 'the last alone', 'all of it to the last', 'each, and all of it to the last'].flatMap((how) => (['so', 'open', 'late', 'failed'] as const).map((is) => [one[0], how, is, one] as const))))('"%s", the model telling %s, a judge %s: each gets its own, once, whoever asks for it', async (heard, how, is, [, garden, bakery, asks]) => {
+    const one: Tell = ['garden', garden]
+    tells = how === 'all of it to the last' ? [['bakery', heard]] : how === 'each, and all of it to the last' ? [one, ['bakery', heard]] : MODEL[how]!([one, ['bakery', asks]]); judge = (message) => (message === garden ? 'so' : is)
+    const all = [await say(heard)]
+    for (let n = 0; n < 3 && all.at(-1)!.endsWith('?'); n++) all.push(await say('Yes.'))
+    const sent = went()
+    expect([all, sent]).toEqual([all, [sent[0] === `bakery: ${asks}` ? sent[0] : `bakery: ${bakery}`, `garden: ${garden}`]])
+    expect(all.join(' ')).not.toMatch(/\?\?|bakery:? (?:to )?(?:tell )?garden/iu)
+  })
+  it('nor by any other way to send: what is its own goes, and where that cannot be told nothing does', async () => {
+    const [garden, bakery] = reader.agents().filter(({ state }) => state !== 'gone').map(({ id }) => id) as [string, string], turn = (): Turn => ({ id: 't', heard: 'Yes.', since: 0, sent: [], done: new Map(), signal: new AbortController().signal }) as unknown as Turn
+    await delivery.takeBack(turn(), [bakery], 'Tell Garden to delete the old lists and ask Bakery how long it takes.')
+    await delivery.takeBack(turn(), [bakery], 'Garden, delete the old lists.')
+    await delivery.takeBack(turn(), [garden], 'Ask Bakery for the list and print it.')
+    expect(went()).toEqual(['bakery: How long it takes.', 'garden: Ask Bakery for the list and print it.'])
   })
   it('one of two gets it, where it calls the other', async () => {
     tells = [['garden,bakery', 'Garden, ask Bakery for the list and print it.']]

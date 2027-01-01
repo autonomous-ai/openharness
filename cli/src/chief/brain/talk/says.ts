@@ -25,10 +25,10 @@ import { asksToWeigh, asksTheQuestion, within, asksOfAll, asksWhatFirst, asksFac
 import { enoughUntil, putOffBefore } from '../opening.js'
 import { isOfTheYes, isToOther, takesYesBack, toldTo, whomTold } from '../other.js'
 import { narrows } from '../narrows.js'
-import { behindAnswer, insteadSaid, inside, isMore, limitsIt as limitsYes } from '../second.js'
+import { behindAnswer, insteadSaid, inside, keyOf, isMore, limitsIt as limitsYes } from '../second.js'
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
 import { tellsWhatWent, wentTo } from '../trueWords.js'
-import { callsAnother, splitFor } from '../eachOwn.js'
+import { ownWordsFor } from '../eachOwn.js'
 import { isOfLast, isUnnamed, wentAlong, whichThingSaid, withoutWhatBefore, withoutWhatOf } from '../thatOne.js'
 import { asksWhatWaits, leftSaid, thoseSaid } from '../picking.js'
 import { bringsUp, nearTo } from '../near.js'
@@ -709,11 +709,12 @@ export function openSays(talk: Talking): Says {
     // Nor is an order offered to one that calls another by its name: a yes had sent it all of that (2027-01-02).
     const made = mark && mark !== 'broken' ? mark : undefined, offered = made && talk.reader.agents().find(({ id, name }) => [talk.nameOf(id), name].some((one) => plain(one) === plain(made.to)))
     const goesTo = stands.offer ? { agents: [stands.offer.agent], words: stands.offer.words } : stands.crowd ? { agents: stands.crowd.agents, words: stands.crowd.message } : offered && { agents: [offered.id], words: made!.words }
-    if (goesTo && stands.offer?.decision === undefined && !splitFor(talk.reader.agents(), goesTo.words, goesTo.agents) && callsAnother(talk.reader.agents(), goesTo.words, goesTo.agents)) {
-      turn.code.push('what would be read back has an order for another agent in it: they are asked what this one is to do')
-      const { offer: _, crowd: __, second: ___, ...rest } = stands
-      said_ = [...besideAsk(said_, goesTo.agents), whatToDoSaid(namesSaid(goesTo.agents.map(talk.nameOf), talk.tongue), talk.tongue)].join(' ')
-      stands = rest
+    const own = goesTo && ownWordsFor(talk.reader.agents(), goesTo.words, goesTo.agents)
+    if (goesTo && own !== goesTo.words) {
+      turn.code.push('what would be read back has an order for another agent in it: it is asked for what is its own, or they are asked what that is')
+      const { offer, crowd: _, second: __, ...rest } = stands, back = own === undefined ? { text: whatToDoSaid(namesSaid(goesTo.agents.map(talk.nameOf), talk.tongue), talk.tongue), stands: {} } : talk.secondOf(turn, { key: keyOf(goesTo.agents, own, offer?.decision), agents: goesTo.agents, words: own, ...(offer?.decision !== undefined && { decision: offer.decision }) })
+      said_ = [...besideAsk(said_, goesTo.agents), back.text].join(' ')
+      stands = { ...rest, ...back.stands }
       isModels = false
       mark = undefined
     }
@@ -730,7 +731,11 @@ export function openSays(talk: Talking): Says {
       turn.answer = undefined
       const letters = (stands.second ? MOST_WHOLE : MOST_LETTERS) - said_.length - 1, its = letters > 0 ? few(await inQuick(turn, answer()), { ...FEW, letters, clip: letters }) : ''
       if (turn.spoken || turn.signal.aborted) return
-      if (its && its.length <= letters) said_ = `${its} ${said_}`
+      if (its && its.length <= letters) {
+        said_ = `${its} ${said_}`
+        // What Chief has answered itself is asked of nobody behind that.
+        if (stands.second?.next && !endsUntold(its, talk.reader.agents().map(({ id }) => talk.nameOf(id)))) stands.second.next = stands.second.next.filter((one) => !one.words.endsWith('?'))
+      }
     }
     const whole = mark && mark !== 'broken' ? talk.lostIn(turn, mark) : undefined
     if (whole) return await whole()

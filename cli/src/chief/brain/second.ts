@@ -9,7 +9,7 @@ import { lastingOf } from './lasting.js'
 import { ALL_OF_IT, otherThing } from './otherThing.js'
 import { namesTwoWays, startOf } from './sound.js'
 import { A_NUMBER } from './withChange.js'
-import { bareOption, INSIDE, MOST_LETTERS, MOST_WHOLE, ORDERS, sayable, sentences, SAID, sendingSaid, startsDoing, partOf, toDo } from './speech.js'
+import { ASKS_IT, bareOption, INSIDE, MOST_LETTERS, MOST_WHOLE, ORDERS, sayable, sentences, SAID, sendingSaid, startsDoing, partOf, toDo } from './speech.js'
 
 /** What waits for that yes. [key]: just this, to just these. */
 export interface Second { key: string; agents: string[]; /** In their words, or Chief's own order. */ words: string; /** What code put into it, as the model had left it out (lostLimit.ts). */ left?: string; decision?: string; option?: number; /** Whom they gave an idea to. */ to?: string; /** The question of another that this one does it for: it is over once this has gone. */ instead?: string; /** Those of [agents] that say themselves that they cannot see what the yes is to. [isAll]: nothing else has to be said of it. */ blind?: { who: string[]; isAll: boolean }; }
@@ -336,6 +336,7 @@ function backSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue)
   }
   // What they want to know is asked, and nobody is asked "to" it: "When is the soup page ready?"
   if (!d && /\?\s*$/u.test(heard)) return tongue === 'vi' ? `Hỏi ${who}: ${inside(heard)}, đúng không?` : `Should I ask ${who}: ${inside(heard)}?`
+  if (!d && tongue === 'en' && ASKS_IT.test(heard)) return `Should I ask ${who} ${inside(heard)}?`
   if (!d && isSo(heard, who)) {
     // Its name keeps its capital at the beginning.
     const so = heard.startsWith(`${who} `) ? `${who}${inside(heard).slice(who.length)}` : inside(heard)

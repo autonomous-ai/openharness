@@ -1,7 +1,7 @@
 /** Several agents in one breath: whose words are whose (eachOwn.ts). Made-up sentences. */
 import { describe, expect, it } from 'vitest'
 import type { ChiefAgent } from '../types.js'
-import { callsAnother, eachAsked, eachIn, isAnothersToo, joined, partOfEach, splitFor, toThem } from './eachOwn.js'
+import { callsAnother, eachAsked, eachIn, isAnothersToo, joined, ownWordsFor, partOfEach, splitFor, toThem } from './eachOwn.js'
 import { partFor } from './saidWhom.js'
 import { FakeReader } from './testing/fakes.js'
 
@@ -164,6 +164,11 @@ describe('an order that calls another by its name', () => {
     'Garden is closed today.', 'Ask Garden for the list and print it.', 'Tell me what Garden said about the menu.', 'Garden, Bakery, stop the work.', 'Garden and Bakery, stop the work.', 'Send the menu to Dana, Garden and Harbor.', 'Print the menu. Garden has the map.', 'Garden test results are in.',
     'Garden, the new one, is closed.', 'Garden, next door, is closed today.', 'Garden, then Harbor.', 'Write "Garden, open the door." on the sign.', 'Print these: Garden, Harbor and Docs.', 'Pay the baker.', 'Bakery, print the menu for Garden.', 'Garden nghỉ rồi.', 'Hỏi Garden lấy danh sách.',
   ])('may be for Bakery: "%s"', (text) => { expect(callsAnother(agents, text, [bakery.id])).toBe(false) })
+  it.each<[string, string | undefined, string | undefined]>([
+    ['Tell Garden to delete the map and ask Bakery how long it takes.', 'Delete the map.', 'How long it takes.'], ['Garden, delete the map. Bakery, is the menu ready?', 'Delete the map.', 'Is the menu ready?'], ['Tell Garden to delete the map, and have Bakery print the menu.', 'Delete the map.', 'Print the menu.'],
+    ['Garden, delete the map.', 'Garden, delete the map.', undefined],
+    ...['Garden, print the list, then tell Bakery it is done.', 'Tell Garden to print the list and let Bakery know.', 'Tell Garden to print the map and ask Bakery for the list.', 'Garden, ask Bakery how long it takes and print that.'].map((all): [string, string, undefined] => [all, all, undefined]),
+  ])('"%s": "%s" is for Garden, and "%s" for Bakery', (text, its, other) => { expect([ownWordsFor(agents, text, [garden.id]), ownWordsFor(agents, text, [bakery.id])]).toEqual([its, other]) })
 })
 describe('another is only spoken of: it is one order, and goes as it is', () => {
   it.each<[string, string]>([

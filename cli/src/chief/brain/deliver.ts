@@ -32,7 +32,7 @@ import { holdsBoth } from './withChange.js'
 import { righted } from './withChange.js'
 import { waitsInApp } from '../blocked.js'
 import { otherMeant } from './behindIt.js'
-import { askedLeft, callsAnother, eachAsked, eachIn, isAnothersToo, partOfEach, splitFor, toThem, notFor } from './eachOwn.js'
+import { askedLeft, callsAnother, ownWordsFor, eachAsked, eachIn, isAnothersToo, partOfEach, splitFor, toThem, notFor } from './eachOwn.js'
 import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, notItsAsker, saysIt, saysMany, saysThem } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
@@ -587,9 +587,17 @@ function ofIts(turn: Turn, agent: string, text: string, agents: ChiefAgent[]): s
 export function openDelivery({ reader, decisions, devices, trace = untraced, lasts, needs, picks, asWritten = (d) => d, fits = async () => 'so', settles = async () => 'send', isOpen: isOpenTo = async () => false }: { reader: Reader; decisions: Decisions; devices: Devices; trace?: Trace; /** A decision in its agent's own words, where [decisions] has it in the language they talk in (inTheirs.ts). */ asWritten?: (d: Decision) => Decision; /** Asked where the words of it say nothing. Without it, the words alone tell. */ lasts?: Lasts; /** Asked where they said more than the order. Without it, the agent reads all of it. */ needs?: Needs; /** Asked whether one that they name to "Which one?" is the one they pick. Without it, it is. */ picks?: Picks; /** Whether a message is what they want an agent to get now (fits.ts). Undefined: nobody could say. Left out, each is. */ fits?: (written: Written, signal: AbortSignal) => Promise<Fit | undefined>; /** Whether they want it told now (settled.ts). Left out, they always do. */ settles?: (wanting: Wanting, signal: AbortSignal) => Promise<Settled>; /** Whether they left it open which agent they mean (which.ts). Left out, they never do. */ isOpen?: (picked: Picked, signal: AbortSignal) => Promise<boolean> }): Delivery {
   const send = async (turn: Turn, agent: string, whole: string, { decision, about }: { decision?: string; about?: About } = {}): Promise<Sent> => {
     // "Tell Shop to use the blue cones.": Shop gets what it is to do, and not that somebody is to tell it so.
-    const name = reader.agent(agent)?.name, text = name === undefined ? whole : orderTo(whole, name)
+    const name = reader.agent(agent)?.name, text_ = name === undefined ? whole : orderTo(whole, name)
+    const [first = '', ...rest] = text_.split('\n\n'), own = about?.option ? first : ownWordsFor(reader.agents(), first, [agent]), text = own === undefined ? undefined : own === first ? [first, ...rest].join('\n\n') : own
     const who = handles(reader.agents()).get(agent) ?? 'an agent', since = Date.now()
-    const step = trace({ kind: 'sent', title: `Sending to ${who}`, from: [turn.step], agent, ...(decision && { decision }), in: text })
+    const step = trace({ kind: 'sent', title: `Sending to ${who}`, from: [turn.step], agent, ...(decision && { decision }), in: text_ })
+    // Whoever sends it: nobody gets an order that calls another by its name. What is its own in it goes, or nothing (2027-01-02).
+    if (text === undefined) {
+      const sent: Sent = { agent, text: text_, ...(decision && { decision }), ok: false }
+      trace({ kind: 'sent', title: `Nothing was sent to ${who}`, from: [step], agent, code: ['an order for another agent stood in it, and what is its own could not be told'] })
+      turn.sent.push(sent)
+      return sent
+    }
     // Listen will read these words as the person's own; they are, but not typed.
     for (const words of [text, ...(about?.option ? [about.option] : [])]) decisions.sending(agent, words)
     const machine = reader.agent(agent)?.machine
@@ -1488,6 +1496,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const isOffered = said.turn.isOffered === true
       // Whatever was made of it: nobody gets an order that calls another by its name. They are asked what this one is to do (talk/says.ts).
       if (!input.isById) {
+        input = { ...input, message: ownWordsFor(reader.agents(), input.message, whose) ?? input.message }
         const isOnes = (agent: ChiefAgent): boolean => !callsAnother(reader.agents(), input.message, [agent.id])
         if (!to.some(isOnes) && !resting.some(isOnes)) {
           said.turn.onSecond?.({ key: keyOf(whose, input.message), agents: whose, words: input.message })
