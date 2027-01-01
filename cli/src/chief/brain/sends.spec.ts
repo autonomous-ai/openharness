@@ -974,6 +974,14 @@ describe('words that were all doubted go to nobody before they were said back', 
     expect(await say('Docs')).toMatch(/\?$/)
     expect(devices.sends).toEqual([])
   })
+  it.each(['wait until tomorrow', 'delete the drafts'].flatMap((what) => [true, false].map((isDoubted) => [what, isDoubted] as const)))('and with the name said to "Which one, Site or Docs?" "%s" is read back whole, doubted: %s', async (what, isDoubted) => {
+    claims = 'Which one, Site or Docs?'
+    await (isDoubted ? doubt : say)(`tell them to ${what}`)
+    tries = async () => { await delivery.tell(talk.turn(), { agents: ['Docs'], message: `${what[0]!.toUpperCase()}${what.slice(1)}.`, words: talk.turn()!.heard }) }
+    const back = await say('Docs')
+    if (!isDoubted && what.startsWith('wait')) return expect(firsts()).toEqual(['Wait until tomorrow.'])
+    expect(back).toMatch(/\?$/); expect(devices.sends).toEqual([])
+  })
   it('the third time is counted in one talk', async () => {
     beta()
     await tap()

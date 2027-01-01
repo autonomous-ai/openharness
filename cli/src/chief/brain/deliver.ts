@@ -156,8 +156,6 @@ export interface Turn {
   isGuess?: true
   /** Those they said it is not for, as Chief asked "Garden?" of a name that nobody has. */
   notThem?: string[]
-  /** Whom they named, as they were asked who "it" is. */
-  named?: string
   /** The model was asked as they paused: whether it is the one that answers them. Until that is known what it wants done waits. */
   mayAct?: Promise<boolean>
   /** What was asked about each order that the model called, before it is known that they were through (`Delivery.ahead`). */
@@ -659,7 +657,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   }
   /** Where Chief had asked which one, they stand on that agent's question, or mean those just spoken of, nobody asks them which. */
   const isPointed = (turn: Turn, to: readonly string[]): boolean => {
-    if (turn.earlier !== undefined || (to.length === 1 && turn.named === to[0]) || (turn.asked !== undefined && to.includes(turn.asked.agent))) return true
+    if (turn.earlier !== undefined || (turn.asked !== undefined && to.includes(turn.asked.agent))) return true
     if (to.length === 1 && justOf(reader.agents(), { heard: turn.heard, ...talkOfWhom(turn) }) === to[0]) return true
     const them = themIn(reader.agents(), { heard: turn.heard, ...talkOfWhom(turn) })
     return to.length > 0 && to.every((id) => them.includes(id))

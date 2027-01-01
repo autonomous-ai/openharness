@@ -669,9 +669,9 @@ describe('"it" behind the question of one, once others came up', () => {
     reads = 0; expect(await say('Yes.')).toBe(back)
     expect(devices.sends.slice(from)).toEqual([])
     expect(decisions.get(d.id)!.how).toBeUndefined()
-    let told = ''; reads = undefined; model = async () => { told = talk.turn()?.heard ?? '' }
+    let told: unknown; reads = undefined; model = async () => { const turn = talk.turn(); told = [turn?.earlier, turn?.heard] }
     await say('Shop.')
-    expect(told).toBe(order.replace(/ (?:it|them|nó) /u, ' Shop '))
+    expect(told).toEqual([`${order} … Yes.`, 'Shop.'])
   })
   // The model's own question as well: "Yes." to it had sent the stop to both of them, or an answer to what was open before.
   it.each(['Which one, Shop or Garden?', 'Do you mean Shop or Garden?', 'Which one should stop, Shop or Garden?', 'Which one do you want to stop?'].flatMap((own) => [true, false].map((isOpen) => [own, isOpen] as const)))('and a yes to "%s" is to nothing, with a question open: %s', async (own, isOpen) => {
