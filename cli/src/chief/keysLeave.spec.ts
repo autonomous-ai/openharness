@@ -8,7 +8,7 @@ import { gunzipSync } from 'node:zlib'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { env } from '../config/env.js'
 import type { HistoryEvent } from '../agentClient/model.js'
-import type { Away } from './brain/away.js'
+import { openAway } from './brain/away.js'
 import { accessOf, openMindDoor, openTalkDoor, PASS } from './brain/door.js'
 import { isQuietOver } from './brain/quietOver.js'
 import { chancesOf, oddsOf, reason, type LookAccess } from './brain/reason.js'
@@ -100,7 +100,7 @@ const ROUTES: ReadonlyArray<readonly [route: string, send: (text: string) => Pro
   ]),
   ['one word, of the talk\'s model', (text) => word(wordly(), text)],
   ['how sure it is of one word', (text) => odds(wordly(), text)],
-  ['one word, of the second server', (text) => word({ ...wordly(), instead: { baseUrl: `${base}/ours`, model: 'ours', away: { is: () => true } as Away } }, text)],
+  ['one word, of the second server', (text) => word({ ...wordly(), baseUrl: 'http://127.0.0.1:1', instead: { baseUrl: `${base}/ours`, model: 'ours', away: openAway() } }, text)],
   ['one word, of our own model', (text) => word(accessOf(chosen(), 'think'), text)],
   ['one word, of a model of theirs', (text) => word(accessOf(theirs(), 'talk'), text)],
   ['a pick, by the model of their own calls', (text) => ownPick(call(text), [], async (_, body) => { got.push({ url: 'pick', body: JSON.stringify(body) }) })],
