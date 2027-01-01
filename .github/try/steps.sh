@@ -51,6 +51,11 @@ end_by "$before" quit
 echo "=== updated"; install "$address" "$version"; again "start-$version"
 "$L" key 18 cmd; sleep 2; see "$version-claude"; want "hello there" "the Claude Code agent is there"; lists "$version" Claude Opus
 "$L" key 19 cmd; sleep 2; see "$version-codex"; want "good day" "the Codex agent is there"; lists "$version" Codex gpt
+# Typed fast while the log is written: 20 sentences, and the log grows meanwhile.
+typed="$(for i in $(seq 101 120); do printf 'w%s the quick brown fox ' $i; done)end"; log="$(ls -t "$app_home"/.harness/logs/app-*.log | head -1)"; was="$(wc -l <"$log")"
+"$L" click 400 400; "$L" type "$typed"; sleep 3; see "$version-typed"; echo "log   lines while typing: $was to $(wc -l <"$log")"
+said="$(curl -s 127.0.0.1:19564/screens | tr -d ' \n│')"; grep -qF "$(tr -d ' ' <<<"$typed")" <<<"$said"; say $? "$version: ${#typed} letters typed into the agent, whole and in order"
+"$L" key 36; sleep 4; see "$version-sent"
 echo "=== new agents on $version"; plus; tap "What would you like to work on?"; "$L" type "a new one"; sleep 1; tap "New Harness"; sleep 10; see "$version-new-claude"; want "a new one" "a new Claude Code agent works"
 plus; pill 1; tap Codex; sleep 1; tap "What would you like to work on?"; "$L" type "one more"; sleep 1; tap "New Harness"; sleep 10; see "$version-new-codex"; want "one more" "a new Codex agent works"
 tabs="$(tabs)"; echo "note  the tabs: $tabs"

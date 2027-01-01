@@ -14,8 +14,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
-      ADDRESS: https://cdn.autonomous.ai/harness/desktop/1.5.9
-      VERSION: 1.5.9
+      ADDRESS: https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop-candidates/53071427656-1-2aa19b8060ecc7ae515efe693f3ef854
+      VERSION: 1.5.10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +29,7 @@ jobs:
           curl -fsS --retry 2 -o "$RUNNER_TEMP/tmux.json" https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/runtime/tmux/metadata.json
           python3 -I .github/try/tmux.py "$RUNNER_TEMP"
       - run: cd cli && npm ci --no-audit --no-fund
-      - run: bash .github/try/folder-mac.sh "$ADDRESS" "$VERSION" 1.5.8 "$RUNNER_TEMP/try/pictures"
+      - run: bash .github/try/folder-mac.sh "$ADDRESS" "$VERSION" 1.5.9 "$RUNNER_TEMP/try/pictures"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

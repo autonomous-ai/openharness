@@ -46,6 +46,7 @@ httpServer((q, r) => { const u = new URL(q.url!, 'http://x')
       for (const line of readFileSync(full, 'utf8').split('\n')) if (/"type":"(user|assistant)"/.test(line)) out.push(`${f.split('/').at(-1)!.slice(0, 8)} ${line.slice(-700)}`)
     }
     r.end(out.join('\n') || 'no conversation') }
+  else if (u.pathname === '/screens') void A.tmux.run('list-panes', '-a', '-F', '#{pane_id}').then(async (x) => { let all = ''; for (const one of x.trim().split('\n')) all += await A.tmux.run('capture-pane', '-p', '-J', '-S', '-200', '-t', one); r.end(all) }, (e) => r.end(String(e)))
   else if (u.pathname === '/panes') void (u.searchParams.get('m') === 'a' ? A : B).tmux.run('list-panes', '-a', '-F', '#{pane_current_path} #{pane_current_command}').then((x) => r.end(x), (e) => r.end(String(e))); else r.end('?') }).listen(19564, '127.0.0.1')
 process.on('SIGTERM', () => { void Promise.allSettled([A.close(), B.close(), C.close()]).then(async () => { front.close(); await backend.close(); off(); process.exit(0) }) })
 console.log('ready'); setInterval(() => {}, 1 << 30)
