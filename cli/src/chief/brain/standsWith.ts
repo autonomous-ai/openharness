@@ -68,6 +68,8 @@ const KEEPS_WHAT = [/^(?:(?:should|shall) I |I(?:['’]ll| will) |(?:you|we) )?(
 const WHAT_STAYS = [/^(?!.*\b(?:says?|said|asks?|asked|whether|if)\b)(.+?) (?:should |would |will |can )?(?:stays?|remains?)$/iu, /^(.+?)(?: thì (?:giữ|để|chừa)(?: lại)?| (?:giữ|để|ở) lại)$/iu]
 /** What Chief says of its own doing keeps nothing of theirs: "I'll keep the recipes question warm for later" had gone to the agent as a part that stays (2027-01-02). Beside what is deleted, "for later" is of the part. */
 const OF_ITS_OWN = /(?:^| )(?:question|câu hỏi)(?= |$)|(?:^| )(?:for later|in mind|open|warm|on hold|ready|on (?:my|the) list|để sau)$/u
+/** Asked, only what is said of the question itself is: "So keep the ones on the list?" is of a part of theirs. */
+const OF_THE_QUESTION = /(?:^| )(?:question|câu hỏi)(?: (?:for later|in mind|open|warm|on hold|ready|để sau|lại))*$/u
 /** What is done with the others, and no one more of what stays. */
 const ITS_OTHERS = /(?:^| )(?:rest|others?|remaining|go|goes|gone|còn lại|kia)(?= |$)/u
 /** "Delete all but the meatless ones?", "Trừ mấy món chay, còn lại xóa nhé?" */
@@ -80,7 +82,8 @@ const POINTS = /(?:^| )(?:those|these|them|that one|this one|đó|này|ấy)(?= 
 /** "But keep the meatless ones", of Chief's "So keep the meatless ones, and delete the rest?": what it said of [d] that stays, or that goes alone, by its name. A yes to that is a yes to just this, and it was read back without it: all twelve were gone (2027-01-01). */
 export function keptBy(said: string, d: Asked, tongue: Tongue): string | undefined {
   if (!REMOVES.test(plain(ofIt(d)))) return undefined
-  const all = sentences(said.normalize('NFC')).flatMap((one) => one.split(/\s+[–—-]\s+/u)).filter((one) => !/ (?:or|hay|hoặc) /u.test(plain(one))).map((one) => one.trim().replace(/[\s.!?…]+$/u, '').replace(/(?:\s+(?:then|nhé|nha|hả|đúng không|phải không))+$/iu, ''))
+  const each = sentences(said.normalize('NFC')), isAsked = (one: string): boolean => each.some((whole) => whole.trim().endsWith('?') && whole.includes(one))
+  const all = each.flatMap((one) => one.split(/\s+[–—-]\s+/u)).filter((one) => !/ (?:or|hay|hoặc) /u.test(plain(one))).map((one) => one.trim().replace(/[\s.!?…]+$/u, '').replace(/(?:\s+(?:then|nhé|nha|hả|đúng không|phải không))+$/iu, ''))
   const isMoreOf = (one: string | undefined): one is string => one !== undefined && !REMOVES.test(plain(one)) && !ITS_OTHERS.test(plain(one)) && !/^(?:then|with|without|for|as|in|on|at|until|since|because)(?: |$)/iu.test(one) && !KEEPS_WHAT.some((way) => way.test(one)) && !isQuestion(one) && !isOrder(one) && !isYesOrNo(one)
   const pieces = (one: string): string[] => one.split(/\s*[,;]\s*(?:(?:and|but|và|nhưng|rồi)\s+)?|\s+(?:and|but|và|nhưng|rồi)\s+/iu).map((piece) => piece.replace(/^(?:(?:so|then|ok|okay|and|but|vậy|thì|thế|nhưng|và)\s+)+/iu, ''))
   // "Keep the cake ones and the soup, delete the rest?": what does nothing of its own is one more of what stays.
@@ -88,7 +91,7 @@ export function keptBy(said: string, d: Asked, tongue: Tongue): string | undefin
   const things = all.flatMap((one) => {
     const its = pieces(one), found = its.flatMap((piece, at) => {
       const [keeps, stays] = [KEEPS_WHAT, WHAT_STAYS].map((ways) => ways.map((way) => way.exec(piece)?.[1]).find((thing) => thing !== undefined && !REMOVES.test(plain(thing)) && !ITS_OTHERS.test(plain(thing))))
-      if (keeps !== undefined && OF_ITS_OWN.test(plain(keeps)) && !its.some((other) => REMOVES.test(plain(other)) || ITS_OTHERS.test(plain(other)))) return []
+      if (keeps !== undefined && (isAsked(one) ? OF_THE_QUESTION : OF_ITS_OWN).test(plain(keeps)) && !its.some((other) => REMOVES.test(plain(other)) || ITS_OTHERS.test(plain(other)))) return []
       if (keeps !== undefined) return [listed(keeps, its.slice(at + 1))]
       if (stays === undefined) return []
       let from = at; while (from > 0 && isMoreOf(its[from - 1])) from -= 1
