@@ -3,6 +3,11 @@ import { isUndone, lastingIn, lastingOf, lastingOfAct, whoIn, type Lasting } fro
 
 const d = (question: string, options = ['Yes', 'No'], kind = 'other', spoken = question) => ({ kind: kind as never, question, options, spoken })
 
+describe('a picture that stands on a page', () => {
+  it.each(['Remove the photo from the front page.', 'Remove the picture from the welcome page.', 'Remove the photo from our home page.', 'Remove the image from the side menu.', 'Remove the photo in the page header.', 'Remove the photo from the page.'])('is a part of that, which the model weighs: "%s"', (words) => expect(lastingOf(words)).toBeUndefined())
+  it.each(['Remove the photos from the shared folder.', 'Remove the photo from the backup.', 'Remove the users from the mailing list.', 'Remove the users from the admin page.', 'Remove the photo from the live page.', 'Remove the photo from our public page.', 'Remove the photo from the front page for good.', 'Remove the picture from our menu forever.', 'Remove the photo from our Instagram page.', 'Remove the photo from the shop page.', 'Remove the photo from the front page, the folder and the backup.', 'Remove the photo from the front page as well as the backup.', 'Remove the photo from the front page plus all the originals.', 'Remove the old orders from the orders page.', 'Remove all posts from the blog page.', 'Delete the front page.', 'Remove the photos and the front page.', 'Remove the photo from the front page and delete the file.', 'Remove all pages from the site.'])('and this is not: "%s"', (words) => expect(lastingOf(words)).toBe('delete'))
+})
+
 describe('what a question would have done that cannot be taken back', () => {
   it.each([
     ['Delete the old drafts?', 'delete'], ['Shall I wipe the test phone?', 'delete'], ['Remove the old photos?', 'delete'], ['Drop the old tables?', 'delete'], ['Should the old recordings be deleted?', 'delete'], ['Clear the order history?', 'delete'], ['Reset the database?', 'delete'],

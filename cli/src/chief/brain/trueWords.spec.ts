@@ -32,6 +32,9 @@ describe('what went, told as it went', () => {
     const more = [...WENT, went('Docs', 'Make the booklet twelve pages.', 2)]
     expect(['I told Docs to make the booklet twelve pages.', 'To make the booklet twelve pages.', 'I told Docs to make the booklet eight pages, not ten.'].map((one) => tellsWhatWent(one, heard, more))).toEqual([true, true, false])
   })
+  it('"again" of their yes or no question is no part of "what"', () => {
+    expect(tellsWhatWent('Yes, I told Docs to make the booklet eight pages.', 'Did you tell Docs again?', [went('Docs', 'Make the booklet eight pages.', 1)])).toBe(false)
+  })
   it('the last of it counts, and where that did not arrive or waits nothing is taken for so', () => {
     const more = [...WENT, went('Docs', 'Make the booklet twelve pages.', 2)], failed = [...WENT, went('Site', 'Fix the door.', 2, false)]
     expect([tellsWhatWent('I told Docs to make the booklet eight pages, not ten.', OF_BOOKLET, more), tellsWhatWent('I told Docs to make the booklet twelve pages.', OF_BOOKLET, more)]).toEqual([false, true])

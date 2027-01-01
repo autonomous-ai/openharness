@@ -21,8 +21,8 @@ export interface Going { d?: Pick<Decision, 'question' | 'spoken' | 'options'>; 
  *  Undefined: nobody could say in time. */
 export type Lasts = (going: Going, signal: AbortSignal) => Promise<boolean | 'blind' | undefined>
 
-/** They wait for it: longer than this is a question to them. Nearly every answer is there in 0.4 s. */
-export const EFFECT_MS = 2_000
+/** They wait for it: longer than this is a question to them, which costs them ten seconds and a yes. Nearly every answer is there in 0.4 s, one in some hundred after two (2027-01-01). */
+export const EFFECT_MS = 3_000
 
 /** "Take the second one" was read back every second time. Said of an order alone: told of an answer as well, "Tell them Monday", to a supplier, lost
  *  its yes 8 times of 60 (2026-12-30). */
