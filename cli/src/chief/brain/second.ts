@@ -482,8 +482,10 @@ const NEEDS = /(?:^| )(?:needs?|wants?|uses?|cần|dùng|xài) (?!(?:(?:it|them|
 const REMOVES = /(?:^| )(?:delete|remove|erase|clear|drop|throw|wipe|trash|clean|xóa|xoá|gỡ|bỏ|dọn)(?= |$)/u
 /** Behind a yes to what was read back in [question], what is to be left out of it. */
 export const saysWhatStays = (words: string, question: string): boolean => (limitOf(words) ?? words).split(/[,.;!?…]+/u).some((one) => { const said = plain(one); return STAYS.test(said) || (WANTS_KEPT.test(said) && !NO_NEED.test(said)) || (REMOVES.test(plain(question)) && NEEDS.test(said) && !NO_NEED.test(said)) })
+/** Words that keep something, and name nothing that is kept. */
+const KEEPING = 'yes no oh well actually just then please now rather still i we my it them that those these all want wants like need needs have has should must keep leave spare stay stays remain ừ không thôi cứ đi nhé nha anh em mình nó chúng hết lại muốn cần phải nên vẫn giữ chừa để'
 /** And what stays is a part of it, or something that [of], all that they were asked, has no word for: "I want to keep the soups.", to "Delete the old dishes, or keep them?", is none of the two. */
-export const keepsPart = (words: string, of: string): boolean => saysWhatStays(words, of) && !within(words, `${of} yes no want wants like need needs have has should must keep leave spare stay stays remain muốn cần phải nên giữ chừa`)
+export const keepsPart = (words: string, of: string): boolean => words.split(/[,.;!?…]+/u).some((one) => saysWhatStays(one, of) && !within(one, `${of} ${KEEPING}`))
 /** A part of what the question takes away is to stay: that answers it, whatever else is read into it. Only the words that say so count: "Sure, delete it. Actually, keep it." keeps all. */
 export const sparesPart = (words: string, of: string): boolean => REMOVES.test(plain(of)) && !isQuestion(words) && (limitOf(words) ?? words).split(/[,.;!?…]+/u).some((one) => { const said = plain(one); return (STAYS.test(said) || (WANTS_KEPT.test(said) && !NO_NEED.test(said))) && keepsPart(one, of) })
 /** They said a yes, and a limit beside it that no option says: it has to stand in what they are asked back. "They only take up space" is none. */
