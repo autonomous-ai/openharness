@@ -44,7 +44,6 @@ end_by() { # version, quit|close
   kept="$(wc -c <"$log")"
 }
 again() { begin; signed "$1"; t="$(tabs)"; [ "$t" = "$tabs" ]; say $? "$1: the tabs are as they were ($t)"; }
-# New agents one after the other: each gets its first words, and how long until its answer stands there?
 engine() { # the engine's name: picked on the form, whichever it shows
   local i y x _; for i in 1 2 3 4; do
     snap; y="$(grep -F 'This Mac' "$work/words" | head -1 | cut -d' ' -f2)"; [ -n "$y" ] || { sleep 1; continue; }
@@ -63,6 +62,20 @@ one() { # version, engine, words: the same moments on both versions, the words i
   grep -q "answer 1: $3" "$work/all"; say $? "$1, a new $2 agent takes \"$3\" and answers"
   see "$1-late-${3// /-}"; "$L" type "again $3"; "$L" key 36; sleep 3; see "$1-second-${3// /-}"; want "answer 2" "$1, $2: its second answer is on the screen"
 }
-round() { local i; for i in one two three; do one "$1" Codex "codex $2 $i"; one "$1" "Claude Code" "claude $2 $i"; done; }
-begin; signed "start-$before"; round "$before" old; quit; install "$address" "$version"; begin; signed "start-$version"; round "$version" new
-curl -s 127.0.0.1:19564/log | grep -iE "helper|incomplete|IDENTITY" | sort | uniq -c | head
+echo "=== the version before, signed in"; begin; signed "start-$before"
+tap "What would you like to work on?"; "$L" type "hello there"; sleep 1; tap "New Harness"; sleep 10; see "$before-claude"; want "hello there" "a Claude Code agent works"
+plus; codex; tap "What would you like to work on?"; "$L" type "good day"; sleep 1; tap "New Harness"; sleep 10; see "$before-codex"; want "good day" "a Codex agent works"
+plus; see "$before-three"; tabs="$(tabs)"; echo "note  the tabs: $tabs"
+end_by "$before" quit
+echo "=== updated"; install "$address" "$version"; again "start-$version"
+"$L" key 18 cmd; sleep 2; see "$version-claude"; want "hello there" "the Claude Code agent is there"
+"$L" key 19 cmd; sleep 2; see "$version-codex"; want "good day" "the Codex agent is there"
+# Typed fast while the log is written: 20 sentences, and the log grows meanwhile.
+typed="$(for i in $(seq 101 120); do printf 'w%s the quick brown fox ' $i; done)end"; log="$(ls -t "$app_home"/.harness/logs/app-*.log | head -1)"; was="$(wc -l <"$log")"
+"$L" click 400 400; "$L" type "$typed"; sleep 3; see "$version-typed"; echo "log   lines while typing: $was to $(wc -l <"$log")"
+said="$(curl -s 127.0.0.1:19564/screens | tr -d ' \n│')"; grep -qF "$(tr -d ' ' <<<"$typed")" <<<"$said"; say $? "$version: ${#typed} letters typed into the agent, whole and in order"
+"$L" key 36; sleep 4; see "$version-sent"
+echo "=== new agents on $version"; one "$version" Codex "codex words"; one "$version" "Claude Code" "claude words"
+tabs="$(tabs)"; echo "note  the tabs: $tabs"
+for how in close quit close quit; do end_by "$version" "$how"; again "after-$how"; done
+echo "log   lines of its own faults:"; grep -hE ' (WARN|ERROR) ' "$app_home"/.harness/logs/app-*.log | cut -d' ' -f3- | cut -c1-150 | sort | uniq -c | sort -rn | head -12
