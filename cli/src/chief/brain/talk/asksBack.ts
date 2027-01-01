@@ -498,7 +498,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     }
     const all_ = inPairs(turn, second)
     // "Yes, but the menu in blue.", and what the model made of it says nothing of blue.
-    if (turn.mustHave !== undefined) { const has = new Set(content(all_.words)); if (content(turn.mustHave).some((word) => !has.has(word))) return sayNotIn(turn) }
+    if (turn.mustHave !== undefined) { const has = new Set(content([all_.words, ...turn.sent.filter(({ ok }) => ok).flatMap(({ agent, text }) => [talk.nameOf(agent), text ?? ''])].join(' '))); if (content(turn.mustHave).some((word) => !has.has(word))) return sayNotIn(turn) }
     const { text, stands } = secondOf(turn, all_)
     turn.code.push('that needs a second yes: the whole of it is read back first, and goes with their next yes')
     const whole = plain(text) === plain(turn.before) ? askWhole(turn, decision === undefined ? undefined : talk.decisions.get(decision)) : undefined

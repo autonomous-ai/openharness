@@ -228,6 +228,9 @@ export const stopping = (who: string, tongue: Tongue): { words: string; said: st
 export const notForIt = (tongue: Tongue): string => (tongue === 'vi' ? 'Dừng việc vừa rồi nhé, gửi nhầm rồi.' : 'Please stop that: it was not meant for you.')
 
 /** The words of a change are Chief's own, and what it asks about it says as much in fewer. */
+/** "Actually, all of them.", "Just the two.", "Hai đi.": how many, and not a word of what. */
+export const isOnlyHowMany = (words: string): boolean => HOW_MANY.test(plain(words))
+const HOW_MANY = /^(?:(?:oh|ah|no|yes|yeah|ok|okay|actually|just|only|and|then|well|wait|à|ừ|ờ|không|thôi|thật ra|thực ra|chỉ|và|thì|lấy|cho) )*(?:(?:all|both|half|most|each|every one)(?: of)?(?: the)?(?: (?:two|three|four|five|six|seven|eight|nine|ten))?|(?:the )?(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty|\p{N}+)|tất cả|cả hai|cả|hết|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười)(?: (?:of them|them|of it|ones?|only|please|instead|then|now|cái|hết|thôi|luôn|đi|nhé|nha|ạ|em))*$/u
 export const isChange = (words: string): boolean => /(?:, instead of my last answer\.|, thay cho câu trả lời vừa rồi\.|^Please (?:wait with|stop) that: (?:I changed my mind|it was not meant for you)\.|^(?:Khoan làm|Dừng) việc vừa rồi nhé, (?:đổi ý|gửi nhầm) rồi\.)$/u.test(words)
 
 const asks = (d: Decision): string => `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`

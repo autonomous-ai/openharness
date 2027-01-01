@@ -151,6 +151,8 @@ export interface Turn {
   over?: Pick<AbortController, 'signal'>
   /** These get nothing in this turn: they called that off before it went, or it went already. */
   notTo?: string[]
+  /** Their words name nobody, and may change what [agents] have just got: given to another by the model, nothing goes and they are asked whether it is for those. */
+  behind?: { agents: readonly string[]; asks: () => void }
   /** What of theirs is being judged, an answer with no words, and neither goes yet nor is refused: the clock of their answer waits for that a little (says.ts). */
   judged?: Map<Promise<void>, ToGo>
   /** They only paused, and may go on: nothing is sent, decided or kept on it. */
@@ -756,6 +758,12 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       return { agent, d, chosen, ...(wrote && { wrote }), ...(isLeft && { isLeft }), ...(isNamed && { isNamed }) }
     }))
   }
+  /** Right behind an order that went to one, words without a name had gone to the other whose question was open (2027-01-01). */
+  const notBehind = ({ behind, isOffered }: Turn, to: readonly string[]): Delivered | undefined => {
+    if (!behind || isOffered || to.every((id) => behind.agents.includes(id))) return undefined
+    behind.asks()
+    return no('They named nobody, and it may be for the one that has just got an order. Nothing was sent: they are asked. Call no tool, and say nothing of it.')
+  }
   const SECOND = 'That is no small thing, so it needs their yes to the whole of it. Nothing was sent: they are asked.'
   /** [run] judges first, and calls what it is given as that is done, right before anything goes. */
   const judging = async (turn: Turn | undefined, its: ToGo, run: (isJudged: () => void) => Promise<Delivered>): Promise<Delivered> => {
@@ -1153,6 +1161,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (before) return before
       const d = decisions.get(id)
       if (!d) return no(`No decision is called "${id.slice(0, 20)}". Use an id from <waiting>, or tell for anything else.`)
+      const other = notBehind(all_.turn, sidesOf(all_.turn, d).map(({ agent }) => agent))
+      if (other) return other
       if (isOpen(d) && !isUntold(d) && !all_.turn.isOffered && !isRead(all_.turn) && givesItAway(all_.turn.heard, reader.agents(), d.agent)) {
         const agents = sidesOf(all_.turn, d).map(({ agent }) => agent), it: Second = { key: keyOf(agents, all_.turn.heard, d.id), agents, words: all_.turn.heard, decision: d.id }
         if (!isSecondYes(all_.turn) && waits(all_.turn, it)) return no(SECOND)
@@ -1372,6 +1382,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         const all = running.includes(found.agent) ? to : resting
         if (!all.includes(found.agent)) all.push(found.agent)
       }
+      const other = input.isById || input.isSure ? undefined : notBehind(said.turn, [...to, ...resting].map(({ id }) => id))
+      if (other) return other
       // "Ask Garden to publish the map and Bakery to publish the menu.": both had got both (2027-01-01). No agent gets words that stand with the name of another: what says itself who gets what
       // goes to each alone, and what does not is the model's to write again.
       const whose = [...to, ...resting].map(({ id }) => id), isAgreed = said.turn.isOffered === true || input.isSure === true

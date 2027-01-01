@@ -205,7 +205,8 @@ export function openByModel(talk: Talking): ByModel {
         code.push('what became of it is said at once')
         if (missed.length && !turn.left) wantsMissed = findMissed(missed)
         // What the model would add is only that it was sent.
-        if (!turn.left && !missed.length && !ordersIt(other, mentioned(talk.reader.agents(), other).map((one) => one.heard))) return void talk.finish(turn, '', { heardBySession: true })
+        // Another order of this breath needs their yes: what went is said, and that is asked behind it. It had been lost without a word (2027-01-01).
+        if (!turn.left && !missed.length && !turn.seconds && !ordersIt(other, mentioned(talk.reader.agents(), other).map((one) => one.heard))) return void talk.finish(turn, '', { heardBySession: true })
         if (talk.isClosed(turn)) return
         const became = talk.outcome(turn)
         turn.told = turn.sent.length
@@ -249,6 +250,12 @@ export function openByModel(talk: Talking): ByModel {
         const besides = message.trimEnd().endsWith('?') ? undefined : asksWith()
         void talk.finish(turn, agents.length === 1 ? tellSaid(talk.nameOf(agents[0]), message, talk.tongue) : crowdSaid(agents.length, message, talk.tongue), { ...(agents.length === 1 ? { offer: { agent: agents[0], words: message, ...(besides && { besides }) } } : { crowd: { agents, message, words } }), heardBySession: true })
       }
+      const told = talk.justTold(turn)
+      if (told && !(told.length === 1 && talk.isTwice(turn, told[0]!, heard))) turn.behind = { agents: told, asks: () => {
+        if (turn.spoken) return
+        code.push('they name nobody, and the model gives it to another than the one that has just got an order: they are asked, and nothing is sent')
+        void talk.askBehind(turn, told)
+      } }
       turn.onWhich = (message, some) => {
         if (turn.spoken) return
         code.push('they left it open which agent they mean: nothing is sent, and they are asked which one')

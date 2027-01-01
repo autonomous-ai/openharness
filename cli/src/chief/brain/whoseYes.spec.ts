@@ -298,6 +298,27 @@ describe('what changes the order that has just gone', () => {
     model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: heard, words: talk.turn()!.heard })
     expect(await say(heard)).not.toMatch(/\?$/); expect(went().slice(1)).toEqual([expect.stringMatching(/^Oven: /)])
   })
+  const CHANGES = ['Actually, make it all the loaves on the list.', 'And add a few raisins.', 'Make it three.', 'Actually, all of them.', 'Thêm ít nho khô nữa.']
+  it.each(CHANGES.flatMap((heard) => (['tell', 'decide', 'both'] as const).flatMap((how) => [OWN, ELSE].map((is) => [heard, how, is] as const))))('"%s", which the model gives to Mill (%s, read as %s): nothing goes, they are asked once, and the yes brings it to Oven', async (heard, how, is) => {
+    const d = await order(); takes = () => is
+    model = () => how === 'decide' ? delivery.decide(talk.turn(), { decision: d.id, words: talk.turn()!.heard }) : delivery.tell(talk.turn(), { agents: how === 'both' ? [oven.id, mill.id] : [mill.id], message: heard, words: talk.turn()!.heard })
+    expect([await say(heard), went().length]).toEqual([expect.stringMatching(/Oven.*\?$/), 1])
+    takes = undefined; await say('Yes.')
+    expect([went().slice(1), isOpen(decisions.get(d.id)!)]).toEqual([[expect.stringMatching(/^Oven: /)], true])
+  })
+  it.each(['Actually, all of them.', 'Yes, all of them.', 'Actually, just the two.', 'À, tất cả luôn.', 'Hai đi.'].flatMap((heard) => [OWN, ELSE].map((is) => [heard, is] as const)))('"%s", read as %s: they are asked whether it is for Oven before any model is, and a no leaves all as it is', async (heard, is) => {
+    const d = await order(); takes = () => is
+    let wrote = 0; model = () => { wrote++; return Promise.resolve() }
+    expect([await say(heard), went().length, wrote]).toEqual([expect.stringMatching(/Oven.*\?$/), 1, 0])
+    takes = undefined; await say('No.')
+    expect([went().length, isOpen(decisions.get(d.id)!)]).toEqual([1, true])
+  })
+  it('nor what Mill would delete', async () => {
+    const d = add({ topic: 'Old photos', spoken: 'Old photos: shall I delete the first ten?', options: ['Yes, delete them', 'No, keep them'] }, mill); await read(d)
+    model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: 'Bake two loaves.', words: talk.turn()!.heard }); await say('Tell Oven to bake two loaves.')
+    takes = () => OWN; model = () => delivery.decide(talk.turn(), { decision: d.id, words: talk.turn()!.heard })
+    expect([await say('Actually, all of them.'), went().filter((one) => one.startsWith('Mill')), isOpen(decisions.get(d.id)!)]).toEqual([expect.stringMatching(/\?$/), [], true])
+  })
   it('behind an order that cannot be taken back they are asked first', async () => {
     const d = add(SHELF, mill); await read(d)
     model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: 'Delete the old recipes.', words: talk.turn()!.heard }); await say('Tell Oven to delete the old recipes.')

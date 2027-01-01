@@ -16,7 +16,7 @@ import { REST } from './self.js'
 import { asSaid, bareWords, callsChief, withJoin } from '../lead.js'
 import { SURELY } from '../toWhom.js'
 import { type Exchange, LATELY_MS, type Stands, took } from '../brief.js'
-import { callsSaid, changeOf, meantSaid, isChange, isDismay, isForNext, isNoAfterAll, lastOf, mayLeave, needless, neverMinds, notForIt, onlyNo, saysWait, startles, STOP_MS, stopping, stopsThat, wantsNone } from '../change.js'
+import { callsSaid, changeOf, meantSaid, isChange, isDismay, isForNext, isNoAfterAll, lastOf, mayLeave, needless, neverMinds, notForIt, onlyNo, saysWait, startles, STOP_MS, stopping, stopsThat, wantsNone, isOnlyHowMany } from '../change.js'
 import { asBehind, behindOf, forOther, goesOn, otherMeant, turnsRound } from '../behindIt.js'
 import { isBreach, isIdea, isOpen } from '../check.js'
 import { choiceOf, goesAhead } from '../choice.js'
@@ -168,6 +168,8 @@ const OR_ONE = /,? (?:or|hay|hoặc) (?:just|only|chỉ) (?:one|một)[^?]*\?/iu
 const TELLS_NONE = /^(?:(?:no|oh|wait|actually|please|không|khoan|thôi) )*(?:don t|do not|never|đừng)(?: (?:tell|send|ask|say|bảo|nhắn|gửi|nói))?(?: (?:it|that|this|to|cho|với|nữa|nhé|nha|please|anyone|anybody|ai))*$/u
 export interface ByCode {
   ofOrder: Talking['ofOrder']
+  justTold: Talking['justTold']
+  askBehind: Talking['askBehind']
   /** What of Chief's last words they point at (thatOne.ts). */
   pointsOf(turn: Answering): number[] | 'last' | 'which' | 'went' | undefined
   /** Of two recordings: whether what they said in the [first] of them counts by itself, whatever the other asks. */
@@ -875,6 +877,13 @@ export function openByCode(talk: Talking): ByCode {
     const option = understood(d, heard), went = new Set(sent.flatMap((one) => content(one.went ?? ''))), its = new Set(content([d.topic ?? '', d.question, d.spoken, ...d.options].join(' ')).filter((word) => !went.has(word)))
     return (typeof option === 'object' && option.sure) || content(heard).some((word) => its.has(word)) ? undefined : [...new Set(sent.map(({ agent }) => agent))]
   }
+  const justTold: Talking['justTold'] = (turn) => {
+    const last = talk.past.at(-1), sent = last?.sent?.filter(({ ok, decision }) => ok && decision !== turn.asked?.id) ?? []
+    if (!sent.length || turn.before.includes('?') || turn.since - Date.parse(last!.t) > 60_000 || isYesOrNo(turn.heard) || mentioned(talk.reader.agents(), turn.heard).some(({ score }) => score >= NAMED)) return undefined
+    return turn.asked ? ofOrder(turn, turn.asked) : [...new Set(sent.map(({ agent }) => agent))]
+  }
+  const askBehind: Talking['askBehind'] = (turn, agents) =>
+    talk.finish(turn, tellSaid(namesSaid(agents.map(talk.nameOf), talk.tongue), turn.heard, talk.tongue), { ...(agents.length === 1 ? { offer: { agent: agents[0]!, words: turn.heard, goesOn: true } } : { crowd: { agents, message: turn.heard, words: turn.heard } }), ...(turn.asked && { asks: turn.asked.id }) })
   const answered = async (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>, isOver: (over: 'elsewhere' | 'changed') => Promise<true>): Promise<boolean | undefined> => {
     // "No?" may ask: the reader took it for the no, and it went. It is asked back below, as "Circles?" is.
     if (turn.read?.of === turn.heard || (endsAsking(turn.heard) && isYesOrNo(unasked(turn.heard)) && !asksByNo(turn.heard))) return undefined
@@ -919,6 +928,9 @@ export function openByCode(talk: Talking): ByCode {
     const offers = it.own && (turn.second ? isYesToIt : turn.stands.offer) ? questionsIn(turn.before) : '', isBare = offers !== '' && takesYes(offers) && (isYesOrNo(turn.heard) || /^(?:thôi|khỏi)(?: (?:khỏi|đi|nhé|nha))*$/u.test(plain(turn.heard))) && !isShaky(turn.heard, turn.unsure) && !isBareHum(turn.heard) && !/(?:…|\.{2,})\s*$/u.test(turn.heard)
     // Nor do an option's own words, all of them and nothing beside: they were read by the model all the same, and waited for that (2026-12-31).
     const word = optionSaid(turn, it)
+    // "Actually, all of them." right behind "Told Baker: bake the three loaves." had brought what Attic would delete, or a question of Chief's own about that (2027-01-01).
+    const told = !it.own && asked && !added && word === undefined && isOnlyHowMany(turn.heard) && !turn.signal.aborted ? justTold(turn) : undefined
+    if (told && !(told.length === 1 && talk.isTwice(turn, told[0]!, turn.heard))) return did('how many, and not of what, right behind something that went: they are asked whether it is for that one, and nothing older is touched', () => askBehind(turn, told))
     const plainly: Said | undefined = added ?? (word !== undefined ? { is: word } : undefined) ?? (isBare && isYes(turn.heard) ? { is: 0 } : isBare ? { is: 1 } : undefined)
     const telling = turn.toldNow === undefined && !plainly ? talk.delivery.settled(turn, it.own?.agents ?? [asked!.agent], it.q) : undefined
     const read = plainly ?? await talk.said(turn, it)
@@ -2732,5 +2744,5 @@ export function openByCode(talk: Talking): ByCode {
     return text === undefined ? undefined : { text }
   }
 
-  return { likely, isTheirAnswer, apart, answersBehind, known, isAt, pointsOf, saidOfOne, thenElse, pageSays, freshOf, whoWaits, whatDecided, wantsMode, whoseWish, ofOrder, byCode }
+  return { likely, isTheirAnswer, apart, answersBehind, known, isAt, pointsOf, saidOfOne, thenElse, pageSays, freshOf, whoWaits, whatDecided, wantsMode, whoseWish, ofOrder, justTold, askBehind, byCode }
 }

@@ -102,6 +102,13 @@ describe('what cannot be taken back, for two at once', () => {
     await say('Yes.')
     expect(went()).toEqual(goes)
   })
+  it.each([[true], [false]])('one of them is to do something else instead: that one is told, and they hear so, and the other is read back (told last: %s)', async (isLast) => {
+    writes = [EACH]; await say(TWO); const both: Tell[] = [['Garden', 'Publish the trail map.'], ['Bakery', 'Wait until Friday.']]; writes = [isLast ? both : both.toReversed()]
+    expect(await say('Yes, but Bakery should wait until Friday.')).toMatch(/Bakery.*ask Garden to publish the trail map\?$/)
+    expect(went().filter((one) => one.startsWith('Garden'))).toEqual([])
+    await say('Yes.')
+    expect(went()).toEqual(['Bakery: Wait until Friday.', 'Garden: Publish the trail map.'])
+  })
   it('a limit that the model leaves out is asked for, and nothing goes', async () => {
     writes = [EACH, EACH]; await say(TWO); const back = await say('Yes, but Bakery in blue.'); await say('Yes.')
     expect([back.includes('Should I ask Garden to publish the trail map, and Bakery'), went()]).toEqual([false, []])
