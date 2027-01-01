@@ -1081,10 +1081,12 @@ export function openByCode(talk: Talking): ByCode {
     talk.finish(turn, tellSaid(namesSaid(agents.map(talk.nameOf), talk.tongue), turn.heard, talk.tongue), { ...(agents.length === 1 ? { offer: { agent: agents[0]!, words: turn.heard, goesOn: true } } : { crowd: { agents, message: turn.heard, words: turn.heard } }), ...(turn.asked && { asks: turn.asked.id }) })
   /** "Stop the press, please." of the two: the press. */
   const whichNamed = (heard: string): string => plain(heard).replace(/^(?:(?:stop|just|only|i mean|i meant|it s|that s|the|dừng|cái của) )+/u, '').replace(/(?: (?:one|please|nhé|nha|đi))+$/u, '')
+  /** They were asked which of the two should stop, and that is what they answer now. */
+  const whichAsked = (turn: Answering): typeof whichStops => (turn.stands.which && whichStops?.talking === talk.talking && whichStops?.asks === turn.asked?.id ? whichStops : undefined)
   /** What they say to which of the two should stop. */
-  const whichToStop = async (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>, isOver: (over: 'elsewhere' | 'changed') => Promise<true>): Promise<boolean | undefined> => {
-    const d = turn.asked, which = whichStops?.talking === talk.talking && whichStops?.asks === d?.id && turn.stands.which ? whichStops : undefined, { heard } = turn
-    if (!d || !which || turn.isGuess || turn.forRoom || turn.isWhose || turn.spoken || turn.signal.aborted || isQuestion(heard)) return undefined
+  const whichToStop = async (turn: Answering, which: NonNullable<typeof whichStops>, did: (line: string, doing: () => Promise<unknown>) => Promise<true>, isOver: (over: 'elsewhere' | 'changed') => Promise<true>): Promise<boolean | undefined> => {
+    const d = turn.asked, { heard } = turn
+    if (!d || turn.isGuess || turn.forRoom || turn.isWhose || turn.spoken || turn.signal.aborted || isQuestion(heard)) return undefined
     const asksAnew = (): Promise<true> => did('they say not plainly which should stop: they are asked once more', () => talk.finish(turn, whichStopsSaid(which.agents.map(talk.nameOf), talk.nameOf(d.agent), talk.tongue), { asks: d.id, which: true }))
     // Only what says nothing but the one or the other: "Harbor, not Falcon." and "Don't stop Falcon." name one too.
     const words = whichNamed(heard), named = (ids: string[]): boolean => ids.some((id) => words === plain(talk.nameOf(id))), isOf = (its: string[]): boolean => !/(?:^| )(?:not|don t|never|đừng|không)(?= )/u.test(plain(heard)) && stopsWhatWent(`Stop ${words}`, its, [])
@@ -1115,7 +1117,7 @@ export function openByCode(talk: Talking): ByCode {
     // "No?" may ask: the reader took it for the no, and it went. It is asked back below, as "Circles?" is.
     if (turn.read?.of === turn.heard || (endsAsking(turn.heard) && isYesOrNo(unasked(turn.heard)) && !asksByNo(turn.heard))) return undefined
     // Nothing is waited for where nothing was offered: an agent that was gone in that moment had them hear the model, and not that it has changed.
-    const stopped = await whichToStop(turn, did, isOver)
+    const which = whichAsked(turn), stopped = which && await whichToStop(turn, which, did, isOver)
     if (stopped !== undefined) return stopped
     const ofIts = talk.isOut() || (turn.stands.offer ?? turn.stands.crowd) === undefined ? undefined : await ownOption(turn)
     if (turn.signal.aborted) return true
