@@ -9,7 +9,7 @@ import { asksIn, OTHERS_LETTERS, outward } from '../outward.js'
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LAST_WORDS, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
 import { alike, isBreach, isIdea } from '../check.js'
-import { asksNamed, clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, promisesEach, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, asksAgain, asksOfIt, asksOptions, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, asksHowOneIs, asksWhether, asksNicely, saysTheOther } from '../heard.js'
+import { asksTheQuestion, asksNamed, clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, promisesEach, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, asksAgain, asksOfIt, asksOptions, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, asksHowOneIs, asksWhether, asksNicely, saysTheOther } from '../heard.js'
 import { callsChief, asSaid, withJoin } from '../lead.js'
 import { hasLeftOut, saysKept, veiled, VEILED_BY } from '../notAloud.js'
 import { mentioned, NAMED } from '../names.js'
@@ -404,14 +404,14 @@ export function openByModel(talk: Talking): ByModel {
     /** It had nothing to say to words that nothing says were for it: "A ladder. No." It gave the room back to itself, and heard it for longer. */
     const isEcho = (one: string): boolean => !turn.isOurs && !did() && echoes(one, heard)
     /** They have heard the question that is before them, know what it is about, and do not ask to hear it. */
-    const isKnown = asked !== undefined && !background && !talk.table?.broke && !asksToHear(heard) && !ASKS_IT.test(plain(heard)) && talk.hasHeard(asked.id)
+    const isKnown = asked !== undefined && !background && !talk.table?.broke && !asksToHear(heard) && !ASKS_IT.test(plain(heard)) && !asksTheQuestion(heard, talk.nameOf(asked.agent)) && talk.hasHeard(asked.id)
     /** It puts the question again that is before them, or brings up in small talk what waits. */
     const isIts = (one: string): boolean => asked !== undefined
       && ((one.endsWith('?') && !asksOwn(one) && within(one.replace(STILL, ''), `${asked.spoken} ${asked.question} ${asked.options.join(' ')}`)) || ((STILL.test(one) || isChat) && nearTo([asked], one, 2).length > 0) || (isChat && WAITING.test(one)))
     /** They were asked [d] a moment ago, or told all that it asks, in whatever words: one told in Chief's own had counted as never put to them, and its whole question was read out in place of a right answer (2027-01-01). */
     const knows = (d: Decision): boolean => talk.past.some((one) => talk.now() - Date.parse(one.t) < HEARD_MS && (one.stands?.asks === d.id || one.stands?.several?.includes(d.id) === true || (one.said !== '' && isAllTold(d, one.said, talk.nameOf(d.agent)))))
     /** They ask something about [d], and not for its question, nor what Chief would do. */
-    const asksAbout = (d: Decision): boolean => isQuestion(heard) && (asksOfIt(heard, d) || (asksFact(heard) && WHICH_OF_THEM.test(plain(heard)))) && !asksToHear(heard) && !ASKS_IT.test(plain(heard)) && !asksWhatWaits(heard) && !asksAgain(heard) && !asksMore(heard) && !asksOptions(heard) && !asksView(heard) && !asksForIdea(heard)
+    const asksAbout = (d: Decision): boolean => isQuestion(heard) && (asksOfIt(heard, d) || (asksFact(heard) && WHICH_OF_THEM.test(plain(heard)))) && !asksToHear(heard) && !ASKS_IT.test(plain(heard)) && !asksTheQuestion(heard, talk.nameOf(d.agent)) && !asksWhatWaits(heard) && !asksAgain(heard) && !asksMore(heard) && !asksOptions(heard) && !asksView(heard) && !asksForIdea(heard)
       && !asksTaste(heard) && !asksOwnMind(heard) && !asksStatus(heard) && !namesTwoWays(heard) && wantsRead(heard, talk.reader.agents(), true) === undefined
     /** All that the model says to that is the question, which they know: whose it is. That answers nothing. */
     // "What do you mean?" has no word of it, and "So, flat?" is of one way alone.

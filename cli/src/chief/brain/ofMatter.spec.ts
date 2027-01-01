@@ -349,6 +349,15 @@ describe('a question that Chief told of in its own words, while they talk of it,
       expect(await say(words, `[calm] ${answer}`)).toBe(answer)
       expect(devices.sends).toEqual([])
     })
+    it.each(['What did it ask?', 'What did garden ask?', 'What was the question again?', 'What does it want?', 'What does garden want to know?', 'Who asks that?', 'What is it asking about?'])('"%s" is of the question itself, and that is its answer: nobody is asked', async (words) => {
+      const d = await alone(); await say(WHAT, OWN)
+      const said = await say(words, '[calm] The white orchid close-up, or the wide garden view?')
+      expect([said, devices.sends.length, decisions.get(d.id)?.how]).toEqual([expect.stringMatching(/the white orchid close-up,? or the wide garden view\?$/i), 0, undefined])
+    })
+    it.each(['Nó hỏi gì vậy?', 'Câu hỏi là gì?', 'Garden muốn biết gì?'])('and in Vietnamese: "%s"', async (words) => {
+      await alone(true); await say('Garden cần gì vậy?', OWN_VI)
+      expect([await say(words, `[calm] ${VI}`), devices.sends.length]).toEqual([expect.stringMatching(/ảnh cận hoa lan hay ảnh toàn khu vườn\?$/), 0])
+    })
     it.each(['What do you mean?', 'So, the close-up?'])('"%s", asked back by the model, is not that question: nobody is asked', async (back) => {
       await alone(); await say(WHAT, OWN); await say('Which picture is sharper?', `[curious] ${back}`)
       expect(devices.sends).toEqual([])

@@ -66,7 +66,7 @@ export function limitOf(heard: string): string | undefined {
 }
 /** What closes a limit and says nothing of it: "without seeds then", "only the kitchen, please". */
 const CLOSES = /(?:[\s,]+(?:then|please|thanks|thank you|chief|i guess|i think|vậy|thế|đi|nhé|nha|ạ|em))+$/iu, ARTICLES = /(?<= )(?:the|a|an|any) /gu
-/** [limit] is what [option] says itself, and no limit to it: "Without seeds then.", to "With seeds, or without?" It was read back to them, though they had only chosen (2027-01-01).
+/** [limit] is what [option] says itself, and no limit to it: "Without the seeds then.", to "With seeds, or without seeds?" The agent was told "bake them without seeds, without the seeds" (2027-01-01).
  *  "Without one" is so of the option that goes without. */
 export function isInOption(option: string, limit: string): boolean {
   const bare = (text: string): string => ` ${plain(text)} `.replace(ARTICLES, ''), its = bare(option), said = bare(limit.replace(CLOSES, '')), [, leads] = /^ (without|except|only|just) (?:one|it|them|that|those|these) $/u.exec(said) ?? []
