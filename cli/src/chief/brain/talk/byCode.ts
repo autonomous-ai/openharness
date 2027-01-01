@@ -3,7 +3,7 @@
  * takes.
  */
 import { orderAskedWhy, theirReasonSaid, type TheirOrder } from '../whyTheirs.js'
-import { answerAskedWhy } from '../thatOne.js'
+import { takesOne, answerAskedWhy } from '../thatOne.js'
 import { asksOfOne, askedForSaid, isAllTold, isOfLast, meantOf, pickedSaid, picksOf, pointedAt, pointsAt, whichOneSaid, twoIn } from '../thatOne.js'
 import type { Decision, Mode } from '../../types.js'
 import { asHeard, takes } from '../../decide/advice.js'
@@ -24,7 +24,7 @@ import { isBareYes, amends, isOnlyLimit, changesIt, isSureYes, isUnsure, type Ag
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { freshFor, type Fresh, unknownStates } from '../fresh.js'
 import { everything, project, projectAsked, troubles } from '../going.js'
-import { asksTheQuestion, NO_LIMIT, asksIfAny, asksThem, isYesAnew, sendsOff, thinksAloud, afterYes, EN_JUST, answersIt, isAllDoubted, isHum, hasMoreParts, asksAgain, asksWhatAsked, asksAsWritten, asksBackground, asksTold, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksViewOn, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, breaksOff, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOneAsked, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen, askedBehindYes, handsOver, leavesIt, passesOn, isLedByAnswer, takesBackBefore } from '../heard.js'
+import { within, asksTheQuestion, NO_LIMIT, asksIfAny, asksThem, isYesAnew, sendsOff, thinksAloud, afterYes, EN_JUST, answersIt, isAllDoubted, isHum, hasMoreParts, asksAgain, asksWhatAsked, asksAsWritten, asksBackground, asksTold, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksViewOn, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, breaksOff, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOneAsked, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen, askedBehindYes, handsOver, leavesIt, passesOn, isLedByAnswer, takesBackBefore } from '../heard.js'
 import { asksElsewhere, sharesByChance } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
 import { asksForIdea, asksWhose, dropsForNow, giveSaid, givesTo, IDEA_SAID, ideaLater, ideaView, likesIdea, saysOfIdea, saysToIdea, seasonIn, waitBehind, wantsIdea, wantsNew } from '../initiative.js'
@@ -54,7 +54,7 @@ import { besideYes } from '../room.js'
 import { limitNow } from '../limitNow.js'
 import { isNone } from '../narrows.js'
 import { refused } from '../refused.js'
-import { noStandsSaid, nothingWentSaid } from '../speech.js'
+import { orderTo, noStandsSaid, nothingWentSaid } from '../speech.js'
 import { asksSaid, whoDoesSaid, askedSaid, askingSaid, areThereSaid, leaveSaid, askWhatSaid, hoursSaid, isThereSaid, toldThen, notToldSaid, asksRest, backSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, stoppedSaid, toldSaid, neverWentSaid, saysUnsent, type Went, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer, saysUnknown } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { noneOr, otherThing, thingChosen, twoSaid } from '../otherThing.js'
@@ -1064,6 +1064,9 @@ export function openByCode(talk: Talking): ByCode {
       return undefined
     }
     const d = asked!
+    // "Tell Shop to pay five dollars for the pouch sample.", to "cloth pouch at five, or wooden case?", is more than a choice: it had been made the option, and the paying was gone (2027-01-01).
+    const order = orderTo(all_, talk.nameOf(d.agent))
+    if (!isIdea(d) && typeof is === 'number' && order !== all_ && lastingOf(order) !== undefined && takesOne(d.options, all_, talk.nameOf(d.agent)) === undefined && !within(order, d.options[is]!)) return did('an order to the one that asks, which does more than choose: it is read back as they said it', () => talk.askSecond(turn, { key: keyOf([d.agent], order), agents: [d.agent], words: order }))
     if (asks) {
       if (is === 'own') return did('nobody is sure of it: what they said is said back once', () => talk.askWhether(turn, d, false))
       return did('nobody is sure of it: it is asked once, short', () => askShort(turn, d, is as number))

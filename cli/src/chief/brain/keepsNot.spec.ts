@@ -274,3 +274,18 @@ it('behind an order of theirs the small talk is not', () => {
 it('so it is in Vietnamese', () => {
   expect(besideSaid('Mười hộp, gửi cho Cards rồi.', 'Mười hộp\n\nThat is my answer to "Bao nhiêu hộp?" What I said aloud to Chief: "Mười hộp. Nhưng cho khách xin thêm."', 'Mười hộp', 'vi', true)).toBe('Mười hộp, gửi cho Cards rồi, kèm “cho khách xin thêm”.')
 })
+
+/** "Tell Shop to pay five dollars for the cloth pouch sample." had become "Cloth pouch at five, to Shop?": the paying and the sample were lost, and after the yes it was asked a second time (2027-01-01). */
+describe('an order to the one that asks, that does more than choose', () => {
+  const ASKS = (): Promise<void> => reads(asks(shop, 'Kite kit packaging: cloth pouch at five, or wooden case at nine?', ['Cloth pouch at five', 'Wooden case at nine'], {}))
+  it.each(['Tell Shop to pay five dollars for the cloth pouch sample.', 'Ask Shop to buy the cloth pouch sample for five dollars.', 'Tell Shop to order twenty cloth pouches at five.'].flatMap((words) => [['half the option', 0.5], ['mostly the option', 0.62], ['mostly the option', 0.7], ['the option', 0.8], ['the option', 0.95], ['no answer', undefined], ['own', -1]].flatMap(([how, at]) => [[true, true], [false, true], ...(typeof at === 'number' && at > 0 && !words.includes('twenty') ? [[true, false], [false, false]] : [])].map(([tells, judged]) => [words, how, at, tells, judged] as const))))('"%s", read as %s (%s), the model tells it: %s, judged to be final: %s: read back once in their words, and it goes', async (words, _, at, tells, judged) => {
+    await ASKS(); isWeighty = judged; const order = words.replace(/^(?:Tell|Ask) Shop to /u, '').replace(/[.]$/u, '')
+    takes = typeof at === 'number' && at >= 0 ? 0 : undefined; sure = typeof at === 'number' ? at : 0.4; ways = at === -1 ? { own: 0.95 } : undefined
+    model = tells ? acts(async (turn) => { await delivery.tell(turn, { agents: ['Shop'], message: `${order[0]!.toUpperCase()}${order.slice(1)}.`, words: turn.heard }) }) : undefined
+    const back = await say(words); expect(went()).toEqual([]); expect(back.toLowerCase()).toContain(order); expect(back).toMatch(/[?]$/u)
+    model = undefined; takes = undefined; ways = undefined; await say('Yes.'); expect(went()).toHaveLength(1); expect(went()[0]!.toLowerCase()).toContain(order)
+  })
+  it.each(['Tell Shop to use the cloth pouch.', 'Tell Shop to take the wooden case.'])('"%s" is the choice, as ever', async (words) => {
+    await ASKS(); takes = words.includes('cloth') ? 0 : 1; sure = 0.95; await say(words); expect(went()).toHaveLength(1)
+  })
+})
