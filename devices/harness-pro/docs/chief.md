@@ -172,7 +172,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
   A whole sentence that ends in "that" is whole, whatever the reader of pauses makes of it (`endsInThat` in `brain/heard.ts`), and so is one that ends in a number put right, "…, no, wait, two." (`endsInCount`; not a time: behind "at three, no, four" a "thirty" may come), and a bare yes to "… what?" has the question that waits put again.
   An order that turns round the one before it is what they want now: "Tell it to go on." behind "Stop Site." goes. Where the reader of the wording finds it against what they want, and that agent had got an order before, it is asked about once more by itself (`brain/fits.ts`).
    "And the flat one?" asks what there is to that one: what is known of it is told, or that nobody has said anything of it, and never whether they choose it. "Ask them." asks the agent what they had just asked.
-   "And the other one?" is of the two that were just told, also where no question of them is open, and never of what is settled.
+   "And the other one?" is of the two that were just told, also where no question of them is open, and never of what is settled. Where none is open and they then pick one,
+   nothing can go by itself, and Chief asks whom it is for, once: "The marigolds: should I tell Garden?", or "who should I tell?" where nobody was named (`pickedSaid` in `brain/thatOne.ts`).
    An option in their own words ("Okay, folded then.") answers the open question it belongs to, also where Chief has offered something else since: the offer falls away, and is no yes.
    Where Chief has just said itself which it would take ("I'd say the close-up"), that one is the one.
    To a question that has not said what there is to choose ("Which tea should it have?") they hear of each option. Only behind one question after

@@ -4,7 +4,7 @@
  */
 import { orderAskedWhy, theirReasonSaid, type TheirOrder } from '../whyTheirs.js'
 import { answerAskedWhy } from '../thatOne.js'
-import { asksOfOne, askedForSaid, isAllTold, isOfLast, meantOf, picksOf, pointedAt, pointsAt, whichOneSaid, twoIn } from '../thatOne.js'
+import { asksOfOne, askedForSaid, isAllTold, isOfLast, meantOf, pickedSaid, picksOf, pointedAt, pointsAt, whichOneSaid, twoIn } from '../thatOne.js'
 import type { Decision, Mode } from '../../types.js'
 import { asHeard, takes } from '../../decide/advice.js'
 import { argues, isWithAnother, isYesPastNod, isPlainYes, isYesTo } from '../anew.js'
@@ -269,6 +269,8 @@ export function openByCode(talk: Talking): ByCode {
   let pending: Clarification | { said: string; words: string } | undefined
   /** The option they pointed at in the last exchange: behind an answer that compares the two, "and the other one?" is still the other of that one (2026-12-31). */
   let pointed: { heard: string; talking: unknown; of: string; option: number } | undefined
+  /** Asked which of these two they mean, which no open question of an agent's has, and the one they were talking of. */
+  let ofTwo: { said: string; talking: unknown; two: string[]; agent?: string } | undefined
   /** What became of the last words that went to an agent, or to [of]. */
   const arrived = (of?: string, isWhat = false, isAsk = false, isJust = false): string => {
     const last = talk.past.findLast((one) => one.sent?.some((to) => !of || to.agent === of) && talk.now() - Date.parse(one.t) < LATELY_MS)
@@ -1135,7 +1137,11 @@ export function openByCode(talk: Talking): ByCode {
     if (points === 'which') return await did('it may be either of what Chief has just spoken of: they are asked which, and nothing is chosen by that', () => talk.finish(turn, whichOneSaid(asked!.options, talk.tongue), { asks: asked!.id, means: true, isBack: true }))
     // No card says which two: the model went back to a sign that was settled for the other one (2026-12-31).
     const two = points === 'last' && pointsAt(withJoin(turn)) === 'other' ? twoIn(turn.before) : undefined
-    if (two) return await did('it may be either of the two that Chief has just told: they are asked which', () => talk.finish(turn, whichOneSaid(two, talk.tongue)))
+    if (two) {
+      const said = whichOneSaid(two, talk.tongue), named = [...new Set(mentioned(talk.reader.agents(), `${talk.past.at(-1)?.heard ?? ''}. ${turn.before}`, () => true).filter(({ score }) => score >= NAMED).map(({ agent }) => agent.id))]
+      ofTwo = { said, talking: talk.talking, two, ...(named.length === 1 && { agent: named[0]! }) }
+      return await did('it may be either of the two that Chief has just told: they are asked which', () => talk.finish(turn, said))
+    }
     pointed = asked && typeof points === 'object' && points.length === 1 ? { heard: turn.whole ?? turn.heard, talking: talk.talking, of: asked.id, option: points[0]! } : undefined
     Object.assign(turn, { points, acting: false, maybe: false })
     turn.code.push(points === 'last' ? 'they point at what Chief said last: the model is told that, and of no other question' : `they point at ${points.map((one) => `"${asked!.options[one]}"`).join(' and ')}, of which Chief has just spoken: they hear of that, and nothing is chosen`)
@@ -1272,12 +1278,18 @@ export function openByCode(talk: Talking): ByCode {
       // Nothing is waited for where neither is asked: what they said yes to may go in that moment, and they are to hear that it changed.
       // Read as an answer it had put off the one before them, and not the one they named.
       if (!turn.forRoom && !turn.isWhose && !turn.isGuess && !isShaky(turn.heard, turn.unsure) && remindsAbout(turn.heard) !== undefined && await remindedOf(turn, did)) return true
-      // Before any reader has their words: what they name to "do you mean this one, or that one?" is chosen by nobody.
       // What cannot be taken back goes only at a yes right behind the whole of it. And with nothing read back, "send it" does not say which.
       if (turn.isRecalled && turn.second) return did('what was read back still waits, and they want it to go: it cannot be taken back, so it is asked once more', () => talk.finish(turn, turn.before, { ...turn.stands, isAgain: true }))
       if (asked && !turn.forRoom && !turn.isWhose && !turn.isRecalled && !turn.second && !turn.put && !putsOwn(turn.stands) && !isIdea(asked) && sendsOff(turn.whole ?? turn.heard) && !speaksOfSending(asked)) return did('they want it to go, and have not said which: they are asked', () => talk.askOptions(turn, asked, true))
       const placed = turn.forRoom || turn.isWhose ? undefined : await placedIn(turn, did, isOver)
       if (placed) return true
+      // What they name to "do you mean this one, or that one?" is their pick, and never passed over: what nobody can send is asked about.
+      const bare = (text: string): string => plain(text.replace(/\[\w+\] ?/gu, '')), ofThese = ofTwo && ofTwo.talking === talk.talking && bare(ofTwo.said) === bare(turn.before) && !turn.forRoom && !turn.isWhose ? ofTwo : undefined
+      const pickedOf = ofThese && picksOf({ options: ofThese.two }, { heard: turn.heard, all: asSaid(turn) }, '')
+      if (ofThese && pickedOf) {
+        const { agent } = ofThese, { text, words } = pickedSaid(ofThese.two[pickedOf.option]!, agent && talk.nameOf(agent), talk.tongue)
+        return did('they pick one of the two, and no open question has it: they are asked whom it is for, and nothing is sent', () => talk.finish(turn, text, agent ? { offer: { agent, words } } : {}))
+      }
       const picks = turn.stands.means && asked && !turn.forRoom && !turn.isWhose ? picksOf(asked, { heard: turn.heard, all: asSaid(turn) }, talk.nameOf(asked.agent)) : undefined
       if (picks && !picks.isSure) return did('they say which one they mean, and that may be their pick: it is asked once, short', () => askShort(turn, asked!, picks.option))
       const pointed = turn.forRoom || turn.isWhose || pointsOf(turn) === undefined ? undefined : await pointsBack(turn, did)
