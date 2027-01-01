@@ -62,8 +62,26 @@ const newIn = (part: string, d: Asked): string => { const of = new Set(content(o
 export const speaksOf = (d: Asked, part: string, before: string): boolean => shares(newIn(part, d), before) || staysOf(lastOf(before), ofIt(d)) === 'part' || (REMOVES.test(plain(ofIt(d))) && REMOVES.test(plain(lastOf(before))))
 /** "Then keep those two and delete the rest?": whatever stays, the others go. */
 const TAKES_REST = /(?:^| )(?:delete|remove|erase|clear|drop|throw away|wipe|trash|xóa|xoá|gỡ|bỏ|dọn) (?:(?:all|of|the|hết|mấy|những|các|cái|phần) )*(?:rest|others?|remaining|còn lại|kia)(?= |$)/u
+/** "The rest can go", "còn lại thì xóa hết". */
+const REST_GOES = /(?:^| )(?:rest|others?|còn lại|kia)(?: thì)? (?:(?:can|may|could|should|to) )?(?:goes?|be (?:deleted|removed)|xóa|xoá|gỡ|bỏ|dọn)(?= |$)/u
+const KEEPS_WHAT = [/^(?:(?:should|shall) I |I(?:['’]ll| will) |(?:you|we) )?(?:keep|leave|spare) (.+)$/iu, /^(.+?) (?:should |would |will |can )?(?:stays?|remains?)$/iu, /^(?:(?:mình|em|anh|chị|cứ|chỉ) )*(?:(?:giữ|để|chừa)(?: lại)?) (.+?)(?: lại)?$/iu, /^(.+?)(?: thì)? (?:giữ|để|ở) lại$/iu]
+/** "Delete all but the meatless ones?", "Trừ mấy món chay, còn lại xóa nhé?" */
+const BUT_NOT = /(?:^|\s)(?:except(?: for)?|apart from|(?:all|everything)(?: of (?:them|those))? but|(?:ngoại )?trừ(?: ra)?|ngoài)\s+([^,;]+?)(?: ra)?(?=[,;]|$)/iu
+/** "Only delete the fish ones?", "Chỉ xóa mấy món mặn thôi nhé?" */
+const GOES_ALONE = /(?:^|\s)(?:(?:only|just) (?:delete|remove|erase|clear|drop|trash)|(?:delete|remove|erase|clear|drop|trash) (?:only|just)|chỉ (?:xóa|xoá|bỏ|gỡ|dọn))\s+([^,;]+?)(?: thôi)?(?=[,;]|$)/iu
+/** A thing by its name, and not "those two", "them" or "hai cái đó". */
+const NO_NAME = /^(?:the|a|an|it|them|this|that|these|those|ones?|two|three|four|some|all|both|for|now|alone|there|here|\d+|hai|ba|bốn|mấy|những|các|cái|con|đó|này|kia|ấy|nó|chúng|hết|lại|đã|thôi)$/u
+/** "But keep the meatless ones", of Chief's "So keep the meatless ones, and delete the rest?": what it said of [d] that stays, or that goes alone, by its name. A yes to that is a yes to just this, and it was read back without it: all twelve were gone (2027-01-01). */
+export function keptBy(said: string, d: Asked, tongue: Tongue): string | undefined {
+  if (!REMOVES.test(plain(ofIt(d)))) return undefined
+  const all = sentences(said.normalize('NFC')).filter((one) => !/ (?:or|hay|hoặc) /u.test(plain(one))).map((one) => one.trim().replace(/[\s.!?…]+$/u, '').replace(/(?:\s+(?:then|nhé|nha|hả|đúng không|phải không))+$/iu, ''))
+  const things = all.flatMap((one) => [BUT_NOT.exec(one)?.[1], ...one.split(/\s*[,;]\s*(?:(?:and|but|và|nhưng|rồi)\s+)?|\s+(?:and|but|và|nhưng|rồi)\s+/iu).map((clause) => { const bare = clause.replace(/^(?:(?:so|then|ok|okay|and|but|vậy|thì|thế|nhưng|và)\s+)+/iu, ''); return KEEPS_WHAT.map((way) => way.exec(bare)?.[1]).find((it) => it !== undefined) })])
+  const isNamed = (thing: string | undefined): thing is string => content(newIn(thing ?? '', d)).some((word) => !NO_NAME.test(word))
+  const stays = things.find(isNamed), goes = stays === undefined ? all.map((one) => GOES_ALONE.exec(one)?.[1]).find(isNamed) : undefined
+  return stays !== undefined ? (tongue === 'vi' ? `nhưng để lại ${stays}` : `but keep ${stays}`) : goes !== undefined ? (tongue === 'vi' ? `nhưng chỉ ${goes}` : `but only ${goes}`) : undefined
+}
 /** Chief's own sentence [before] leaves all of it as it is, or for later: a yes to that is a yes to no part of the order. */
-export const leavesAll = (d: Asked, before: string): boolean => !saysStillOpen(before) && (LEAVES.test(plain(lastOf(before))) || (!TAKES_REST.test(plain(lastOf(before))) && ['all', 'unsure'].includes(staysOf(lastOf(before), ofIt(d)) ?? '')))
+export const leavesAll = (d: Asked, before: string): boolean => !saysStillOpen(before) && keptBy(before, d, 'en') === undefined && (LEAVES.test(plain(lastOf(before))) || (!TAKES_REST.test(plain(lastOf(before))) && !REST_GOES.test(plain(lastOf(before))) && ['all', 'unsure'].includes(staysOf(lastOf(before), ofIt(d)) ?? '')))
 /** "Pay half of it." */
 const HALF = /^(?:(?:please|just|only) )*(?:pay|send|publish|post|trả|gửi|đăng) ((?:half|part|some|một nửa|một phần)(?= |$).*)$/iu
 const ALL_OF = /^(?:them|it|those|these|chúng|nó|luôn|hết)(?: all| hết| luôn)*(?= |$)(.*)$/iu
@@ -81,14 +99,17 @@ function asPart(one: string, d: Asked, tongue: Tongue): string {
 const behindAct = (one: string, of: string): string => { const act = /^(.+?),? (?=(?:but|except|nhưng|trừ) )/iu.exec(one); return act && !/^(?:all|everything|tất cả|hết)$/iu.test(act[1]!) && (takesIt(act[1]!) || within(act[1]!, of)) ? one.slice(act[0].length) : one }
 /** Their words of a part of [d], in what was said since it was put to them. "Delete all of them." ends that, and so does a no to the whole. With [isAll] it is whatever they said that the question has no word of, and that is
  *  not [isAside]: "Sam is still using the boat pictures." was known to no rule, and two yeses had deleted those too (2027-01-01). */
-export function standsWith(d: Asked, since: ReadonlyArray<{ heard: string; said: string; isAside?: boolean; /** Another one is to look first: the question is as open as before. */ isOpen?: boolean }>, tongue: Tongue, isAll = false, limits: (words: string) => boolean = () => false): string | undefined {
+export function standsWith(d: Asked, since: ReadonlyArray<{ heard: string; said: string; isAside?: boolean; /** What Chief said to it that stays (keptBy). */ kept?: string; /** Another one is to look first: the question is as open as before. */ isOpen?: boolean }>, tongue: Tongue, isAll = false, limits: (words: string) => boolean = () => false): string | undefined {
   const of = ofIt(d), words: string[] = []
-  for (const { heard, said, isAside, isOpen } of since) {
+  for (const { heard, said, isAside, isOpen, kept } of since) {
     const one = behindAct(behindAnswer(heard).trim().replace(/[\s.!?…]+$/u, ''), of), stays = staysOf(heard, of), isBare = sentences(one).every((it) => isBareNot(it, of)), isMany = isOnNumber(plain(one), `${d.question} ${d.spoken}`), isWanted = isAll && !isAside && !namesNone(one) && !isBare && !isMany
     // "Not all of them." and "Just the ski trip." name a part too.
     const isUnmet = isOpen === true || saysStillOpen(said), isBack = takesBack(heard, words), isPart = !isBack && !isAside && (limits(one) || (REMOVES.test(plain(of)) && (namesNoPart(one, of) || notThose(one, of) || limitsIt(one.replace(/^just (?=(?:the|those|these|my|our) )/iu, 'only ')))))
     // Who is to look at all of them first has said yes to none.
     if (!isPart && !isOpen && ((stays === 'all' && !(isUnmet && !isBack && NEEDS_IT.test(plain(heard)) && !isYesOrNo(heard))) || wantsAll(heard) || (TAKES_ALL.test(plain(heard)) && !ofTheRest(heard)) || isAllNine(one, of) || isBack)) { words.length = 0; continue }
+    if (kept !== undefined && !words.some((had) => plain(had) === plain(kept))) words.push(kept)
+    // In Chief's words, which are an order, it is there once.
+    if (kept !== undefined && (isAside || isYesOrNo(heard) || shares(newIn(kept, d), heard))) continue
     // "I still need some of them." has no word that the question has not, and says all of it.
     const isNeeded = isWanted && NEEDS_IT.test(plain(one)) && !NEEDS_GONE.test(plain(one))
     if (!isPart && (isYesOrNo(heard) || (!saysWhose(one) && (!isMore(one) || (within(one, of) && !isNeeded))) || (!isWanted && (isQuestion(heard) || (stays === undefined && isOrder(one)))))) continue

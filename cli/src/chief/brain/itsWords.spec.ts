@@ -1121,6 +1121,43 @@ describe('a yes or a no alone behind something small they had asked is never met
       for (let i = 0; i < 3 && !wentNow().length; i++) heard.push(await then('Yes.'))
       expect([heard, wentNow().join(' ')]).toEqual([heard, expect.stringMatching(part)])
     })
+    // Chief itself had said what stays, and they said yes to that: read back without it, all twelve were gone (2027-01-01).
+    const RECIPES = { question: 'Delete the 12 old recipes?', spoken: 'Delete the 12 old recipes?', options: ['Delete them', 'Keep them'], topic: 'Old recipes', yes: 0, no: 1 }
+    const CONG_THUC = { question: 'Xóa 12 công thức nấu ăn cũ nhé?', spoken: 'Xóa 12 công thức nấu ăn cũ nhé?', options: ['Xóa hết', 'Giữ lại'], topic: 'Công thức cũ', yes: 0, no: 1 }
+    it.each(([
+      [CONG_THUC, 'Mấy món chay thì má còn nấu.', 'Vậy để lại mấy món chay, còn lại thì xóa hết nhé?', 'Ừ.', /món chay/], [CONG_THUC, 'Mấy món chay thì má còn nấu.', 'Vậy giữ mấy món chay và xóa phần còn lại nhé?', 'Ừ.', /món chay/],
+      [CONG_THUC, 'Má còn nấu mà.', 'Vậy để lại mấy món chay, còn lại thì xóa hết nhé?', 'Ừ.', /món chay/],
+      [RECIPES, 'Mum still cooks the meatless ones.', 'So keep the meatless ones, and delete the rest?', 'Yes.', /meatless/], [RECIPES, 'Mum still cooks the meatless ones.', 'Then the meatless ones stay, and the rest can go?', 'Yes.', /meatless/],
+      [RECIPES, 'Mum still cooks some of those.', 'So keep the meatless ones, and delete the others?', 'Yes.', /meatless/],
+      // In two sentences, or the other way round.
+      [RECIPES, 'Mum still cooks the meatless ones.', 'Then the meatless ones stay. Delete the rest?', 'Yes.', /meatless/],
+      [CONG_THUC, 'Mấy món chay thì má còn nấu.', 'Trừ mấy món chay, còn lại xóa nhé?', 'Ừ.', /món chay/], [CONG_THUC, 'Má còn nấu mà.', 'Vậy xóa hết trừ mấy món chay nhé?', 'Ừ.', /món chay/],
+      [RECIPES, 'Mum still cooks some of those.', 'So delete all but the meatless ones?', 'Yes.', /meatless/], [RECIPES, 'Mum still cooks some of those.', 'Delete them, except for the meatless ones?', 'Yes.', /meatless/],
+      [CONG_THUC, 'Má còn nấu mà.', 'Ngoài mấy món chay ra, xóa hết nhé?', 'Ừ.', /món chay/], [CONG_THUC, 'Má còn nấu mà.', 'Chỉ xóa mấy món mặn thôi nhé?', 'Ừ.', /chỉ mấy món mặn/], [RECIPES, 'Mum still cooks some of those.', 'Everything except the meatless ones, then?', 'Yes.', /meatless/],
+      [RECIPES, 'Mum still cooks some of those.', 'So only delete the fish ones?', 'Yes.', /only the fish ones/], [RECIPES, 'Mum still cooks some of those.', 'Delete just the fish ones, then?', 'Yes.', /only the fish ones/],
+    ] as const).flatMap((row) => ([true, false, undefined] as const).map((is) => [...row, is] as const)))('what Chief said that it keeps, and they said yes to, stands in the read-back: %j "%s" "%s" "%s" %s, the judge says %s', async (d, words, answer, yes, part, is) => {
+      judge = () => is; await asked(d); says = [answer]; await then(words); says = ['I see.']
+      const heard: string[] = []; while (!wentNow().length && heard.length < 4) heard.push(await then(yes))
+      expect([heard, wentNow()]).toEqual([heard, [expect.stringMatching(part)]]); expect(heard.at(-2)).toMatch(part)
+    })
+    it.each([false, undefined])('said and not asked too, the judge says %s', async (is) => {
+      judge = () => is; await asked(CONG_THUC); says = ['Vậy giữ lại mấy món chay, còn mấy món kia thì xóa.']; await then('Mấy món chay thì má còn nấu.'); says = ['I see.']
+      const heard = [await then('Xóa đi.')]; while (!wentNow().length && heard.length < 4) heard.push(await then('Ừ.'))
+      expect([heard, wentNow()]).toEqual([heard, [expect.stringMatching(/món chay/)]])
+    })
+    it('with no name for what stays, it is their own words that say it', async () => {
+      await asked(CONG_THUC); says = ['Vậy giữ hai cái đó và xóa phần còn lại?']; await then('Anh cần hai cái cho cuốn lịch.'); says = ['I see.']
+      const heard: string[] = []; while (!wentNow().length && heard.length < 4) heard.push(await then('Ừ.'))
+      expect([heard, wentNow()]).toEqual([heard, [expect.stringMatching(/cuốn lịch/)]])
+    })
+    it.each(['No, delete all of them.', 'Delete all of them.'])('and it is over where they want all of it gone: "%s"', async (words) => {
+      await asked(RECIPES); says = ['So keep the meatless ones, and delete the rest?']; await then('Mum still cooks the meatless ones.'); says = ['I see.']
+      const heard = [await then(words), ...(await yeses())]; expect([heard, wentNow().join(' ')]).toEqual([heard, expect.not.stringMatching(/meatless/)]); expect(wentNow()).toHaveLength(1)
+    })
+    it('a no to it leaves what they had said', async () => {
+      await asked(RECIPES); says = ['So keep the soups, and delete the rest?']; await then('Mum still cooks the meatless ones.'); says = ['I see.']
+      const heard = [await then('No.'), ...(await yeses())]; for (const one of wentNow()) { expect([heard, one]).toEqual([heard, expect.stringMatching(/meatless/)]); expect(one).not.toMatch(/soups/) }
+    })
     it.each(['Delete them, my knee still hurts.', 'Yes, my knee still hurts.', 'Delete them, the soup is nearly ready.'])('nor does what is surely of something else stand there, said in one breath with the order: "%s"', async (words) => {
       judge = () => false; await asked(FOLDERS); says = ['I see.']; const heard = [await then(words)]
       for (let i = 0; i < 3 && !wentNow().length; i++) heard.push(await then('Yes.'))

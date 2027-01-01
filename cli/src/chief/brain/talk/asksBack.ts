@@ -18,7 +18,7 @@ import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import type { Marked } from '../offerMark.js'
 import { asksRest, asksWhatStays, startsDoing, askWhatSaid, asksWhichOf, itTold, whichSaid } from '../speech.js'
-import { isOfSome, needsNone, saysWhose, leavesAll, standsWith } from '../standsWith.js'
+import { isOfSome, needsNone, saysWhose, keptBy, leavesAll, standsWith } from '../standsWith.js'
 import { isWait } from '../opening.js'
 import { setsLoudness } from '../volume.js'
 import { passesOn as isPassedOn, saysStop } from '../heard.js'
@@ -497,8 +497,10 @@ export function openAsksBack(talk: Talking): AsksBack {
     // "The wedding.", to "Which ones should stay?", keeps that, and "None." takes back that any does.
     const isToWhich = (one: Exchange): boolean => { const at = talk.past.indexOf(one), before = at < 0 ? talk.past.findLast(({ t }) => t < one.t) : talk.past[at - 1]; return before !== undefined && asksWhatStays(before.said) }
     const none = past.findLastIndex((one) => isToWhich(one) && keepsNone(one.heard)), named = (one: Exchange): string => (isToWhich(one) ? keptOf(one.heard, matterOf_(d), talk.tongue) : undefined) ?? one.heard
+    // Their no to what Chief said that it keeps: then it is as they had said it themselves.
+    const isTurnedDown = (one: Exchange): boolean => { const next = talk.past[talk.past.indexOf(one) + 1]; return next !== undefined && talk.past.includes(one) && isNo(next.heard) }
     const left = past.slice(none + 1).map((of) => ({ of, one: { ...of, heard: named(of) } })).map(({ of, one }) => { const heard = isOfIt(one.heard) ? one.heard : withoutOrders(one.heard, talk.reader.agents(), d); return { ...one, heard, of, isOpen: isLooked(one.heard), ...((heard !== one.heard || isOfIt(one.heard)) && { stands: undefined }) } })
-    return standsWith(d, left.filter((one) => (one.stands === undefined || isToIts(one.stands, d) || (one.stands.asks !== undefined && isNearer(one.heard, d, talk.decisions.get(one.stands.asks)))) && isOfIts(one, d) && one.stands?.later === undefined && one.stands?.rest === undefined && !setsLoudness(one.heard) && !asksRest(one.said) && !isTold(one) && !isDone(one.of) && (needsNone(one.heard) || saysWhose(one.heard) || !isHalfLimit(behindAnswer(one.heard), talk.reader.agents().map(({ name }) => name)))).map((one) => ({ ...one, isAside: bearsNot.has(one.of) || isOfDay(one.heard, matterOf_(d)) || one.sent?.some(({ ok }) => ok) === true || ((isUnsure(one.heard) || isWait(one.heard)) && content(one.heard).length < 2 && !isOfSome(one.heard)) })), talk.tongue, isAll && isFinal_, limits)
+    return standsWith(d, left.filter((one) => (one.stands === undefined || isToIts(one.stands, d) || (one.stands.asks !== undefined && isNearer(one.heard, d, talk.decisions.get(one.stands.asks)))) && isOfIts(one, d) && one.stands?.later === undefined && one.stands?.rest === undefined && !setsLoudness(one.heard) && !asksRest(one.said) && !isTold(one) && !isDone(one.of) && (needsNone(one.heard) || saysWhose(one.heard) || !isHalfLimit(behindAnswer(one.heard), talk.reader.agents().map(({ name }) => name)))).map((one) => ({ ...one, kept: isReadBack(one, d) || isTurnedDown(one.of) ? undefined : keptBy(one.said, d, talk.tongue), isAside: bearsNot.has(one.of) || isOfDay(one.heard, matterOf_(d)) || one.sent?.some(({ ok }) => ok) === true || ((isUnsure(one.heard) || isWait(one.heard)) && content(one.heard).length < 2 && !isOfSome(one.heard)) })), talk.tongue, isAll && isFinal_, limits)
   }
   /** Where it was last read back whole, by code. "Delete them?" of the model's is none: what they had just said is not in it. A no since then ends it. */
   const wholeAt = (d: Decision): number => { const at = talk.past.findLastIndex((one) => isReadBack(one, d) && hasIts(one.stands!, d) && (one.stands?.second ?? one.stands?.offer ?? one.stands?.crowd) !== undefined); return talk.past.slice(at + 1).some((one) => isNo(one.heard)) ? -1 : at }
