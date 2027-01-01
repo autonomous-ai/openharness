@@ -977,6 +977,11 @@ export function openByCode(talk: Talking): ByCode {
       looks(parts.first)
       Object.assign(turn, { whole: turn.whole ?? all, rest: parts.then })
     }
+    // "Not now. Lamp, draw the map.", to what was read back for Otter: that is off, and Lamp's order comes next. It had been lost with the other (2027-01-01).
+    if (it.own && parts?.order) {
+      turn.second = turn.put = undefined
+      return offThen(turn, SAID.sure[talk.tongue], { left: asked?.id }, 'a no to what was read back: nothing of that goes', did)
+    }
     // A no to what would be added needs no reader: one of ten took it for no answer (2026-12-31).
     const added: Said | undefined = !it.own && asked && !isIdea(asked) && asked.no !== undefined && isNotAdded(asked, asked.no, turn.heard) ? { is: asked.no } : undefined
     // "Ừ." to "Bảo Thông xoá mấy bản nháp cũ, đúng không?" was read as no answer eight times of nine, and they heard it once more (2027-01-01).

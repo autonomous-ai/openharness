@@ -523,6 +523,25 @@ describe('a no and an order for another in one breath: the no is the answer, and
     for (let i = 0; i < 3; i++) heard.push(await say(yes))
     expect([heard, went().filter((one) => one.startsWith('Shop') && one !== `Shop: ${options[0]}`)]).toEqual([heard, []])
   })
+  // Behind the read-back as well: "Not now. Docs, draw the map." got "Nothing sent.", and nobody heard of the order.
+  it.each([
+    ...['No, let Docs draw the map.', 'Not now. Docs, draw the map.', 'Later. Let Docs draw the map.', 'Maybe later, let Docs draw the map.', 'Leave them. Docs, draw the map.', 'No, let Docs draw the map, but keep it small.'].map((words) => [words, 'Draw the map.', 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Yes.'] as const),
+    ...['Không, để Docs vẽ bản đồ.', 'Để sau, để Docs vẽ bản đồ.', 'Thôi, bảo Docs vẽ bản đồ đi.'].map((words) => [words, 'Vẽ bản đồ.', 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại'], 'Ừ.'] as const),
+  ].flatMap((row) => ([[1, undefined], [undefined, { own: 0, later: 0.95 }], [undefined, { own: 0, else: 0.95 }], [undefined, undefined]] as const).flatMap((read) => [true, false].map((isIts) => [...row, isIts, ...read] as const))))('behind what was read back, the order is not lost: "%s" %s %s %s %s, of its own question: %s', async (words, message, question, options, yes, isIts, option, way) => {
+    isWeighty = true; takes = 0; sure = 0.95
+    if (isIts) await reads(asks(shop, question, [...options], { yes: 0, no: 1 }))
+    else { const act = yes === 'Ừ.' ? 'Xóa 9 thư mục ảnh cũ.' : 'Delete the 9 old photo folders.'; model = acts(async (turn) => { await delivery.tell(turn, { agents: ['Shop'], message: act, words: turn.heard }) }); await say(yes === 'Ừ.' ? 'Bảo Shop xóa 9 thư mục ảnh cũ.' : 'Ask Shop to delete the 9 old photo folders.') }
+    const back = isIts ? await say(yes) : ''
+    expect([back, went()]).toEqual([back, []])
+    isWeighty = false; takes = option; ways = way && { ...way }; sure = 0.9; tells(words, message)
+    const heard = [back, await say(words)]
+    expect([heard, went().filter((one) => one.startsWith('Docs'))]).toEqual([heard, [`Docs: ${message}`]])
+    expect([heard, went().filter((one) => one.startsWith('Shop') && one !== `Shop: ${options[1]}`)]).toEqual([heard, []])
+  })
+  it.each(['No, let Docs throw away the pictures.', 'No, let Docs clean up the disk.'])('nor is the same thing in other words: "%s"', async (words) => {
+    await reads(asks(shop, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true; takes = 1; sure = 0.95
+    await say(words); expect(went()).toEqual([])
+  })
   it.each(['No, let Docs do it.', 'No, Docs should delete them.', 'No, let Docs delete half.', 'No, ask Docs.', 'No, let Docs erase them.', 'No, let Docs clean up now.'])('the same thing by another is no second order: "%s"', async (words) => {
     await reads(asks(shop, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true; takes = 1; sure = 0.95
     await say(words); expect(went()).toEqual([])
