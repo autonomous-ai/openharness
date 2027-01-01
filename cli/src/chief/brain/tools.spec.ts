@@ -7,7 +7,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Turn } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
 import { CODE_LEFT_OUT, CUT_MIDDLE, OTHERS_LETTERS } from './outward.js'
-import { sectionsOf, stamp } from './page.js'
+import { sectionsIn, sectionsOf, stamp } from './page.js'
 import type { Round } from './think.js'
 import { openTools, type ToolServer } from './tools.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
@@ -362,6 +362,27 @@ describe('Think', () => {
     turn = undefined
     expect(await use('think', 'open_decision', { ...beta, message: later.n, question: 'Open it to half?', despite: ['d1-aaa'] })).toMatchObject({ refused: false })
     expect(decisions.all().map((d) => d.how)).toEqual(['moved_on', undefined])
+  })
+
+  it('opens no second project with the lines of one that stands on the page, and says where they stand', async () => {
+    const at = (text: string): string => `${text} (${stamp(Date.now())})`, write = async (project: string, ...lines: string[]): Promise<{ refused: boolean; text: string }> => await use('think', 'write_page', { project, text: lines.map(at).join('\n') })
+    const page = (): string[] => sectionsIn(notes.page(), Date.now()).map(({ project }) => project)
+    await write('Night ferries', 'Six ferries run after midnight', 'A ticket holds for both ways')
+    // It is named by the agent that told of it (2027-01-01).
+    const said = await write('Ferry alerts', 'Six ferries run after midnight', 'No alert goes out for the last ferry')
+    expect(said).toMatchObject({ refused: true, text: expect.stringMatching(/stands under Night ferries\.[^]*take Night ferries off first/) })
+    expect(page()).toEqual(['Night ferries'])
+    // Its own lines under its own name, however it is written: with a mark, or longer than the page keeps.
+    for (const name of ['## Night ferries', 'Order #12 board', `The ${'long '.repeat(14)}name`]) for (const more of ['', 'One more is told']) {
+      expect(await write(name, `${name.replace(/#/g, '')} is open`, ...(more ? [more] : []))).toMatchObject({ refused: false })
+    }
+    for (const name of ['Order #12 board', `The ${'long '.repeat(14)}name`]) await use('think', 'write_page', { project: name, text: '' })
+    expect(page()).toEqual(['Night ferries'])
+    await write('Night ferries', 'Six ferries run after midnight')
+    // A project that is another, with words of its own, and one that is there already are written as ever.
+    expect(await write('Ferry alerts', 'No alert goes out for the last ferry')).toMatchObject({ refused: false })
+    expect(await write('Ferry alerts', 'No alert goes out for the last ferry', 'Six ferries run after midnight')).toMatchObject({ refused: false })
+    expect(page().sort()).toEqual(['Ferry alerts', 'Night ferries'])
   })
 
   // Each round of Think begins anew, with the page alone: of 64 lines that stood there and were still so, 12 went by its writing of other news (2027-01-01).

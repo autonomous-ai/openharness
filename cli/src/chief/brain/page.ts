@@ -180,12 +180,15 @@ export function linesOf(said: string | string[]): string[] {
   return [list].flat().flatMap((l) => String(l).split('\n')).map((l) => l.trim().replace(/^[-*•]\s*/, '')).filter((l) => l && !l.startsWith('#'))
 }
 
+/** The name of [project] as the page has it. */
+export const nameIn = (project: string): string => project.replace(/[#\n]/g, ' ').trim().slice(0, 60).trim()
+
 /**
  * The page with one project's lines replaced; no lines takes the project off. Refused when a line has no time, or one
  * that has not come yet: Talk would tell old news as new.
  */
 export function writeSection(page: string, project: string, said: string | string[], now: number): { ok: true; page: string } | { ok: false; why: string } {
-  const name = project.replace(/[#\n]/g, ' ').trim().slice(0, 60)
+  const name = nameIn(project)
   if (!name) return { ok: false, why: 'Name the project.' }
   const lines = linesOf(said)
   if (lines.length > SECTION_LINES) return { ok: false, why: `At most ${SECTION_LINES} lines a project: keep what matters now.` }
@@ -212,6 +215,10 @@ export function noMoreIn(had: readonly string[], now: readonly string[]): string
   for (const { said, words, like } of pairs.sort((a, b) => b.like - a.like)) if (like >= 0.5 && gone.has(said) && free.includes(words)) { gone.delete(said); free.splice(free.indexOf(words), 1) }
   return [...gone.values()]
 }
+
+/** The first of [lines] that stands in one of [sections] word for word, with the time of its fact, and the project there. */
+export const standsIn = (sections: readonly Section[], lines: readonly string[]): { project: string; line: string } | undefined =>
+  sections.flatMap(({ project, lines: there }) => lines.filter((line) => there.includes(`- ${line}`)).map((line) => ({ project, line })))[0]
 
 /** The page with what is said of a project beside the points it was made from. Undefined once these are others. */
 export function withPassing(page: string, { project, lines }: Pick<Section, 'project' | 'lines'>, said: Passing, now: number): string | undefined {
