@@ -16,7 +16,7 @@ import { CHANGE_MS, onlyNames, othersNamed, yesOrNoIn } from '../other.js'
 import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import type { Marked } from '../offerMark.js'
-import { startsDoing, askWhatSaid, asksWhichOf, itTold, whichSaid } from '../speech.js'
+import { asksRest, startsDoing, askWhatSaid, asksWhichOf, itTold, whichSaid } from '../speech.js'
 import { leavesAll, standsWith } from '../standsWith.js'
 import { setsLoudness } from '../volume.js'
 import { passesOn as isPassedOn, saysStop } from '../heard.js'
@@ -454,7 +454,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     const at = askedAt(d), past = at < 0 ? [] : talk.past.slice(at + 1)
     if (past.some((one) => isReadBack(one, d))) return undefined
     // "Louder", "Lamp, use only the first two." and "The rest tomorrow." are of something else, and half a limit is none.
-    return standsWith(d, past.filter((one) => one.stands?.later === undefined && one.stands?.rest === undefined && !setsLoudness(one.heard) && !isToAnother(one.heard, d) && !isHalfLimit(behindAnswer(one.heard), talk.reader.agents().map(({ name }) => name))), talk.tongue)
+    return standsWith(d, past.filter((one) => one.stands?.later === undefined && one.stands?.rest === undefined && !setsLoudness(one.heard) && !asksRest(one.said) && !isToAnother(one.heard, d) && !isHalfLimit(behindAnswer(one.heard), talk.reader.agents().map(({ name }) => name))), talk.tongue)
   }
   const asBefore: AsksBack['asBefore'] = (turn, d, words) => {
     const held = heldOf(d)
