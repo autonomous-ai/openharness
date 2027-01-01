@@ -2009,7 +2009,7 @@ export function openByCode(talk: Talking): ByCode {
     const isNote = TAKES_NOTE.test(plain(heard)), at = asked && isAt(turn, asked)
     // "Yes, go ahead." behind "Sent!" is to "Got a minute?" as well: there is nothing else to go on with.
     const goesOnWith = isNote || (SAYS_YES.test(plain(heard)) && wantsIt(heard) && talk.past.at(-1)?.sent?.some(({ ok }) => ok) === true)
-    if (!asked && goesOnWith && turn.stands.cameFor && !turn.before.includes('?')) return did('they have heard that, and what Chief came for comes now', () => talk.finish(turn, ''))
+    if (!asked && goesOnWith && turn.stands.cameFor && talk.comesNow(turn.stands.cameFor).length && !turn.before.includes('?')) return did('they have heard that, and what Chief came for comes now', () => talk.finish(turn, ''))
     // "Yes." behind "Crane or lynx for the pin, and linen or wool for the coat." chooses neither: it is asked which, and had met silence. "Okay" is a note.
     if (!asked && isNote && /^(?:oh |well )?(?:yes|yeah|yep|yup)(?= |$)/u.test(plain(heard)) && !turn.stands.offer && !turn.stands.again && !turn.sent.length && !turn.before.includes('?')) {
       const [d] = !/ or /iu.test(turn.before) ? [] : talk.decisions.open().filter((one) => !isIdea(one) && !isUntold(one) && isAllTold(one, turn.before, talk.nameOf(one.agent)))

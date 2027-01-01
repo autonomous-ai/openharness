@@ -798,12 +798,13 @@ export function openSays(talk: Talking): Says {
     // they heard, or thank for it. An order that did not go is asked about first. Only that an agent goes against their own word cannot wait for that.
     // Of all of the answer: what they heard as it was written is no less one with nothing left to add at its end.
     const whole_ = [saidIn(turn), said_].filter(Boolean).join(' ')
-    const isDone = came[0]?.warning !== undefined || (!turn.sent.length && (isDecided || whole_ === '' || isBareNoted(talk.feelings.words(whole_)) || saysThanks(turn.whole ?? turn.heard)))
-    const isTurn = came.length > 0 && isDone && !said_.includes('?') && [saidIn(turn), became, said_, came[0]!.spoken].join(' ').length <= MOST_LETTERS
-    if (isTurn) talk.queue = [...talk.queue, ...cameFor.filter((id) => !talk.queue.includes(id))]
-    else if (came.length) stands.cameFor = cameFor
-    // They want none of an idea of Chief's own: what an agent waits for comes after it.
-    if (turn.declined && isDecided && !talk.queue.length && !isQuiet) talk.queue = talk.waits().slice(0, 1).map(({ id }) => id)
+    // And never of another agent than the one it began with: an old question of Docs had come behind "Told Shop ..." (2027-01-01).
+    const now = talk.comesNow(cameFor)
+    const isDone = now[0]?.warning !== undefined || (!turn.sent.length && (isDecided || whole_ === '' || isBareNoted(talk.feelings.words(whole_)) || saysThanks(turn.whole ?? turn.heard)))
+    const isTurn = now.length > 0 && isDone && !said_.includes('?') && [saidIn(turn), became, said_, now[0]!.spoken].join(' ').length <= MOST_LETTERS
+    const then = isTurn ? cameFor.filter((id) => !now.some((d) => d.id === id)) : cameFor
+    if (isTurn) talk.queue = [...talk.queue, ...now.map(({ id }) => id).filter((id) => !talk.queue.includes(id))]
+    if (then.length) stands.cameFor = then
     let up = first ?? (goesOn || (isDecided && !ends) || isTurn ? await talk.nextUp() : undefined)
     // Nothing else waits: an idea of Chief's own may come now, where there is room for it. Not behind what went: "sent to Shop." is the end, and it has a pause of its own later.
     const bright = !isQuiet && !up && !ends && !busy && !notNow && !turn.isLast && (goesOn || isDecided) && !said_.includes('?') && !missed(turn).length && !turn.sent.length ? talk.nextIdea() : undefined
@@ -842,7 +843,7 @@ export function openSays(talk: Talking): Says {
       const only = heardBySession && (isQuestion(turn.heard) || asksChief(turn.heard)) && stands.asks === undefined && stands.second === undefined && !(turn.asked && talk.isItsQuestion(turn.asked, questionsIn(text))) ? withoutQuestions(text) : text
       if (only !== text) { text = only; stands = {} }
     }
-    if (up) turn.code.push(`${first ? 'its agent asks this first, and their order waits behind it' : cameFor.length ? 'Chief had come for this' : turn.declined ? 'an agent waits for this' : 'they had picked more'}: "${up.topic ?? up.question}" comes by itself`)
+    if (up) turn.code.push(`${first ? 'its agent asks this first, and their order waits behind it' : isTurn ? 'Chief had come for this' : 'they had picked more'}: "${up.topic ?? up.question}" comes by itself`)
     // What was put to them is what they answer next.
     const named_ = stands.asks !== undefined && text.endsWith('?') ? talk.decisions.get(stands.asks) : undefined
     // One that they had put off waits for its time, and is before them all the same once it is put to them.

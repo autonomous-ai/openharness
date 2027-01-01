@@ -1835,8 +1835,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       // A promised question is said in the place of all that. What an agent said of its order is told by itself where only "is done" was said here.
       const finishes = promised ? [] : [...told.map(({ agent, since }) => finishOf(agent, since)), ...(meanwhile && said.includes(meanwhile) ? [...talk.finished.map(({ agent, said: { at } }) => finishOf(agent.id, at)), ...talk.broken.map(({ agent }) => finishOf(agent.id, agent.at))] : []), ...(answers?.told ?? []).flatMap(({ agent }) => talk.reports.ended(agent.id) ?? [])]
       if (its.asks) talk.table = { id: its.asks, at: talk.now() }
-      // The others of that sentence come after it by themselves, as after a yes to "Got a minute?".
-      if (first || promised) talk.queue = asks.filter((id) => id !== needs[0]!.id)
+      // What else that agent asks comes after it by itself, as after a yes to "Got a minute?"; of another, as they ask, or in a talk of its own.
+      if (first || promised) talk.queue = talk.ofOne(asks, needs[0]!.id).filter((id) => id !== needs[0]!.id)
       for (const id of gone) talk.lost.delete(id)
       for (const row of answers?.told ?? []) row.isTold = true
       talk.before = { ...its, text: clip.text, at: talk.now(), step: clip.step }

@@ -36,6 +36,10 @@ export interface StandsOn {
   typedFirst(turn: { heard: string; asked?: { id: string } }): Promise<unknown> | undefined
   /** The next of what they picked, while it still waits. */
   nextUp(): Promise<Decision | undefined>
+  /** Those of [ids] that are of the agent of the first, or of [of]: a talk that Chief began is about the one it named first. Another's waits for their asking, or for a talk of its own. */
+  ofOne(ids: string[], of?: string): string[]
+  /** Those of what Chief had come for that may still come by themselves in this talk: of the agent that it named as it began, what they picked, and a warning. */
+  comesNow(cameFor: string[]): Decision[]
   /** They have heard this one: a "yes" is about it. */
   lay(d: Decision): void
   keep(exchange: Exchange, heardBySession: boolean): void
@@ -230,6 +234,16 @@ export function openStandsOn(talk: Talking): StandsOn {
     }
     return undefined
   }
+  const ofOne = (ids: string[], of = ids[0]): string[] => {
+    const whose = (id: string | undefined): string[] => { const d = id === undefined ? undefined : talk.decisions.get(id); return d ? [d, ...d.also ?? []].map(({ agent }) => agent) : [] }
+    const its = new Set(whose(of))
+    return ids.filter((id) => whose(id).some((agent) => its.has(agent)))
+  }
+  const comesNow = (cameFor: string[]): Decision[] => {
+    const began = talk.past.findLast((one) => one.began !== undefined && Date.parse(one.t) >= (talk.talking?.at ?? Infinity))?.stands
+    const its = new Set(ofOne(cameFor, began?.opens?.[0] ?? began?.asks ?? ''))
+    return openOf(cameFor).filter((d) => d.warning !== undefined || its.has(d.id) || talk.queue.includes(d.id))
+  }
   /** When they were told of it; not where they put an idea off since, and it has come back. */
   const toldOf = (id: string): Raised | undefined => {
     const was = talk.begun.raised.get(id), d = talk.decisions.get(id)
@@ -270,5 +284,5 @@ export function openStandsOn(talk: Talking): StandsOn {
     await talk.finish(turn, whichOpenSaid(its.map((d) => ({ spoken: d.spoken, ...(d.topic !== undefined && { topic: talk.topics.of(talk.asWritten(d), talk.tongue) ?? d.topic }) })), talk.tongue), { place: { ids: its.map(({ id }) => id), words: turn.heard, rest } })
   }
 
-  return { whichFor, askWhichOpen, readOn, lastTongue, onTable, forget, breaks, lapse, openOf, typedFirst, nextUp, lay, keep, heed, row, waits, ideaRows, nextIdea, toldOf, recent, letGoBy }
+  return { whichFor, askWhichOpen, readOn, lastTongue, onTable, forget, breaks, lapse, openOf, typedFirst, nextUp, ofOne, comesNow, lay, keep, heed, row, waits, ideaRows, nextIdea, toldOf, recent, letGoBy }
 }

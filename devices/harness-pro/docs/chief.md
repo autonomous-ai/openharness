@@ -132,15 +132,16 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    somebody else heard before in this talk by a voice not known to be as near. With no judge in time, or one that is not sure, they hear one short question back, once in a row.
    So two people who talk to each other hear at most that. This loosens hearing and reading only: what an order takes before it goes is as it was.
    While something of theirs is talked over, nothing of another agent's stands on the end of an answer or an order, however urgent it is (`isDone` in `brain/talk/says.ts`): what
-   Chief came for comes once they said no to an idea of Chief's own, take note of what they heard, thank for it, or ask what waits; and where they fall silent instead, in a talk of its own, ten minutes
+   Chief came for comes once they said no to an idea of Chief's own, take note of what they heard, thank for it, or ask what waits. **That is of the agent that it named as it began, and of no other**
+   (`comesNow` in `brain/talk/stands.ts`): what else waited then, of another agent, comes as they ask for it ("What else?"), or in a talk of its own. And where they fall silent instead, in a talk of its own, ten minutes
    after Chief last began one at the earliest, or a minute after this one where it is urgent. An order that did not go is asked about first. What has a time, and was not heard by the end of the talk however that ended, comes again within the hour, and at its last useful moment at the latest (`isUnput` in `brain/opening.ts`).
    That holds for an answer said as the model wrote it, with nothing left to add at its end; for "How fast do you answer?" behind "Got a minute?", which is not asked again; and for "Nothing sent.", also with a name
    ("Cancel that request to Shop."). **Inside a talk an answer is the end.** A question that they have heard waits, and is not read again: not behind an order they call off, nor behind what they ask of it, and Chief does not say again what it would take
    ("Circles leave less room for names.", with no "Circle or square? I'd say circle."). Their next words are still its answer where that was about it. It is read again where they ask for it, do not know what it is about, or its time is nearly up; where the order they called off was their answer to it; and behind what they asked with a yes, which has not been taken ("Yes, but is it tested?"). And for the model: a sentence it adds of what another agent wants, which they had not asked about, is dropped as it is said
    (`withoutOthers` in `brain/talk/says.ts`), unless they ask of everybody, or of whatever is open. What stands behind such a sentence goes with it ("Want to hear it?", "I'd say the bird list."), and of "It comes at noon, and Bakery needs your pick." the first half stays. That
    an agent waits for another one, or that Chief offers to ask it, is no such sentence.
-   The same behind their answer to a question, once it went: "sent to Shop." is the end. Asked to read one agent's question, Chief takes up that one alone, and what it had come for waits; what they said yes to ("Yes, read me Shop's question.") or picked
-   themselves still comes behind it.
+   The same behind their answer to a question, once it went: "sent to Shop." is the end. Asked to read one agent's question, Chief takes up that one alone, and what it had come for waits; what the same agent asks beside it, behind a yes
+   ("Yes, read me Shop's question."), and what they picked themselves ("both", "all of them") still come behind it.
    Only that an agent goes against their own word comes behind the first answer. "And the other one?" is then of what was spoken of (`isOfAnswer` in `brain/talk/byList.ts`).
    What is being talked of is known in one place (`matterOf` in `brain/matter.ts`): whose it is, and which question of theirs, with a card or without one, from their words and what
    they were answered, and never from what Chief put in by itself. "That deadline", "it" and "the other one" are read from there. While a matter is talked of, which agent they mean is asked only of an order (`asksOnlyWhom` in `brain/speech.ts`).
@@ -438,14 +439,14 @@ agent to agent to see what waits, is what it is there for (owner, 2026-12-29). `
   with other news on return or when asked. If nobody has said what came of it, the question is still open, and is put to them as it was asked: no sentence of a deadline stands in its place, nor in the
   place of what the model answers. Chief never repeats the expired promise as though the time were ahead.
 - It begins with who asks and about what, and then asks for the moment: "Garden has a question about the cover colour. Got a minute?" Of several it says how many, and the first of them: "Two things need your attention.
-  First, Garden asks about the cover colour." A yes to that has it read, though it ends in no question, and no word to it is nobody answering, as to any other. What has no topic in the language they speak is "a question" alone.
+  First, Garden asks about the cover colour." A yes to that has Garden's read, with what else Garden asks behind it, and "both" or "all of them" has all of them, one after the other. Another agent's is never read behind a plain yes. It ends in no question, and no word to it is nobody answering all the same. What has no topic in the language they speak is "a question" alone.
 - Again, for as long as an ordinary question waits: one they took up and left open an hour after it was last put to them, then two, four and so on up to a day; one that was only announced, and got
   a no or silence, at a good moment after ten minutes, then twenty, forty, eighty and so on up to a day, twice as long for each time it was brought for nothing, also where they come back meanwhile. Only the
   first return after the first one that nobody answered brings it at once. A new question is not held back by that. One question alone comes back as
   "Site's still waiting for an answer. Want to hear the question again?", every other time as "Site still needs your answer. Want to hear it again?", without "again" where they never heard it, and a yes tells it. With one that is
   brought again come all that are brought again within the hour: of several, one opening, never one each. A "no", "later" or
   "not now" to "Got a minute?" holds for that rest, and then until their next break, also for a question with a deadline and for an idea of Chief's: "I won't disturb you now." "Later" to a question they have heard is an hour, and they hear so ("I'll ask again in an hour.", `hoursSaid`). A time they say is that time ("one second" is two minutes, "next month" the 1st, `brain/when.ts`), also while they type; while people talk near the Pro it waits until they are through, a minute at most: then it comes
-  back by itself. Of several that they gave a minute for, "later" is to the one before them, and the next comes with it.
+  back by itself. Of several that they want to go through ("both", "all of them"), "later" is to the one before them, and the next comes with it.
 - What has a time of its own is said with it as a clock says it, and with its day (`clockSaid`): "Shop needs your answer about phone prices by 6:30 pm.", "by 9 am tomorrow", and "still needs" where they heard that before. Of anything but
   about an hour no hour is said: 47 minutes are "in 47 minutes". What was, or ends, on another day has its day too: "Shop finished last night at 9:40."
 - "Not now, how's the shop?" is an answer to that alone, and what Chief came for waits for their next break.
@@ -561,7 +562,7 @@ terminal to see.
   said to them carries the end to every computer. With no word in 2.5 s it stays quiet until its time. A computer that started or woke begins nothing until it
   has heard the others, ten seconds at most, or they touch a Pro there. As quiet ends, once, what still needs them, in one
   sentence: "Two things still need your attention." and leave to run a command by its own sentence, then the first question
-  itself (`quietOverSaid`). It is asked: their yes to it is sent, and the others come after it. One who never had Chief's hello
+  itself (`quietOverSaid`). It is asked: their yes to it is sent, and what else the same agent asks comes after it. Another's waits. One who never had Chief's hello
   hears the hello instead, never "still".
 - While another app has the computer's microphone, a call or dictation, Chief begins nothing by itself. It looks once as it
   would begin, and again a minute later, never more often; once the microphone is free, what waited comes as after quiet. An
