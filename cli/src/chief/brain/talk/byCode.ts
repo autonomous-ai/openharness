@@ -2,7 +2,7 @@
  * What needs no model: a choice, their own words for it, an order, whether it was done, why, and what they decided. In the time speech
  * takes.
  */
-import { limitEach, splitFor } from '../eachOwn.js'
+import { limitEach, partOfEach, splitFor } from '../eachOwn.js'
 import { orderAskedWhy, theirReasonSaid, type TheirOrder } from '../whyTheirs.js'
 import { answerAskedWhy, choosesIt } from '../thatOne.js'
 import { asksOfOne, askedForSaid, isAllTold, isOfLast, meantOf, pointedAt, pointsAt, whichOneSaid, twoIn } from '../thatOne.js'
@@ -2475,7 +2475,8 @@ export function openByCode(talk: Talking): ByCode {
       }
     }
     // "Mill can go on." gives it leave, and is told to it. "The Bakery one could ask Mia": nobody was told to, and it is what they would like.
-    const could_ = couldDo(heard, talk.reader.agents()), could = could_ && GIVES_LEAVE.test(plain(could_.words)) ? undefined : could_
+    const could_ = couldDo(heard, talk.reader.agents()), could = could_ && (GIVES_LEAVE.test(plain(could_.words)) || partOfEach(talk.reader.agents(), heard, [could_.agent]) !== undefined) ? undefined : could_
+    // "Garden can publish the map, and Bakery should wait." has something for each, and no one gets all of it (eachOwn.ts).
     // "Harbor can update the packages, except the database one." is an order, and goes as one.
     const isPlain = could && !shaky && await isPlainOrder(turn)
     if (turn.signal.aborted) return true

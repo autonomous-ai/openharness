@@ -96,7 +96,7 @@ export function eachIn(agents: ChiefAgent[], heard: string): Each | 'unsure' | u
     // "…, and tell the" leads up to the next.
     if (n + 1 < groups.length) while (to > group.to && ([TURNS, TELLS, THE].some((some) => some.has(words[to - 1]!.is)) || (words[to - 1]!.is === 'với' && TELLS.has(words[to - 2]!.is)))) to--
     let from = group.to
-    while (from < to && /^(?:to|should|must|phải|nên|cần|hãy|thì|là)$/u.test(words[from]!.is)) from++
+    while (from < to && /^(?:to|should|must|can|could|may|phải|nên|cần|hãy|thì|là)$/u.test(words[from]!.is)) from++
     if (n + 1 === groups.length && n > 0) {
       const last = words.slice(from, to - 1).findLastIndex(({ ends }) => ends) + from + 1
       if (last > from && OF_ALL.test(words.slice(last, to).map(({ is }) => is).join(' '))) { all.push(heard.slice(words[last]!.at, words[to - 1]!.to).replace(/[\s,.;:!…]+$/u, '')); to = last }
@@ -163,7 +163,14 @@ export function splitFor(agents: ChiefAgent[], message: string, to: readonly str
  *  Undefined: the model has to tell. */
 export function limitEach(agents: ChiefAgent[], message: string, to: readonly string[], limit: string, nameOf: (id: string) => string): string | undefined {
   const each = splitFor(agents, message, to), its = content(limit)
-  if (!each || each.length < 2 || NARROWS.test(plain(limit)) || namedIn(agents, limit).length) return undefined
+  if (!each || each.length < 2 || NARROWS.test(plain(limit))) return undefined
+  const named = namedIn(agents, limit)
+  // "But Bakery should wait until Friday." is for Bakery, whose order has it then without the name.
+  if (named.length) {
+    const [lead = ''] = /^(?:(?:but|and|nhưng|còn|mà)\s+)?/iu.exec(limit) ?? [], from = limit.slice(lead.length).replace(/^(?:tell|ask|have|let|bảo|nhắn|nhờ)\s+/iu, ''), name = nameOf(named[0]!.id)
+    const rest = from.toLowerCase().startsWith(`${name.toLowerCase()} `) ? from.slice(name.length).trim().replace(/^(?:(?:should|must|has to|needs to|is to|to|phải|nên|thì|cứ)\s+)+/iu, '') : '', its_ = each.find((one) => one.agents.length === 1 && one.agents[0] === named[0]!.id)
+    return named.length === 1 && /\s/u.test(rest) && its_ ? joined(agents, each.map((one) => ({ agents: one.agents, words: one === its_ ? withLimit(one.message, `${lead}${rest}`) : one.message })), nameOf) : undefined
+  }
   const matters = each.map((one) => new Set(content(one.message.replace(/^\S+/u, '')))), of = each.filter((_, n) => its.some((word) => matters[n]!.has(word)))
   if (of.length > 1 && of.length < each.length) return undefined
   return joined(agents, each.map((one) => ({ agents: one.agents, words: !of.length || of.includes(one) ? withLimit(one.message, limit) : one.message })), nameOf)

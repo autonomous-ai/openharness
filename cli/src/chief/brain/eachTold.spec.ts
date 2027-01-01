@@ -95,6 +95,8 @@ describe('what cannot be taken back, for two at once', () => {
   })
   it.each<[string, string, string[]]>([
     ['Yes, but not before six.', 'Should I ask Garden to publish the trail map, but not before six, and Bakery to publish the muffin menu, but not before six?', ['Bakery: Publish the muffin menu, but not before six.', 'Garden: Publish the trail map, but not before six.']],
+    ['Yes, but Bakery should wait until Friday.', 'Should I ask Garden to publish the trail map, and Bakery to publish the muffin menu, but wait until Friday?', ['Bakery: Publish the muffin menu, but wait until Friday.', 'Garden: Publish the trail map.']],
+    ['Yes, but Bakery in blue.', 'Should I ask Garden to publish the trail map, and Bakery to publish the muffin menu, but in blue?', ['Bakery: Publish the muffin menu, but in blue.', 'Garden: Publish the trail map.']],
     ['Yes, but the menu in blue.', 'Should I ask Garden to publish the trail map, and Bakery to publish the muffin menu, but the menu in blue?', ['Bakery: Publish the muffin menu, but the menu in blue.', 'Garden: Publish the trail map.']],
   ])('"%s": it is read back with that, for whom it is', async (heard, asked, goes) => {
     writes = [EACH, EACH]; await say(TWO)
@@ -104,13 +106,13 @@ describe('what cannot be taken back, for two at once', () => {
   })
   it.each([[true], [false]])('one of them is to do something else instead: that one is told, and they hear so, and the other is read back (told last: %s)', async (isLast) => {
     writes = [EACH]; await say(TWO); const both: Tell[] = [['Garden', 'Publish the trail map.'], ['Bakery', 'Wait until Friday.']]; writes = [isLast ? both : both.toReversed()]
-    expect(await say('Yes, but Bakery should wait until Friday.')).toMatch(/Bakery.*ask Garden to publish the trail map\?$/)
+    expect(await say('Garden can publish the trail map, and Bakery should wait until Friday.')).toMatch(/Bakery.*ask Garden to publish the trail map\?$/)
     expect(went().filter((one) => one.startsWith('Garden'))).toEqual([])
     await say('Yes.')
     expect(went()).toEqual(['Bakery: Wait until Friday.', 'Garden: Publish the trail map.'])
   })
   it('a limit that the model leaves out is asked for, and nothing goes', async () => {
-    writes = [EACH, EACH]; await say(TWO); const back = await say('Yes, but Bakery in blue.'); await say('Yes.')
+    writes = [EACH, EACH]; await say(TWO); const back = await say('Yes, but Bakery and Garden in blue.'); await say('Yes.')
     expect([back.includes('Should I ask Garden to publish the trail map, and Bakery'), went()]).toEqual([false, []])
   })
   it('of three', async () => {
