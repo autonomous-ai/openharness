@@ -121,7 +121,10 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    recognizer is of it; anything else that is left there is doubted, and the step says why (`doubtedBeside` in `brain/room.ts`). What stands whole goes six
    seconds behind it, or behind the last farther words that Chief told to be theirs, and after fifteen at most, however long others talk on
    (`STOOD_MS` in `cable/chiefPro.ts`). Farther words that nobody could tell are not theirs by then; those that were taken for theirs
-   and made a half of it are left out, and the order is read back first. Once they speak on near the Pro, nothing of that holds.
+   and made a half of it are left out, and the order is read back first. Once they speak on near the Pro, nothing of that holds. Where the
+   order and what came behind it are judged as one for the room all the same, what had stood whole before is judged by itself
+   (`standsAlone` in `brain/talk.ts`), in the words it has at the end, and is read back first with a limit or a no that stands right
+   behind it. What names none of theirs has to be surely for Chief there.
    One word right behind Chief's last, not much softer than theirs are, is theirs whatever the judge makes of it, with others about too: "Why?" is
    made out as "Wow." or "Mom.". They are asked for it once more, once, and nothing goes by it. An answer ends there: a question they
    heard within the last ten minutes is not read whole again behind it, by the model or by code, and stands before them all the same.
