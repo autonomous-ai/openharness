@@ -13,8 +13,11 @@ const LIMIT = 20
 const LIMIT_MAX = 200
 /** Of a whole sentence only so many are looked for: each is a way through every file. */
 const WORDS = 8
-/** A file is read from its end, so much at a time: a word said yesterday is found without the month before it. */
-const BLOCK = 1024 * 1024
+/** A file is read from its end, so much at a time: a word said yesterday is found without the month before it. With 1 MB, forty
+ *  searches left Chief 85 MB larger (2027-01-01). */
+const BLOCK = 64 * 1024
+/** After so much it may stop at a time that is too old, and not sooner: a conversation taken up again is kept behind newer words. */
+const STOP = 1024 * 1024
 const FILES_AT_ONCE = 4
 const NEW_LINE = 10
 
@@ -177,7 +180,7 @@ export async function search(kept: Kept, words: string, { agents, since = '', li
             if (!message || !its || (by && !by.includes(message.from))) continue
             newest.add({ agent: whose, message: shared(message), has: its, isCalled })
           }
-          const first = firstTime(whole)
+          const first = (file.size - from) % STOP === 0 && firstTime(whole)
           if (first && isPast(first)) break
         }
       } finally { await handle.close() }

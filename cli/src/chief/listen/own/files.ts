@@ -54,6 +54,9 @@ const TRIES_MOST = 3
 const DAY_MS = 86_400_000
 export const BACK_MAX = HISTORY_MAX_BYTES
 const BLOCK = 1024 * 1024
+/** What the follower takes at a time: each read takes a new block of memory, and the system did not get those of 1 MB back
+ *  (2027-01-01). */
+const CHUNK = 64 * 1024
 /** By how much of its start a file is known, as the follower's own stamp has it. */
 const HEAD = 512
 const NEW_LINE = 10
@@ -208,7 +211,7 @@ export class Files {
   constructor(private readonly deps: FilesDeps) {
     this.followBySize = deps.followBySize ?? process.platform === 'win32'
     this.sizeMs = deps.sizeMs ?? SIZE_MS
-    const options = { readChunkBytes: BLOCK, followBySize: false as const, openFile: (path: string) => this.openToRead(path) }
+    const options = { readChunkBytes: CHUNK, followBySize: false as const, openFile: (path: string) => this.openToRead(path) }
     this.watcher = deps.watcher?.(options) ?? new Watcher(options)
     this.watcher.on('line', (line: LineEvent) => this.take(line))
     // What was there when the file was cut short: told as any line is, from where `check` had it begin.
