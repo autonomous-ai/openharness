@@ -708,6 +708,10 @@ describe('what opens something', () => {
     order(lamp, 'tell Lamp to make me a password for the guest wifi'); mind = whole(VALUE); ends(lamp, `Here it is: ${VALUE}`); await pass(60_000)
     order(lamp, 'tell Lamp to make it longer'); mind = whole(`${VALUE}-Cloud`); ends(lamp, `Here it is: ${VALUE}-Cloud`); await pass(10_000)
     expect(said().at(-1)).toBe(KEPT)
+    for (const then of ['tell Lamp to use three words', 'tell Lamp to go ahead']) {
+      order(lamp, then); mind = whole('Amber-Kettle-58'); ends(lamp, 'Here it is: Amber-Kettle-58'); await pass(60_000)
+      expect(said().at(-1)).toBe(KEPT)
+    }
     order(lamp, 'tell Lamp to find a title for the spring story'); mind = whole('Late Tulips'); ends(lamp, 'Here it is: Late Tulips'); await pass(10_000)
     expect(said().at(-1)).toBe('Lamp is done: Late Tulips.')
   })

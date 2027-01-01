@@ -6,6 +6,7 @@ import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { asksForHands, byVoice } from './byVoice.js'
 import { sentences } from './speech.js'
+import { KEPT_SAID } from './testing/onScreen.js'
 
 const CHIEF = fileURLToPath(new URL('..', import.meta.url)), CABLE = fileURLToPath(new URL('../../cable', import.meta.url))
 const filesOf = (dir: string, end: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((one) => one.isDirectory() ? (one.name === 'testing' ? [] : filesOf(join(dir, one.name), end)) : one.name.endsWith(end) && !one.name.endsWith(`.spec${end}`) ? [join(dir, one.name)] : [])
@@ -33,7 +34,7 @@ describe('nothing that Chief says asks for a hand', () => {
     const files = [...filesOf(CHIEF, '.ts'), ...filesOf(CABLE, '.ts').filter((file) => basename(file).startsWith('chief'))].filter((file) => basename(file) !== 'byVoice.ts')
     expect(files.length).toBeGreaterThan(60)
     const found = files.flatMap((file) => textsOf(file).flatMap(sentences).filter(asksForHands).map((one) => `${basename(file)}: ${one.replace(/\[\w+\] /g, '')}`))
-    expect([...new Set(found)].filter((one) => !STILL.includes(one))).toEqual([])
+    expect([...new Set(found)].filter((one) => !STILL.includes(one) && !KEPT_SAID.includes(one.replace(/^\S+: /, '')))).toEqual([])
     expect(STILL.filter((one) => !found.includes(one)), 'gone, so take it out here').toEqual([])
   })
   it('in what the models are told', () => {

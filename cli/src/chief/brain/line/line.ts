@@ -20,6 +20,7 @@ import { whenTaken } from '../microphone.js'
 import { asHeard } from '../pronouns.js'
 import type { LookAccess } from '../reason.js'
 import { openNews, type Heard, type New } from './news.js'
+import { isKeptThere } from '../notAloud.js'
 import { OWN, saysNothingYet, saysOf, screenSaid, wantsLeave, whyNot } from './says.js'
 import { openVoices } from './voices.js'
 import { type HeardThere, isTheirs } from './whose.js'
@@ -129,7 +130,7 @@ export function openLine({ book, reader, decisions, devices, access, voices: all
   const version = (to: string, item: New, isSoon = false): Promise<string> => {
     const its = tongueWith(to), key = keyOf(item), had = versions.get(to)
     if (had?.key === key) return had.text
-    const text = item.of === 'screen' ? Promise.resolve(screenSaid(reader.agent(to) ?? {}, its) || OWN.permission[its]) : saysOf({ text: item.text, asked: told.get(to)?.words, ...(item.failure !== undefined && { failure: item.failure }), tongue: its, isSoon }, access, stop.signal)
+    const text = item.of === 'screen' ? Promise.resolve(screenSaid(reader.agent(to) ?? {}, its) || OWN.permission[its]) : (item.failure === undefined ? isKeptThere(reader, item.agent, item.n, item.text) : Promise.resolve(false)).then((isKept) => isKept ? OWN.kept[its] : saysOf({ text: item.text, asked: told.get(to)?.words, ...(item.failure !== undefined && { failure: item.failure }), tongue: its, isSoon }, access, stop.signal))
     versions.set(to, { key, text })
     return text
   }

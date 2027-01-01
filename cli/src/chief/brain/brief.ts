@@ -303,17 +303,21 @@ function sinceText({ news, unread }: Since, nameOf: (id: string) => string): str
   return `<since>\nWhat came after the page was written, the newest last. Where it differs from the page, this counts.\n${lines.join('\n')}${left.length ? `\nNot looked at yet, though they wrote since: ${left.slice(0, UNREAD_NAMED).join(', ')}${left.length > UNREAD_NAMED ? ` and ${left.length - UNREAD_NAMED} more` : ''}. Say that you have not looked at them yet, and never that nothing is wrong.` : ''}\n</since>\n\n`
 }
 
+const LATELY = 12
 export function openBrief({ reader, decisions, notes, log, now }: { reader: Reader; decisions: Decisions; notes: Notes; log: Log; now: () => number }): Brief {
   const told = new Told()
   const history = new Map<string, Left>()
   /** The newest thing each agent said, in a line, and when; and what they wrote to it last: whom an order is for is often told by that. */
   const lastWords = new Map<string, { text: string; at: string; n: number; whole: boolean }>(), theirWords = new Map<string, { text: string; at: string }>()
+  /** The last few messages of each: whether an answer may be read is told by what came before it (notAloud.ts). */
+  const lately = new Map<string, ChiefMessage[]>()
   const keepWords = (agent: string, messages: ChiefMessage[]): void => {
+    lately.set(agent, [...new Map([...lately.get(agent) ?? [], ...messages].map((one) => [one.n, one])).values()].sort((a, b) => a.n - b.n).slice(-LATELY))
     const wrote = messages.findLast((message) => message.from === 'person' && message.text.trim()), last = messages.findLast((message) => message.from === 'agent' && message.text.trim())
     // What was written before Chief ran comes in behind what is new.
     if (wrote && wrote.at >= (theirWords.get(agent)?.at ?? '')) theirWords.set(agent, { text: oneLine(wrote.text, THEIR_WORDS), at: wrote.at })
     if (last && last.at >= (lastWords.get(agent)?.at ?? '')) {
-      const text = itsLine(veiled(messages.slice(0, messages.indexOf(last) + 1), theirWords.get(agent)?.text).at(-1)!.text, LAST_WORDS)
+      const text = itsLine(veiled(lately.get(agent)!).find(({ n }) => n === last.n)?.text ?? last.text, LAST_WORDS)
       lastWords.set(agent, { text, at: last.at, n: last.n, whole: !last.cut && text === last.text.trim() })
     }
   }

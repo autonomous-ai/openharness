@@ -7,6 +7,7 @@ import { OF_ITSELF_SAID } from './opening.js'
 import { leftSaid, thoseSaid } from './picking.js'
 import { prompt } from './prompts.js'
 import { hardToSay, SAID } from './speech.js'
+import { KEPT_SAID } from './testing/onScreen.js'
 
 const HAND_OR_EYE = /\b(?:tap|press|swipe|touch|click|button|keyboard)\b|\bhold (?:it|the light)\b|\byour (?:\w+ )?screen\b|\b(?:look|see) (?:at|on|before)\b|chạm|bấm|nhấn|vuốt|giữ đèn|trên màn hình|\bxem (?:lại|trên|ở)\b/iu
 const TONGUES = ['en', 'vi'] as const
@@ -18,7 +19,7 @@ it('nothing that is said by code asks for a hand or an eye', () => {
   ]
   expect(all.length).toBeGreaterThan(100)
   // What is open on an agent's own screen is told, and nothing asked for: a form of several questions at once can be answered nowhere else.
-  const its = [OWN.keyboard, OWN.screen].flatMap((one) => Object.values(one))
+  const its = [...[OWN.keyboard, OWN.screen].flatMap((one) => Object.values(one)), ...KEPT_SAID]
   expect(all.filter((one) => HAND_OR_EYE.test(one) && !its.includes(one))).toEqual([])
 })
 
