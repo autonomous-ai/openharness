@@ -250,10 +250,11 @@ describe('Chief says who it is, once', () => {
     expect(devices.clips.slice(from).map(({ text }) => bare(text))).toEqual([`${INTRO} ${count}`])
     talk.line({ over: 'silence' })
     await pass(3 * 60_000)
-    expect(devices.clips.slice(from + 1).map(({ text }) => bare(text))).toEqual([hasAsked ? 'Welcome back. Docs is done. Shop has a question about phone prices. Want to hear it?' : 'Welcome back. Docs is done. Docs says: The buttons are larger now.'])
+    expect(devices.clips.slice(from + 1).map(({ text }) => bare(text))).toEqual([hasAsked ? 'Welcome back. Shop has a question about phone prices. Want to hear it?' : 'Welcome back. Docs is done. Docs says: The buttons are larger now.'])
     talk.line({ over: 'silence' })
     await pass(30 * 60_000)
-    expect(devices.clips.slice(from).filter(({ text }) => /Docs/.test(text))).toHaveLength(1)
+    // With a question beside it, it waits until that is through (thenTold.spec.ts).
+    expect(devices.clips.slice(from).filter(({ text }) => /Docs/.test(text))).toHaveLength(hasAsked ? 0 : 1)
   })
   it('nor once more where they had answered it', async () => {
     waits('Phone prices')

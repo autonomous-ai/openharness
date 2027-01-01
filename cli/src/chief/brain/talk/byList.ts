@@ -61,12 +61,13 @@ export function openByList(talk: Talking): ByList {
     if (isOfAnswer(turn, talk.queue)) return false
     const all = talk.waits(), got = pick(heard, [...all, ...talk.ideaRows()], { offered: picks, asked, queue: talk.queue, about: rest ?? (opens && { ids: opens }) }, talk.now())
     const some = (n: number): string => (n === 1 ? 'one' : String(n))
-    if (turn.stands.did && talk.finished.length) {
+    if ((turn.stands.did || talk.then) && talk.finished.length) {
       const { did: _, ...left } = turn.stands
-      if (asksWhichOnes(heard)) return did('they ask whose work that was', () => talk.finish(turn, whoseSaid([...new Set(counted().map(({ agent }) => talk.nameOf(agent.id)))], talk.tongue), { ...left, did: true }))
-      const named = mentioned(talk.reader.agents(), heard).map(({ agent }) => agent.id), isTold = named.length > 0 && named.every((id) => talk.finished.some(({ agent }) => agent.id === id))
+      // With a question beside it nothing was said of what is done.
+      if (turn.stands.did && !opens && asksWhichOnes(heard)) return did('they ask whose work that was', () => talk.finish(turn, whoseSaid([...new Set(counted().map(({ agent }) => talk.nameOf(agent.id)))], talk.tongue), { ...left, did: true }))
+      const named = mentioned(talk.reader.agents(), heard).map(({ agent }) => agent.id), isTold = named.length > 0 && named.every((id) => talk.finished.some(({ agent }) => agent.id === id && talk.reader.agent(id)?.last === agent.last))
       // With a question beside it "what did it say?" may be of either: whose they mean, they say.
-      if (asksWhatSaid(heard) ? isTold || (!named.length && !opens) : asksMore(heard) && !opens && talk.finished.some((one) => !one.isTold)) return did('they want to hear what was answered', () => talk.finish(turn, tellAnswers(isTold ? new Set(named) : undefined, !asksWhatSaid(heard)), { ...left, did: true }))
+      if (asksWhatSaid(heard) ? isTold || (turn.stands.did && !named.length && !opens) : turn.stands.did && asksMore(heard) && !opens && talk.finished.some((one) => !one.isTold)) return did('they want to hear what was answered', () => talk.finish(turn, tellAnswers(isTold ? new Set(named) : undefined, !asksWhatSaid(heard)), { ...left, did: true }))
     }
     /** What Chief had come for, and they said yes: all of it where they say so, else what the agent asks that it named. */
     const isForAll = (opens?.length ?? 0) > 1 && WANTS_ALL.test(plain(heard)), cameWith = (ids: string[]): string[] => (isForAll ? ids : talk.ofOne(ids))

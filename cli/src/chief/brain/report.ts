@@ -296,7 +296,7 @@ export async function writeReport({ who, heard, given, since, wrote, isOfKey = f
 /** What came of the newest of [rows], in words, and of how many more something came. [names]: those that a person can be told by. */
 export function reportSaid(rows: ReadonlyArray<Pick<Report, 'agent' | 'news'>>, names: ReadonlyMap<string, string>, tongue: Tongue): string {
   const { agent, news: { how, what, words, isKept } } = rows.at(-1)!, end = `${words === 'whole' && /[.!?…]["”’)]?$/u.test(what) ? '' : '.'}${words === 'heart' || words === 'written' ? ` ${MORE[tongue]}` : ''}`, who = names.get(agent), more = countSaid(rows.length - 1, tongue)
-  const said = isKept ? keptSaid(how, who, tongue, isKept) : who === undefined ? `${words === 'written' ? NAMELESS_WRITTEN[tongue] : NAMELESS[how][tongue]}${how === 'says' ? what.replace(/^./u, (first) => first.toUpperCase()) : what}${end}` : `${who} ${words === 'written' ? WRITTEN[tongue] : HOW[how][tongue]}: ${what}${end}`
+  const said = isKept ? keptSaid(how, who, tongue, isKept) : who === undefined ? `${words === 'written' ? NAMELESS_WRITTEN[tongue] : what ? NAMELESS[how][tongue] : NAMELESS[how][tongue].replace(/: $/u, '')}${how === 'says' ? what.replace(/^./u, (first) => first.toUpperCase()) : what}${end}` : `${who} ${words === 'written' ? WRITTEN[tongue] : HOW[how][tongue]}${what && `: ${what}`}${end}`
   return rows.length > 1 ? `${said} ${tongue === 'vi' ? `Và ${more} việc nữa` : `And ${more} more`}.` : said
 }
 

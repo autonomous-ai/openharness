@@ -2551,7 +2551,7 @@ describe('Chief begins', () => {
       comes(left)
       await pass(2_100)
       expect(devices.clips).toHaveLength(1)
-      expect(last()).toMatch(/^Welcome back\. Docs is done\. .*phone prices/i)
+      expect(last()).toMatch(/^Welcome back\. Site has a question about phone prices/i)
     })
 
     it('waits for the next touch of whoever sits there and reads', async () => {
@@ -2685,7 +2685,12 @@ describe('Chief begins', () => {
       talk.line({ over: 'silence' }); await pass(9 * 60_000)
       const from = devices.clips.length
       await back(wentAt); await pass(20_000)
-      expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).toMatch(/Docs is done/)
+      expect(last()).not.toMatch(/Docs is done/)
+      // The question comes first, and what is done behind it.
+      const heard = async (): Promise<void> => { for (const { id } of devices.clips.slice(-2)) { talk.line({ speaks: { id, voice: 1, began: 1 } }); talk.line({ said: { id, ok: true } }) } await pass(4_000) }
+      for (const { id } of devices.clips) talk.line({ said: { id, ok: true } })
+      await say('yes'); await heard(); await say('yes'); await heard()
+      expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).toMatch(/Docs says: The poster is ready\.$/)
     })
     // With a question beside it a finish had been left out, and it never came again (2026-12-31).
     it('tells of what is done beside a question, which alone a yes is for, and once', async () => {
@@ -2694,7 +2699,7 @@ describe('Chief begins', () => {
       const d = waits('Phone prices')
       await back(wentAt)
       await pass(5_000)
-      expect(last()).toBe('Welcome back. Docs is done. Site has a question about phone prices. Want to hear it?')
+      expect(last()).toBe('Welcome back. Site has a question about phone prices. Want to hear it?')
       expect(await say('What did Docs say?')).toBe('Docs says: The poster is ready.')
       expect(await say('yes')).toBe(d.spoken)
       talk.line({ over: 'end' })
@@ -2725,17 +2730,19 @@ describe('Chief begins', () => {
       await back(wentAt); await pass(5_000)
       expect(last()).toBe('Welcome back. Docs is done. Docs says: The invoice is paid, 480 dollars.')
     })
-    it('names who is done to who asks, and the question still stands', async () => {
+    it('of three that are done nothing is said before the question, and they are told once that is through', async () => {
       const wentAt = gone()
       reader.add('Mail')
       for (const agent of reader.agents().filter(({ name }) => name !== 'Site').slice(0, 3)) finished(agent)
       const d = waits('Phone prices')
       await back(wentAt)
       await pass(5_000)
-      expect(last()).toBe('Welcome back. Three tasks are done. Site has a question about phone prices. Want to hear it?')
-      const names = await say('Which ones?')
-      expect(names).toMatch(/^\S+, \S+ and \S+\.$/)
+      expect(last()).toBe('Welcome back. Site has a question about phone prices. Want to hear it?')
+      const heard = async (): Promise<void> => { const { id } = devices.clips.at(-1)!; talk.line({ speaks: { id, voice: 1, began: 1 } }); talk.line({ said: { id, ok: true } }); await pass(4_000) }
+      await heard()
       expect(await say('yes')).toBe(d.spoken)
+      await heard(); await say('yes'); await heard()
+      expect(last()).toMatch(/^\S+ says: The poster is ready\. And two more\.$/)
     })
     it('nothing more is asked with what is done alone, and a thank you gets silence', async () => {
       const wentAt = gone()

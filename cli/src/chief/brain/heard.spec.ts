@@ -234,9 +234,10 @@ describe('a yes, as code understands it', () => {
       expect(understood(d, 'no', undefined, '', true)).toBe('neither')
     }
   })
-  it('is to what the question asks to do where that is not known otherwise, and is said back', () => {
+  // "Fix it, or leave it?", "Yes." had the first put forward for it, which nobody had said (the product owner, 2027-01-01).
+  it('is to the one thing that was asked where that is not known otherwise, and is said back; of two ways it picks none', () => {
     const open = { options: ['Open it', 'Keep it closed'], spoken: 'Open it tonight?' }, fix = { options: ['Fix it', 'Leave it'], spoken: 'The import is broken. Fix it, or leave it?' }
-    for (const words of ['yes', 'mhmm', 'agreed']) expect([understood(open, words), understood(fix, words), understood(primer, words)], words).toEqual(Array(3).fill({ option: 0, sure: false }))
+    for (const words of ['yes', 'mhmm', 'agreed']) expect([understood(open, words), understood(fix, words), understood(primer, words)], words).toEqual([{ option: 0, sure: false }, 'either', 'either'])
     expect([understood(open, 'no'), understood(fix, 'no')]).toEqual(['neither', { option: 1, sure: false }])
   })
   it('that says to do it, to "do this, or not?", is to do it (the owner, this morning)', () => {

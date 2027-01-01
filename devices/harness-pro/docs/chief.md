@@ -88,7 +88,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
 6. Chief's pick is written down before the person answers, and told only when they ask for it.
 7. What an agent is sent makes sense to one who heard nothing of the talk: the choice in full, the question as the person
    heard it, then all they said. An assent ("okay, do that") is to the option Chief put forward last, its own view among
-   them, and a yes to "do this, or not?" is to this. Where it could be another option, that one is said back in a few words of
+   them, and "do it" to "do this, or not?" is to this, and a bare yes to two ways picks none: both are said, and they are asked which. Where it could be another option, that one is said back in a few words of
    their language and goes at their next yes. Where it says more than they heard, what they said goes, and not the option. The list is
    read only when they ask for it. The option, or an order in the model's words, goes first only when nothing they said is left
    over: "open it tomorrow" is no "open it tonight". Else their own words do.
@@ -516,14 +516,14 @@ terminal to see.
 - **A fact of an agent's matter that nobody has told** ("When did Falcon last change the prices?", "How many pages does it have?") is asked of that agent at once, in their
   own words (`brain/untold.ts`): also where the model had nothing to say, offers to ask in other words, or only says that it was not told, and that is being said already. How an agent stands is still told from what Chief knows. A question for a number
   changes nothing, so the letters named in it have nobody asked whether it may go.
-- As they come back it comes with what opened meanwhile: "Welcome back. Shelf is done: the new photo is up. And the logo needs you. Got a minute?" It asks for nothing, so it is told once, and once more as they come back where nobody had
+- As they come back with nothing that waits it is the welcome: "Welcome back. Shelf is done: the new photo is up." Where something waits, that comes first and alone ("Welcome back. Two things need your attention. First up, Shop's question about phone prices."), and what they had asked
+  for and is done is told by itself once all of that is answered (`talk.then` in `brain/talk/owed.ts`; the product owner, 2027-01-01): not before, however that talk ends, nor while one of them is put off, and then also outside a talk, as where they answered at the keyboard. Only as they ask where it was done over two hours before they came back, or they came back that long ago, its agent is closed, or they gave that agent something else since. It asks for nothing, so it is told once, and once more as they come back where nobody had
   said a word; after a day it is no news, and so is what they have just heard as they asked about that agent. Of several
   the newest is said, and how many more: "Shelf is done: the new photo is up. And two more." An agent whose name would only count it ("number 6 of old Shelf") goes without one: "Done: the new photo is up." "Good" is met with silence.
 - As they come back, in the first ten minutes, they are told once whose work was done meanwhile, of what they had typed themselves,
-  and then what waits: "Welcome back. Docs is done. Shop has a question about phone prices. Want to hear it?" / "Về rồi à! Docs làm
-  xong rồi. Shop hỏi về giá điện thoại. Nghe luôn không?" Two are named, from three on it is "Three tasks are done.", and "which
-  ones?" gets the names. The yes is for the question alone; "What did Docs say?" gets the agent's own words. With no question it is
-  "Welcome back. Docs is done. Docs says: The poster is ready.", for two at most and the first of more than three. Code knows only that a turn is over, so whether it is done one word of the model tells, by the
+  where nothing waits, and else behind that, as above. Two are named, from three on it is "Three tasks are done.", and "which
+  ones?" gets the names. "What did Docs say?" gets the agent's own words, also before it was told. It is
+  "Welcome back. Docs is done. Docs says: The poster is ready." / "Về rồi à! Docs làm xong rồi.", for two at most and the first of more than three. Code knows only that a turn is over, so whether it is done one word of the model tells, by the
   agent's last message (`brain/done.ts`), asked as they come back and waited for a second at most. Where it is not clearly done, or no
   word came, it is "Docs has stopped." / "Docs đã dừng." To an order to go on, which names no end, any finished piece is
   done. Where the agent asked nothing and Chief found that it is theirs to decide, it is "Shop has news about phone prices." / "Shop có tin về giá điện thoại." Who asks them something is not done, and one that failed "stopped because of
