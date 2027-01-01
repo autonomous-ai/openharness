@@ -654,6 +654,32 @@ describe('a no and an order for another in one breath: the no is the answer, and
     takes = 0; ways = undefined; sure = 0.97; heard.push(await say(yes)); heard.push(await say(yes))
     expect([heard, went()]).toEqual([heard, [expect.stringMatching(/^Shop: .*(?:wedding|ảnh cưới)/)]]); expect(went()[0]!.match(/delete them|xóa đi/giu)).toHaveLength(1)
   })
+  // What is to stay, or a whole no in more words, and then an order for another: each got the other's words, or the limit was lost and two yeses deleted all nine (2027-01-01).
+  const BETWEEN = [
+    ...[['No, not all of them. Let Docs print the trail map.', /not all of them/], ['Not all of them. Let Docs print the trail map.', /not all of them/i], ['No, just the ski trip. And let Docs print the trail map.', /just the ski trip/], ['No, keep the wedding. Let Docs print the trail map.', /keep the wedding/], ['No, not the wedding. Docs should print the trail map.', /not the wedding/], ['No, not all of them, let Docs print the trail map.', /not all of them/], ['Not the wedding, and let Docs print the trail map.', /not the wedding/], ['No, not all of them. Let Docs print the trail map. And keep the boat folder.', /not all of them.*boat folder/]].map(([words, part]) => [words, part, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Yes.', 'Docs: Print the trail map.'] as const),
+    ...[['Không, chỉ xóa ảnh trượt tuyết thôi. Để Docs in bản đồ.', /chỉ xóa ảnh trượt tuyết/], ['Không, giữ ảnh cưới. Để Docs in bản đồ.', /giữ ảnh cưới/], ['Không, giữ ảnh cưới, để Docs in bản đồ.', /giữ ảnh cưới/]].map(([words, part]) => [words, part, 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại'], 'Ừ.', 'Docs: In bản đồ.'] as const),
+  ]
+  it.each(BETWEEN.flatMap((row) => ['own', 'else', 'no', 'nobody'].map((how) => [...row, how] as const)))('"%s": %s stands, and the order goes: %s %j %s %s, read as %s', async (words, part, question, options, yes, order, how) => {
+    await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); isWeighty = false; tells(words as string, order.slice(6)); takes = how === 'no' ? 1 : undefined; ways = how === 'own' ? { own: 1, else: 0 } : how === 'else' ? { own: 0, else: 0.95 } : undefined; sure = 0.95
+    const shops = (): string[] => went().filter((one) => one.startsWith('Shop')), heard = [await say(words as string)]
+    expect([heard, went()]).toEqual([[expect.stringMatching(part as RegExp)], [order]])
+    isWeighty = true; model = undefined; takes = 0; ways = undefined; sure = 0.97; heard.push(await say(yes)); heard.push(await say(yes))
+    expect([heard, shops()]).toEqual([heard, [expect.stringMatching(part as RegExp)]]); expect(shops()[0]).not.toMatch(/Docs|map|bản đồ/)
+  })
+  it.each([...['No, don\'t delete them. Let Docs print the trail map.', 'Please don\'t. Let Docs print the trail map.'].flatMap((words) => ['own', 'else', 'no', 'nobody'].map((how) => [words, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Docs: Print the trail map.', how] as const)),
+    ...['Không, đừng xóa hết. Để Docs in bản đồ.', 'Đừng xóa. Để Docs in bản đồ.'].flatMap((words) => ['own', 'else', 'no', 'nobody'].map((how) => [words, 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại'], 'Docs: In bản đồ.', how] as const))])('"%s" to %s %j is a no, and %s goes, read as %s', async (words, question, options, order, how) => {
+    await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); isWeighty = false; tells(words as string, order.slice(6)); takes = how === 'no' ? 1 : undefined; ways = how === 'own' ? { own: 1, else: 0 } : how === 'else' ? { own: 0, else: 0.95 } : undefined; sure = 0.95
+    const heard = [await say(words)]; expect([heard, went().filter((one) => one.startsWith('Docs'))]).toEqual([heard, [order]])
+    expect(went().filter((one) => /^Shop: .*(?:Docs|map|bản đồ|^Shop: (?:Delete|Xóa))/.test(one))).toEqual([])
+  })
+  // An order that is read back first takes nothing from the question that waits: the limit stood with the other's, and all nine went.
+  it.each(['publish the spring page', 'delete the old drafts'].flatMap((act) => ['else', 'nobody'].map((how) => [act, how] as const)))('"No, not the wedding. Let Docs %s.": the limit is still there behind that, read as %s', async (act, how) => {
+    await reads(asks(shop, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true; ways = how === 'else' ? { own: 0, else: 0.95 } : undefined; sure = 0.95
+    tells(`No, not the wedding. Let Docs ${act}.`, `${act.charAt(0).toUpperCase()}${act.slice(1)}.`)
+    const heard = [await say(`No, not the wedding. Let Docs ${act}.`)]; expect([heard, went()]).toEqual([[expect.stringContaining(`ask Docs to ${act}?`)], []])
+    model = undefined; takes = 0; ways = undefined; sure = 0.97; for (let i = 0; i < 4; i++) heard.push(await say('Yes.'))
+    expect([heard, went()]).toEqual([heard, [expect.stringMatching(/^Docs: /), 'Shop: Delete them, not the wedding']])
+  })
   // A yes with an order for another that keeps nothing: that order is no limit, and never goes to the one that asked.
   it.each(['Sure. I want Docs to print the trail map.', 'Yes, but ask Docs to print the trail map.', 'Yes. Docs needs to print the trail map.'].flatMap((words) => ['else', 'yes', 'nobody'].map((how) => [words, how] as const)))('"%s" limits nothing, read as %s', async (words, how) => {
     await reads(asks(shop, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true; takes = how === 'yes' ? 0 : undefined; ways = how === 'else' ? { own: 0, else: 0.95 } : undefined; sure = 0.9

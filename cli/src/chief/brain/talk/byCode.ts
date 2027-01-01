@@ -46,7 +46,7 @@ import { couldDo, wantsOf } from '../could.js'
 import { inTime } from '../orders.js'
 import { answersThem, justOf, isForMore, notItsAsker, saidYesToWhom, saysAllDo, talkOfWhom } from '../saidWhom.js'
 import { givenTo, givesPlainly, isGraveVerb, CHANGE_MS, namesOther, othersNamed, yesOrNoIn, ordersOther, whomTold, takesYesBack, isLimit, isMoreOfIt, isOfTheYes, isToOther, limitNaming, yesAnd, onlyOther, yesForOther, answeredLately, whoSaid } from '../other.js'
-import { matterOf, noAhead, orderToOne, othersThan, saysKept, withoutOrders } from '../orderToOne.js'
+import { limitThen, matterOf, noAhead, orderToOne, othersThan, saysKept, withoutOrders } from '../orderToOne.js'
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stillOpenSaid, stuckSaid, topicIn, wantsTopic } from '../picking.js'
 import { asksOfWork, asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { asksOwn, asksReady, sinceSaid, whetherDone } from '../plain.js'
@@ -1418,7 +1418,9 @@ export function openByCode(talk: Talking): ByCode {
       // "When you're done, tell Garden to fix the footer." asks nothing, whatever it begins with.
       const isAsked = !both || heard.includes('?') || both.besides.some(isQuestion)
       const behindYes = (turn.second || isItsOwn) && !turn.also && turn.rest === undefined && !turn.isWhose && !turn.forRoom && !takenBack(heard, asked, turn.before) && !asksAnother(afterYes(heard)) && isAsked ? questionBehind(heard, turn.before) : undefined
-      const two = behindYes ? undefined : both
+      // "No, not all of them. Let Lamp print the map.": Lamp's order goes, and what was asked comes once more with what stays in it.
+      const stays = !both && !behindYes && (turn.second || isItsOwn) && asked && !isIdea(asked) && !turn.also && turn.rest === undefined && !turn.isWhose && !turn.forRoom ? limitThen(heard, othersThan(talk.reader.agents(), asked), asked, talk.tongue) : undefined
+      const two = behindYes ? undefined : both ?? (stays && { then: stays.then, isDoubted: true, isLoose: true, besides: [], ahead: [], orders: [stays.then], isOver: true })
       const was = `${asked?.spoken ?? turn.before} ${asked?.options.join(' ') ?? ''}`
       const putsOff = behindYes !== undefined && (asksLater(behindYes) || laterAt(behindYes, talk.now(), LATER_MS) !== undefined || remindsAbout(behindYes) !== undefined || (whenIn(behindYes, talk.now()) !== undefined && !BEGINS_ASKING.test(plain(behindYes))))
       const lasts = (option: number | undefined): option is number => option !== undefined && lastingIn(asked!, option, talk.namesIn(heard)) !== undefined
@@ -1435,7 +1437,7 @@ export function openByCode(talk: Talking): ByCode {
         // Behind "tell Garden to stop" nothing more is Garden's: read with "only the ones from May", it was asked about whom that is, again and again, and nothing went (2027-01-01).
         const order = !isQuestionFirst && two!.isOver ? [...two!.orders, ...two!.besides.filter((one) => isMoreOfIt(one) || isToOther(one, talk.reader.agents(), its))].join(' ') : first
         // What they had ordered before is no part of an order for another: it was doubted whom they mean.
-        Object.assign(turn, { heard: order.replace(/^\p{Ll}/u, (one) => one.toUpperCase()), ...(!isQuestionFirst && { earlier: undefined }), second: undefined, put: undefined, isBack: undefined, stands: onlyCameFor(turn.stands), ...(also && { also: { ...also, again: [], ...(besides && { besides }) }}) })
+        Object.assign(turn, { heard: order.replace(/^\p{Ll}/u, (one) => one.toUpperCase()), ...(!isQuestionFirst && { earlier: undefined }), second: undefined, put: undefined, isBack: undefined, stands: onlyCameFor(turn.stands), ...(also && { also: { ...also, again: [], ...(besides && (stays ? besides.with(lowered(stays.limit)) : { besides })) }}) })
         // No reader of answers or of what waits has it: "How many are there?" is of what they were asked.
         return false
       }
