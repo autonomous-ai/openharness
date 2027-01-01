@@ -1367,6 +1367,7 @@ Chief to devices:
   A yes or an order from much farther away than theirs mostly come from is said back before it sends anything, as soon as anybody else
   was heard within those ten minutes, and in a full office so is the first of somebody whose voice is not known yet. From there the
   yes to that has to say what it is to ("Yes, open it.", "Yes, Shop."), or to come louder: two sentences in a row from the next desk were one order.
+  An order to an agent of theirs by its name from 9 dB and more under theirs is said back where nobody else was heard too, once five sentences of theirs are known; after their yes from there, as soft, the next ones of that talk go at once. So is one behind a question of Chief's that names another agent than it asked about; what calls Chief by its name is for Chief.
   For the yes to what was read back since it cannot be taken back, "from farther away" begins nearer: 4 dB under how loud theirs mostly are (`FAR_FOR_GOOD`). Their own plain yes,
   as loud as always, goes in a full room too; one from below that has to say it out, "Yes, delete it.", and anything else from there hears the same question again.
   A bare yes or no is to whoever asked last: after a question of somebody else ("Lunch?" "Yes.") it is said back first too, however

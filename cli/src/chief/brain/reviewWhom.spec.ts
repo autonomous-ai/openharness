@@ -249,9 +249,9 @@ describe('a judge that is wrong as it can be', () => {
     await puts(); expect(await say('yes', -20)).toMatch(/[Ss]ent|Told|Done|have your/); expect(whose()).toEqual(['Site: Yes, open it'])
   })
   it('Q4 an order that Chief asked back about is no other', async () => {
-    await known(false); expect(await say('tell Shelf to stop', -34)).toMatch(/[Ss]ent|Told|Done|have your/)
+    await known(false); expect(await say('tell Shelf to stop', -34)).toBe('Shall I tell Shelf: stop?'); expect(await say('Yes.', -34)).toMatch(/[Ss]ent|Told|Done|have your/)
     talk.line({ heard: { id: 'half', text: 'tell Shelf to use the short title', unsure: ['short'], loud: -20 } })
-    await devices.until(() => devices.clips.some(({ text }) => /^Shall I tell Shelf/.test(text)))
+    await devices.until(() => devices.clips.some(({ text }) => /^Shall I tell Shelf.*title/.test(text)))
     odds = -5; expect(await say('Do you want some lunch?', -24)).toBe(''); odds = 6
     expect(await say('Yes.', -20)).toMatch(/^Shall I tell Shelf/); expect(whose()).toHaveLength(1)
     expect(await say('Yes.', -20)).toMatch(/[Ss]ent|Told|Done|have your/); expect(whose()).toHaveLength(2)
@@ -365,6 +365,53 @@ describe('a judge that is wrong as it can be', () => {
     await known(false); await puts(); await say('Yes, open it.', -20)
     for (const words of ['Cancel that.', 'Yes.']) expect(await say(words, -34)).toBe('Stop Site?')
     expect(whose()).toEqual(['Site: Yes, open it']); await say('Yes.', -34); expect(whose()).toHaveLength(2)
+  })
+  // A colleague beside the Pro, 12 dB softer, had it sent at once: nobody else had been heard yet (2027-01-01).
+  it.each([[-33, true], [-26, false]])('N21 an order for an agent of theirs from %d dB, where they are at -20 and nobody else was heard', async (loud, isAsked) => {
+    for (let i = 0; i < 6; i++) await theirs(i % 2 ? 'how is Site' : 'how is Shelf', -20)
+    odds = 6
+    const said = await say('Tell Site to start the build.', loud)
+    expect([/\?$/.test(said), firsts()]).toEqual([isAsked, isAsked ? [] : ['Start the build.']])
+    if (!isAsked) return
+    await named('Yes.', loud); expect(firsts()).toEqual(['Start the build.'])
+    // They stand there themselves: once is enough for a talk.
+    await named('Tell Shelf to print the menu.', loud + 1); expect(firsts()).toEqual(['Start the build.', 'Print the menu.'])
+  })
+  const heardThem = async (): Promise<void> => { for (let i = 0; i < 6; i++) await theirs(i % 2 ? 'how is Site' : 'how is Shelf', -20); odds = 6 }
+  it('N22 nor does the next one from there, be it behind what was said back of the first, or behind an order of theirs', async () => {
+    await heardThem()
+    await say('Tell Site to start the build.', -33)
+    expect(await say('And tell Shelf to print the menu too.', -33)).toMatch(/\?$/)
+    expect(firsts()).toEqual([])
+  })
+  it('N23 what cannot be taken back wants as many yeses from there as ever', async () => {
+    await heardThem()
+    expect(await say('Tell Shelf to delete the old photos.', -33)).toMatch(/\?$/)
+    expect(await say('Yes.', -33)).toMatch(/\?$/)
+    expect(firsts()).toEqual([])
+  })
+  it('N23b also right behind an order for the same agent', async () => {
+    await heardThem()
+    await say('Tell Site to start the build.', -33)
+    expect(await say('Tell Site to delete the logs.', -33)).toMatch(/\?$/)
+    expect(await say('Yes.', -33)).toMatch(/\?$/)
+    expect(firsts()).toEqual([])
+  })
+  it.each([['No, Shelf.', /^Shall I tell Shelf: start the build\?$/], ['No, tell Shelf.', /^Shall I tell Shelf: start the build\?$/]])('N23c "%s" from there puts the name right, as from near', async (words, says) => {
+    await heardThem()
+    await say('Tell Site to start the build.', -33)
+    expect(await say(words, -33)).toMatch(says)
+  })
+  it('N24 a soft yes of their own opens the talk to nobody else', async () => {
+    await heardThem()
+    expect(await say('Tell Site to start the build.', -30)).toMatch(/\?$/)
+    await named('Yes.', -27); expect(firsts()).toEqual(['Start the build.'])
+    expect(await say('Tell Shelf to print the menu.', -30)).toMatch(/\?$/); expect(firsts()).toHaveLength(1)
+  })
+  it.each(['Chief, tell Site to start the build.', 'Tell Site to open it.'])('N25 "%s" from there is for Chief, by its name or as the answer to what it asked', async (words) => {
+    await heardThem()
+    if (!words.startsWith('Chief')) { await puts(); odds = 6 }
+    expect([await say(words, -33), whose().length]).toEqual([expect.stringMatching(/[Ss]ent|Told|have your/), 1])
   })
   it('N20 and at home a yes from there goes at once where it is to what Chief asked by itself', async () => {
     await known(false); for (const _ of [1, 2]) { await puts(); expect(await say('Yes.', -34)).toMatch(/[Ss]ent|Told|Done|have your/) }

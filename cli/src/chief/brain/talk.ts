@@ -65,7 +65,7 @@ import { openVoice } from './voice.js'
 import { asksOnly } from './deadline.js'
 import { wantsTime } from './time.js'
 import { steers } from './steers.js'
-import { calledOf, isFarBelow, nearer, openRoom, SURELY, type Overheard } from './toWhom.js'
+import { calledOf, isFarBelow, isNoneOf, nearer, openRoom, SURELY, type Overheard } from './toWhom.js'
 import { setsLoudness } from './volume.js'
 import { loudness } from './volume.js'
 import { speaksOfIt } from './could.js'
@@ -148,6 +148,8 @@ const A_FEW_WORDS = 6
 const FAR = -1.5
 /** For what cannot be taken back it is so from 4 dB under that on: of 35 sentences of theirs in a day none was more than 1.5 dB under it, and the room's were 6 and more (2026-12-31). */
 const FAR_FOR_GOOD = 0
+/** Who speaks from one place is as loud, to so many dB. */
+const SAME_PLACE = 4
 /** From here on nobody can be sure that they are not. */
 const FARTHER = -1
 /** The judge's word counts for no more than this: a bare "Yes." behind Chief's question is 7 whoever says it, so there the voice and the room have to count. */
@@ -579,6 +581,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   let isDoubted = false
   /** And these came from much farther away than theirs mostly do. */
   let wasFar = false
+  /** And these were an order from somebody who may not have been heard before. */
+  let wasNew = false
+  /** How loud they were in this talk as they said yes to what was asked back for that alone: they stand farther away themselves, and are not asked again. */
+  let fromThere: { of: unknown; loud: number } | undefined
   /** Whether the last of theirs, said to what it was asked back as, was enough. */
   let wasEnough = false
   /** They have touched the Pro, and said nothing since. */
@@ -819,15 +825,21 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const { offer, crowd, again, later, leaves } = turn.stands, isBack = turn.put?.how === 'back' || [offer, crowd, again, later, leaves].some((one) => one !== undefined) || (turn.earlier !== undefined && /\?\s*$/u.test(turn.before))
       // "Right." to what was read back is a yes to it, and to nothing else.
       const isBare = isYesOrNo(turn.heard) || (isBack && agrees_(turn.heard))
-      const others = room.hasOthers(), isSaidOut = turn.isByName === true || shares(turn.heard, turn.before), isEnough = (isDoubted || wasEnough || (turn.second !== undefined && isSaidOut)) && isBack && !(isFar && others && isYes(yesOrNoIn(turn.heard) ?? '') && !isSaidOut)
+      const others = room.hasOthers(), isSaidOut = turn.isByName === true || shares(turn.heard, turn.before), isEnough = ((isDoubted && !(wasNew && turn.second !== undefined)) || wasEnough || (turn.second !== undefined && isSaidOut)) && isBack && !(isFar && others && isYes(yesOrNoIn(turn.heard) ?? '') && !isSaidOut)
         && !(isMany && (isBetween || (!isBare && !shares(turn.heard, turn.before))))
       // Nobody else was heard yet, and what Chief asked back came from far away as this does: it may have been the first of somebody else.
       const isPair = isBack && wasFar
-      isDoubted = isToThem || isUnjudged || (turn.loud !== undefined && ((isFar && (others || isPair)) || (!known.length && room.lean() <= 0)) && !isEnough)
+      /** An agent that Chief has not just asked about: the answer names none but its own. */
+      const namesMore = (): boolean => { const asked = mentioned(talk.reader.agents(), turn.before); return mentioned(talk.reader.agents(), turn.heard).some(({ agent, score }) => score >= NAMED && agent.id !== turn.asked?.agent && !asked.some((one) => one.agent.id === agent.id)) }
+      // "Tell Harbor to start the build, will you?", 12 dB softer than they are, went at once, as nobody else had been heard yet (2027-01-01).
+      const isNew = !steers(turn.heard) && !isForIt && namesTheirs(turn) && (!(isBack || isAsked) || (yesOrNoIn(turn.heard) === undefined && namesMore())) && isNoneOf(turn.loud, known) && !(fromThere && fromThere.of === talk.talking && turn.loud! > fromThere.loud - SAME_PLACE)
+      if (isBack && isDoubted && wasFar && isNoneOf(turn.loud, known) && isYes(yesOrNoIn(turn.heard) ?? '')) fromThere = { of: talk.talking, loud: turn.loud! }
+      isDoubted = isToThem || isUnjudged || isNew || (turn.loud !== undefined && ((isFar && (others || isPair)) || (!known.length && room.lean() <= 0)) && !isEnough)
       wasFar = isFar
+      wasNew = isNew
       if (isFar) turn.isAcross = true
       // What cannot be taken back is read back right behind that yes, and the next one is as good as it was.
-      wasEnough = isEnough && !isDoubted
+      wasEnough = isEnough && !isDoubted && !(isFar && yesOrNoIn(turn.heard) === undefined)
       // With nothing known, what they say to that is the first to learn from.
       if (!isDoubted) return void (turn.isMeasure ||= isEnough && !known.length)
       Object.assign(turn, { unsure: turn.heard.split(/\s+/), isWhose: true, isMeasure: turn.isNamed === true || (turn.isMeasure === true && !known.length) })
