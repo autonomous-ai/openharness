@@ -15,14 +15,16 @@ let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: De
 let reads: number | 'over' | 'later' | 'own' | undefined
 /** What the model does with their words, and what it says. */
 let model: (() => Promise<unknown>) | undefined, reply: string
+/** What the judge of telling says: now, or that it is to wait. */
+let settles: 'send' | 'hold' | 'later'
 const now = (): number => clock
 beforeEach(async () => {
-  clock = Date.now(); voices = 0; odds = 4; isWeighty = false; model = undefined; reply = 'I see.'; reads = undefined
+  clock = Date.now(); voices = 0; odds = 4; isWeighty = false; model = undefined; reply = 'I see.'; reads = undefined; settles = 'send'
   const book = new Book(folder(), now)
   reader = new FakeReader(now); devices = new FakeDevices()
   ;[docs] = ['Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
-  delivery = openDelivery({ reader, decisions, devices, lasts: async ({ isNamed }) => isNamed === true || isWeighty, settles: async () => 'send' })
+  delivery = openDelivery({ reader, decisions, devices, lasts: async ({ isNamed }) => isNamed === true || isWeighty, settles: async () => settles })
   talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => { await model?.(); return { text: reply && `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now, whom: async () => odds, reads: async ({ d }) => (reads === undefined ? undefined : { options: d.options.map((_, i) => (i === reads ? 0.97 : 0.01)), ways: { own: reads === 'own' ? 0.97 : 0.005, later: reads === 'later' ? 0.97 : 0.005, over: reads === 'over' ? 0.97 : 0.005, else: 0.005 } }), bears: async () => [] })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
   for (let n = 0; n < 6; n++) await say('how is Docs')
@@ -765,5 +767,23 @@ describe('an order to ask an agent, where the model writes nothing', () => {
     const from = devices.sends.length; reply = ''
     expect(await say(words)).not.toMatch(/Nothing went|Chưa gửi gì/u)
     expect(goes(from)).toEqual([])
+  })
+})
+
+// "Let it know I am out until noon." was met with "I won't tell Docs yet.": the judge took their own noon for when to tell it (2027-01-01).
+describe('what they tell of themselves, behind an open question', () => {
+  const tellsIt = (words: string): void => { model = async () => { const turn = talk.turn(); if (turn) await delivery.tell(turn, { agents: ['Docs'], message: words, words: turn.heard }) } }
+  it.each((['hold', 'later'] as const).flatMap((judge) => [['Let it know I am out until noon.', 'I am out until noon.'], ["Tell Docs I'm away until Monday.", "I'm away until Monday."], ['Báo nó là mình nghỉ tới trưa.', 'Mình nghỉ tới trưa.']].map(([words, goes]) => [judge, words!, goes!] as const)))('goes, be it judged as %s: "%s"', async (judge, words, goes) => {
+    const d = await ask('Docs can start the long build now. Start it?', 'Start it', 'Wait'), from = devices.sends.length
+    settles = judge; reads = 'own'; model = async () => { settles = 'send'; const turn = talk.turn(); if (turn) await delivery.tell(turn, { agents: ['Docs'], message: goes, words: turn.heard }) }
+    expect(await say(words)).not.toMatch(/won.t tell|Chưa nói|chưa báo/iu)
+    expect(devices.sends.slice(from).map(({ text }) => text.split('\n')[0])).toEqual([goes])
+    expect(decisions.get(d.id)!.how).not.toBe('said')
+  })
+  it.each(["Tell Docs I'm away until Monday, but not yet.", 'Tell it once I am back.', 'Let it know later.'])('and stays where the telling is to wait: "%s"', async (words) => {
+    await ask('Docs can start the long build now. Start it?', 'Start it', 'Wait'); const from = devices.sends.length
+    settles = 'hold'; reads = 'own'; tellsIt(words)
+    await say(words)
+    expect(devices.sends.slice(from)).toEqual([])
   })
 })
