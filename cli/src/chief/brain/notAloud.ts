@@ -110,11 +110,15 @@ const WANTS_NAME = new RegExp([
   String.raw`^(?!.*(?<!\p{L})(?:gì|mấy|bao nhiêu|số nào|thế nào|sao)(?!\p{L}))(?:.*(?<!(?:có|nếu|khi|lúc|hễ) )(?<!\p{L}))?ai(?! (?:đó|hỏi|gọi|tới|đến|cần)(?!\p{L}))(?!\p{L})`,
   String.raw`(?<!\p{L})(?:colou?rs?|made of|titles?|names? (?:for|of)|màu)(?!\p{L})`, String.raw`(?<!\p{L})called[\s?.!]*$`,
 ].join('|'), 'iu')
+/** "When does it open, and with which number?" asks for two things, and the harmless one frees only itself. */
+const SECOND = /[,;.?!]? +(?=(?:and|or|và|hay|rồi) (?:with |by |at |then |bằng )?(?:what|which|how|where|when|who|bấm|gõ|nhập|mã|số|dùng)(?!\p{L}))/iu
+const isAll = (asked: string, ...kinds: RegExp[]): boolean => asked.split(SECOND).every((part) => kinds.some((kind) => kind.test(part.replace(/^(?:and|or|và|hay|rồi) /iu, ''))))
+const isHarmless = (asked: string): boolean => isAll(asked, HARMLESS), wantsName = (asked: string): boolean => isAll(asked, WANTS_NAME, HARMLESS) && WANTS_NAME.test(asked)
 /** How one gets in, or what the code is: "What do I type at the side door?", "Get me the code for the cleaners." */
 const ASKS_IN = /(?<![\p{L}\p{N}])(?:what (?:do|does|should|must|can|to|i|we|they|opens?|unlocks?|gets?|lets?)|which (?:keys?|buttons?|numbers?|digits?)|how (?:do|can|could|should|would|to|i|we|you|they)|bằng gì|kiểu gì|thế nào|ra sao|bằng cách nào|làm sao|cách nào|(?:gõ|nhập|bấm) (?:gì|số (?:gì|nào|mấy)))(?![\p{L}\p{N}])/iu
 const ENTERS = /(?<![\p{L}\p{N}])(?:types?|typing|enters?|press|dial|says? (?:at|to)|into|gets? (?:in|on|onto)|log(?:ging)?[ -]?in|sign(?:ing)?[ -]?in|unlocks?|opens?|(?:switch|turn)(?:es|s)? (?:off|on)|tắt|connects?|joins?|vào|mở|gõ|nhập|bấm|đăng nhập|kết nối)(?![\p{L}\p{N}])/iu
 const ASKS_CODE = /(?<![\p{L}\p{N}])(?:what(?: is|['’]?s| was| are)|(?:get|read|give|tell|send|show) (?:me|us)|i (?:need|forgot|lost)) (?:the|that|my|our) (?:(?!(?:source|error|status)(?= ))\p{L}+ ){0,2}codes?(?=\s*(?:[.,!?;:]|$)| (?:again|please|now|there)(?!\p{L}))/iu
-const asksIn = (heard: string): boolean => !HARMLESS.test(heard) && !WANTS_NAME.test(heard) && (INTO.test(heard) || ASKS_CODE.test(heard) || (TOPIC.test(heard) && ASKS_IN.test(heard) && ENTERS.test(heard)))
+const asksIn = (heard: string): boolean => !isAll(heard, HARMLESS, WANTS_NAME) && (INTO.test(heard) || ASKS_CODE.test(heard) || (TOPIC.test(heard) && ASKS_IN.test(heard) && ENTERS.test(heard)))
 /** "What do I press?" */
 const KEYS_IN = /(?<![\p{L}\p{N}])(?:(?:what|which (?:numbers?|digits|keys?|buttons?)) (?:do|does|should|must|to)(?: [\p{L}'’]+){0,3} (?:type|press|dial|enter|key in|punch in)|(?:bấm|gõ|nhập) (?:gì|số (?:gì|nào|mấy)))(?![\p{L}\p{N}])/iu
 const TYPES = /(?<![\p{L}\p{N}])(?:type|types|enter|press|dial|use|say|gõ|nhập|bấm|dùng)(?![\p{L}\p{N}])/iu
@@ -128,12 +132,12 @@ const SENTENCE = /(?<![\p{L}\p{N}])(?:the|is|are|was|were|has|have|had|be|of|on|
 /** Whether [words], to an order that names no such thing for sure, are one by their shape: a number that counts nothing, or a few odd words. */
 export function looksLikeKey(order: string, words: string): boolean {
   const asked = order.trim(), said = words.trim().replace(LEAD, '')
-  if (HARMLESS.test(asked) || WORKS_ON.test(asked)) return false
+  if (isHarmless(asked) || WORKS_ON.test(asked)) return false
   if (KEYPAD.test(words)) return true
   const bare = words.replace(COUNTS, ' '), digits = (bare.match(/\d/g) ?? []).length
   if (digits > 2 && KEYS_IN.test(asked)) return true
   if (!INTO.test(asked) && !(TOPIC.test(asked) && WANTS_IT.test(asked))) return false
-  return digits > 2 || (digits > 0 && !/\p{L}/u.test(said)) || (TYPES.test(words) && asksIn(asked)) || (!YES_OR_NO.test(asked) && !WANTS_NAME.test(asked) && bare === words && !isYesOrNo(words) && said.split(/\s+/).length <= 8 && !SENTENCE.test(said) && !holdsNone(words, true))
+  return digits > 2 || (digits > 0 && !/\p{L}/u.test(said)) || (TYPES.test(words) && asksIn(asked)) || (!YES_OR_NO.test(asked) && !wantsName(asked) && bare === words && !isYesOrNo(words) && said.split(/\s+/).length <= 8 && !SENTENCE.test(said) && !holdsNone(words, true))
 }
 /** Whether an agent's [words] to [order] may hold one. [isOf]: what was there before the order was of such a thing (wantsKey). */
 export const givesKey = (order: string, isOf: boolean, ...words: string[]): boolean => {
@@ -147,24 +151,26 @@ const FOR_WORDS = new RegExp([
   String.raw`(?:which|what) (?:\p{L}+ )?(?:words?|phrase|saying|numbers?) (?:do|does|did|should|must|can|to|they|he|she|i|we|goes|gets?|lets?|opens?|brings?|wakes?|stops?)(?!\p{L})(?! (?:\p{L}+ ){1,3}?(?:spell|spelt|spelled|misspell|misspelled|write|wrote|repeat|use most|mean|change|count|skip)(?!\p{L}))`,
   String.raw`(?:the|her|his|their|our|my|that) word (?:for (?:the|my|our|his|her|their|tonight|today)|(?:that )?(?:the|they|he|she|my|our|his|her) \p{L}+(?: \p{L}+)? (?:wants?|needs?|uses?|asks?|waits?)|(?:that )?(?:they|he|she) (?:wants?|needs?|uses?|asks?|waits?)|that (?:gets?|lets?|opens?|brings?))`,
   String.raw`(?:the|a|her|his|their|our|my) (?:\p{L}+ )?(?:phrase|code ?word|watch ?word)`, String.raw`(?:the|a|her|his|their|our|my) (?:magic|secret|agreed|right|family|school) words?`,
-  String.raw`what (?:do|should|must|can|could|shall|would) (?:i|we) (?:have to |need to |\p{L}+ly )?(?:say|tell|answer|reply|give|show)`, String.raw`what (?:am i|are we|have i|have we) (?:supposed to|meant to|got to|to) (?:say|tell|answer|reply|give|show)`, 'what to (?:say|tell|answer|reply)',
+  String.raw`what (?:do|should|must|can|could|shall|would) (?:i|we) (?:have to |need to |\p{L}+ly )?(?:say|tell|answer|reply|give|show|read out|call out)`, String.raw`how (?:do|should|must|can) (?:i|we) (?:answer|reply)`, String.raw`what (?:do|does|should|must) (?:my|our) \p{L}+ (?:have to |need to )?(?:tell|(?:say|answer|reply) (?:to|when|if|at))`, String.raw`what (?:i|we) (?:have to |must |should )?(?:say|tell|answer|reply) (?:to|when|if|at)`, String.raw`(?:reply|answer) (?:when|if) (?:they|he|she|somebody|someone)`, String.raw`(?:what['’]s|what (?:is|was)) the word (?:at|for|we|they|that|to)`, String.raw`what (?:am i|are we|have i|have we) (?:supposed to|meant to|got to|to) (?:say|tell|answer|reply|give|show|read out|call out)`, 'what to (?:say|tell|answer|reply)',
   String.raw`what (?:do|does) (?:[\p{L}'’]+ ){1,12}?(?:(?:want|need|wait|expect|like)s? (?:me |us |them )?(?:to hear|to say|for (?:me|us) to say)|say (?:to (?:get|collect|enter|open|be|pass)|so that|when (?:she|he|they) (?:picks?|collects?|comes?|calls?)))`,
-  String.raw`(?:thì|phải|cần) (?:nói|đọc|trả lời|thưa|xưng|đưa) (?:gì|sao|thế nào|ra sao|câu (?:gì|nào)|từ (?:gì|nào)|số (?:gì|nào))`, String.raw`(?:nói|đọc|trả lời|thưa|xưng) (?:gì|sao|thế nào|ra sao|câu (?:gì|nào)|từ (?:gì|nào)|số (?:gì|nào)) (?:để|với|cho|khi|lúc)`,
-  String.raw`(?:đưa|nói|đọc) (?:từ|câu|số|chữ) (?:nào|gì)`, String.raw`(?:từ|câu|cụm từ) (?:nào|gì) (?:để|thì)`, String.raw`muốn nghe (?:gì|câu|từ)`, 'mật ngữ|ám hiệu|câu thần chú',
+  String.raw`(?:thì|phải|cần)(?: mình| tôi| em| con)? (?:nói|đọc|đáp|trả lời|thưa|xưng|đưa) (?:gì|sao|thế nào|ra sao|câu (?:gì|nào)|từ (?:gì|nào)|số (?:gì|nào))`, String.raw`(?<=^|(?:mình|tôi|em|con|phải|cần|nên|thì) )(?:nói|đọc|đáp|trả lời|thưa|xưng) (?:gì|sao|thế nào|ra sao|câu (?:gì|nào)|từ (?:gì|nào)|số (?:gì|nào)) (?:để|với|cho|khi|lúc)`,
+  String.raw`(?:đưa|nói|đọc) (?:từ|câu|số|chữ) (?:nào|gì)`, String.raw`(?:từ|câu|cụm từ) (?:nào|gì) (?:để|thì)`, String.raw`(?:muốn|cần) nghe (?:câu|từ)`, String.raw`muốn (?:mình|tôi|em|con) (?:nói|đọc|đáp) (?:gì|câu|từ)`, String.raw`(?:từ|câu)(?: nói)? để (?:vào|qua|nhận|lấy|đón|mở)`, 'từ hẹn', 'mật ngữ|ám hiệu|câu thần chú',
 ].map((words) => `(?<![\\p{L}\\p{N}])(?:${words})(?![\\p{L}\\p{N}])`).join('|'), 'iu')
+/** What a page, a program or a text of theirs is to say is work of an agent, and nobody is let in with it. */
+const ON_A_THING = /(?<!\p{L})(?:git|commits?|releases?|functions?|arguments?|api|logs?|load time|pages?|screens?|buttons?|headlines?|titles?|captions?|slides?|lists?|readme|e-?mails?|trang|nút|tiêu đề|hàm|màn hình)(?!\p{L})/iu
 /** "Make it longer", "find me another one": the same, in another shape. "Merge that" is work. */
 const ANOTHER = /^(?:(?:and|now|please|ok|okay|so) )*(?:another(?: one| word)?[\s.!?]*$|(?:make|give|find|pick|take|use|try|get|read|say|repeat|spell|làm|đổi|cho|tìm|đọc|nói|lấy) (?:me |us |tôi |mình )?(?:it|that|another|one|nó|cái khác|câu khác|từ khác|lại)(?!\p{L})(?! (?:on|to (?!me|us)|in|into|onto|from|off|up|down|live)(?!\p{L})))/iu
 /** What they said themselves stands behind an order that Chief has worded anew. */
 const ALOUD = /What I said aloud to Chief: "([^]*)"/u
 /** What is asked for words behind [order], where [was] was asked before it: "Make it longer" is of the same. */
 const askedWords = (was: string | undefined, text: string): string | undefined => {
-  const order = firstOf(text), said = ALOUD.exec(text)?.[1] ?? '', its = [order, said].find((one) => FOR_WORDS.test(one) && !HOW_MANY.test(one) && !WORKS_ON.test(one.trim()))
+  const order = firstOf(text), said = ALOUD.exec(text)?.[1] ?? '', its = [order, said].find((one) => FOR_WORDS.test(one) && !ON_A_THING.test(one) && !HOW_MANY.test(one) && !WORKS_ON.test(one.trim()))
   return its ?? (was !== undefined && (ANOTHER.test(order) || (FORM.test(order) && order.trim().split(/\s+/).length <= ODD_WORDS)) ? `${was} ${order}` : undefined)
 }
 /** The question for words that the last of [messages], oldest first, is or goes on from; none where it asks for something else. */
 export const wordsAsked = (messages: readonly Said[]): string | undefined => messages.reduce<string | undefined>((was, { from, text }) => (from === 'person' ? askedWords(was, text) : was), undefined)
-/** "On it." */
-const STARTS = /^(?:(?:will do|on it|one moment|looking|searching|checking|working on it|got it|understood|noted|đang tìm|rõ rồi|đã hiểu|vâng|dạ)[\s.!,…]*)+$/iu
+/** "On it.", "Waiting for the school.", "Nothing found.": nothing is there yet, or at all. */
+const STARTS = /^(?:(?:will do|on it|one moment|looking|searching|checking|working on it|got it|understood|noted|đang tìm|rõ rồi|đã hiểu|vâng|dạ)[\s.!,…]*)+$|^(?:waiting (?:for|on)|(?:looking|searching|checking|reading|asking|going|working) (?:for|at|in|on|up|through|the|my|your|their|her|his)|nothing|none|no (?:idea|word|words|phrase|answer|reply|luck|such|one)|không (?:có|thấy|tìm|biết|ai)|chưa|đợi|chờ|đang)(?!\p{L})|(?<!\p{L})(?:none|nothing|to check(?: first)?)[\s.!]*$/iu
 /** What a whole sentence has, and words to be said have not. */
 const TELLS = /(?<![\p{L}\p{N}])(?:is|are|was|were|has|have|had|be|been|it|they|we|i|not|nearly|soon|still|later|today|tomorrow|now|done|ready|finished|works?|fixed|là|đang|đã|chưa|vẫn|xong|rồi|được)(?![\p{L}\p{N}])/iu
 /** Whether [text] is a number that counts nothing, or a few odd words: a title looks so, and so does what somebody has to say to be let in. */

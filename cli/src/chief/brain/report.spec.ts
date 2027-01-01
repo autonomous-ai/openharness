@@ -746,6 +746,10 @@ describe('what opens something', () => {
       lets = async () => false
       expect(await ask('Which word gets a child from the school?', words)).toBe(KEPT)
     })
+    it('and never as ready while it still waits for them', async () => {
+      lets = async () => false
+      expect(await ask('Which word gets a child from the school?', 'Waiting for the school.')).not.toBe(KEPT)
+    })
     it('and where more was written behind them', async () => {
       const lamp = reader.add('Lamp'), question = 'Which word gets a child from the school?', heard = `ask Lamp ${question}`; lets = async () => false; mind = () => done('the word is copper heron, the same for both')
       reader.write(lamp, 'person', question, { state: 'working' }); tell({ t: iso(), heard, sent: [{ agent: lamp.id, ok: true, went: question }] })
