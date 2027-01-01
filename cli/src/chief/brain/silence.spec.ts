@@ -10,15 +10,15 @@ import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 const QUESTION = 'The market sign is ready: should it show a fish or a crab?'
-let devices: FakeDevices, decisions: Decisions, talk: Talk, gives: string, odds: number | undefined, judges: ((heard: string) => number) | undefined, isOrder: boolean | undefined, shop: ChiefAgent, steps: string[], hears: number, told: boolean[], through: number | undefined, isSo: boolean
+let devices: FakeDevices, decisions: Decisions, talk: Talk, gives: string, odds: number | undefined, judges: ((heard: string) => number) | undefined, isOrder: boolean | undefined, shop: ChiefAgent, steps: string[], next: string[], hears: number, told: boolean[], through: number | undefined, isSo: boolean
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
-  devices = new FakeDevices(); steps = []; told = []; hears = 0; gives = '<say></say>'; odds = 4; isOrder = through = judges = undefined; isSo = false
+  devices = new FakeDevices(); steps = []; next = []; told = []; hears = 0; gives = '<say></say>'; odds = 4; isOrder = through = judges = undefined; isSo = false
   const book = new Book(folder()), its = new FakeReader(), notes = await openNotes({ book, log: () => {} })
   shop = ['Site', 'Garden', 'Bakery'].map((name) => its.add(name))[2]!
   decisions = await openDecisions({ book, reader: its, model: 'm', log: () => {} })
   talk = openTalk({
-    book, reader: its, decisions, notes, delivery: openDelivery({ reader: its, decisions, devices }), devices, session: { ask: async () => ({ text: gives, tokens: 1 }), close: async () => {} }, log: () => {},
+    book, reader: its, decisions, notes, delivery: openDelivery({ reader: its, decisions, devices }), devices, session: { ask: async () => ({ text: next.shift() ?? gives, tokens: 1 }), close: async () => {} }, log: () => {},
     whom: async (asked) => { told.push(asked.isAlone === true); return judges?.(asked.heard) ?? (asked.heard.includes('Greta') ? -5 : odds) }, orders: async () => isOrder, through: async () => (through === undefined ? undefined : { through, telling: 0 }), claims: async ({ sentences }) => sentences.filter((one) => isSo || one.startsWith('Nobody has said how many')), trace: (step) => { steps.push(...step.code ?? []); return step.id ?? `t${++hears}` },
   })
   decisions.follow(() => talk.changed())
@@ -216,6 +216,111 @@ describe('who opened the talk themselves, and is the only voice', () => {
   it('not in a talk that Chief began, which the room may go on beside', async () => {
     await opens(); odds = -5; gives = '<say>That sounds nice.</say>'
     expect(await say(TELLS[0]!)).toBe('')
+  })
+})
+
+// "I need two of those for the calendar.", to "Delete the 9 old photo folders?", met silence one time of three: the judge leaned to the room, and what the model asked back had only words of
+// theirs in it, which was taken for an echo (2027-01-01).
+describe('what they say right behind an open question, as the only voice', () => {
+  const ASKS = 'Delete the 9 old photo folders?', NEEDS = 'I need two of those for the calendar.', XOA = 'Xoá 9 thư mục ảnh cũ nhé?', CAN = 'Mình cần hai cái trong đó để làm lịch.'
+  const put = async (spoken: string, options: string[]): Promise<void> => {
+    const d = decisions.add({ kind: 'delete', agent: shop.id, message: 1, question: spoken, options, facts: [], spoken, pick: 0, why: 'x', yes: 0 })
+    talk.line({ touch: 'next', decision: d.id }); await pass(8_000); expect(devices.clips.at(-1)!.text).toContain(spoken); odds = -2.3; gives = '<say></say>'
+  }
+  const inEnglish = () => put(ASKS, ['Delete them', 'Leave them']), inVietnamese = () => put(XOA, ['Xoá đi', 'Giữ lại'])
+  it('hears the good question the model has for it', async () => {
+    await inEnglish(); next = ['<say>[calm] Then leave them all for now, and tell Bakery which two to keep.</say>', '<say>[curious] Which two do you need for the calendar?</say>']
+    expect(await say(NEEDS)).toBe('Which two do you need for the calendar?'); expect(devices.sends).toEqual([])
+  })
+  it('and in Vietnamese', async () => {
+    await inVietnamese(); next = ['<say>[curious] Mình cần hai cái nào để làm lịch?</say>']
+    expect(await say(CAN)).toBe('Cần hai cái nào để làm lịch?'); expect(devices.sends).toEqual([])
+  })
+  it.each([['<say></say>'], ['<say>You need two of those for the calendar.</say>'], ['<say>Then leave them all for now, and tell Bakery which two to keep.</say>']])('and where nothing of use comes, that it was heard and that the question is open: %s', async (one) => {
+    await inEnglish(); gives = one
+    expect(await say(NEEDS)).toBe(`Got it. Still open: ${ASKS}`); expect(devices.sends).toEqual([])
+    // What they said stands in what goes, however they go on.
+    await say('Yes.'); expect(devices.sends).toEqual([]); expect(devices.clips.at(-1)!.text).toContain('two of those for the calendar')
+  })
+  it('and where the model only reads the question again, they hear it once more', async () => {
+    await inEnglish(); gives = `<say>${ASKS}</say>`
+    expect(await say(NEEDS)).toContain(ASKS); expect(devices.sends).toEqual([])
+  })
+  it.each(['Which ones are those?', 'Show me the two for the calendar.'])('and what they ask for there is not met with "Got it.": "%s"', async (words) => {
+    await inEnglish(); odds = -1
+    const said = await say(words); expect(said).not.toBe(''); expect(said).not.toContain('Got it'); expect(devices.sends).toEqual([])
+  })
+  it('and a second time they hear only that it is open', async () => {
+    await inEnglish(); await say(NEEDS); odds = 4
+    expect(await say('The blue ones are from the lake.')).toBe('Got it. That question is still open.'); expect(devices.sends).toEqual([])
+  })
+  it('and so in Vietnamese', async () => {
+    await inVietnamese()
+    expect(await say(CAN)).toBe(`Nghe rồi. Vẫn còn câu này: ${XOA}`); await say('Ừ.'); expect(devices.sends).toEqual([])
+  })
+  it.each([NEEDS, 'But I need two.', 'I still use some of them.', 'Two are for the calendar.', 'The wedding ones are important.'].flatMap((words) => ['Delete them.', 'Yes, delete them.', 'Yes.', 'Go ahead.'].map((then) => [words, then])))('and it stands in what is read back then: "%s", "%s"', async (words, then) => {
+    await inEnglish(); expect(await say(words)).toContain('Got it.'); odds = 4
+    const back = await say(then), part = words.replace(/^But |[.]$/g, '').slice(4)
+    expect(back).toContain(part); expect(devices.sends).toEqual([])
+    await say('Yes.'); expect(devices.sends).toHaveLength(1); expect(devices.sends[0]!.text.split('\n')[0]).toContain(part)
+  })
+  it.each([[CAN, 'Xoá đi.', 'hai cái trong đó'], ['Nhưng mình cần hai cái.', 'Ừ, xoá đi.', 'cần hai cái'], ['Hai cái đó quan trọng.', 'Ừ.', 'quan trọng']])('and so in Vietnamese: "%s", "%s"', async (words, then, part) => {
+    await inVietnamese(); expect(await say(words)).toContain('Nghe rồi.'); odds = 4
+    expect(await say(then)).toContain(part); expect(devices.sends).toEqual([])
+    await say('Ừ.'); expect(devices.sends).toHaveLength(1); expect(devices.sends[0]!.text.split('\n')[0]).toContain(part)
+  })
+  it.each(['It is warm in here.', 'You sound tired today.', 'Nine is a lot.', 'Good question.', 'He said he was coming at six.'].flatMap((words) => ['Delete them.', 'Yes.'].map((then) => [words, then])))('what is of no part of it is not: "%s", "%s"', async (words, then) => {
+    await inEnglish(); await say(words); odds = 4
+    const back = await say(then); expect(back).toMatch(/9 old photo folders\?$/); expect(back).not.toContain('say:'); expect(devices.sends).toEqual([])
+    await say('Yes.'); expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual(['Delete them'])
+  })
+  it.each(['Never mind the calendar.', 'Actually, no, I do not need two.'])('nor what they took back: "%s"', async (words) => {
+    await inEnglish(); await say(NEEDS); odds = 4; await say(words)
+    expect(await say('Delete them.')).not.toContain('calendar')
+  })
+  it.each(['Never mind the rest.', 'Never mind the mess.', "I don't need more than two.", 'I do not need two more.', 'I have two printed already.', 'I have them already.', 'My brother does not need them.'].flatMap((words) => ['Yes.', 'Delete them.'].map((then) => [words, then])))('but a limit is not taken back by what is of something else: "%s", "%s"', async (words, then) => {
+    await inEnglish(); await say(NEEDS); odds = 4; await say(words)
+    expect(await say(then)).toContain('two of those for the calendar'); expect(devices.sends).toEqual([])
+  })
+  it('nor is what somebody else needs, by what they need themselves', async () => {
+    await inEnglish(); await say('My sister needs them.'); odds = 4; await say('I have them already.')
+    expect(await say('Delete them.')).toContain('sister')
+  })
+  it.each(['Mấy cái còn lại không cần nữa.', 'Chị mình không cần nữa.', 'Cái loa này không cần nữa.'])('and so in Vietnamese: "%s"', async (words) => {
+    await inVietnamese(); await say(CAN); odds = 4; await say(words)
+    expect(await say('Xoá đi.')).toContain('hai cái trong đó'); expect(devices.sends).toEqual([])
+  })
+  it.each(['There are photos of Grandma in there.', 'They belong to Ben.', 'The lake is for the calendar.', 'I promised Anna the wedding.', "I'm not sure about the wedding ones.", "I don't need the wedding ones."])('whatever else they say of it stands in the read-back: "%s"', async (words) => {
+    await inEnglish(); expect(await say(words)).toContain('Got it.'); odds = 4
+    expect(await say('Delete them.')).toContain(words.split(' ').at(-1)!.replace('.', '')); expect(devices.sends).toEqual([])
+  })
+  it('"Keep two for the calendar." is kept', async () => {
+    await inEnglish(); expect(await say('Keep two for the calendar.')).toContain('Got it.'); odds = 4
+    expect(await say('Yes.')).toContain('two for the calendar'); expect(devices.sends).toEqual([])
+  })
+  it('a yes behind a remark to another kind of question is read back with it', async () => {
+    await put('Send the newsletter to all 40 customers?', ['Send it', 'Wait']); await say('Ben has not paid yet.'); odds = 4
+    expect(await say('Yes.')).toMatch(/send it.*Ben has not paid yet.*\?$/i); expect(devices.sends).toEqual([])
+    await say('Yes.'); expect(devices.sends).toHaveLength(1)
+  })
+  it('and "Delete all of them." takes it back', async () => {
+    await inEnglish(); await say(NEEDS); odds = 4; expect(await say('Delete all of them.')).not.toContain('calendar')
+  })
+  it('a question that is settled meanwhile is not called open', async () => {
+    await inEnglish(); decisions.close(decisions.open()[0]!.id, 'typed', {}); expect(await say(NEEDS)).not.toContain('open')
+  })
+  it('a stump of a question is not read out', async () => {
+    await put('Bakery wants to delete the 9 old photo folders. Okay?', ['Delete them', 'Leave them']); expect(await say(NEEDS)).toBe('Got it. That question is still open.')
+  })
+  it('a statement said back with a question mark is an echo', async () => {
+    await inEnglish(); gives = '<say>The kettle is on?</say>'; expect(await say('The kettle is on.')).not.toContain('kettle')
+  })
+  it('not where the judge is sure that it is for the room, nor where somebody is called by name', async () => {
+    await inEnglish(); odds = -6; expect(await say(NEEDS)).toBe('')
+    expect(await say('Greta, I need two of those for the calendar.')).toBe('')
+  })
+  it('not with others about', async () => {
+    await wasMany(); await inEnglish(); expect(await say(NEEDS)).toBe('')
   })
 })
 

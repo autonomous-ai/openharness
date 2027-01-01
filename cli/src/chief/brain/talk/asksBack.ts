@@ -518,7 +518,8 @@ export function openAsksBack(talk: Talking): AsksBack {
     const of = `${lead} ${turn.before} ${turn.asked ? `${turn.asked.question} ${turn.asked.options.join(' ')}` : ''}`, stays = staysOf(d && !isIdea(d) ? withoutOrders(said, talk.reader.agents(), d) : said, of)
     if (stays === 'all' && (!d || second.option === d.yes)) return 'unsure'
     // What they said of a part before stands with the question, until it is settled (standsWith.ts).
-    const stood = d && second.option === d.yes && isYesOrNo(said) ? stoodFor(d) : undefined
+    // "Delete them." names the option and no more: it had been read back without the two they need, and the yes to that deleted them all (2027-01-01).
+    const stood = d && second.option === d.yes && (isYesOrNo(said) || (!turn.second && within(all, of) && !wantsAll(said) && !isQuestion(said))) ? stoodFor(d) : undefined
     // "Leave all nine for now?" "Yes." is a yes to no part of the order.
     if (stood !== undefined) return leavesAll(d!, turn.before) ? 'unsure' : withPart(second, lead, stood)
     // Picked by the model, behind a yes that is said and sent beside it, and "get rid of them" is that very order. "The page has waited a whole week" is why, where nothing is taken away.

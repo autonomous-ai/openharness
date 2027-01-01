@@ -29,6 +29,9 @@ import { callsOff, placeIn } from './callsOff.js'
 import { bringsNothing, halts, mayLeave, needless, STOP_MS, maybeStops, stopsThat, onlyStops, wantsNone } from './change.js'
 import { limitsIt, turnsRound } from './behindIt.js'
 import { isBreach, isIdea, isOpen } from './check.js'
+import { lowered, withLimit } from './second.js'
+import { saysStillOpen } from './speech.js'
+import { standsWith } from './standsWith.js'
 import { ideaOpening, asksForIdea, wantsNew } from './initiative.js'
 import { hasAsked, takeByName } from './byName.js'
 import { isToChief, maySaySoLittle } from './silence.js'
@@ -1248,7 +1251,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     }
     turn.onAsked = (order, d) => {
       if (turn.spoken || turn.asking) return
-      turn.asking = order ? talk.askHeld(turn, order, d) : talk.sayNotIn(turn, d)
+      // "Ben has not paid yet." "Got it. Still open: …?" "Yes.": it was heard, so they need not say it all again: it is read back with that.
+      const isHeard = !order && d?.yes !== undefined && !isIdea(d) && turn.last && saysStillOpen(turn.before), part = isHeard ? standsWith(d!, [{ heard: turn.last!, said: turn.before }], talk.tongue) : undefined
+      const words = !isHeard ? undefined : part === undefined ? d!.options[d!.yes!]! : withLimit(d!.options[d!.yes!]!, lowered(part))
+      turn.asking = words !== undefined ? talk.askSecond(turn, { key: keyOf([d!.agent], words, d!.id), agents: [d!.agent], words, decision: d!.id }) : order ? talk.askHeld(turn, order, d) : talk.sayNotIn(turn, d)
       turn.asking.catch(() => { /* told where it is waited for */ })
     }
     turn.onBroke = (d, why) => {

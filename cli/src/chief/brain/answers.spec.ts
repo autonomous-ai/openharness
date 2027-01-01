@@ -75,8 +75,8 @@ it('says what it knows of the agent they ask about, that it has seen nothing of 
   expect(await say('tell me a joke')).toBe("That didn't work. Could you say it another way?")
   expect(await say('I had such a long day')).toBe('Noted.')
   await puts()
-  // With a question before them an "Okay." could be taken for its answer.
-  expect(await say('I had such a long day')).toBe("I couldn't make that out. Once more?")
+  // With a question before them an "Okay." could be taken for its answer: they hear that it was heard, and what is open, and need not say it once more (2027-01-01).
+  expect(await say('I had such a long day')).toBe('Got it. Still open: Open it to the testers tonight?')
   expect(await say('could we go to the sea')).toBe('I have no answer to that.')
   expect(devices.sends).toEqual([])
 })
@@ -140,9 +140,18 @@ describe('a yes right behind an answer to what they asked about it', () => {
 it.each(['No.', "Don't.", 'Never mind.'])('"%s" to "Once more?" is no answer to the question before that, and nor is the yes after it', async (no) => {
   mind = async () => '<say></say>'
   await puts()
+  // With no verdict of the judge's they are asked for it once more.
+  odds = undefined
   expect(await say('I had such a long day')).toBe("I couldn't make that out. Once more?")
+  odds = 4
   expect(await say(no)).toBe('Noted.')
   expect(await say('Yes.')).toMatch(/\?$/)
+  expect([devices.sends.length, decisions.open().length]).toEqual([0, 1])
+})
+it('"No." to what is still open sends nothing, and leaves it open', async () => {
+  mind = async () => '<say></say>'
+  await puts(); await say('I had such a long day')
+  expect(await say('No.')).toBe('Nothing sent.')
   expect([devices.sends.length, decisions.open().length]).toEqual([0, 1])
 })
 it.each(['No.', "Don't.", 'Never mind.', 'Yes.', 'Okay.'])('"%s" to "Say it once more?" ends that, also with nothing else before them', async (words) => {

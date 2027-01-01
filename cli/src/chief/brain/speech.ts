@@ -964,6 +964,8 @@ export function hoursSaid(until: number, now: number, tongue: Tongue): string {
 }
 /** What is said when there is no answer to give. */
 export const SAID = {
+  open: { en: 'Got it. Still open: {question}', vi: 'Nghe rồi. Vẫn còn câu này: {question}' },
+  openStill: { en: 'Got it. That question is still open.', vi: 'Nghe rồi. Câu hỏi đó vẫn còn.' },
   notIn: { en: 'I only got part of that. Could you say the whole message again?', vi: 'Mới nghe được một phần. Nói lại cả câu giúp nhé?' },
   ...AWAY, ...SHORT,
   noDecision: { en: "I couldn't find a decision on that.", vi: 'Chưa tìm thấy quyết định nào về việc đó.' },
@@ -1033,6 +1035,8 @@ export const SAID = {
 export const needlessSaid = (topic: string | undefined, tongue: Tongue): string => (topic === undefined ? SAID.needless[tongue] : tongue === 'vi' ? `[curious] ${topic}: không cần nữa, đúng không?` : `[curious] ${topic}: not needed any more?`)
 /** Chief asks for their words again, and nothing else: whatever was asked before is not what a yes to this is to. "Which one is that?" "Say that
  *  once more?" "Okay." deleted a banner (2026-12-29). Half of what they said is asked for in the same words, and is still to what was asked before. */
+/** They were told that it was heard, and that the question is open still: what they said stands with that question (standsWith.ts). */
+export const saysStillOpen = (said: string): boolean => [SAID.open, SAID.openStill].some((one) => Object.values(one).some((way) => said.includes(way.replace(' {question}', ''))))
 export const asksThemAgain = (said: string): boolean => !asksHalf(said) && [SAID.sorry, SAID.unsent, SAID.whole, SAID.instead, SAID.tooLong, SAID.notDone].some((one) => Object.values(one).some((way) => said.endsWith(questionsIn(way.replace(/^\[\w+\] /, '')))))
 /** Nothing but that Chief has heard it. */
 export const isBareNoted = (said: string): boolean => /^(?:(?:ok|okay|got it|noted|understood|will do|duly noted|alright|all right|sure|i hear you|(?:đã )?(?:ghi nhận|rõ|hiểu|nghe)(?: rồi)?|được rồi|vâng|dạ|chief|nhé|nha|ạ) ?)+$/u.test(plain(said.replace(/\[\w+\] ?/g, '')))
