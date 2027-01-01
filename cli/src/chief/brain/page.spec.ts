@@ -30,6 +30,7 @@ describe('the parts of a point that are told no more where it is told anew', () 
     ['also where the rest of it is told by one with few of its words', [guides], ['Made and checked, not in use yet: a stop button, a pause that is not so long, and the small rooms, where whoever stands nearest is heard'], ['All twelve guides go out charged each morning (29 Dec 13:00)']],
     ['none where another point tells it', [guides], ['The three changes are made: the small rooms, the stop button and the long pause', 'Every morning all twelve guides go out charged'], []],
     ['none that is told in other words, or is short', ['The blue boat cannot sail to the island today, and the cause is not known'], ['The blue boat sails to the island again'], []],
+    ['whole where a name or a number has a dot', ['The boat is mended. Tickets are sold by phone with Mrs. Harper in the office within approx. 3 days'], ['The boat is mended and sails'], ['Tickets are sold by phone with Mrs. Harper in the office within approx. 3 days (29 Dec 13:00)']],
     ['none of a point of one part', ['The blue boat sails to the island at noon'], ['The blue boat sails at nine'], []],
     ['none of a point that is gone whole, or stands as it was', [guides, 'Boats are blue; the harbour master sleeps until noon'], [guides, 'Petrol is sold out'], []],
   ])('%s', (_, had, now, gone) => { expect(none(had, now)).toEqual(gone) })

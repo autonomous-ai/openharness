@@ -243,8 +243,10 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         notes.give(sectionsOf(notes.page(), now()).filter(its))
         // It keeps nothing of the rounds before but the page: what it leaves out by writing of other news is known to nobody any more. Once a round, or it would
         // give now these and now those.
-        const gone = said.length && !it ? [...noMoreIn(stood, said), ...partsNoMoreIn(stood.filter((line) => !isOver(line)), said)].filter((line) => !named.has(line) && !isOver(line)) : []
-        for (const line of gone) named.add(line)
+        // Of a line that is told in part, what went of it, and not the whole of it. One that came shorter may have lost again what was put back into it.
+        const whole = it ? [] : noMoreIn(stood, said), told = it ? next.lines : said, mark = (line: string): string => (it ? `${line} #` : line)
+        const gone = said.length ? stood.filter((line) => !next.lines.includes(line) && !isOver(line)).flatMap((line) => { const parts = partsNoMoreIn([line], told); return parts.length || !whole.includes(line) ? parts : line }).filter((line) => !named.has(mark(line))) : []
+        for (const line of gone) named.add(mark(line))
         // Numbered as it was given, with the lines that were left out of it.
         if (!it) next.waits = next.waits.map((one) => ({ ...one, at: all.indexOf(one.text) + 1 }))
         waits.by.set(key, next.waits)

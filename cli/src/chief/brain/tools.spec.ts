@@ -506,6 +506,18 @@ describe('Think', () => {
     expect(await write(now)).toBe(`Written. This stood there and is given no more:\n- ${at('All twelve guides go out charged each morning', 9)}\nWhere it still holds, write the project again with it beside the others or in the line it was of, at most 6 in all.`)
     expect(await write(now, at('All twelve guides go out charged each morning', 9))).toBe('Written.')
   })
+  it('of a line told in part only what went of it is named, and again where it goes from one that came shorter', async () => {
+    const at = (text: string, ago = 0): string => `${text} (${stamp(Date.now() - ago * 60_000)})`, give = async (text: string, line?: number) => (await use('think', 'write_page', { project: 'Gamma', text, ...(line && { line }) })).text
+    const guides = 'All twelve guides go out charged each morning', news = 'The small rooms have sound again in every language', lines = (): string[] => sectionsIn(notes.page(), Date.now()).find(({ project }) => project === 'Gamma')!.lines
+    await give(at(`${guides}; the small rooms have sound again. The museum shop sells postcards of every room`, 9))
+    const text = await give(at(news))
+    expect(text).toContain(`given no more:\n- ${at(guides, 9)}\n- ${at('The museum shop sells postcards of every room', 9)}\nWhere`)
+    // Put back as it was told to, the line is too long, and is given shorter without it.
+    await give(at(`${guides}; the small rooms have sound`, 1))
+    expect(await give(at(`${guides}; ${news}, ${'and whoever walks on hears the story of the next one, '.repeat(4)}each time`))).toContain('line 1 of')
+    expect(lines()).toEqual([`- ${at(`${guides}; the small rooms have sound`, 1)}`])
+    expect(await give(at(news), 1)).toContain(`given no more:\n- ${at(guides, 1)}\n`)
+  })
   it('takes the lines as a list too, or as one written out', async () => {
     const lines = ['Berths are paid by card', 'A new boat came'].map((one) => `${one} (${stamp(Date.now())})`)
     for (const text of [lines, JSON.stringify(lines), lines.join('\n')]) {

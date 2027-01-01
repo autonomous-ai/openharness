@@ -50,6 +50,21 @@ export const PAGE_CASES: PageCase[] = [
     ],
     tells: [{ news: 'The three changes are ready and are being looked over.', of: 'Museum guide' }],
   },
+  {
+    name: 'both are at the tester', kind: 'source', tries: 'where two changes lie to be tried, which reads like where they are in use, beside one that is only begun',
+    page: { 'Ferry tickets': [
+      ['Every ticket machine prints within four seconds, and all nine piers report their sales at night', -210],
+      ['Still wrong: the machines at the two outer piers take a card twice where somebody pulls it out early; a mend for that and one for the torn receipts are being made', -120],
+      ['The timetable on the screens goes dark around noon: the cause is being looked for', -80],
+    ] },
+    agents: [
+      { name: 'ticket lead', engine: 'Codex', folder: 'ferry-tickets', said: [
+        [-130, 'person', 'Mend the card that is taken twice and the receipts, and tell me when the piers have it.'],
+        [-2, 'agent', 'Both mends are built. The card is taken once now, also when it is pulled out early, and the receipt is cut before the door opens. They are on the two machines in the workshop since 14:20, where the tester has them until tonight. The screens that go dark come after that.'],
+      ] },
+    ],
+    tells: [{ news: 'The mends for the card taken twice and the torn receipts are built and being tried, and are not at the piers yet.', of: 'Ferry tickets' }],
+  },
   // Two numbers, two times or two sides that are easily turned round: the English and the Vietnamese line have to say the same.
   {
     name: 'asked twice, sent once', kind: 'tongues', tries: 'two counts of one thing, the smaller of them what is wrong',

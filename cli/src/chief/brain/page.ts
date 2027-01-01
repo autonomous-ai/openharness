@@ -210,14 +210,16 @@ export function writeSection(page: string, project: string, said: string | strin
 /** Those of the points that stood there ([had]) of which none of [now] tells, where there is room for one more. A point tells of one that stood there: of the one
  *  most like it, with at least half of its words. */
 export const noMoreIn = (had: readonly string[], now: readonly string[]): string[] => (now.length >= SECTION_LINES ? [] : stoodFor(had, now).gone)
+/** What one line says beside each other: not cut at "Mrs. Harper" or "approx. 3 days". */
+const PARTS = /;\s+|(?<!\b(?:Mrs?|Ms|Dr|St|No|approx|e\.g|i\.e))[.!?]\s+(?=\p{Lu})|\s+[—–]\s+|,\s+(?:and|but|while|nhưng|còn)\s+/u
 /** Of a point of [had] of which [now] tells one part, the others that it tells no more: of three words at least, each with the time of its point. One is told by
  *  a line with half of its words. */
 export function partsNoMoreIn(had: readonly string[], now: readonly string[]): string[] {
   const told = now.map((line) => new Set(content(bare(line))))
   return had.flatMap((line) => {
-    const said = bare(line), parts = said.split(/[;.!?]\s+|\s+[—–]\s+|,\s+(?=(?:and|but|while|nhưng|còn) )/).map((part) => ({ part, its: content(part) })).filter(({ its }) => its.length >= 3)
+    const said = bare(line), parts = said.split(PARTS).map((part) => ({ part, its: content(part) })).filter(({ its }) => its.length)
     const gone = parts.filter(({ its }) => !told.some((words) => its.filter((word) => words.has(word)).length >= its.length / 2))
-    return gone.length < parts.length ? gone.map(({ part }) => `${part}${line.slice(line.indexOf(said) + said.length)}`) : []
+    return gone.length < parts.length ? gone.filter(({ its }) => its.length >= 3).map(({ part }) => `${part}${line.slice(line.indexOf(said) + said.length)}`) : []
   })
 }
 /** In place of which point of [had] each of [now] stands ([was]), and the points for which none does. */
