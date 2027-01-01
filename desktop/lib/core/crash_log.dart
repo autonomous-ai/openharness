@@ -41,7 +41,7 @@ class CrashLog {
     // same failure back among the lines that led to it. A crash whose stack
     // names a line still needs its ten preceding lines to be explicable.
     // FileAppLog's burst filter is what keeps a per-frame exception from
-    // fsyncing the UI isolate to a halt; this file's own truncation is not
+    // filling the log, an fsync a copy; this file's own truncation is not
     // enough for that, which is why the mirror goes through appLog rather than
     // the other way round.
     appLog.failure(

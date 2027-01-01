@@ -6198,7 +6198,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       if (search.query != ':' || search.managing) return;
       final current = focused.agent?.gridModel;
       final index = search.rows.indexWhere((row) {
-        final entry = search.models?.entries[row.modelId];
+        final entry = search.models?.entry(row.modelId);
         return current != null
             ? entry?.gridModel?.id.toLowerCase() == current.toLowerCase()
             : search.isFocusedLogin(row);

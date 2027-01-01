@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:harness/logging/log_append.dart';
+import 'package:harness/logging/log_write.dart';
+import 'package:harness/logging/log_writer.dart';
 
 Future<void> main(List<String> args) async {
   const records = 500;
@@ -16,6 +18,18 @@ Future<void> main(List<String> args) async {
     }
     return;
   }
+  if (args.length == 2 && args.first == '--killed') {
+    // As the app logs a line at once, and dies with its next statement.
+    final writer = LogWriter(patience: const Duration(seconds: 10));
+    await writer.start();
+    for (var i = 0; i < records; i++) {
+      writer
+        ..add(LogWrite(File(args[1]), 'record $i\n', appendLog))
+        ..settle();
+    }
+    Process.killPid(pid, ProcessSignal.sigkill);
+    await Future<void>.delayed(const Duration(minutes: 1));
+  }
   if (args.isNotEmpty) throw ArgumentError('Unexpected arguments');
   if (!Platform.isMacOS && !Platform.isLinux) {
     throw UnsupportedError('Atomic append probe requires macOS or Linux');
@@ -23,16 +37,17 @@ Future<void> main(List<String> args) async {
   final directory = Directory.systemTemp.createTempSync('harness-log-process-');
   try {
     final file = File('${directory.path}/shared 日本語.log');
+    Future<ProcessResult> child(List<String> arguments) => Process.run(
+      Platform.resolvedExecutable,
+      [
+        if (Platform.packageConfig case final packages?) '--packages=$packages',
+        Platform.script.toFilePath(),
+        ...arguments,
+      ],
+    );
     final results = await Future.wait([
       for (var writer = 0; writer < writers; writer++)
-        Process.run(Platform.resolvedExecutable, [
-          if (Platform.packageConfig case final packages?)
-            '--packages=$packages',
-          Platform.script.toFilePath(),
-          '--worker',
-          file.path,
-          '$writer',
-        ]),
+        child(['--worker', file.path, '$writer']),
     ]);
     for (final result in results) {
       if (result.exitCode != 0) {
@@ -55,6 +70,15 @@ Future<void> main(List<String> args) async {
         throw StateError('Writer $writer records were altered or reordered');
       }
     }
+    final last = File('${directory.path}/killed.log');
+    final killed = await child(['--killed', last.path]);
+    if (killed.exitCode != -ProcessSignal.sigkill.signalNumber) {
+      throw StateError('Not killed: ${killed.exitCode} ${killed.stderr}');
+    }
+    final kept = last.readAsLinesSync();
+    if (kept.join() != List.generate(records, (i) => 'record $i').join()) {
+      throw StateError('A killed process kept ${kept.length} of $records');
+    }
     stdout.writeln(
       jsonEncode({
         'platform': Platform.operatingSystem,
@@ -62,6 +86,7 @@ Future<void> main(List<String> args) async {
         'writers': writers,
         'records': lines.length,
         'allRecordsIntact': true,
+        'keptWhenKilled': kept.length,
       }),
     );
   } finally {

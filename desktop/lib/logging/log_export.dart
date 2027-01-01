@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../core/harness_cli_runner.dart';
 import 'app_log.dart';
+import 'log_writer.dart';
 
 /// What `harness logs export --json` answered.
 class LogExportResult {
@@ -21,6 +22,7 @@ class LogExportResult {
 Future<LogExportResult> exportLogs(HarnessCliRunner runner) async {
   try {
     flushAppLog();
+    await logWriter.written();
     final result = await runner.run(const ['logs', 'export', '--json']);
     final out = (result.stdout as String).trim();
     if (result.exitCode != 0 || out.isEmpty) {

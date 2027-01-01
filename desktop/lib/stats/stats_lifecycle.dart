@@ -6,13 +6,13 @@ import 'harness_stats.dart';
 
 /// Writes [harnessStats] out when the app quits. Renders [child] unchanged.
 ///
-/// Only `didRequestAppExit` is hooked, which covers ⌘Q, the app menu's Quit and
-/// an OS log-out. Intercepting the window's close button needs
-/// `windowManager.setPreventClose(true)` and a matching `destroy()` call — and
-/// a bug on that path leaves a window the user cannot close.
+/// Only `didRequestAppExit` is hooked: ⌘Q, a Quit row and the window's close
+/// button all come through it (`quitByClosing` on Linux), as a Mac's log-out.
 class StatsLifecycle extends StatefulWidget {
-  const StatsLifecycle({super.key, required this.child});
+  const StatsLifecycle({super.key, this.stats, required this.child});
 
+  /// The app's own, unless a test brings its.
+  final HarnessStats? stats;
   final Widget child;
 
   @override
@@ -39,10 +39,14 @@ class _StatsLifecycleState extends State<StatsLifecycle>
   Future<AppExitResponse> didRequestAppExit() async {
     if (!_closed) {
       _closed = true;
-      // Awaited: a local file write that finishes in milliseconds, and the ONLY
-      // place a turn still running at quit gets its time counted — the
-      // debounce timer is cancelled by the process exiting, not fired by it.
-      await harnessStats.flush();
+      // Awaited, a second at most: a local file write that finishes in
+      // milliseconds, and the ONLY place a turn still running at quit gets its
+      // time counted — the debounce timer is cancelled by the process exiting,
+      // not fired by it.
+      await (widget.stats ?? harnessStats).flush().timeout(
+        const Duration(seconds: 1),
+        onTimeout: () {},
+      );
     }
     return AppExitResponse.exit;
   }
