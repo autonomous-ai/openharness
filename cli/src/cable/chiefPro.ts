@@ -68,6 +68,9 @@ const READ_AT_MS = [500, 1_500, 3_000, 5_000, 8_000, 12_000]
 /** Where the next reading is so late the model went away, and after this silence it is over whatever was read. */
 const READ_LATE_MS = 5_000
 const MOST_MS = 14_000
+/** What they said stood whole, and since then there were only farther voices: so long after it, or after the last of those that Chief itself told to be theirs, it is over, whatever
+ *  is said on. Who goes on softly is heard out by that; and who talks beside them may be taken for them, so never longer than [STOOD_MOST_MS] in all. */
+const STOOD_MS = 6_000, STOOD_MOST_MS = 15_000
 /** And so long that is waited for, where it was asked for only when they had been silent for as long: in a room in which the Pro hears no pause. */
 const READ_MS = 700
 /** Whether a farther voice's words were theirs is waited for so long, and a word was begun so long before the look that shows it. */
@@ -594,7 +597,7 @@ interface Clip {
 /** One talk of the two, from its start until Chief is told that it is over. `about`: the decision it came to last. `isLed`: Chief was
  *  told that they began it and said nothing. */
 /** Words [from] to [to] of a recording. [isTheirs]: once that is known. [timer]: Chief was asked. */
-interface Aside { n: number; from: number; to: number; at: number; /** When the first of it was begun, at the latest. */ begunAt?: number; listenedMs: number; askedAt?: number; timer?: NodeJS.Timeout; isTheirs?: boolean; /** Chief told. */ isTold?: true; /** It is no word. */ isHum?: boolean; /** It follows theirs in one breath: it is theirs but where another voice shows. */ isNext?: boolean; /** It came before they had begun, and is theirs where nobody tells. */ isBefore?: true }
+interface Aside { n: number; from: number; to: number; at: number; /** When the first of it was begun, at the latest. */ begunAt?: number; listenedMs: number; askedAt?: number; timer?: NodeJS.Timeout; isTheirs?: boolean; /** Chief told. */ isTold?: true; /** Theirs, behind what had stood whole without it. */ isLoose?: boolean; /** It is no word. */ isHum?: boolean; /** It follows theirs in one breath: it is theirs but where another voice shows. */ isNext?: boolean; /** It came before they had begun, and is theirs where nobody tells. */ isBefore?: true }
 
 /** A note for an agent, from their press on its key. [letters]: so many are made out of it, [lookedMs]: so far into it. */
 interface Note { to: string; at: number; letters: number; lookedMs: number; /** As [ChiefPro.newMs]. */ newMs: number; /** Its words up to the last of theirs, as they were followed. */ theirs?: string; isByTime?: boolean; /** It broke off. */ isCut?: true; /** Its agent has it: whatever is made out of it later goes nowhere. */ isSaid?: true }
@@ -680,6 +683,10 @@ export class ChiefPro {
   private softly: NodeJS.Timeout | undefined
   /** When its ear heard a voice again after a pause, and where in the sound that is. */
   private back: { at: number; ms: number } | undefined
+  /** When they had stopped behind what read as all of it, and no near voice has said a word since. */
+  private stoodAt: number | undefined
+  /** Their last word near the Pro, or farther off where Chief told that it was theirs. */
+  private sureAt = 0
   private waiting: NodeJS.Timeout | undefined
   /** What they said is over, and by what that was known: their silence in the Pro's ear, or that no word came. */
   private isOverBy: 'ear' | 'words' | undefined
@@ -994,7 +1001,7 @@ export class ChiefPro {
     this.recording++
     this.isByItself = false
     this.wordAtMs = 0
-    this.paused = this.back = this.heldAt = this.isOverBy = undefined
+    this.paused = this.back = this.heldAt = this.isOverBy = this.stoodAt = undefined
     this.drops()
     this.isShut = false
     this.hasVoice = false
@@ -1069,6 +1076,7 @@ export class ChiefPro {
     const letters = lettersOf(all.text), count = wordsOf(all.text).length, isNew = letters > this.madeOut
     const since = Math.min(this.newMs, this.lookedMs - BEGUN_MS), isFar = isNew && this.madeOut > 0 && !this.port.isNear(this.lookedMs - BEGUN_MS) && !this.port.isNearAnew(this.newMs)
     if (isNew) this.madeOut = letters
+    if (isNew && !isFar) this.stands(undefined)
     if (isFar && count > this.counted) this.farther(count, all, this.port.isOneBreath(since, all.listenedMs))
     else if (isNew) this.begins(count, all.listenedMs)
     this.counted = Math.max(this.counted, count)
@@ -1077,7 +1085,7 @@ export class ChiefPro {
     const words = { ...all, text: this.theirs()(all.text) }
     if (isNew && !isFar) {
       this.heardAt = performance.now()
-      this.wordAt = this.heardAt - words.behindMs
+      this.wordAt = this.sureAt = this.heardAt - words.behindMs
       this.wentOn(words.listenedMs)
     // Where the Pro hears a voice all the time no pause tells: a second without a word is one to think in, and whether it is over is seen later (`waits`).
     } else if (this.isLate || this.isFarther ? this.isWordless(words) : words.listenedMs - this.wordAtMs >= WORDLESS_MS) this.guess(words)
@@ -1125,7 +1133,7 @@ export class ChiefPro {
     if (!aside || aside.askedAt !== undefined || !this.perhaps || !text || this.isOverBy || this.isShut) return
     aside.askedAt = performance.now()
     const { id, known } = this.perhaps
-    aside.timer = setTimeout(() => this.settles(aside, aside.isBefore === true || isMiddle(known) || this.isLikely(aside)), ASIDE_MS).unref()
+    aside.timer = setTimeout(() => this.settles(aside, aside.isBefore === true || (this.stoodAt === undefined && isMiddle(known)) || this.isLikely(aside)), ASIDE_MS).unref()
     this.desk.tell({ aside: { id, n: aside.n, text: wordsOf(text).slice(aside.from, aside.to).join(' '), ...(aside.isBefore && { isBefore: true as const }) } })
   }
 
@@ -1138,8 +1146,10 @@ export class ChiefPro {
       // It is in front of what Chief was told, and they are waited for no longer by that.
       if (this.drops()) this.desk.tell({ speaking: true })
     } else if (isTheirs) {
+      aside.isLoose = this.stoodAt !== undefined
       this.heardAt = aside.at
       this.wordAt = aside.at
+      if (aside.isTold) this.sureAt = Math.max(this.sureAt, aside.at)
       this.wentOn(aside.listenedMs, true)
     }
     // Over by now, or the next of them is asked for.
@@ -1150,6 +1160,15 @@ export class ChiefPro {
   /** Somebody else was known to speak in this room as they began: what is not theirs is no surprise. */
   private get hearsOthers(): boolean { return this.wasLoud || this.asides.some(({ isTold, isTheirs, isNext, isHum }) => isTold && !isTheirs && !isNext && !isHum) }
 
+  /** All that is taken for theirs by now reads as all of it, or goes on near the Pro. */
+  private stands(at: number | undefined): void {
+    this.stoodAt = at
+    for (const aside of this.asides) aside.isLoose = false
+  }
+
+  /** It was taken for theirs behind what stood whole, and made a half of it: that is how somebody else's words read. */
+  private isLeftOver({ isLoose }: Aside): boolean { const { chance } = this.perhaps?.known ?? {}; return isLoose === true && chance !== undefined && chance < EVEN }
+
   /** What followed theirs in one breath is theirs too, whoever tells nothing of it. Of all that did, not of each word, as a voice is told of word by word: once Chief
    *  takes one of them for another's, it is so only while they are few. */
   private isLikely({ isNext, isHum }: Aside): boolean {
@@ -1157,8 +1176,8 @@ export class ChiefPro {
     return isNext === true && !isHum && !this.hearsOthers && (!all.some(({ isTold, isTheirs }) => isTold && !isTheirs) || all.reduce((sum, { from, to }) => sum + to - from, 0) <= FEW)
   }
 
-  /** Nobody could tell whether what followed theirs was theirs too, or it was left out right behind them. */
-  private get isDoubt(): boolean { return !this.hearsOthers && this.asides.some(({ isBefore, isHum, isTold, isTheirs }) => !isBefore && !isHum && !(isTold && isTheirs)) }
+  /** Nobody could tell whether what followed theirs was theirs too, or it was left out right behind them; or it stood whole without that, and has not been read as whole with it. */
+  private get isDoubt(): boolean { return this.asides.some(({ isLoose }) => isLoose) || !this.hearsOthers && this.asides.some(({ isBefore, isHum, isTold, isTheirs }) => !isBefore && !isHum && !(isTold && isTheirs)) }
 
   /** Each word is doubted then: what would be sent is read back first. */
   doubted(): (text: string, isOther?: boolean) => string[] | undefined {
@@ -1169,13 +1188,14 @@ export class ChiefPro {
   /** What of [text], all the words of this recording, is theirs: without what others in the room said. What is not known by its end ([isOver]) goes where they were in the middle of something.
    *  Of words in the other language it says nothing: they stand elsewhere in those. */
   theirs(isOver = false): (text: string, isOther?: boolean) => string {
-    const { counted, isOther: was } = this, inMiddle = isOver && this.perhaps !== undefined && isMiddle(this.perhaps.known)
+    const { counted, isOther: was } = this, inMiddle = isOver && this.stoodAt === undefined && this.perhaps !== undefined && isMiddle(this.perhaps.known)
     /** Somebody else goes on: the last that Chief told of right before it were another's. */
     const goesOn = ({ from }: Aside): boolean => {
       const before = this.asides.find(({ to }) => to === from)
       return before !== undefined && (before.isTold ? !before.isTheirs : goesOn(before))
     }
     const isIn = (aside: Aside): boolean => {
+      if (isOver && this.isLeftOver(aside)) return false
       if (aside.isTold && aside.isTheirs) return true
       if (!isOver || aside.isBefore) return aside.isTheirs ?? (isOver && aside.isBefore === true)
       if (aside.isNext && !this.hearsOthers) return this.isLikely(aside)
@@ -1239,7 +1259,9 @@ export class ChiefPro {
     // In a room that is never quiet to its ear a pause is the others', and only their last word tells.
     const byWords = (paused === undefined || this.desk.loud.has(this.port.mac)) && words !== undefined && this.isWordless(words, isMiddle(this.perhaps?.known ?? {}) ? this.until(this.wordAt) - this.wordAt - PLAIN_MS : 0)
     const first = this.until(this.perhaps?.since ?? this.stopped), isAll = this.isWordlessSince(first)
-    const due = isAll ? first : byWords ? this.until(this.wordAt) : paused === undefined ? Infinity : this.until(this.stopped)
+    // While others talk the Pro may tell no pause, and a new sound puts off a silence again and again: they are waited for no longer by that, as long as nobody near speaks.
+    const most = !this.perhaps || this.port.isNear(this.wordAtMs + WORD_MS) ? Infinity : this.stoodAt === undefined ? this.sureAt + MOST_MS : Math.min(Math.max(this.stoodAt, this.sureAt) + STOOD_MS, this.stoodAt + STOOD_MOST_MS)
+    const due = Math.min(most, isAll ? first : byWords ? this.until(this.wordAt) : paused === undefined ? Infinity : this.until(this.stopped))
     // What was begun before then may have been theirs, though it is made out, or asked, only now.
     const asked = this.asides.find(({ askedAt, isTheirs, begunAt }) => askedAt !== undefined && isTheirs === undefined && Math.min(askedAt, begunAt ?? askedAt) < due)
     const over = asked ? Math.max(due, asked.askedAt! + ASIDE_MS) : due
@@ -1275,6 +1297,7 @@ export class ChiefPro {
     Object.assign(perhaps.known, read)
     perhaps.knownAt = performance.now()
     if (read.chance !== undefined) {
+      if (read.chance >= EVEN) this.stands(this.stoodAt ?? perhaps.since)
       const silentMs = performance.now() - perhaps.since
       perhaps.reads++
       perhaps.silentMs = READ_AT_MS.findLast((ms) => ms <= silentMs) ?? READ_AT_MS[0]!
