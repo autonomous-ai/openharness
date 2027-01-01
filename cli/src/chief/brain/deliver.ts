@@ -32,7 +32,7 @@ import { holdsBoth } from './withChange.js'
 import { righted } from './withChange.js'
 import { waitsInApp } from '../blocked.js'
 import { otherMeant } from './behindIt.js'
-import { askedLeft, callsAnother, ownWordsFor, eachAsked, eachIn, isAnothersToo, partOfEach, splitFor, toThem, notFor } from './eachOwn.js'
+import { askedLeft, callsAnother, ownWordsFor, eachAsked, eachIn, filledUp, isAnothersToo, partOfEach, splitFor, toThem, notFor } from './eachOwn.js'
 import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, notItsAsker, saysIt, saysMany, saysThem } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
@@ -1630,6 +1630,18 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       // The order is as the model wrote it, and what they said stands beneath: the agent sees where the two are apart. Code changes no word of it, and another reader says first
       // whether it is what they want now. Where it is not the model hears why, and may say it again.
       const isToHear = !isOffered && !input.isSure && input.readBack !== undefined && (input.isRule === true || quotedIn(said.turn, input.readBack) !== undefined)
+      // All that they gave it in that breath goes, or is asked: of "ask Shop how many pages there are, then close the window" the model had told it one, and nobody heard of the other (2027-01-02).
+      // Only where it is known what else the model does in that message, and that is telling alone: "… and go with the blue one" was the answer to Bakery, by a call of its own, and Garden had it too.
+      if (!isAgreed && !input.isById && !isToHear && !earlier && said.turn.calls?.all.every(({ name }) => name === 'tell') && !said.turn.sent.some(({ decision }) => decision !== undefined)) {
+        const its = said.turn.calls.all.flatMap(({ name, input: of }) => { const { agents: whom, message: what } = (name === 'tell' ? of : {}) as { agents?: unknown; message?: unknown }; return Array.isArray(whom) && typeof what === 'string' && whom.some((one) => { const found = findAgent(reader.agents(), String(one)); return found.ok && to.includes(found.agent) }) ? what : [] })
+        const all = filledUp(reader.agents(), heard, to.map(({ id }) => id), input.message, [...its.filter((one) => one !== input.message), ...said.turn.sent.flatMap(({ agent, text }) => (text && to.some(({ id }) => id === agent) ? text.split('\n\n')[0]! : []))], decisions.open().map(wordsOfOne))
+        if (all && 'asks' in all) {
+          said.turn.onSecond?.({ key: keyOf(to.map(({ id }) => id), all.asks), agents: to.map(({ id }) => id), words: all.asks })
+          return no(`"${input.message}" leaves out a part of "${heard}". Nothing was sent: their own words are read back to them. Say nothing of it.`)
+        }
+        // What cannot be taken back is read back below, in their own words.
+        if (all && (lastingOf(all.message, ours()) === undefined || lastingOf(input.message, ours()) !== undefined)) input = { ...input, message: all.message }
+      }
       const message = isToHear ? withoutWish(input.message.trim(), input.readBack!) : righted(input.message.trim()), lines = said.turn.talk ?? [], ids = to.map((agent) => agent.id), now = aloudOf(earlier, heard)
       if (isAskedOf(said.turn, ids)) { said.turn.onWaits?.({ agents: ids, words: message }); return no(WAITS_FOR_THEM) }
       const had = isQuestion(heard) && !isOrder(heard) && !isOffered ? said.turn.hadQuestion?.(ids, message) ?? [] : []

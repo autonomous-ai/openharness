@@ -204,10 +204,12 @@ export function openByModel(talk: Talking): ByModel {
       const all = sentences(heard), its = all.filter((one) => one.endsWith('?') && isQuestion(one) && !isOrder(withoutAnd(one)))
       return its.length && its.length < all.length ? its.join(' ') : undefined
     }
+    /** With the "nhé" at its end: "bảo Otter sơn cổng rồi nhé" is an order, and "bảo Otter sơn cổng rồi" tells that it was told. */
+    const asIs = (): string => asSaid({ heard, whole: turn.whole })
     /** "Anh bảo Otter sơn cổng rồi. Xong chưa?": beside the question they only tell that it was told, whatever a reader takes it for. */
-    const isReported = (): boolean => { const asks = asksWith(), its = asks === undefined ? '' : sentences(heard).filter((one) => !asks.includes(one)).join(' '), agents = talk.reader.agents(), named = its ? mentioned(agents, its) : []; return named.length > 0 && named.every(({ agent }) => wasTold(agents, its, agent.id)) }
+    const isReported = (): boolean => { const asks = asksWith(), its = asks === undefined ? '' : sentences(asIs()).filter((one) => !asks.includes(one)).join(' '), agents = talk.reader.agents(), named = its ? mentioned(agents, its) : []; return named.length > 0 && named.every(({ agent }) => wasTold(agents, its, agent.id)) }
     /** "When does the shop close? And tell Garden to publish the map.": what stands beside the question. All of it is no order, by how it begins. */
-    const besideAsk = (): string => { const asks = asksWith(); return asks === undefined || isYesOrNo(heard) || (isOrder(heard) && whomTold(heard, talk.reader.agents()).length && !isReported()) ? '' : withoutAnd(sentences(heard).filter((one) => !asks.includes(one)).join(' ')) }
+    const besideAsk = (): string => { const asks = asksWith(); return asks === undefined || isYesOrNo(heard) || (isOrder(heard) && whomTold(heard, talk.reader.agents()).length && !isReported()) ? '' : withoutAnd(sentences(asIs()).filter((one) => !asks.includes(one)).join(' ')) }
     /** Whom that is an order for. Where a reader found one in it, by the name alone; where nobody could say, by how it is told (looksTold). */
     const toldBeside = (isMaybe: boolean): string[] => { const its = besideAsk(), agents = talk.reader.agents(); return (isOrder(its) ? whomTold(its, agents) : isMaybe ? [...new Set(mentioned(agents, its).map(({ agent }) => agent.id))].filter((id) => verdict || looksTold(agents, its, id)) : []).filter((id) => orderedOf(agents, its, id) !== undefined) }
     /** Whether what stands beside an order that went is for somebody in the room: "Otter, wait, and Felix, the door please." */

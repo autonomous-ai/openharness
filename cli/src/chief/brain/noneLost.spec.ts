@@ -4,6 +4,8 @@ import { Book } from '../shared/book.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery, type Turn } from './deliver.js'
 import { openNotes } from './notes.js'
+import { filledUp } from './eachOwn.js'
+import { wholeSaid } from './second.js'
 import type { AskOptions, Calls } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
@@ -11,9 +13,9 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 type Tell = [to: string, message: string]
 /** How a judge does: in time, late, failed, or not sure; that it is open, for later or not to be told now; or in time for itself, and long after the other. */
 type Judge = 'so' | 'late' | 'failed' | 'unsure' | 'open' | 'later' | 'hold' | 'slow'
-let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, voices: number, clock: number, tells: Tell[], writes: string, isApart: boolean, judge: (message: string) => Judge
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, voices: number, clock: number, tells: Tell[], writes: string, others: string[], isApart: boolean, judge: (message: string) => Judge
 beforeEach(async () => {
-  clock = Date.now(); voices = 0; tells = []; writes = ''; isApart = false; judge = () => 'so'
+  clock = Date.now(); voices = 0; tells = []; writes = ''; others = []; isApart = false; judge = () => 'so'
   const now = (): number => clock, book = new Book(folder(), now)
   reader = new FakeReader(now); devices = new FakeDevices()
   for (const name of ['garden', 'bakery', 'harbor', 'docs']) reader.add(name)
@@ -29,7 +31,7 @@ beforeEach(async () => {
     const all = tells, text = writes
     tells = []; writes = ''
     for (const some of isApart ? all.map((one) => [one]) : all.length ? [all] : []) {
-      const calls: Calls = { all: some.map(() => ({ name: 'tell', input: {} })), whole: Promise.resolve(), begun: 0 }
+      const calls: Calls = { all: [...some.map(([to, message]) => ({ name: 'tell', input: { agents: to.split(','), message } })), ...others.map((name) => ({ name, input: {} }))], whole: Promise.resolve(), begun: 0 }
       options?.onCalls?.(calls)
       for (const [to, message] of some) { calls.begun++; await delivery.tell(talk.turn(), { agents: to.split(','), message, words: talk.turn()!.heard }); calls.over = (calls.over ?? 0) + 1; calls.onOver?.() }
     }
@@ -370,4 +372,100 @@ describe('what code may send by itself', () => {
     const said = await say(heard)
     expect([said, went().map((one) => one.split(':')[0]), said.includes('?')]).toEqual([said, ['bakery', 'garden'], false])
   })
+})
+/** "Ask Shop how many pages there are, then close the window.": Shop was asked the first alone, and they heard no more than that (2027-01-02). */
+describe('several things for one agent, of which the model tells some', () => {
+  const PAGES = 'Ask garden how many pages there are, then close the window.', TRANG = 'Hỏi garden có mấy trang, rồi in ra.', TWO = 'Tell garden to print the map and close the window.'
+  const order = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]!}`)
+  it.each<[heard: string, tell: string, went: string, said: string]>([
+    [PAGES, 'How many pages are there?', 'How many pages are there? Then close the window.', 'Asked garden: how many pages are there, then close the window.'],
+    [PAGES, 'Close the window.', 'Tell me how many pages there are, then close the window.', 'Told garden: tell me how many pages there are, then close the window.'],
+    [TWO, 'Print the map.', 'Print the map and close the window.', 'Told garden: print the map and close the window.'], [TWO, 'Close the window.', 'Print the map and close the window.', 'Told garden: print the map and close the window.'],
+    ['Garden, print the map. Then close the window.', 'Print the map.', 'Print the map, then close the window.', 'Told garden: print the map, then close the window.'],
+    ['Tell garden to print the map, close the window and lock the door.', 'Print the map and lock the door.', 'Print the map and lock the door, and close the window.', 'Told garden: print the map and lock the door, and close the window.'],
+    ['Ask garden how many pages there are and when it closes.', 'How many pages are there?', 'How many pages are there? And tell me when it closes.', 'Asked garden: how many pages are there, and tell me when it closes.'],
+    [TRANG, 'In ra.', 'Có mấy trang? Rồi in ra.', 'Đã nhắn garden: có mấy trang, rồi in ra.'], [TRANG, 'Có mấy trang?', 'Có mấy trang? Rồi in ra.', 'Đã nhắn garden: có mấy trang, rồi in ra.'],
+    ['Bảo garden in bản đồ rồi đóng cửa sổ lại.', 'In bản đồ.', 'In bản đồ rồi đóng cửa sổ lại.', 'Đã nhắn garden: in bản đồ rồi đóng cửa sổ lại.'],
+  ])('"%s", told "%s": it has all of it, and they hear all of it', async (heard, tell, goes, line) => {
+    tells = [['garden', tell]]; writes = 'There are nine pages.'
+    expect([await say(heard), order()]).toEqual([line, [`garden: ${goes}`]])
+  })
+  it.each([true, false])('told one by one it has each once (each in a message of its own: %s)', async (apart) => {
+    tells = [['garden', 'How many pages are there?'], ['garden', 'Close the window.']]; isApart = apart
+    await say(PAGES)
+    expect(order().join(' ').match(/close the window/giu)).toHaveLength(1)
+    expect(order().join(' ').match(/how many pages/giu)).toHaveLength(1)
+  })
+  it.each([
+    ['Tell garden to print the map, then close the window when the rain stops.', 'Print the map.'], ['Tell garden to print the map, and close the window tomorrow.', 'Print the map.'], ['Tell garden to print the map, and if it rains, close the window.', 'Print the map.'], ['Tell garden to print the map, and then delete the old lists.', 'Print the map.'],
+    ['Ask garden how many pages there are, then delete the old lists.', 'How many pages are there?'],
+  ])('with a time, a condition, or what cannot be taken back in it, they are asked: "%s"', async (heard, tell) => {
+    tells = [['garden', tell]]
+    const said = await say(heard)
+    expect([said, order(), /close the window|delete the old lists/u.test(said), said.endsWith('?')]).toEqual([said, [], true, true])
+  })
+  it.each([
+    [PAGES, 'How many pages are there? Then close the window.'], [PAGES, 'Count the pages, then shut it.'], [TWO, 'Print the map, and then shut the window.'], [TWO, 'Map first, window after that.'],
+    ['Ask garden how many pages there are, and tell me.', 'How many pages are there?'], ['Tell garden to print the map and let me know.', 'Print the map.'], ['Tell garden to print the map, and be quiet.', 'Print the map.'],
+    ["Tell garden to print the map, and I'll close the window.", 'Print the map.'], ['Tell garden to go and print the map.', 'Print the map.'], ['Tell garden to print the map and the menu.', 'Print the map and the menu.'],
+    ['Tell garden to print the map, no, close the window.', 'Close the window.'], ['Tell garden to print the map or close the window.', 'Print the map.'], ['Hỏi garden có mấy trang rồi báo anh.', 'Có mấy trang?'], ['Bảo garden in bản đồ rồi.', 'In bản đồ.'],
+    ['Tell garden to print the map, and when does the shop close?', 'Print the map.'], ['Tell garden to print the map. And is the gate open?', 'Print the map.'], ['Tell garden to print the map, and is the gate open', 'Print the map.'], ['Bảo garden in bản đồ, còn ai đang chờ không?', 'In bản đồ.'], ["Don't tell garden to print the map, tell it to close the window.", 'Close the window.'],
+  ])('and nothing is put to it that is there already, or for somebody else: "%s", told "%s"', async (heard, tell) => {
+    tells = [['garden', tell]]
+    await say(heard)
+    expect(order().filter((one) => one !== `garden: ${tell}`)).toEqual([])
+  })
+  // No agent gets what was said to another, whose name was made out wrongly or is nobody's here (2027-01-02).
+  const DRAW = 'Draw the map.'
+  it.each([
+    'Garden, draw the map. And Barkley, write the menu.', 'Garden, draw the map, and Barkley, write the menu.', 'Garden, draw the map, Barkley, write the menu.', 'Garden, draw the map and Barkley, write the menu.', 'Garden, draw the map. Then Barkley, write the menu.',
+    'Garden, draw the map, and tell bacon to write the menu.', 'Tell garden to draw the map and ask Barkley to write the menu.', 'Tell garden to draw the map and have Barkley write the menu.', 'Tell garden to draw the map and let Barkley write the menu.', 'Tell garden to draw the map and get Barkley to write the menu.',
+    'Tell garden to draw the map, and Barkley to write the menu.', 'Tell garden to draw the map, and Barkley should write the menu.', 'Tell garden to draw the map, and remind Barkley, write the menu.', 'Tell garden to draw the map and tell my brother to write the menu.',
+    'Tell garden to draw the map. Then I go home and write the menu.', 'Tell garden to draw the map, and we go home and write the menu.', 'Tell garden to draw the map, and tell bacon to write the menu tomorrow.',
+    // And what is for Chief itself.
+    'Tell garden to draw the map, and remember that Dana is away.', 'Tell garden to draw the map, and turn the volume down.', 'Tell garden to draw the map, and read it again.', 'Tell garden to draw the map and go with the blue one.', 'Tell garden to draw the map and take the second one.',
+  ])('nor what is for somebody else, whatever the name: "%s"', async (heard) => {
+    tells = [['garden', DRAW]]
+    await say(heard)
+    expect(order()).toEqual([`garden: ${DRAW}`])
+  })
+  it.each(['Bảo garden vẽ bản đồ, và bảo Bắc viết thực đơn.', 'Garden, vẽ bản đồ. Và Bắc, viết thực đơn.', 'Bảo garden vẽ bản đồ, rồi nhờ Bắc viết thực đơn.', 'Bảo garden vẽ bản đồ, và nhớ là mai Dana nghỉ.'])('in Vietnamese neither: "%s"', async (heard) => {
+    tells = [['garden', 'Vẽ bản đồ.']]
+    await say(heard)
+    expect(order()).toEqual(['garden: Vẽ bản đồ.'])
+  })
+  // What is another's is taken out of it first, and then what is its own is put to it.
+  const ITS = 'Draw the map and close the window.'
+  it.each<[heard: string, tell: string, other: RegExp]>([
+    ['Garden, draw the map and close the window. Bakery, have you paid the baker?', DRAW, /have you paid the baker/iu], ['Garden, draw the map and close the window. Bakery, have you paid the baker?', 'Draw the map. Bakery, have you paid the baker?', /have you paid the baker/iu],
+    ['Tell garden to draw the map and close the window, and ask bakery how long it takes.', DRAW, /how long it takes/iu], ['Garden, draw the map and close the window. Bakery, print the menu.', 'Draw the map. Bakery, print the menu.', /print the menu/iu],
+  ])('beside what another is asked or told it has all of its own: "%s", told "%s"', async (heard, tell, other) => {
+    tells = [['garden', tell]]
+    const said = [await say(heard)]
+    tells = []
+    for (const yes of ['Yes.', 'Yes.']) if (said.at(-1)!.endsWith('?')) said.push(await say(yes))
+    expect([said, order().filter((one) => one.startsWith('garden: ')), order().filter((one) => one.startsWith('bakery: ')).map((one) => [other.test(one), /map|window/u.test(one)])]).toEqual([said, [`garden: ${ITS}`], [[true, false]]])
+  })
+  it.each(['decide', 'remember', 'later', 'quiet'])('nor what the model does by another call beside it: %s', async (name) => {
+    tells = [['garden', DRAW]]; others = [name]
+    await say('Tell garden to draw the map and paint the blue one.')
+    expect(order()).toEqual([`garden: ${DRAW}`])
+  })
+  it('nor what may be the answer to a question that waits', () => {
+    const agents = reader.agents(), garden = agents.find((one) => one.name === 'garden')!.id, heard = 'Tell garden to draw the map and paint it green.'
+    expect(filledUp(agents, heard, [garden], DRAW)).toEqual({ message: 'Draw the map and paint it green.' })
+    expect(filledUp(agents, heard, [garden], DRAW, [], ['Which color for the door? Green. Blue.'])).toBeUndefined()
+  })
+  it('nor what stands with another', async () => {
+    tells = [['garden', 'Print the map.'], ['bakery', 'Bake the muffins.']]
+    await say('Tell garden to print the map and close the window, and bakery to bake the muffins.')
+    expect(order().sort()).toEqual(['bakery: Bake the muffins.', 'garden: Print the map and close the window.'])
+  })
+  // "Should I ask Shop to how many pages there are?" is no sentence (2027-01-02).
+  it.each([
+    ['How many pages there are.', 'en', 'Should I ask garden how many pages there are?'], ['How many pages there are, then close the window.', 'en', 'Should I ask garden how many pages there are, then close the window?'],
+    ['Whether the gate is red.', 'en', 'Should I ask garden whether the gate is red?'], ['When the show starts.', 'en', 'Should I ask garden when the show starts?'], ['If the bell has come.', 'en', 'Should I ask garden if the bell has come?'],
+    ['When the rain stops, close the window.', 'en', 'Should I ask garden: when the rain stops, close the window?'], ['If it rains, close the window.', 'en', 'Should I ask garden: if it rains, close the window?'],
+    ['Close the window.', 'en', 'Should I ask garden to close the window?'], ['Có mấy trang, rồi in ra.', 'vi', 'Hỏi garden có mấy trang, rồi in ra, đúng không?'], ['In bản đồ.', 'vi', 'Bảo garden in bản đồ, đúng không?'],
+  ] as const)('what they want to know is asked, and read back so: "%s"', (words, tongue, line) => expect(wholeSaid('garden', { heard: words }, tongue)).toBe(line))
 })

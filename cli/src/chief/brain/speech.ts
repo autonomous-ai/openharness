@@ -248,7 +248,7 @@ export function wentSaid(went: string, to: string[], tongue: Tongue, isHeld = fa
   // Whole parts of it, and never the beginning of one.
   const kept = matter.split(/(?<=[,.;!?…])\s+/u), isAll = count(matter) <= WENT_MOST[tongue] || kept.length === 1
   while (!isAll && kept.length > 1 && count(kept.join(' ')) > WENT_MOST[tongue]) kept.pop()
-  const what = kept.join(' ').replace(INSIDE, (first) => first.toLowerCase()).replace(/[\s.,;:!?…]+$/u, '').replace(/[.!?…]+(?=\s)/gu, ',')
+  const what = kept.join(' ').replace(INSIDE, (first) => first.toLowerCase()).replace(/[\s.,;:!?…]+$/u, '').replace(/[.!?…]+(?=\s)/gu, ',').replace(/, (?:And|Then|Also|Rồi|Xong|Và)(?= )/gu, (one) => one.toLowerCase())
   const isAsked = isQuestion(went), led = isHeld ? sendingSaid('busy', to, tongue).replace(/\.$/u, '') : `${isVi ? (isAsked ? 'Đã hỏi' : 'Đã nhắn') : isAsked ? 'Asked' : 'Told'} ${who}`
   return `${led}${isAll ? '' : isVi ? ' hết rồi, mở đầu là' : ' all of it, and it begins'}: ${what}.`
 }

@@ -150,7 +150,7 @@ export function saysWhole(heard: string, before: string, who: string): boolean {
   const all = heard.trim().replace(/[.!?…]+$/, ''), then = afterYes(all), said = plain(then), whole = plain(before), name = plain(who)
   if (then === all || !isYes(all.slice(0, all.length - then.length))) return false
   const it = /^(\S+) (?:it|them|that|this|nó)$/u.exec(said)?.[1], isOne = !/[,;]| (?:and|then|but|và|rồi|nhưng) /iu.test(before.replace(who, ''))
-  return whole.endsWith(` ask ${name} to ${said}`) || whole.endsWith(`bảo ${name} ${said} đúng không`) || (it !== undefined && isOne && whole.includes(` ask ${name} to ${it} `))
+  return whole.endsWith(` ask ${name} to ${said}`) || whole.endsWith(` ask ${name} ${said}`) || whole.endsWith(`bảo ${name} ${said} đúng không`) || (it !== undefined && isOne && whole.includes(` ask ${name} to ${it} `))
 }
 /** A limit as it stands behind an order: no capital, but of a name. */
 export const lowered = (limit: string): string => limit.replace(/^(?:Not|All|Only|Just|Except|Keep|Leave|Skip|The|My|We|But|Everything|Giữ|Chừa|Trừ|Chỉ|Đừng|Cái|Mấy|Vợ|Anh|Em|Mình|Vẫn|Để|Nhưng)(?=\s)/u, (one) => one.toLowerCase())
@@ -328,6 +328,16 @@ function allSaid(who: string, whole: Whole, tongue: Tongue): string {
   if (tells === undefined) return endOf(d.spoken, said && !isYesOrNo(said) ? [said, more].filter(Boolean).join(', ') : inside(heard), who, tongue) ?? back
   return isYesToIt ? `${who}: ${inside(tells)}. ${asks}` : `${tells} ${back}`
 }
+/** What somebody is asked, and not what it is to do: "how many pages there are", "có mấy trang". "If it rains, close the window" and "kiểm tra xem cửa đóng chưa" are orders. */
+export function asksToKnow(words: string, tongue: Tongue): boolean {
+  if (tongue === 'vi') { const first = words.split(/[,.;]|\s(?:rồi|và)\s/u)[0]!; return !/^(?:kiểm tra|xem|coi|tìm|check)(?= )/iu.test(first) && (/^(?:có )?(?:mấy|bao nhiêu) /iu.test(first) || isQuestion(first)) }
+  return ASKS_IT.test(words) && !(/^(?:when|if) /iu.test(words) && startsDoing(/, (?:then )?(\S.*)$/u.exec(words)?.[1] ?? '', tongue))
+}
+/** "Should I ask Docs to print it?", and "Should I ask Docs how many pages there are?": what it is asked has no "to" before it. "If it rains, close the window" is an order. */
+function asksTo(who: string, what: string, tongue: Tongue): string {
+  const isAsked = asksToKnow(what, tongue)
+  return tongue === 'vi' ? `${isAsked ? 'Hỏi' : 'Bảo'} ${who} ${what}, đúng không?` : `Should I ask ${who}${isAsked ? ` ${what}` : ASKS_IT.test(what) ? `: ${what}` : ` ${toDo(what)}`}?`
+}
 function backSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue): string {
   const heard = partOf(all, who)
   if (d && option === undefined && instruction(heard)) {
@@ -336,7 +346,6 @@ function backSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue)
   }
   // What they want to know is asked, and nobody is asked "to" it: "When is the soup page ready?"
   if (!d && /\?\s*$/u.test(heard)) return tongue === 'vi' ? `Hỏi ${who}: ${inside(heard)}, đúng không?` : `Should I ask ${who}: ${inside(heard)}?`
-  if (!d && tongue === 'en' && ASKS_IT.test(heard)) return `Should I ask ${who} ${inside(heard)}?`
   if (!d && isSo(heard, who)) {
     // Its name keeps its capital at the beginning.
     const so = heard.startsWith(`${who} `) ? `${who}${inside(heard).slice(who.length)}` : inside(heard)
@@ -368,7 +377,7 @@ function backSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue)
   const extra = [own || !said || !act || isIt || isYesOrNo(said) || /^(?:do it|go ahead|làm đi)$/iu.test(said) ? '' : said, more && more !== base ? more : ''].filter(Boolean)
   const say = tongue === 'vi' ? 'và nhắn' : 'and say'
   const what = [d ? base : inside(heard), ...extra].reduce((before, one) => (/^(?:and|then|và|rồi) /iu.test(one) ? `${before} ${one}` : d && one === more && !saysWhen(one) && (isSo(one, who) || OF_ALL.test(one) || startsDoing(one, tongue) || / đi$/iu.test(one)) ? `${before}, ${say}: ${one}` : `${before}, ${one}`))
-  const whole = tongue === 'vi' ? `Bảo ${who} ${what}, đúng không?` : `Should I ask ${who} ${toDo(what)}?`
+  const whole = d ? (tongue === 'vi' ? `Bảo ${who} ${what}, đúng không?` : `Should I ask ${who} ${toDo(what)}?`) : asksTo(who, what, tongue)
   // "It" is what the option has just named: "merge the two drafts into one and publish it". "Publish and drop the old tables" does not say what it publishes.
   if (isWhole && base === own && !/^\S+ (?:and|or|then|và|hay|rồi)(?= )/iu.test(base) && content(base.slice(0, IT.exec(base)?.index)).length > 1) return whole
   const isBare = (base === act && isBareAct(base)) || onlyDoes(base)
