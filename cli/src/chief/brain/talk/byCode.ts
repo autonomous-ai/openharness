@@ -228,7 +228,7 @@ const GIVES_LEAVE = /^(?:go (?:on|ahead)|carry on|continue|proceed|start)(?: (?:
 export function openByCode(talk: Talking): ByCode {
   /** Whether the judge (orders.ts) says that what they said is an order, in time. */
   const isPlainOrder = async (turn: Answering): Promise<boolean> => await inTime(talk.hasOrder(turn)) === true
-  const askedFor = openAskedFor({ reader: talk.reader, waits: () => talk.decisions.open().filter((d) => !isIdea(d)), ...(talk.standing && { reason: talk.standing }), log: talk.log, trace: talk.trace, now: talk.now })
+  const askedFor = openAskedFor({ reader: talk.reader, waits: () => talk.decisions.open().filter((d) => !isIdea(d)), ...(talk.standing && { reason: talk.standing }), ...(talk.opensNothing && { opensNothing: talk.opensNothing }), log: talk.log, trace: talk.trace, now: talk.now })
   /** They ask what an agent was told, and that is the answer. */
   const toldIn = (whole: string): { isHalfHeard?: true; says: () => string } | undefined => {
     const named = mentioned(talk.reader.agents(), whole), told = asksTold(whole, named.map((one) => one.heard))

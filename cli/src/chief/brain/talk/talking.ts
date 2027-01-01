@@ -16,7 +16,7 @@ import type { Tongue } from '../heard.js'
 import type { Notes } from '../notes.js'
 import type { Moment } from '../moment.js'
 import type { Begun, Opening, Raised } from '../opening.js'
-import type { Reports } from '../report.js'
+import type { OpensNothing, Reports } from '../report.js'
 import type { Reason } from '../reason.js'
 import type { Begins, Run, Session } from '../session.js'
 import { strays, type Behind } from '../speech.js'
@@ -323,6 +323,8 @@ export interface TalkOptions {
   /** Those of its sentences that are so by what it was told (borne.ts). Left out, none is taken for so. */
   bears?: (asked: Stated, signal: AbortSignal) => Promise<string[]>
   /** Whether an agent wrote what Chief is about to say that it said (quotes.ts). Left out, nobody looks. */
+  /** Whether what an agent gave back lets nobody in (opens.ts). Left out, a few odd words to a question for words stay on its screen. */
+  opensNothing?: OpensNothing
   wroteSo?: (asked: Quoted, signal: AbortSignal) => Promise<boolean>
   /** Whether what they had asked an agent for is done, by its last words (done.ts). Left out, nobody could say. */
   isDone?: (asked: Ending, signal: AbortSignal) => Promise<boolean>

@@ -440,8 +440,9 @@ export function openByModel(talk: Talking): ByModel {
       const shown = [...talk.notes.page().split('\n').filter(isOf), ...[...written, ...wrote, ...turn.found ?? []].flatMap((one) => one.split('\n'))].filter((line) => line.trim() !== '' && !isTheirs(line))
       const wrote_ = await Promise.all(its.map(async ({ id }) => {
         const from = its.length > 1 ? `${talk.nameOf(id)}: ` : ''
-        const all = await talk.reader.read(id, { limit: QUOTED_MESSAGES, by: 'agent' }).catch(() => [])
-        return [...talk.decisions.all().filter((d) => d.agent === id).slice(-QUOTED_ASKS).flatMap((d) => [d.spoken, ...d.facts]), ...veiled(all).map(({ text }) => text)].map((one) => `${from}${outward(one, { most: QUOTED_LETTERS, asks: asksIn(one), flat: true })}`)
+        // With what they asked it: that tells what of its words is never said aloud.
+        const all = await talk.reader.read(id, { limit: QUOTED_MESSAGES * 3 }).catch(() => [])
+        return [...talk.decisions.all().filter((d) => d.agent === id).slice(-QUOTED_ASKS).flatMap((d) => [d.spoken, ...d.facts]), ...veiled(all).filter(({ from }) => from === 'agent').slice(-QUOTED_MESSAGES).map(({ text }) => text)].map((one) => `${from}${outward(one, { most: QUOTED_LETTERS, asks: asksIn(one), flat: true })}`)
       }))
       return [...new Set([...shown.slice(-QUOTED_LINES).map((one) => outward(one, { most: QUOTED_LETTERS, flat: true })), ...wrote_.flat()])]
     }
