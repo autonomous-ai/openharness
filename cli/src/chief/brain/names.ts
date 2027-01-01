@@ -353,7 +353,7 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   const itself = new Map<string, string>(), heads = new Set<number>()
   let head = 0, first = Infinity
   for (const clause of text.split(/[.,;:!?…]+/u)) { heads.add(head); head += tokens(clause).length }
-  const isCalled = (at: number, length: number): boolean => heads.has(at) || (heads.has(at - 1) && heads.has(at + length) && !FUNCTION.has(words[at - 1]!))
+  const isCalled = (at: number, length: number): boolean => heads.has(at) || /^(?:have|let)$/u.test(words[at - 1] ?? '') || (heads.has(at - 1) && heads.has(at + length) && !FUNCTION.has(words[at - 1]!))
   const take = (agent: ChiefAgent, heard: string, score: number, isWord?: true): void => {
     const had = best.get(agent.id)
     if (!had || score > had.score || (score === had.score && heard.length > had.heard.length)) best.set(agent.id, { agent, heard, score, ...(isWord && { isWord }) })

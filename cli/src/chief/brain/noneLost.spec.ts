@@ -118,12 +118,65 @@ describe('named at the head of a sentence, with somebody in it who is called nea
     for (let n = 0; n < 2 && all.at(-1)!.endsWith('?'); n++) all.push(await say('Yes.'))
     expect([all, /delete email/iu.test(all.join(' ')), went()]).toEqual([all, false, ['bakery: Email Dana.', 'garden: Delete the old lists.']])
   })
+  it.each(['first alone', 'last alone', 'one for all', 'none'].flatMap((how) => ([['Garden, delete the old lists. Bakery, email Dana.', 'Email Dana.'], ["Garden, delete the old lists. Bakery, don't pay Dana.", "Don't pay Dana."]] as const).map(([heard, what]) => [how, heard, what] as const)))('called by its name, with no "to": the model tells %s of "%s"', async (how, heard, what) => {
+    tells = (MODEL[how] ?? MODEL[`the ${how}`])!([LISTS, ['bakery', what]])
+    const all = [await say(heard)]
+    for (let n = 0; n < 2 && all.at(-1)!.endsWith('?'); n++) all.push(await say('Yes.'))
+    expect([all, /to don.t/u.test(all.join(' ')), went().map((one) => one.replace('Do not', "Don't"))]).toEqual([all, false, [`bakery: ${what}`, 'garden: Delete the old lists.']])
+  })
+  const OWN: Array<[heard: string, orders: Tell[]]> = [
+    ['Garden, delete the old lists. Bakery, never pay Dana.', [LISTS, ['bakery', 'Never pay Dana.']]], ["Garden, delete the old lists. Bakery, don't touch the menu.", [LISTS, ['bakery', "Don't touch the menu."]]],
+    ['Bakery, pay the baker, and tell the garden to rest.', [BAKER, ['garden', 'Rest.']]], ['Garden, delete the old lists. Bakery, just pay the baker.', [LISTS, BAKER]], ['Garden, just delete the old lists. Bakery, pay the baker.', [LISTS, BAKER]],
+    ['Let Garden delete the old lists and let Bakery pay the baker.', [LISTS, BAKER]], ['Garden, delete the old lists. And you, Bakery, pay the baker.', [LISTS, BAKER]],
+  ]
+  it.each(OWN.flatMap(([heard, orders]) => [...Object.keys(MODEL), 'the whole to the first', 'the whole to the last', 'the whole to each'].map((how) => [how, heard, orders] as const)))('each has its own part, and is asked for no more: the model tells %s of "%s"', async (how, heard, orders) => {
+    tells = how === 'the whole to each' ? orders.map(([to]) => [to, heard] as Tell) : how.startsWith('the whole') ? [[orders.at(how.endsWith('first') ? 0 : -1)![0], heard]] : MODEL[how]!(orders)
+    const all = [await say(heard)]
+    for (let n = 0; n < 3 && all.at(-1)!.endsWith('?'); n++) all.push(await say('Yes.'))
+    expect([all, /to (?:garden|bakery),|don.t pay dana\. /iu.test(all.join(' ')), went().map((one) => one.replace('Do not', "Don't"))]).toEqual([all, false, orders.map(([to, what]) => `${to}: ${what}`).sort()])
+  })
+  it.each([false, true])('a question to the one and an order to the other, one message each: %s', async (apart) => {
+    isApart = apart
+    tells = [['garden', 'Delete the old lists.'], ['bakery', 'Have you paid the baker?']]
+    const all = [await say('Garden, delete the old lists. Bakery, have you paid the baker?')]
+    for (let n = 0; n < 2 && all.at(-1)!.endsWith('?'); n++) all.push(await say('Yes.'))
+    expect([all, went()]).toEqual([all, ['bakery: Have you paid the baker?', 'garden: Delete the old lists.']])
+  })
+  it('where what is for it cannot be told they are asked, and their answer goes to it', async () => {
+    tells = [['bakery', 'Garden, ask Bakery for the list and print it.']]
+    expect([await say('Garden, ask Bakery for the list and print it.'), went()]).toEqual(['What should bakery do?', []])
+    tells = [['bakery', 'Bake the rolls.']]
+    const said = await say('Bake the rolls.')
+    expect([said, went()]).toEqual([said, ['bakery: Bake the rolls.']])
+  })
+  it('one of two gets it, where it calls the other', async () => {
+    tells = [['garden,bakery', 'Garden, ask Bakery for the list and print it.']]
+    const said = await say('Garden, ask Bakery for the list and print it.')
+    expect([said, went()]).toEqual([said, ['garden: Garden, ask Bakery for the list and print it.']])
+  })
+  it.each([['Tell Garden that Bakery is closed today.', 'Bakery is closed today.'], ['Garden, tell me what Bakery said about the menu.', 'Tell me what Bakery said about the menu.']])('another is spoken of, and nothing is asked: "%s"', async (heard, what) => {
+    tells = [['garden', what]]
+    const said = await say(heard)
+    expect([said, said.endsWith('?'), went()]).toEqual([said, false, [`garden: ${what}`]])
+  })
   it('and with a no to one of three the others go', async () => {
     tells = [LISTS, ['bakery', 'Email Dana.'], ['harbor', 'Publish the menu.']]
     const all = [await say('Tell Garden to delete the old lists, Bakery to email Dana, and Harbor to publish the menu.')]
     all.push(await say('Yes, but not Harbor.'))
     for (let n = 0; n < 2 && all.at(-1)!.endsWith('?'); n++) all.push(await say('Yes.'))
     expect([all, went()]).toEqual([all, ['bakery: Email Dana.', 'garden: Delete the old lists.']])
+  })
+  it.each(Object.keys(MODEL))('one word is a doing too, where the model tells %s', async (how) => {
+    tells = MODEL[how]!([['garden', 'Open the map.'], ['bakery', 'Commit.']])
+    const all = [await say('Tell Garden to open the map and Bakery to commit.')]
+    for (let n = 0; n < 2 && all.at(-1)!.endsWith('?'); n++) all.push(await say('Yes.'))
+    expect([all, went()]).toEqual([all, ['bakery: Commit.', 'garden: Open the map.']])
+  })
+  it.each(Object.keys(MODEL).filter((how) => how !== 'none'))('and both are read back where nobody could tell in time whether they are to go: the model tells %s', async (how) => {
+    tells = MODEL[how]!([['garden', 'Open the map.'], ['bakery', 'Commit.']]); judge = () => 'late'
+    expect([await say('Tell Garden to open the map and Bakery to commit.'), went()]).toEqual(['Should I ask garden to open the map, and bakery to commit?', []])
+    await say('Yes.')
+    expect(went()).toEqual(['bakery: Commit.', 'garden: Open the map.'])
   })
   it('both stand in the read-back with their names', async () => {
     tells = [['garden', 'Delete the old lists. Pay the baker.']]

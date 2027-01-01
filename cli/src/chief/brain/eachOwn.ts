@@ -6,7 +6,8 @@ import type { ChiefAgent } from '../types.js'
 import { content, plain, saysWhen, tongueOf, type Tongue } from './heard.js'
 import { mentioned, NAMED } from './names.js'
 import { withLimit } from './second.js'
-import { namesSaid, startsDoing } from './speech.js'
+import { namesSaid, startsDoing, toDo } from './speech.js'
+import { A_NUMBER } from './withChange.js'
 
 /** What one of them is to do, or several together, as it was said. [said]: with their names before it. */
 export interface Own { agents: string[]; words: string; said: string; /** It takes something off what stands before it: "but Garden should keep the map". */ isBut?: true; /** What is so taken off, for this one alone. */ but?: string; /** "To", "please" or "can you" stood before it: "to email Dana" says itself what is to be done, whatever verb that is. */ isDoing?: true }
@@ -98,6 +99,9 @@ export function notFor(agents: ChiefAgent[], heard: string): string[] {
   return [...ids, ...out.map(({ id }) => id)]
 }
 
+const ASKS_YOU = /^(?:have|had|did|are|were|do|can|could|will|would) you(?= )/iu
+/** "Garden, buy the seeds. Bakery, more flour.": so much of a thing is no doing. */
+const isAmount = (word: string): boolean => A_NUMBER.test(word) || /^(?:more|less|fewer|some|any|another|extra|new|both|all|half|enough|plenty|lots)$/u.test(word)
 interface Word { raw: string; is: string; at: number; to: number; ends: boolean }
 
 /** What [heard] has for each of those it names. 'unsure': names in several parts, and whose a part is cannot be told. Undefined: one order, for whoever is named. */
@@ -143,7 +147,8 @@ export function eachIn(agents: ChiefAgent[], said_: string): Each | 'unsure' | u
     let from = at
     while (COUNTS.has(words[from - 1]?.is ?? '')) from--
     if (from < at && (TELLS.has(words[from - 1]?.is ?? '') || !words.slice(from, at).some(({ ends }) => ends))) { many += at - from; at = from }
-    const before = words[at - 1], behind = words.slice(at + many, at + many + 3).map(({ is }) => is).join(' ')
+    // "Bakery, have you paid the baker?" and "Bakery, just print the map." are said to it, and "Bakery just closed" is how it stands.
+    const before = words[at - 1], isCut = words[at + many - 1]!.ends, behind_ = words.slice(at + many, at + many + 4).map(({ is }) => is).join(' '), behind = isCut ? behind_.replace(/^(?:just |(?:have|had|did|are|were|do|is|was) you(?= |$))/u, '') : behind_
     if (!TELLS.has(before?.is ?? '') && (STANDS.test(behind) || NEEDS.test(behind))) return false
     // "…, except that Bakery leaves the invoices alone."
     if (isOff(at)) return true
@@ -187,25 +192,30 @@ export function eachIn(agents: ChiefAgent[], said_: string): Each | 'unsure' | u
   const each: Own[] = [], all: string[] = [], first = groups[0]
   /** Those parts that are asked for so, and what follows them without it: "Could Garden publish it and Bakery delete them?" */
   const asks = new Set(groups.flatMap((one, n) => (isCan(one.from - 1) || isCan(groups[0]!.from - 1) ? [n] : [])))
+  /** "Can you tell Garden to print it and Bakery to fold it?" is no question to them. */
+  const isAskedSo = /^(?:please )?(?:can|could|will|would) you /u.test(plain(heard))
   for (const [n, group] of groups.entries()) {
     let to = groups[n + 1]?.from ?? words.length
     // "…, and I need" and "…, and tell the" lead up to the next.
     if (n + 1 < groups.length && to - 2 > group.to && /^(?:(?:i|we) (?:need|want)|(?:anh|em|mình|tôi) (?:cần|muốn))$/u.test(words.slice(to - 2, to).map(({ is }) => is).join(' '))) to -= 2
-    if (n + 1 < groups.length) while (to > group.to && !(words[to - 1]!.ends && TURNS.has(words[to - 1]!.is)) && ([TURNS, TELLS, THE].some((some) => some.has(words[to - 1]!.is)) || (words[to - 1]!.is === 'với' && TELLS.has(words[to - 2]!.is)) || isCan(to - 1) || isOff(to) || isCalled(to) || (words[to - 1]!.is === 'except' && words[to]?.is === 'that'))) to--
+    if (n + 1 < groups.length) while (to > group.to && !(words[to - 1]!.ends && TURNS.has(words[to - 1]!.is)) && ([TURNS, TELLS, THE].some((some) => some.has(words[to - 1]!.is)) || (words[to - 1]!.is === 'với' && TELLS.has(words[to - 2]!.is)) || isCan(to - 1) || isOff(to) || isCalled(to) || (words[to - 1]!.is === 'you' && TURNS.has(words[to - 2]!.is)) || (words[to - 1]!.is === 'except' && words[to]?.is === 'that'))) to--
     let { from, isAsked } = begins(group.to, to)
     // "Garden has to publish it": publish it.
     if (/^(?:(?:has|have|needs?|ought) to|có thể) /u.test(words.slice(from, to).map(({ is }) => is).join(' '))) from += 2
     while (from < to && /^(?:to|should|must|can|could|may|phải|nên|cần|hãy|thì|là)$/u.test(words[from]!.is)) from++
-    // "To email Dana" is a doing. "Switch to blue, and Bakery to green" is none.
-    const isTo = from > group.to && to - from > 1 && /^(?:to|should|must|can|could)$/u.test(words[from - 1]!.is), behind = begins(from, to)
+    // "To email Dana" is a doing, and "to commit". "Switch to blue, and Bakery to green" has none for Bakery.
+    const isTo = from > group.to && to > from && (to - from > 1 || !/\sto \S+$/iu.test(each.at(-1)?.words ?? '')) && /^(?:to|should|must|can|could)$/u.test(words[from - 1]!.is)
+    // And so is "Bakery, email Dana.", where that one is called by its name. "Bakery, the menu." and "Bakery, only the menu." borrow the one before.
+    const does = words.slice(from, to).map(({ is }) => is).join(' '), isHead = (at: number): boolean => at < 0 || words[at]!.ends || (TURNS.has(words[at]!.is) && isHead(at - 1))
+    const isAlone = from === begins(group.to, to).from && to - from > 1 && words[group.to - 1]!.ends && isHead(group.from - 1) && tongueOf(heard) === 'en' && (!KEEPS.test(does) || /^(?:do not|don t) /u.test(does)) && !isAmount(words[from]!.is), behind = begins(from, to)
     from = behind.from
     isAsked ||= behind.isAsked
-    const isDoing = (isAsked || isTo) && !THE.has(words[from]?.is ?? '')
+    const isDoing = (isAsked || isTo || isAlone || /^not to /u.test(does)) && !THE.has(words[from]?.is ?? '')
     if (n + 1 === groups.length && n > 0) {
       const last = words.slice(from, to - 1).findLastIndex(({ ends }) => ends) + from + 1
       if (last > from && OF_ALL.test(words.slice(last, to).map(({ is }) => is).join(' '))) { all.push(heard.slice(words[last]!.at, words[to - 1]!.to).replace(/[\s,.;:!…]+$/u, '')); to = last }
     }
-    const cut = (start: number): string => (start < to ? heard.slice(words[start]!.at, words[to - 1]!.to).replace(/[\s,.;:!…]+$/u, '') : ''), its = (from === group.to ? bareVerb(cut(from)) : cut(from)).replace(asks.has(n) || isAsked ? /\s*\?+$/u : /$^/u, ''), said = plain(its)
+    const cut = (start: number): string => (start < to ? heard.slice(words[start]!.at, words[to - 1]!.to).replace(/[\s,.;:!…]+$/u, '') : ''), its = (from === group.to ? bareVerb(cut(from)) : cut(from)).replace(asks.has(n) || isAsked || (isAskedSo && !ASKS_YOU.test(cut(from))) ? /\s*\?+$/u : /$^/u, ''), said = plain(its)
     if (!group.agents.length) { all.push(its); continue }
     if (n + 1 < groups.length && RIGHTS.test(said)) return content(its.replace(/\p{L}+$/u, '')).length ? 'unsure' : undefined
     const before = each.at(-1)
@@ -361,8 +371,31 @@ export function partOfEach(agents: ChiefAgent[], words: string, to: readonly str
   const is = eachIn(agents, words)
   if (is === undefined) return undefined
   const own = is === 'unsure' || !to.length ? [] : partsOf(is, to).own
-  if (isJudged && is !== 'unsure' && !is.lead && !own.every((one) => isWhole(one.words))) return undefined
-  return is === 'unsure' || !own.length ? null : `${is.lead}${is.lead ? ' ' : ''}${[...own.map(({ said }) => said), ...(is.all ? [is.all] : [])].join(', ')}.`
+  if (isJudged && is !== 'unsure' && !is.lead && !own.every((one) => one.isDoing || isWhole(one.words))) return undefined
+  return is === 'unsure' || !own.length ? null : `${is.lead}${is.lead ? ' ' : ''}${[...own.map(({ said }) => said), ...(is.all ? [is.all] : [])].join(', ').replace(/([?])?$/u, (end) => end || '.')}`
+}
+const FORBIDS = /^(?:don['’]?t|do not|never|đừng|không được)(?= )/iu
+/** [text] holds an order that calls another than [to] by name at its head: "Garden, delete the old lists. Bakery, don't pay Dana.", for Bakery. All of it had gone to Bakery, the delete too (2027-01-02).
+ *  "Bakery is closed today", "ask Bakery for the list" and "tell me what Bakery said" are for the one who is told. */
+export const callsAnother = (agents: ChiefAgent[], text: string, to: readonly string[]): boolean => to.some((id) => callsOther(agents, text, id))
+function callsOther(agents: ChiefAgent[], text: string, to: string): boolean {
+  const named = namedIn(agents, text), others = named.filter(({ id }) => id !== to)
+  if (!others.length) return false
+  const pattern = (some: typeof named): string => some.map(({ heard }) => heard.split(' ').map((word) => word.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`)).sort((a, b) => b.length - a.length).join('|')
+  const isToo = named.length > others.length, name = new RegExp(String.raw`^(?:${pattern(named)})(?![\p{L}\p{M}\p{N}])`, 'iu'), isBehindOne = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])(?:${pattern(named)})$`, 'iu')
+  // What is quoted calls nobody.
+  const said = text.replace(/"[^"]*"|“[^”]*”/gu, (one) => '_'.repeat(one.length))
+  const heads = new RegExp(String.raw`(^|[.!?;…]\s+|,\s+)(?:(?:and|then|but|so|now|also|please|hey|hi|okay|ok|you|và|còn|rồi|này|ê)[\s,]+)*(?:${pattern(others)})(?![\p{L}\p{M}\p{N}])(\s*[,:])?\s+(?=(\S.*))`, 'giu')
+  return [...said.matchAll(heads)].some(({ 1: start = '', 2: cut, 3: behind = '', index }) => {
+    // "Garden, Bakery, stop the work." calls both.
+    if (start.startsWith(',') && isBehindOne.test(said.slice(0, index))) return false
+    const does = behind.replace(/^(?:(?:please|just|also)\s+)+/iu, ''), isDoing = ASKS_YOU.test(does) || FORBIDS.test(does) || startsDoing(does, tongueOf(does))
+    // "Bakery test results are in." calls nobody either.
+    if (!cut) return isDoing && isToo && !start.startsWith(',')
+    const [first = ''] = plain(does).split(' ')
+    // "Bakery, next door, is closed.", for Garden, is what Garden is told.
+    return isDoing || (isToo && !start.startsWith(',') && / /u.test(does.trim()) && !name.test(does) && ![THE, JOINS, OF_IT].some((some) => some.has(first)) && !STANDS.test(plain(does)))
+  })
 }
 /** [message], for [to], has what stands with the name of another in [heard], or in what Chief had [asked] them. 'unsure': nobody can tell whose it is. */
 export function isAnothersToo(agents: ChiefAgent[], { heard, asked }: { heard: string; asked?: string }, to: readonly string[], message: string): Each | 'unsure' | undefined {
@@ -388,7 +421,7 @@ export function isAnothersToo(agents: ChiefAgent[], { heard, asked }: { heard: s
   return !asksIt && content(its).some((word) => theirs.has(word)) ? is : undefined
 }
 
-const order = (words: string): string => `${words.replace(/^not (?:to )?/iu, 'do not ').replace(/^\p{Ll}/u, (first) => first.toUpperCase())}.`
+const order = (words: string): string => { const is = words.replace(/^not (?:to )?/iu, 'do not ').replace(/^\p{Ll}/u, (first) => first.toUpperCase()); return is.endsWith('?') ? is : `${is}.` }
 /** What goes to whom, of a message that has something of its own for each. */
 export interface Part { agents: string[]; message: string; isDoing?: true }
 /** [message] says itself who gets what: what goes to whom of [to], each alone. Null: it does, and a part of it is no order by itself. Undefined: it is one for all of them. */
@@ -464,14 +497,15 @@ export function someOf(all_: ChiefAgent[], message: string, to: readonly string[
 }
 /** Only a part of it is wanted, and which of them goes at all is open. */
 const NARROWS = /(?:^| )(?:only|just|except|chỉ|trừ|mỗi)(?= |$)/u
+const isSame = (one: string, other: string): boolean => { const [a, b] = [one, other].map((words) => plain(words).replace(/^just /u, '').replace(/^don t /u, 'do not ')); return a === b }
 const POINTS = /(?:^| )(?:it|its|them|that|this|those|these|one|the same|nó|đó|đấy|này|chúng|cái ấy)(?= |$)/u
 /** Said so that each part stands with its name, "Garden to publish the map, and Bakery to publish the menu", and can be told apart again. Undefined: it cannot. */
 export function joined(agents: ChiefAgent[], all: ReadonlyArray<{ agents: string[]; words: string; isDoing?: true }>, nameOf: (id: string) => string): string | undefined {
   const isVi = all.some(({ words }) => tongueOf(words) === 'vi'), inner = (words: string): string => words.trim().replace(/[.!…]+$/u, '').replace(/^\p{Lu}(?!\p{Lu})/u, (first) => first.toLowerCase())
-  if (all.length < 2 || !all.every(({ words, isDoing }) => (isDoing || isWhole(words)) && !/[.!?…]\s/u.test(words.trim()))) return undefined
-  const parts = all.map((one) => `${namesSaid(one.agents.map(nameOf), isVi ? 'vi' : 'en')} ${isVi || ASKS_IT.test(one.words) ? '' : 'to '}${inner(one.words)}`), said = `${parts.slice(0, -1).join(', ')}, ${isVi ? 'còn' : 'and'} ${parts.at(-1)}`
+  if (all.length < 2 || !all.every(({ words, isDoing }) => (isDoing || isWhole(words)) && !/[.!?…]\s/u.test(words.trim()) && !(ASKS_YOU.test(words) && /\?[.]?$/u.test(words.trim())))) return undefined
+  const parts = all.map((one) => `${namesSaid(one.agents.map(nameOf), isVi ? 'vi' : 'en')} ${isVi || ASKS_IT.test(one.words) ? inner(one.words) : toDo(inner(one.words))}`), said = `${parts.slice(0, -1).join(', ')}, ${isVi ? 'còn' : 'and'} ${parts.at(-1)}`
   const again = splitFor(agents, said, all.flatMap((one) => one.agents))
-  return again?.length === all.length && again.every((one, n) => one.agents.join() === all[n]!.agents.join() && plain(one.message) === plain(all[n]!.words)) ? said : undefined
+  return again?.length === all.length && again.every((one, n) => one.agents.join() === all[n]!.agents.join() && isSame(one.message, all[n]!.words)) ? said : undefined
 }
 /** What [joined] made, as they are asked for all of it. */
 export const eachSaid = (all: string, tongue: Tongue): string => { const what = all.trim().replace(/[.!…]+$/u, ''); return tongue === 'vi' ? `Bảo ${what}, đúng không?` : `Should I ask ${what}?` }

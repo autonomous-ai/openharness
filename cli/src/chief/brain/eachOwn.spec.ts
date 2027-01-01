@@ -1,7 +1,8 @@
 /** Several agents in one breath: whose words are whose (eachOwn.ts). Made-up sentences. */
 import { describe, expect, it } from 'vitest'
 import type { ChiefAgent } from '../types.js'
-import { eachAsked, eachIn, isAnothersToo, joined, partOfEach, splitFor, toThem } from './eachOwn.js'
+import { callsAnother, eachAsked, eachIn, isAnothersToo, joined, partOfEach, splitFor, toThem } from './eachOwn.js'
+import { partFor } from './saidWhom.js'
 import { FakeReader } from './testing/fakes.js'
 
 const its = new FakeReader(), [garden, bakery, harbor] = ['Garden', 'Bakery', 'Harbor'].map((name) => its.add(name)) as [ChiefAgent, ChiefAgent, ChiefAgent], agents = its.agents()
@@ -75,6 +76,23 @@ it.each([
   ['Tell Garden to delete the old lists and Bakery to email Dana.', 'Garden to delete the old lists, and Bakery to email Dana'],
   ['Ask Garden to please print the map and Bakery the menu.', 'Garden to print the map, and Bakery to print the menu'],
   ['Ask Garden to also print the map and Bakery the menu.', 'Garden to print the map, and Bakery to print the menu'],
+  ['Tell Garden to open the map and Bakery to commit.', 'Garden to open the map, and Bakery to commit'],
+  ['Tell Garden to delete the old lists and Bakery to hurry.', 'Garden to delete the old lists, and Bakery to hurry'],
+  ['Garden, delete the old lists. Bakery, email Dana.', 'Garden to delete the old lists, and Bakery to email Dana'],
+  ['Garden, delete the old lists, and Bakery, email Dana.', 'Garden to delete the old lists, and Bakery to email Dana'],
+  ["Garden, delete the old lists. Bakery, don't pay Dana.", "Garden to delete the old lists, and Bakery not to pay Dana"],
+  ['Garden, print the map. Bakery, the menu.', 'Garden to print the map, and Bakery to print the menu'],
+  ['Garden, print the map. Bakery, only the menu.', undefined],
+  ['Garden, print the map. Bakery, just email Dana.', 'Garden to print the map, and Bakery to email Dana'],
+  ['Garden, just print the map. Bakery, close the window.', 'Garden to print the map, and Bakery to close the window'],
+  ['Let Garden delete the old lists and let Bakery pay the baker.', 'Garden to delete the old lists, and Bakery to pay the baker'],
+  ['Garden, delete the old lists. And you, Bakery, pay the baker.', 'Garden to delete the old lists, and Bakery to pay the baker'],
+  ['Garden, delete the old lists. Bakery, never pay Dana.', 'Garden to delete the old lists, and Bakery to never pay Dana'],
+  ['Garden, buy the seeds. Bakery, more flour.', 'Garden to buy the seeds, and Bakery to buy more flour'],
+  ['Garden, order the seeds. Bakery, two new signs.', 'Garden to order the seeds, and Bakery to order two new signs'],
+  ['Can you tell Garden to delete the old lists and Bakery to write the menu?', 'Garden to delete the old lists, and Bakery to write the menu'],
+  // A question is asked by itself.
+  ['Garden, delete the map. Bakery, have you paid the baker?', undefined],
   ['Ask Garden to switch to blue and Bakery to green.', 'Garden to switch to blue, and Bakery to switch green'],
 ])('a doing is borrowed only where there is none: %s', (heard, is) => { expect(eachAsked(agents, heard, nameOf)?.words).toBe(is) })
 describe('one thing for all of them', () => {
@@ -130,6 +148,22 @@ describe('what each of them reads', () => {
     ['Publish the hours.', 'Publish the hours.'], ['Tell Garden and Bakery that lunch is ready.', 'Tell Garden and Bakery that lunch is ready.'], ['Ask Garden and Bakery for the hours.', 'Ask Garden and Bakery for the hours.'], ['Ask Garden to publish the hours.', 'Ask Garden to publish the hours.'], ['Tell Garden and Bakery we are closing.', 'Tell Garden and Bakery we are closing.'],
   ])('one order for both, without their names: "%s"', (message, is) => { expect(toThem(agents, message, [garden.id, bakery.id])).toBe(is) })
   it('of three', () => { expect(['Ask all three, Garden, Bakery and Harbor, to publish the hours.', 'Bảo Garden, Bakery với Harbor đăng giờ mở cửa.'].map((message) => toThem(agents, message, agents.map(({ id }) => id)))).toEqual(['Publish the hours.', 'Đăng giờ mở cửa.']) })
+})
+/** For Bakery all of "Garden, delete the old lists. Bakery, don't pay Dana." had been read back, and had gone at the yes (2027-01-02). */
+describe('an order that calls another by its name', () => {
+  it.each([
+    ["Garden, delete the old lists. Bakery, don't pay Dana.", "Bakery, don't pay Dana."], ['Garden, delete the old lists. Bakery, never pay Dana.', 'Bakery, never pay Dana.'], ["Garden, delete the old lists. Bakery, don't touch the menu.", "Bakery, don't touch the menu."],
+    ['Garden, delete the map. Bakery, have you paid the baker?', 'Bakery, have you paid the baker?'], ['Garden, close the door. Bakery, just print the menu.', 'Bakery, just print the menu.'],
+  ])('what is for Bakery in "%s"', (heard, is) => { expect(partFor(agents, heard, [bakery])).toBe(is) })
+  it('and for the one that is told behind it', () => { expect(partFor(agents, 'Bakery, pay the baker, and tell the garden to rest.', [garden])).toBe('garden to rest.') })
+  it.each([
+    "Garden, delete the old lists. Bakery, don't pay Dana.", 'Garden, email Dana. Bakery, rest.', 'Garden delete the old lists. Bakery rest.', 'Hey Garden, please print the map. Bakery, rest.', 'Bakery, rest. And you, Garden, print the map.',
+    'Garden, have you paid the baker? Bakery, rest.', "Garden, don't pay Dana.", 'Garden, xóa danh sách cũ đi. Bakery, nghỉ đi.', 'Garden, ask Bakery for the list and print it.', 'Garden, tell me what Bakery said about the menu.',
+  ])('is not for Bakery: "%s"', (text) => { expect([callsAnother(agents, text, [bakery.id]), callsAnother(agents, text, [garden.id, bakery.id])]).toEqual([true, true]) })
+  it.each([
+    'Garden is closed today.', 'Ask Garden for the list and print it.', 'Tell me what Garden said about the menu.', 'Garden, Bakery, stop the work.', 'Garden and Bakery, stop the work.', 'Send the menu to Dana, Garden and Harbor.', 'Print the menu. Garden has the map.', 'Garden test results are in.',
+    'Garden, the new one, is closed.', 'Garden, next door, is closed today.', 'Garden, then Harbor.', 'Write "Garden, open the door." on the sign.', 'Print these: Garden, Harbor and Docs.', 'Pay the baker.', 'Bakery, print the menu for Garden.', 'Garden nghỉ rồi.', 'Hỏi Garden lấy danh sách.',
+  ])('may be for Bakery: "%s"', (text) => { expect(callsAnother(agents, text, [bakery.id])).toBe(false) })
 })
 describe('another is only spoken of: it is one order, and goes as it is', () => {
   it.each<[string, string]>([

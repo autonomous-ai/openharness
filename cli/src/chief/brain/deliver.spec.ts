@@ -947,8 +947,8 @@ describe('every message is read before it goes', () => {
     expect(await tell(`Tell Docs: ${long}`, long, { onSecond })).toMatchObject({ ok: false, why: expect.stringContaining('Nothing was sent. Ask them') })
     // The other one may come in the next message of the model.
     reader.add('Site')
-    expect(await tell('Tell Docs to draft a sign, and tell Site to paint.', 'Draft a sign.', { onSecond })).toMatchObject({ ok: false, why: expect.stringContaining('Nothing was sent. Ask them') })
-    expect(await tell('Tell Docs to draft a sign, and tell Site to paint.', 'Draft a sign.', { onSecond, calls: { all, whole: Promise.resolve(), begun: 1 } })).toMatchObject({ ok: false, why: expect.stringContaining('Nothing was sent. Ask them') })
+    expect(await tell('Tell Docs to draft a sign, and tell Site only the door.', 'Draft a sign.', { onSecond })).toMatchObject({ ok: false, why: expect.stringContaining('Nothing was sent. Ask them') })
+    expect(await tell('Tell Docs to draft a sign, and tell Site only the door.', 'Draft a sign.', { onSecond, calls: { all, whole: Promise.resolve(), begun: 1 } })).toMatchObject({ ok: false, why: expect.stringContaining('Nothing was sent. Ask them') })
     expect([went(), back]).toEqual([[], []])
   })
   it('a no to what was read back is no order, and it is not read back once more', async () => {

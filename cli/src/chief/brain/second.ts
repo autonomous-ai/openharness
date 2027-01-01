@@ -9,7 +9,7 @@ import { lastingOf } from './lasting.js'
 import { ALL_OF_IT, otherThing } from './otherThing.js'
 import { namesTwoWays, startOf } from './sound.js'
 import { A_NUMBER } from './withChange.js'
-import { bareOption, INSIDE, MOST_LETTERS, MOST_WHOLE, ORDERS, sayable, sentences, SAID, sendingSaid, startsDoing, partOf } from './speech.js'
+import { bareOption, INSIDE, MOST_LETTERS, MOST_WHOLE, ORDERS, sayable, sentences, SAID, sendingSaid, startsDoing, partOf, toDo } from './speech.js'
 
 /** What waits for that yes. [key]: just this, to just these. */
 export interface Second { key: string; agents: string[]; /** In their words, or Chief's own order. */ words: string; /** What code put into it, as the model had left it out (lostLimit.ts). */ left?: string; decision?: string; option?: number; /** Whom they gave an idea to. */ to?: string; /** The question of another that this one does it for: it is over once this has gone. */ instead?: string; /** Those of [agents] that say themselves that they cannot see what the yes is to. [isAll]: nothing else has to be said of it. */ blind?: { who: string[]; isAll: boolean }; }
@@ -332,7 +332,7 @@ function backSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue)
   const heard = partOf(all, who)
   if (d && option === undefined && instruction(heard)) {
     const order = inside(heard)
-    return tongue === 'vi' ? `Bảo ${who} ${order}, đúng không?` : `Should I ask ${who} to ${order}?`
+    return tongue === 'vi' ? `Bảo ${who} ${order}, đúng không?` : `Should I ask ${who} ${toDo(order)}?`
   }
   // What they want to know is asked, and nobody is asked "to" it: "When is the soup page ready?"
   if (!d && /\?\s*$/u.test(heard)) return tongue === 'vi' ? `Hỏi ${who}: ${inside(heard)}, đúng không?` : `Should I ask ${who}: ${inside(heard)}?`
@@ -367,7 +367,7 @@ function backSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue)
   const extra = [own || !said || !act || isIt || isYesOrNo(said) || /^(?:do it|go ahead|làm đi)$/iu.test(said) ? '' : said, more && more !== base ? more : ''].filter(Boolean)
   const say = tongue === 'vi' ? 'và nhắn' : 'and say'
   const what = [d ? base : inside(heard), ...extra].reduce((before, one) => (/^(?:and|then|và|rồi) /iu.test(one) ? `${before} ${one}` : d && one === more && !saysWhen(one) && (isSo(one, who) || OF_ALL.test(one) || startsDoing(one, tongue) || / đi$/iu.test(one)) ? `${before}, ${say}: ${one}` : `${before}, ${one}`))
-  const whole = tongue === 'vi' ? `Bảo ${who} ${what}, đúng không?` : `Should I ask ${who} to ${what}?`
+  const whole = tongue === 'vi' ? `Bảo ${who} ${what}, đúng không?` : `Should I ask ${who} ${toDo(what)}?`
   // "It" is what the option has just named: "merge the two drafts into one and publish it". "Publish and drop the old tables" does not say what it publishes.
   if (isWhole && base === own && !/^\S+ (?:and|or|then|và|hay|rồi)(?= )/iu.test(base) && content(base.slice(0, IT.exec(base)?.index)).length > 1) return whole
   const isBare = (base === act && isBareAct(base)) || onlyDoes(base)

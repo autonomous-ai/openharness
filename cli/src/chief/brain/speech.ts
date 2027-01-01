@@ -790,7 +790,7 @@ export function offerSaid(who: string, words: string, tongue: Tongue, asks = wor
   const what = goesOut(partOf(words, who), tongue, true), isOne = sentences(words).length < 2
   if (asks) return tongue === 'vi' ? `[curious] Hỏi ${who} ‘${what}’ nhé?` : `[curious] Should I ask ${who}, ‘${what}’?`
   if (tongue === 'vi') return `[curious] Bảo ${who} ${isOne ? what : `‘${what}’`} nhé?`
-  return isOne && ORDERS.test(plain(words)) ? `[curious] Should I tell ${who} ${/^(?:do not|don['’]t) /iu.test(what) ? what.replace(/^\S+(?: not)? /iu, 'not to ') : `to ${what}`}?` : `[curious] Should I tell ${who}, ‘${what}’?`
+  return isOne && ORDERS.test(plain(words)) ? `[curious] Should I tell ${who} ${toDo(what)}?` : `[curious] Should I tell ${who}, ‘${what}’?`
 }
 /** "Shop asks: …": whose it is, before what it asks. */
 export const TOLD = /^[^?]*?(?<!\p{L})(?:asks|asked|said|says|wrote|writes|hỏi|nói|viết)\s*:\s*/iu
@@ -816,8 +816,12 @@ export const sendItSaid = (who: string[], tongue: Tongue): string => (tongue ===
 /** What they want read has its answer. */
 export const hasAnswerSaid = (who: string, option: string, tongue: Tongue): string => { const its = bareOption(option).replace(INSIDE, (first) => first.toLowerCase()); return tongue === 'vi' ? `[calm] Câu đó trả lời ${who} rồi: ${its}.` : `[calm] ${who} has your answer: ${its}.` }
 export const whatSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `[curious] Nhắn gì cho ${who}?` : `[curious] What should I tell ${who}?`
+/** What was said to it cannot be told from what is another's. */
+export const whatToDoSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `[curious] ${who} cần làm gì?` : `[curious] What should ${who} do?`
 export const ORDERS = /^(?:add|allow|ask|begin|book|bring|build|buy|cancel|change|check|clean|clear|close|continue|copy|cut|delay|delete|deploy|do|double|drop|empty|finish|fix|get|give|go|hold|keep|leave|let|look|make|merge|move|open|order|pause|pay|pick|play|post|publish|pull|push|put|raise|release|remove|rename|replace|restart|run|save|send|set|share|ship|show|sign|skip|start|stay|stop|swap|switch|take|tell|test|throw|try|turn|use|wipe|wait|write)(?= |$)/i
 /** It says what is done, and not which one: "keep it closed", and not "Monday". */
+/** "To print it", and "not to print it" of "don't print it". */
+export const toDo = (words: string): string => (/^(?:do not|don['’]t) /iu.test(words) ? words.replace(/^\S+(?: not)? /iu, 'not to ') : `to ${words}`)
 export const startsDoing = (option: string, tongue: Tongue): boolean => (tongue === 'vi' ? DOING_VI.has(plain(option).split(' ')[0]!) : ORDERS.test(option) || ((TO_A_THING.test(option) || PARTS.test(option)) && !BEFORE_ONE.test(option) && !LETTERED.test(option)))
 /** "Carry on", "wrap up", and not "black on white". */
 const PARTS = /^\p{L}+ (?:on|off|up|down|out|over|back)$/iu

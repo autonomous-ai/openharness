@@ -32,7 +32,7 @@ import { holdsBoth } from './withChange.js'
 import { righted } from './withChange.js'
 import { waitsInApp } from '../blocked.js'
 import { otherMeant } from './behindIt.js'
-import { eachAsked, eachIn, isAnothersToo, partOfEach, splitFor, toThem, notFor } from './eachOwn.js'
+import { callsAnother, eachAsked, eachIn, isAnothersToo, partOfEach, splitFor, toThem, notFor } from './eachOwn.js'
 import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, notItsAsker, saysIt, saysMany, saysThem } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
@@ -1486,6 +1486,15 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const unled = input.isById || input.isSure || decisions.open().some((d) => sidesOf(said.turn, d).some(({ agent }) => to.some(({ id }) => id === agent))) ? undefined : withoutYes(input.message)
       if (unled !== undefined) input = { ...input, message: unled }
       const isOffered = said.turn.isOffered === true
+      // Whatever was made of it: nobody gets an order that calls another by its name. They are asked what this one is to do (talk/says.ts).
+      if (!input.isById) {
+        const isOnes = (agent: ChiefAgent): boolean => !callsAnother(reader.agents(), input.message, [agent.id])
+        if (!to.some(isOnes) && !resting.some(isOnes)) {
+          said.turn.onSecond?.({ key: keyOf(whose, input.message), agents: whose, words: input.message })
+          return no('An order for another agent stands in that message. Nothing was sent: they are asked. Say nothing of it.')
+        }
+        for (const some of [to, resting]) some.splice(0, some.length, ...some.filter(isOnes))
+      }
       // They only ask, and order nothing: the model would send that question by itself. "Can Shop stop?" is written as an order, and goes.
       const its = !isOffered && !input.isById && !input.isSure && !earlier && sentences(input.message).every((one) => one.endsWith('?')) && isQuestion(heard) && !isOrder(heard) ? notForIt(said.turn, [...to, ...resting].map(({ id }) => id), whomTold(heard, reader.agents()).length ? '' : heard) : undefined
       if (its) return its
@@ -1769,7 +1778,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       }
       const shown = await showing
       // Of what they said to several each reads its own part, and nothing where that cannot be told.
-      const withTheirs = (message: string, aloud: string): string => { const part = partOfEach(reader.agents(), aloud, ids); return part === null ? message : `${message}\n\nWhat I said aloud to Chief: "${part ?? aloud}"` }
+      const withTheirs = (message: string, aloud: string): string => { const part = partOfEach(reader.agents(), aloud, ids); return part === null || callsAnother(reader.agents(), part ?? aloud, ids) ? message : `${message}\n\nWhat I said aloud to Chief: "${part ?? aloud}"` }
       const textOf = (aloud: string): string => input.warning ? what : turn?.currentFact ? message : plain(message) === plain(aloud) ? aloud : earlier && plain(message) === plain(earlier) && isBare(heard) ? message : withTheirs(message, aloud)
       // One order is known by all that they said, not by what of it is quoted: a second call for it may quote more or less.
       const text = textOf(shown), order = plain(textOf(aloud))

@@ -28,6 +28,7 @@ import { narrows } from '../narrows.js'
 import { behindAnswer, insteadSaid, inside, isMore, limitsIt as limitsYes } from '../second.js'
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
 import { tellsWhatWent, wentTo } from '../trueWords.js'
+import { callsAnother, splitFor } from '../eachOwn.js'
 import { isOfLast, isUnnamed, wentAlong, whichThingSaid, withoutWhatBefore, withoutWhatOf } from '../thatOne.js'
 import { asksWhatWaits, leftSaid, thoseSaid } from '../picking.js'
 import { bringsUp, nearTo } from '../near.js'
@@ -40,7 +41,7 @@ import { LIKELY } from '../toWhom.js'
 import { placeChosen } from '../readOut.js'
 import { restOf } from '../saidWhom.js'
 import { namesNoPart } from '../someStay.js'
-import { andKnowsSaid, INSIDE, bareOption, askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, alongSaid, besideSaid, wentSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, offersToDo, askingSaid, bothSaid, few, FEW, MOST_WHOLE, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat, withYes, sendItSaid, nothingWentSaid, list } from '../speech.js'
+import { namesSaid, whatToDoSaid, andKnowsSaid, INSIDE, bareOption, askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, alongSaid, besideSaid, wentSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, offersToDo, askingSaid, bothSaid, few, FEW, MOST_WHOLE, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat, withYes, sendItSaid, nothingWentSaid, list } from '../speech.js'
 import { OF_THAT } from './asksBack.js'
 import { GOT, MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
@@ -686,6 +687,11 @@ export function openSays(talk: Talking): Says {
     turn.release.push(() => clearTimeout(late))
     void says.catch(() => '').then((its) => { clearTimeout(late); done(its) })
   })
+  /** What stands before the question in [said], without that nothing went to [agents]. */
+  const besideAsk = (said: string, agents: string[]): string[] => {
+    const all = sentences(said), at = all.findIndex((one) => one.endsWith('?') || /[‘:]/u.test(one)), nothing = agents.map((id) => plain(nothingWentSaid(talk.nameOf(id), talk.tongue).replace(/^\[\w+\] /u, '')))
+    return all.slice(0, Math.max(at, 0)).filter((one) => !nothing.includes(plain(one.replace(/^\[\w+\] /u, ''))))
+  }
   const finish = async (turn: Answering, said_: string, { heardBySession = false, isModels = false, mark, view, goesOn, told: gone = [], isTold = false, ends, busy, notNow, quiet, knows, ...stands }: { /** Whom it offers to ask had been asked for that very thing. */ knows?: true; heardBySession?: boolean; isModels?: boolean; mark?: Marked; view?: boolean; goesOn?: true; told?: string[]; isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; /** They want none now, and named no time. */ notNow?: true; quiet?: number } & Stands = {}): Promise<void> => {
     if (turn.spoken || turn.signal.aborted) return
     // Nor is an order read back that says no more than "them" of what another agent had: they are asked what.
@@ -695,8 +701,18 @@ export function openSays(talk: Talking): Says {
       turn.code.push('what would be read back does not say what it is about, and that agent cannot know it: they are asked what')
       const { offer: _, crowd: __, second: ___, ...rest } = stands
       // What it answered beside that is heard all the same, and not that nothing went: the question says so.
-      const all = sentences(said_), at = all.findIndex((one) => one.endsWith('?') || /[‘:]/u.test(one)), nothing = back_.agents.map((id) => plain(nothingWentSaid(talk.nameOf(id), talk.tongue).replace(/^\[\w+\] /u, '')))
-      said_ = [...all.slice(0, at < 0 ? 0 : at).filter((one) => !nothing.includes(plain(one.replace(/^\[\w+\] /u, '')))), whichThingSaid(sentences(back_.words).find(isUnnamed) ?? back_.words)].join(' ')
+      said_ = [...besideAsk(said_, back_.agents), whichThingSaid(sentences(back_.words).find(isUnnamed) ?? back_.words)].join(' ')
+      stands = rest
+      isModels = false
+      mark = undefined
+    }
+    // Nor is an order offered to one that calls another by its name: a yes had sent it all of that (2027-01-02).
+    const made = mark && mark !== 'broken' ? mark : undefined, offered = made && talk.reader.agents().find(({ id, name }) => [talk.nameOf(id), name].some((one) => plain(one) === plain(made.to)))
+    const goesTo = stands.offer ? { agents: [stands.offer.agent], words: stands.offer.words } : stands.crowd ? { agents: stands.crowd.agents, words: stands.crowd.message } : offered && { agents: [offered.id], words: made!.words }
+    if (goesTo && stands.offer?.decision === undefined && !splitFor(talk.reader.agents(), goesTo.words, goesTo.agents) && callsAnother(talk.reader.agents(), goesTo.words, goesTo.agents)) {
+      turn.code.push('what would be read back has an order for another agent in it: they are asked what this one is to do')
+      const { offer: _, crowd: __, second: ___, ...rest } = stands
+      said_ = [...besideAsk(said_, goesTo.agents), whatToDoSaid(namesSaid(goesTo.agents.map(talk.nameOf), talk.tongue), talk.tongue)].join(' ')
       stands = rest
       isModels = false
       mark = undefined

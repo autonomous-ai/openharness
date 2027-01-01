@@ -36,7 +36,7 @@ import { isUnnamed, offersBare, pointsAt, whichThingSaid } from '../thatOne.js'
 import { keepsNone, keptOf, namedOnly, whatStays } from '../someStay.js'
 import { behindOrder, lowered, REMOVES, staysOf, withLimit, saysWhatStays, behindAnswer, blindSaid, goesOf, goesSaid, hasAll, isHalfLimit, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, yesInItsWords, type Second, isOfDay, takesIt } from '../second.js'
 import { SessionFailed } from '../session.js'
-import { noThinkingSaid, asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, partOf, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, remindedOf, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid, saidBackTo, toWhomSaid } from '../speech.js'
+import { toDo, noThinkingSaid, asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, partOf, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, remindedOf, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid, saidBackTo, toWhomSaid } from '../speech.js'
 import { asksOwnMind } from '../ownMind.js'
 import { unsaidOfIdea } from '../unsaid.js'
 import { BACK_LETTERS, heardFirst, inSay, TABLE_MS, type Talking, type Answering } from './talking.js'
@@ -714,7 +714,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     const whole = plain(text) === plain(turn.before) ? askWhole(turn, decision === undefined ? undefined : talk.decisions.get(decision)) : undefined
     if (whole) return whole
     // Ordered of both, and of one of them once more, it is in what they are asked already.
-    const asked = new Set(content(all_.words)), isIn = (one: { agents: string[]; words: string }): boolean => one.agents.every((id) => all_.agents.includes(id)) && content(one.words).every((word) => asked.has(word))
+    const asked = new Set(content(all_.words)), isIn = (one: { agents: string[]; words: string }): boolean => one.agents.every((id) => all_.agents.includes(id)) && content(toDo(one.words)).every((word) => asked.has(word))
     // What is not in that question is asked behind its answer: they had been told to say it again, and where the first was long not even that (2027-01-01).
     const seconds = [...rest, ...(turn.seconds?.all ?? []).slice(1).filter((one) => !isIn(one) && !rest.some((its) => its.agents.join() === one.agents.join()))]
     const next = isFirst && isOrder(said) ? [...seconds, ...partsLeft(talk.reader.agents(), said, [...all_.agents, ...turn.sent.map(({ agent }) => agent), ...seconds.flatMap((one) => one.agents)])] : [...seconds, ...(turn.second?.next ?? [])]
