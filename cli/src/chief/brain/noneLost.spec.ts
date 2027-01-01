@@ -149,6 +149,26 @@ describe('named at the head of a sentence, with somebody in it who is called nea
     const said = await say('Bake the rolls.')
     expect([said, went()]).toEqual([said, ['bakery: Bake the rolls.']])
   })
+  it.each((['so', 'open', 'late', 'unsure', 'failed', 'slow'] as const).flatMap((is) => ['each', 'each, the last first', 'the first alone', 'the last alone'].flatMap((how) => [false, true].map((apart) => [is, how, apart] as const))))('a question to the one is not lost beside an order to the other: a judge is %s of it, and the model tells %s, one message each: %s', async (is, how, apart) => {
+    isApart = apart
+    tells = MODEL[how]!([['garden', 'Delete the old lists.'], ['bakery', 'Have you paid the baker?']]); judge = (message) => (message.startsWith('Have') ? is : 'so')
+    const all = [await say('Garden, delete the old lists. Bakery, have you paid the baker?')]
+    for (let n = 0; n < 3 && all.at(-1)!.endsWith('?'); n++) all.push(await say('Yes.'))
+    expect([all, went()]).toEqual([all, ['bakery: Have you paid the baker?', 'garden: Delete the old lists.']])
+  })
+  it.each((['so', 'open', 'late', 'unsure', 'failed'] as const).flatMap((is) => ['each', 'each, the last first', 'the first alone'].map((how) => [is, how] as const)))('nor beside an order that needs no yes: a judge is %s of it, and the model tells %s', async (is, how) => {
+    tells = MODEL[how]!([['garden', 'Close the window.'], ['bakery', 'Have you paid the baker?']]); judge = (message) => (message.startsWith('Have') ? is : 'so')
+    const all = [await say('Garden, close the window. Bakery, have you paid the baker?')]
+    for (let n = 0; n < 3 && all.at(-1)!.endsWith('?'); n++) all.push(await say('Yes.'))
+    expect([all, went()]).toEqual([all, ['bakery: Have you paid the baker?', 'garden: Close the window.']])
+  })
+  it.each(['did you close the door?', 'are you done?', 'when is the menu ready?'])('whatever is asked of it: "%s"', async (asks) => {
+    const what = asks.replace(/^./u, (one) => one.toUpperCase())
+    tells = [['garden', 'Delete the old lists.'], ['bakery', what]]; judge = (message) => (message === what ? 'open' : 'so')
+    const all = [await say(`Garden, delete the old lists. Bakery, ${asks}`)]
+    for (let n = 0; n < 3 && all.at(-1)!.endsWith('?'); n++) all.push(await say('Yes.'))
+    expect([all, went()]).toEqual([all, [`bakery: ${what}`, 'garden: Delete the old lists.']])
+  })
   it('one of two gets it, where it calls the other', async () => {
     tells = [['garden,bakery', 'Garden, ask Bakery for the list and print it.']]
     const said = await say('Garden, ask Bakery for the list and print it.')

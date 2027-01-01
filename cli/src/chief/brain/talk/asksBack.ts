@@ -28,7 +28,7 @@ import { STANDS } from '../refused.js'
 import { narrows, waitsForLook, wantsAll, whoLooked } from '../narrows.js'
 import { askedIn, asksNow, asTold, isRemark, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingIn, lastingOf } from '../lasting.js'
-import { eachAsked, eachIn, eachSaid, joined, orderedOf, owedOf, partsLeft, splitFor } from '../eachOwn.js'
+import { askedLeft, eachAsked, eachIn, eachSaid, joined, orderedOf, owedOf, partsLeft, splitFor } from '../eachOwn.js'
 import { goesToo, lostLimit } from '../lostLimit.js'
 import { justOf, saysIt, saysThem, talkOfWhom } from '../saidWhom.js'
 import { knowsIt } from '../lacksIt.js'
@@ -696,8 +696,9 @@ export function openAsksBack(talk: Talking): AsksBack {
     const isFirst = !turn.second && turn.earlier === undefined && decision === undefined
     if (isFirst) {
       const light = owedOf(talk.reader.agents(), said, talk.nameOf, [...second.agents, ...(turn.seconds?.all ?? []).flatMap((one) => one.agents), ...turn.sent.map(({ agent }) => agent)]).filter((one) => lastingOf(one.words) === undefined && one.agents.every((id) => orderedOf(talk.reader.agents(), said, id) === 'plain'))
-      if (light.length && (turn.sent.length || turn.seconds)) {
-        await Promise.all(light.map((one) => talk.delivery.tell(turn, { agents: one.agents, message: one.words, words: said })))
+      const asks = askedLeft(talk.reader.agents(), said, [...second.agents, ...turn.sent.map(({ agent }) => agent)])
+      if (asks.length || (light.length && (turn.sent.length || turn.seconds))) {
+        await Promise.all([...light, ...asks].map((one) => talk.delivery.tell(turn, { agents: one.agents, message: one.words, words: said })))
       }
       if (turn.signal.aborted) return
     }
@@ -717,7 +718,8 @@ export function openAsksBack(talk: Talking): AsksBack {
     const asked = new Set(content(all_.words)), isIn = (one: { agents: string[]; words: string }): boolean => one.agents.every((id) => all_.agents.includes(id)) && content(toDo(one.words)).every((word) => asked.has(word))
     // What is not in that question is asked behind its answer: they had been told to say it again, and where the first was long not even that (2027-01-01).
     const seconds = [...rest, ...(turn.seconds?.all ?? []).slice(1).filter((one) => !isIn(one) && !rest.some((its) => its.agents.join() === one.agents.join()))]
-    const next = isFirst && isOrder(said) ? [...seconds, ...partsLeft(talk.reader.agents(), said, [...all_.agents, ...turn.sent.map(({ agent }) => agent), ...seconds.flatMap((one) => one.agents)])] : [...seconds, ...(turn.second?.next ?? [])]
+    const had = [...all_.agents, ...turn.sent.map(({ agent }) => agent), ...seconds.flatMap((one) => one.agents)], beside = isFirst ? askedLeft(talk.reader.agents(), said, had) : []
+    const next = isFirst && (isOrder(said) || askedLeft(talk.reader.agents(), said, []).length) ? [...seconds, ...beside, ...partsLeft(talk.reader.agents(), said, [...had, ...beside.flatMap((one) => one.agents)])] : [...seconds, ...(turn.second?.next ?? [])]
     if (next.length && stands.second) stands.second.next = next
     // What is asked of them goes with their yes: a call of the model's that comes late sends none of it beside that. An everyday one that is asked about next may go with such a call (byCode.ts takes it out then).
     turn.putTo = new Set([...(turn.putTo ?? []), ...all_.agents, ...next.filter((one) => lastingOf(one.words) !== undefined).flatMap((one) => one.agents)])

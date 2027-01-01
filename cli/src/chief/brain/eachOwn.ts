@@ -357,6 +357,12 @@ export function partsLeft(agents: ChiefAgent[], heard: string, done: ReadonlyArr
   return is === undefined || is === 'unsure' || is.lead || is.all ? [] : is.each.flatMap((one) => { const left = one.agents.filter((id) => !out.includes(id)); return left.length ? [{ agents: left, words: withWait(agents, heard, left[0]!, order(one.words)) }] : [] })
 }
 
+/** What they ask one of them by its name, beside an order to another: "Garden, delete the map. Bakery, have you paid the baker?" It had been lost without a word (2027-01-02). */
+export function askedLeft(agents: ChiefAgent[], heard: string, done: ReadonlyArray<string>): Array<{ agents: string[]; words: string }> {
+  const is = eachIn(agents, heard), out = [...done, ...notFor(agents, heard)]
+  return is === undefined || is === 'unsure' ? [] : is.each.flatMap(({ agents: of, words }) => (words.endsWith('?') && !of.some((id) => out.includes(id)) ? [{ agents: of, words: order(words) }] : []))
+}
+
 /** What is for every one of [to], and what is for others. */
 const partsOf = ({ each }: Each, to: readonly string[]): { own: Own[]; others: Own[] } => ({ own: each.filter(({ agents }) => to.every((id) => agents.includes(id))), others: each.filter(({ agents }) => !to.every((id) => agents.includes(id))) })
 const does_ = (words: string): boolean => startsDoing(words.replace(/^not (?:to )?/iu, ''), tongueOf(words))

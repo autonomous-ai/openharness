@@ -32,7 +32,7 @@ import { holdsBoth } from './withChange.js'
 import { righted } from './withChange.js'
 import { waitsInApp } from '../blocked.js'
 import { otherMeant } from './behindIt.js'
-import { callsAnother, eachAsked, eachIn, isAnothersToo, partOfEach, splitFor, toThem, notFor } from './eachOwn.js'
+import { askedLeft, callsAnother, eachAsked, eachIn, isAnothersToo, partOfEach, splitFor, toThem, notFor } from './eachOwn.js'
 import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, notItsAsker, saysIt, saysMany, saysThem } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
@@ -1675,7 +1675,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const showing = (async () => await early?.shown ?? await shownTo({ message, words, to }, [earlier ?? given, heard], asks, said.turn.signal))()
       showing.catch(() => {})
       // One of several orders in that breath: whichever judge is late or not sure of it, it stands in the one question with the others (asksBack.ts inPairs). It had been lost without a word.
-      const isOfSeveral = !isOffered && !input.isSure && !input.isById && eachAsked(reader.agents(), heard, (id) => names.get(id) ?? 'that agent')?.each.some(({ agents }) => ids.every((id) => agents.includes(id))) === true
+      const isOfSeveral = !isOffered && !input.isSure && !input.isById && (eachAsked(reader.agents(), heard, (id) => names.get(id) ?? 'that agent')?.each ?? askedLeft(reader.agents(), heard, [])).some(({ agents }) => ids.every((id) => agents.includes(id)))
       const asksWithOthers = (): Delivered => { said.turn.onSecond?.({ key: keyOf(ids, message), agents: ids, words: message }); return no('Nobody could tell in time whether that is to go now. Nothing was sent: it is read back to them with the other orders. Say nothing of it.') }
       const heldBy = async (how: Settled): Promise<Delivered | undefined> => {
         if (how === 'send') return undefined
