@@ -85,10 +85,61 @@ async function begun(answer: Response, goesOn: () => void, writes?: () => void):
   }), { status: answer.status, headers: answer.headers })
 }
 
+/** One line for each call of a talk, also for the one whose answer nobody hears: which of the two it went to, when its answer began, how many tokens of the
+ *  talk that server had kept and how many it read anew, and how it ended. Numbers alone. What it is not told stays unknown (`-`): the tokens count only
+ *  once the model tells them at its end, so not for a call that is stopped before that. */
+function watched(server: 'first' | 'second', signal: AbortSignal, log: Log): { of(answer: Response): Response; failed(): void } {
+  const since = performance.now(), usage: Record<string, number> = {}
+  let first: number | undefined, isCounted = false, isTold = false
+  const count = (field: string, more?: string): number | string => (isCounted && usage[field] !== undefined ? usage[field] + (more ? usage[more] ?? 0 : 0) : '-')
+  const over = (how: 'done' | 'stopped' | 'failed'): void => {
+    if (isTold) return
+    isTold = true
+    log(`door: call server=${server} first=${first ?? '-'} kept=${count('cache_read_input_tokens')} anew=${count('input_tokens', 'cache_creation_input_tokens')} written=${count('output_tokens')} ms=${Math.round(performance.now() - since)} ${how}`)
+  }
+  const stopped = (): void => over('stopped'), failed = (): void => over(signal.aborted ? 'stopped' : 'failed')
+  // Nobody may be reading it by then.
+  signal.addEventListener('abort', stopped, { once: true })
+  const heard = (event: string): void => {
+    const name = /^event: ?(\S+)/m.exec(event)?.[1]
+    if (name?.startsWith('content_block_')) first ??= Math.round(performance.now() - since)
+    if (name === 'message_stop') return over('done')
+    if (name === 'error') return over('failed')
+    if (name !== 'message_start' && name !== 'message_delta') return
+    try {
+      const its = JSON.parse(/^data: ?([^\r\n]*)/m.exec(event)?.[1] ?? '{}') as { usage?: object; message?: { usage?: object } }
+      for (const [field, n] of Object.entries(its.message?.usage ?? its.usage ?? {})) if (typeof n === 'number') usage[field] = n
+      isCounted ||= name === 'message_delta' && !!its.usage
+    } catch { /* A line for the log stops no answer. */ }
+  }
+  return {
+    failed,
+    of(answer) {
+      if (!answer.ok) failed()
+      if (!answer.body || !answer.headers.get('content-type')?.startsWith('text/event-stream')) { over('done'); return answer }
+      const reader = answer.body.getReader(), decoder = new TextDecoder()
+      let rest = ''
+      return new Response(new ReadableStream<Uint8Array>({
+        pull: async (all) => {
+          try {
+            const { done, value } = await reader.read()
+            if (done) { failed(); return all.close() }
+            const events = (rest + decoder.decode(value, { stream: true })).split(/\r?\n\r?\n/)
+            rest = events.pop() ?? ''
+            events.forEach(heard)
+            all.enqueue(value)
+          } catch (error) { failed(); throw error }
+        },
+        cancel: (why) => { stopped(); return reader.cancel(why) },
+      }, { highWaterMark: 0 }), { status: answer.status, headers: answer.headers })
+    },
+  }
+}
+
 /** [isPlain]: whether what is asked now is to be answered with no tool. [writes]: its answer is being written, though none of it is given on yet.
  *  [instead]: who answers where the model at [baseUrl] does not. [heard]: told how each call to it went (the person's own model, part 9). [usedUp]: told that nobody
- *  answers for the rest of the day. */
-export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedUp, log, now = Date.now, lateMs = LATE_MS, besideMs = TALK_BESIDE_MS }: { baseUrl: string; instead?: { baseUrl: string; model: string }; isPlain: () => boolean; heard?: (how: Heard) => void; usedUp?: (until: number) => void; writes?: () => void; log: Log; now?: () => number; lateMs?: number; besideMs?: number }): Promise<Door> {
+ *  answers for the rest of the day. [calls]: has a line of each call (`watched`). */
+export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedUp, log, now = Date.now, calls, lateMs = LATE_MS, besideMs = TALK_BESIDE_MS }: { baseUrl: string; instead?: { baseUrl: string; model: string }; isPlain: () => boolean; heard?: (how: Heard) => void; usedUp?: (until: number) => void; writes?: () => void; log: Log; calls?: Log; now?: () => number; lateMs?: number; besideMs?: number }): Promise<Door> {
   const pass = randomBytes(32).toString('base64url'), right = digest(pass)
   const away = openAway({ now })
   const masked = new Map<string, string>()
@@ -118,14 +169,20 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
       const asked = JSON.parse(body.toString('utf8'), (name, value: unknown) => (typeof value === 'string' && !NAMES.has(name) ? mask(value) : value)) as object
       body = Buffer.from(JSON.stringify({ ...asked, ...(isPlain() && /^\/v1\/messages(?:\?|$)/.test(request.url!) && { tool_choice: { type: 'none' } }) }))
     }
-    const ask = (base: string, sent: Buffer, signal: AbortSignal): Promise<Response> => fetch(`${base}${request.url}`, { method: request.method, headers: passed(Object.entries(request.headers)), signal, redirect: 'error', ...(sent.length && { body: sent }) })
-    const other = instead && body.length ? (signal: AbortSignal) => ask(instead.baseUrl, Buffer.from(JSON.stringify({ ...JSON.parse(body.toString('utf8')), model: instead.model })), signal) : undefined
+    const ask = async (server: 'first' | 'second', base: string, sent: Buffer, signal: AbortSignal): Promise<Response> => {
+      const call = calls && /^\/v1\/messages(?:\?|$)/.test(request.url ?? '') ? watched(server, signal, calls) : undefined
+      try {
+        const its = await fetch(`${base}${request.url}`, { method: request.method, headers: passed(Object.entries(request.headers)), signal, redirect: 'error', ...(sent.length && { body: sent }) })
+        return call?.of(its) ?? its
+      } catch (error) { call?.failed(); throw error }
+    }
+    const other = instead && body.length ? (signal: AbortSignal) => ask('second', instead.baseUrl, Buffer.from(JSON.stringify({ ...JSON.parse(body.toString('utf8')), model: instead.model })), signal) : undefined
     /** Ours looks at what the agents ask, too: where it is to answer them, that waits. */
     let free: (() => void) | undefined
     const oursAnswers = (): void => { if (!over.signal.aborted) free ??= holdLooks() }
     response.once('close', () => free?.())
     const first = async (): Promise<Response> => {
-      if (!other) return ask(baseUrl, body, over.signal)
+      if (!other) return ask('first', baseUrl, body, over.signal)
       if (away.is()) {
         oursAnswers()
         return other(over.signal)
@@ -157,7 +214,7 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
       const asks = async (): Promise<Response> => {
         let why: string
         try {
-          const its = await ask(baseUrl, body, theirsOver.signal)
+          const its = await ask('first', baseUrl, body, theirsOver.signal)
           // 400: the request itself is wrong, and as wrong for the other one.
           if (its.status === 400) return theirs = its
           if (its.ok) {
@@ -257,6 +314,6 @@ export async function openMindDoor(ours: ModelAccess, mind: 'ideas' | 'think', l
  *  too (`isOurs`). [model]: as Talk's session has it. */
 export async function openTalkDoor(ours: ModelAccess, { heard, usedUp, ...how }: { isPlain: () => boolean; writes?: () => void; heard?: (how: Heard) => void; usedUp?: (until: number) => void; log: Log }): Promise<{ model: ModelAccess & { pass: string }; close(): Promise<void> }> {
   const { isOurs, isTheirs, ...talk } = ours.minds?.talk ?? {}, model = { ...ours, ...talk }
-  const door = await openDoor({ ...how, baseUrl: model.baseUrl, ...(isOurs && { instead: { baseUrl: ours.baseUrl, model: ours.model } }), ...(isTheirs ? { heard } : { usedUp }) })
+  const door = await openDoor({ ...how, baseUrl: model.baseUrl, ...(isOurs && { instead: { baseUrl: ours.baseUrl, model: ours.model } }), ...(isTheirs ? { heard } : { usedUp, calls: how.log }) })
   return { model: { ...model, baseUrl: door.url, pass: door.pass }, close: door.close }
 }
