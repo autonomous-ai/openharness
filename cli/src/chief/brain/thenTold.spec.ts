@@ -11,14 +11,14 @@ import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string
 let agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string
-let voices: number, whom: (() => Promise<number>) | undefined
+let voices: number, whom: (() => Promise<number>) | undefined, /** The computer's microphone is in a call. */ calls = false
 
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
 const start = async (book = new Book(dir)): Promise<Talk> => {
   const notes = await openNotes({ book, log: () => {} })
   const delivery = openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } })
   const session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }), close: async () => {} }
-  talk = openTalk({ ...(whom && { whom }), book, reader, decisions, notes, delivery, devices, session, log: () => {}, trace, isUrgent: (d) => d.due !== undefined, isDone: async () => true })
+  talk = openTalk({ ...(whom && { whom }), book, reader, decisions, notes, delivery, devices, session, log: () => {}, trace, isUrgent: (d) => d.due !== undefined, isDone: async () => true, isMicHeld: async () => calls })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
   talk.line({ locked: false })
@@ -183,6 +183,30 @@ describe('what they had asked for and is done', () => {
     await hears(); const from = devices.clips.length
     await bothAnswered()
     expect(said(from)).not.toMatch(/Docs|poster/)
+  })
+  it('is told after a call of theirs that went on for longer than ten minutes', async () => {
+    await pass(10 * MINUTE)
+    const left = iso(); reader.goes({ there: false, since: left, lastWord: left, deskAt: left }); await pass(MINUTE)
+    reader.write(agents[1]!, 'person', 'Check the poster.', { state: 'working' }); reader.write(agents[1]!, 'agent', 'The poster is ready.', { state: 'idle' })
+    await pass(20 * MINUTE); two(); await pass(MINUTE); calls = true
+    reader.goes({ there: true, since: iso(), lastWord: left, deskAt: iso(), wentAt: left }); reader.touches(); await pass(12 * MINUTE)
+    expect(said(0)).toBe(''); calls = false; reader.touches(); await pass(MINUTE)
+    expect(last()).toBe('Two things still need your attention. Keep the old prices, or raise them?'); await hears(); const from = devices.clips.length
+    await say('Raise them.'); await hears(); await say('Read me the question of Mail.'); await hears(); await say('The torch.'); await hears()
+    expect(said(from)).toMatch(/\| Docs says: The poster is ready\.$/)
+  })
+  it('that it is done is told where it wrote one thing more since', async () => {
+    await pass(10 * MINUTE); await back(two); await hears()
+    reader.write(agents[1]!, 'agent', 'The preview is still up.', { state: 'idle' })
+    await bothAnswered()
+    expect(last()).toBe('Docs is done.')
+  })
+  it('does not wait for what one of them asks next', async () => {
+    await pass(10 * MINUTE); await back(two); await hears(); const from = devices.clips.length
+    await say('Yes.'); await hears(); await say('Raise them.'); await hears()
+    asks(2, 'The tax', 'Show the tax as well', 'Hide it')
+    await say('The torch.'); await hears(); talk.line({ over: 'silence' }); await pass(5 * MINUTE)
+    expect(said(from)).toMatch(/Docs says: The poster is ready\./)
   })
   it('of several the newest is said', async () => {
     await pass(10 * MINUTE)

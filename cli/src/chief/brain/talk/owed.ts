@@ -30,17 +30,17 @@ export function openOwed(talk: Talking): OwedAnswers {
   /** Of an agent that is closed by now it is told once, and not again as they come back. */
   const isClosed = (id: string): boolean => { const state = talk.reader.agent(id)?.state; return state === undefined || state === 'stopped' || state === 'gone' }
   const isOldNews = ({ agent, since }: Pick<Report, 'agent' | 'since'>, at = talk.now()): boolean => isClosed(agent) || at - Date.parse(since) > OLD_MS
-  /** What waited as they came back is through: each was answered, or is open no more, and none of those agents asks anything still, as one that puts its question anew. One that they put off is not. */
+  /** What waited as they came back is through: each was answered, or is open no more. One that they put off is not, nor one that its agent has put anew. */
   const isThrough = (ids: string[]): boolean => {
     const all = ids.flatMap((id) => talk.decisions.get(id) ?? []), asking = new Set(talk.waits().map(({ id }) => talk.decisions.get(id)?.agent))
-    return all.every((d) => !isOpen(d) && d.how !== 'later' && !asking.has(d.agent))
+    return all.every((d) => !isOpen(d) && d.how !== 'later' && !(d.how === 'moved_on' && asking.has(d.agent)))
   }
-  /** What they had typed to an agent themselves, and was done while they were away: not where it was given or wrote anything since. Of one that is not clearly done, and has no words that can be
-   *  said, nothing is told. What went through Chief is told as that. */
+  /** What they had typed to an agent themselves, and was done while they were away: not where it was given anything since. Where it wrote more since, its words are old and only that it is
+   *  done is told. Of one that is not clearly done, and has no words that can be said, nothing is told. What went through Chief is told as that. */
   const finishedThen = (reports: Report[]): Report[] => talk.finished.flatMap(({ agent, asked, said, isDone }) => {
     const now = talk.reader.agent(agent.id)
-    if (now?.person !== agent.person || now.last !== agent.last || reports.some((one) => one.agent === agent.id && one.since >= said.at)) return []
-    const news = ownReport({ order: asked.text.split('\n')[0]!, words: said.text, tongue: talk.tongue }) ?? (isDone ? { how: 'done' as const, what: '' } : undefined)
+    if (now?.person !== agent.person || now.state === 'working' || reports.some((one) => one.agent === agent.id && one.since >= said.at)) return []
+    const news = (now.last === agent.last ? ownReport({ order: asked.text.split('\n')[0]!, words: said.text, tongue: talk.tongue }) : undefined) ?? (isDone ? { how: 'done' as const, what: '' } : undefined)
     return news ? [{ id: finishOf(agent.id, said.at), agent: agent.id, order: asked.text, news, since: said.at }] : []
   })
   const owedNow = (isAll = false): Report[] => {
@@ -54,7 +54,7 @@ export function openOwed(talk: Talking): OwedAnswers {
   const stillDone = (): Talking['finished'] => {
     if (!talk.then) return []
     if (isThrough(talk.then.ids)) talk.then = undefined
-    return talk.finished.filter(({ agent, said }) => talk.reader.agent(agent.id)?.last === agent.last && !talk.begun.raised.has(finishOf(agent.id, said.at)) && !isOldNews({ agent: agent.id, since: said.at }))
+    return talk.finished.filter(({ agent, said }) => talk.reader.agent(agent.id)?.person === agent.person && !talk.begun.raised.has(finishOf(agent.id, said.at)) && !isOldNews({ agent: agent.id, since: said.at }))
   }
   const owedSaid = (rows: Report[]): string => reportSaid(rows, tellable(talk.reader.agents()), talk.tongue)
   let isAtIt = false

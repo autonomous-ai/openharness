@@ -96,6 +96,44 @@ describe('a question that is put at once', () => {
     await say('Yes.')
     expect(devices.sends).toEqual([])
   })
+  it.each([['Shall I fix it or not?', 'Yes.', 'en'], ['Shall I fix it, or not?', 'Yes please.', 'en'], ['Sửa menu hay không?', 'Ừ.', 'vi'], ['Sửa menu không?', 'Có.', 'vi']] as const)('"%s" asks one thing, and "%s" is a yes to it', async (spoken, words, tongue) => {
+    const isVi = tongue === 'vi'
+    await opens({ topic: 'The menu', question: spoken, spoken, options: isVi ? ['Có, sửa menu', 'Không, để nguyên'] : ['Yes, fix it', 'No, leave it'], yes: 0, no: 1 })
+    if (!/menu|fix it/i.test(last())) await say(isVi ? 'Ừ.' : 'Yes.')
+    await say(words)
+    if (!devices.sends.length) await say(words)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it.each(['Yes, please do.', 'Please do.', 'Yes, fix it.', 'Do it.', 'Yes, do it.', 'Fix it.', 'Yeah, go ahead and fix it.'])('"%s" to "Fix it, or leave it?" is to fix it', async (words) => {
+    await opens({ topic: 'The menu', question: 'Fix it, or leave it?', spoken: 'Fix it, or leave it?', options: ['Fix it', 'Leave it'] })
+    expect(last()).toBe('Quick one from Shop: fix it, or leave it?')
+    await say(words)
+    expect(devices.sends.map(({ text }) => text.split('\n')[0])).toEqual([expect.stringMatching(/fix it/i)])
+  })
+  // Heard whole the second time, its yes counts: it was read a third time (2027-01-01).
+  it('cut, then "Sorry?" and heard whole: a yes is to it', async () => {
+    await opens({ topic: 'Round logo', question: 'Take the round logo?', spoken: 'Shall we take the round logo?', options: ['Yes, take it', 'No, leave it'], yes: 0, no: 1 })
+    const cut = devices.clips.at(-1)!.id
+    talk.line({ speaks: { id: cut, voice: 1, began: 1 } }); await pass(300); talk.line({ said: { id: cut, ok: false, ms: 300 } })
+    await say('Sorry?')
+    const { id } = devices.clips.at(-1)!
+    talk.line({ speaks: { id, voice: 1, began: 1 } }); await pass(3_000); talk.line({ said: { id, ok: true } }); await pass(500)
+    await say('Yes.')
+    expect(devices.sends.map(({ text }) => text.split('\n')[0])).toEqual([expect.stringMatching(/take it/i)])
+  })
+  it('cut, then "Sorry?" and cut once more: nothing goes before all of it was heard', async () => {
+    await opens({ topic: 'Round logo', question: 'Take the round logo?', spoken: 'Shall we take the round logo?', options: ['Yes, take it', 'No, leave it'], yes: 0, no: 1 })
+    const cut = devices.clips.at(-1)!.id
+    talk.line({ speaks: { id: cut, voice: 1, began: 1 } }); await pass(300); talk.line({ said: { id: cut, ok: false, ms: 300 } })
+    expect(await say('Sorry?')).toMatch(/shall we take the round logo\?$/i)
+    const again = devices.clips.at(-1)!.id
+    talk.line({ speaks: { id: again, voice: 1, began: 1 } }); await pass(1_900); talk.line({ said: { id: again, ok: false, ms: 1_900 } })
+    expect(await say('Yes.')).toMatch(/shall we take the round logo\?$/i); expect(devices.sends).toEqual([])
+    const { id } = devices.clips.at(-1)!
+    talk.line({ speaks: { id, voice: 1, began: 1 } }); await pass(3_000); talk.line({ said: { id, ok: true } }); await pass(500)
+    await say('Yes.')
+    expect(devices.sends.map(({ text }) => text.split('\n')[0])).toEqual([expect.stringMatching(/take it/i)])
+  })
   it('"What?" has it once more, and "Not now." leaves it', async () => {
     await opens()
     expect(await say('What?')).toMatch(/keep the old prices, or raise them\?/i)

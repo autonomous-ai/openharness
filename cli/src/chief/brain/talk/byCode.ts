@@ -2569,8 +2569,8 @@ export function openByCode(talk: Talking): ByCode {
       const parts = await askedFor.parts(what, { signal: turn.signal, tongue: talk.tongue })
       if (turn.signal.aborted) return true
       if (parts.length) {
-        const { text, ask } = standsSaid(parts, handles(talk.reader.agents()), talk.tongue, talk.now(), MOST_LETTERS - (turn.clip?.text.length ?? 0))
-        return did(`they ask how it stands with "${what}": ${parts.length} asked for it, each held against what it has said since`, () => talk.finish(turn, text, { knows: true, ...(ask.length === 1 ? { offer: { agent: ask[0]!, words: heard } } : ask.length ? { crowd: { agents: ask, message: heard, words: heard } } : {}) }))
+        const { text, ask, asks } = standsSaid(parts, handles(talk.reader.agents()), talk.tongue, talk.now(), MOST_LETTERS - (turn.clip?.text.length ?? 0))
+        return did(`they ask how it stands with "${what}": ${parts.length} asked for it, each held against what it has said since`, () => talk.finish(turn, text, { knows: true, ...(asks && { asks }), ...(ask.length === 1 ? { offer: { agent: ask[0]!, words: heard } } : ask.length ? { crowd: { agents: ask, message: heard, words: heard } } : {}) }))
       }
     }
     // "Is it ready?": first of all whose work that is. With a decision before them it is of that, and the model has all that is known of it.
@@ -2610,7 +2610,13 @@ export function openByCode(talk: Talking): ByCode {
     if (asksAgain(heard) && saidLast && !said_) return did('they want it said again: that is over by now', () => talk.finish(turn, talk.talking?.canceled ? '' : arrived()))
     if (asksAgain(heard) && said_) {
       turn.spoken = true
-      return did('they want it said again', () => talk.speak({ ...talk.before, text: said_, answers: turn.id, from: [turn.step] }))
+      // A question that Chief had begun with, and that was cut: as they hear it now it is before them (cutOff in says.ts).
+      const { opens = [], ...left } = talk.before ?? {}, put = opens[0] === undefined ? undefined : talk.decisions.get(opens[0]), isPut = put !== undefined && plain(said_).endsWith(plain(questionsIn(put.spoken) || put.spoken))
+      return did('they want it said again', async () => {
+        if (isPut) talk.table = { id: put.id, at: talk.now() }
+        const clip = await talk.speak({ ...(isPut ? { ...left, asks: put.id, ...(opens.length > 1 && { cameFor: opens.slice(1) }) } : talk.before), text: said_, answers: turn.id, from: [turn.step] })
+        if (isPut && clip === undefined) talk.table = undefined
+      })
     }
     if (short === 'nothing' || (turn.earlier !== undefined && drops(plain(heard)))) {
       // "Thôi." to what was just asked is a no. It may be to all of it, so that no is said back.
