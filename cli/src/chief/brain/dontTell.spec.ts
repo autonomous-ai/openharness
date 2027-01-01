@@ -272,15 +272,23 @@ describe('an order in which they put a word right', () => {
   })
   it.each([
     ['Tell Attic to draft an invitation for ten. Sorry. Eleven in the morning.', 'Draft an invitation for ten. Sorry — eleven in the morning.'],
-    ['Tell Attic to draft an invitation for ten, sorry, eleven.', 'Draft an invitation for ten, sorry, eleven.'],
+    // One of the two pairs code puts right by itself, and the other stands there still.
+    ['Tell Attic to draft it for ten, sorry, eleven, and use blue, I mean green.', 'Draft it for ten, sorry, eleven, and use blue, I mean green.'],
     ['Tell Attic to use blue, I mean green.', 'Use blue, I mean green.'],
     // The ear often writes no commas.
-    ['tell attic to draft an invitation for ten sorry eleven in the morning', 'Draft an invitation for ten sorry eleven in the morning.'],
-    ['tell attic to print 20 no wait 30 copies', 'Print 20 no wait 30 copies.'], ['tell attic to open on monday i mean tuesday', 'Open on Monday I mean Tuesday.'],
+    ['tell attic to print 20 no wait 30 copies', 'Print 20 no wait 30 copies.'],
     ['bảo attic đặt bàn mười giờ à không mười một giờ', 'Đặt bàn mười giờ à không mười một giờ.'],
     ['Bảo Attic đặt bàn mười giờ, à không, mười một giờ.', 'Đặt bàn mười giờ, à không, mười một giờ.'],
   ])('is written again with the last of it alone: "%s"', async (heard, message) => {
     expect([await told(heard, message), sent()]).toEqual([expect.objectContaining({ ok: false, why: expect.stringContaining('right in the same breath') }), []])
+  })
+  // A number for a number, or a day for a day, needs no second writing, which cost a second or more: code leaves the first one out, and it goes at once (2027-01-01).
+  it.each([
+    ['Tell Attic to draft an invitation for ten, sorry, eleven.', 'Draft an invitation for ten, sorry, eleven.', 'Draft an invitation for eleven.'],
+    ['tell attic to draft an invitation for ten sorry eleven in the morning', 'Draft an invitation for ten sorry eleven in the morning.', 'Draft an invitation for eleven in the morning.'],
+    ['tell attic to open on monday i mean tuesday', 'Open on Monday I mean Tuesday.', 'Open on Tuesday.'],
+  ])('goes at once with the last number or day alone: "%s"', async (heard, message, now) => {
+    expect([await told(heard, message), sent().map((one) => one.split('\n')[0])]).toEqual([expect.objectContaining({ ok: true }), [now]])
   })
   it.each([
     ['Tell Attic to draft an invitation for ten. Sorry. Eleven in the morning.', 'Draft an invitation for eleven in the morning.'],
