@@ -1,4 +1,4 @@
-import { plain, type Tongue } from './heard.js'
+import { content, plain, type Tongue } from './heard.js'
 
 const N = '(?:\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười(?: một| hai)?)'
 const HOUR = `(?:(?:half|quarter) (?:past|to) ${N}|${N}(?: (?:\\d\\d|o clock|[ap] ?m|thirty|fifteen|forty five|giờ|rưỡi))*|noon|midnight)`
@@ -173,9 +173,19 @@ function byItself(was: string, limit: string, what: string): string | undefined 
   if (/[,;]/u.test(was) || (HAS_DAY.test(had.join(' ')) && !HAS_DAY.test(said.join(' '))) || (HAS_HOUR.test(had.join(' ')) && !HAS_HOUR.test(said.join(' ')))) return undefined
   return bareOf(limit)
 }
+/** "Yes, all of it, the map too.", to "delete the drafts, but keep the map": what was to stay goes as well, and the order says so no more. "Keep the plan too" takes nothing back. */
+export function withoutTaken(was: string, limit: string): string {
+  if (!/(?:^| )(?:too|as well|also|luôn|cũng|cả|nữa)(?= |$)/u.test(plain(limit)) || STAYING.test(plain(limit))) return was
+  const [order = '', ...more] = was.split(/((?<!\s(?:but|and|nhưng|và)),?\s+(?=(?:(?:but|and|nhưng|và)\s+)?(?:keep|leave|spare|save|not|except|without|giữ|chừa|trừ|đừng|không)\s))/iu), its = new Set(content(limit))
+  return order + more.reduce((all, gap, at) => (at % 2 || content(more[at + 1]!).some((word) => its.has(word)) ? all : `${all}${gap}${more[at + 1]}`), '')
+}
+const STAYING = /^(?:(?:but|and|nhưng|và) )*(?:keep|leave|spare|save|not|except|without|don t|giữ|chừa|trừ|đừng|không)(?= |$)/u
 /** An order, and what they say to it as it is read back. A limit stands beside it. Where they change a part of it only the order they have now is left, for
  *  the two could be done one after the other: "send it to four, send it to forty instead" (2026-12-30). Undefined: what it is now is not clear from it. */
-export function withChange(was: string, limit: string): string | undefined {
+export function withChange(was_: string, limit: string): string | undefined {
+  const was = withoutTaken(was_, limit)
+  // What was to stay goes too: it is added, and is no change of the rest.
+  if (was !== was_) return `${was}${/^(?:and|và) /iu.test(limit) ? ' ' : ', '}${limit}`
   const bare = limit.replace(LED, ''), behind = behindAct(was, bare)
   // "Send it.", "gửi đi"
   if (behind !== undefined && /^(?:(?:it|them|that|this|now|please|then|nó|đi|luôn|nhé|nha)(?: |$))*$/u.test(plain(behind))) return was

@@ -53,7 +53,7 @@ const namedIn = (agents: ChiefAgent[], text: string): Array<{ id: string; heard:
 /** Nobody is told anything by it: "don't ask Docs yet", "nothing for Docs", "Docs thì khỏi". */
 const NOT_TOLD = String.raw`(?:please\s+)?(?:don['’]?t|do not|no need to|đừng|khoan(?:\s+hãy)?|chưa cần|không cần|khỏi(?:\s+cần)?)\s+(?:ask|tell|bother|hỏi|bảo|nhắn|nhờ|kêu|nói với|nói)`
 const NOTHING_TO = String.raw`(?:nothing|none|not yet|không có gì|chưa có gì)\s+(?:for|to|cho)`
-const HAS_NONE = String.raw`(?:(?:(?:gets?|has|have|does|do|to get)\s+)?nothing|not|(?:doesn['’]?t|does not|don['’]?t|do not)\s+(?:need|have)\s+(?:to(?:\s+do\s+(?:it|that|this|anything|so))?|it|that|anything)|(?:(?:thì|là|cũng)\s+)?(?:khỏi|không cần|chưa cần)(?:\s+cần)?(?:\s+(?:phải\s+)?(?:làm|xóa|xoá))?|(?:thì|là)\s+(?:thôi|chưa|khoan|không|để sau)|(?:can|may|should)\s+skip\s+(?:it|that|this))`
+const HAS_NONE = String.raw`(?:(?:(?:gets?|has|have|does|do|to get)\s+)?nothing|not|(?:doesn['’]?t|does not|don['’]?t|do not)\s+(?:need|have)\s+(?:to(?:\s+do\s+(?:it|that|this|anything|so))?|it|that|anything)|(?:(?:thì|là|cũng)\s+)?(?:khỏi|không cần|chưa cần)(?:\s+cần)?(?:\s+(?:phải\s+)?(?:làm|xóa|xoá))?|(?:thì|là)\s+(?:thôi|chưa|khoan|không|để sau|từ từ)|(?:can|may|should)\s+skip\s+(?:it|that|this))`
 const YET = String.raw`(?:\s+(?:yet|now|today|at all|for now|for today|though|please|vội|đã|gì|cả|hết|nữa|bây giờ|hôm nay|nhé|nha|nhá|ạ|đâu))*`
 const AND = String.raw`(?:and|but|then|while|so|còn|nhưng|riêng|và|rồi|mà)`, OH = String.raw`(?:(?:oh|ah|no|well|wait|actually|à|ừ|thôi|không)[\s,]+)*`
 /** "Everybody except Garden", "No, not Bakery.": with the name, all of its clause. In "not the shop page" that is no agent. */
