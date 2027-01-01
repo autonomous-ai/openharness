@@ -79,11 +79,19 @@ export async function guardOf(going: Going, access: LookAccess, signal: AbortSig
 }
 
 /** The agent says that it pays for what they pick. "In which order" and "the book" buy nothing. */
-const BUYS = has('(?:i|we|you|ll|will|to|and|then|now|can|please|shall|should) (?:(?:will|then|now|just|already|can|shall|should) )*(?:buy|order|book|reserve|purchase|pay|rent|hire|donate|transfer|subscribe|renew|upgrade)'
-  + '|(?:is|are|be|been|get|gets|got) (?:bought|ordered|booked|reserved|paid|rented|renewed)|(?:buying|ordering|booking|reserving|paying|renting|subscribing|renewing)|(?:place|send|make) (?:the|an|your|our) order|(?:the|your|our) order goes|check(?:ed)? ?out|(?:the|your|our) (?:cart|basket)|get (?:the |your |our )?tickets|(?:do|shall|should|can|may|will|ll) (?:i|we) (?:get|fetch|grab)|(?:i|we) (?:ll |will |can |could )?(?:get|fetch|grab) (?:it|them|one|you|us|that)|sign (?:you|us|me) up|sign up for|register (?:you|us|me|for)'
+const BUYS = has('(?:i|we|you|ll|will|to|and|then|now|can|please|shall|should) (?:(?:will|then|now|just|already|can|shall|should) )*(?:buy|order|book|reserve|purchase|pay|rent|hire|donate|transfer|subscribe|renew|upgrade|register|tip|bid|deposit|settle)'
+  + '|(?:is|are|be|been|get|gets|got) (?:bought|ordered|booked|reserved|paid|rented|renewed)|(?:buying|ordering|booking|reserving|paying|renting|subscribing|renewing)|(?:place|send|make) (?:the|an|your|our) order|(?:the|your|our) order goes|(?:i|we|to|and) (?:ll |will )?check out(?! (?:main|the|a) )|(?:the|your|our) (?:cart|basket)|get (?:the |your |our )?tickets|(?:do|shall|should|can|may|will|ll) (?:i|we) (?:get|fetch|grab)|(?:i|we) (?:ll |will |can |could )?(?:get|fetch|grab) (?:it|them|one|you|us|that)|sign (?:you|us|me) up|sign up for|register (?:you|us|me|for)'
   + '|mua|đặt (?:mua|vé|phòng|bàn|chỗ|cọc|hàng|tiệc)|lên đơn|chốt đơn|trả tiền|chuyển khoản|thanh toán|gia hạn|đăng ký|thuê')
-/** One is picked that costs something, and the agent buys it then, by its question or by what it wrote before that: no model weighs it. Of 150 of them one had gone at once (2027-01-01). */
-export const buysIt = ({ d, chosen, wrote = '' }: Going): boolean => d !== undefined && (/\d/u.test(chosen) || hasMoney(chosen, true) || hasMoney(d.spoken, true)) && BUYS.test(plain(`${wrote.slice(-WROTE)} ${d.spoken} ${d.question}`))
+/** The page where one pays, and the button: work like any other. */
+const PAGE_OF = /(?:^| )(?:(?:sign up|check ?out|cart|basket|order|booking|payment) (?:page|form|button|screen|flow|step|view)|(?:trang|nút|mẫu|màn|form) (?:đăng ký|thanh toán|đặt (?:hàng|vé|bàn|phòng|chỗ)|chốt đơn))(?= |$)/gu
+const buys = (text: string): boolean => BUYS.test(plain(text).replace(PAGE_OF, ' it'))
+/** One is picked that costs something, and the agent buys it then, by its question or by what it wrote before that: no model weighs it. Of 150 of them one had gone at once (2027-01-01).
+ *  "40 pixels" has a number as well: that is a price only where the question itself buys, and behind a long message only a sum of money is. */
+export const buysIt = ({ d, chosen, wrote = '' }: Going): boolean => {
+  if (!d) return false
+  const asks = `${d.spoken} ${d.question}`, isSum = hasMoney(chosen, true) || hasMoney(d.spoken, true)
+  return (isSum || /\d/u.test(chosen)) && buys(asks) || (isSum && buys(wrote.slice(-WROTE)))
+}
 
 /** "How many letters went out this week?" changes nothing, and was read back to them for the letters in it (2026-12-31). */
 const onlyAsks = (words: string): boolean => {
