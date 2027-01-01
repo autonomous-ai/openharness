@@ -1460,6 +1460,18 @@ const LEADS_ON = /(?:^| )(?:(?:so|such|now|given|provided|except|think|thinks|th
 const HALF_OPENS = /^(?:(?:and|but|so|or|well|okay|ok|yes|no) )*(?:if|when|whenever|while|before|after|because|unless|until|since|once|though|although|as|with|for|like|about|of)(?= )/u
 /** A whole sentence that ends in "that" or "it", with its full stop: "My boss has to say that." */
 export const endsInThat = (words: string): boolean => { const said = plain(words); return /[.!]\s*$/u.test(words) && !/(?:…|\.{2,})\s*$/u.test(words) && /^\S+ .*\S+ (?:that|this|it|them)$/u.test(said) && !LEADS_ON.test(said) && !HALF_OPENS.test(said) }
+const COUNT = '(?:\\d+(?:[.:,]\\d+)*|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand|half|một|mốt|hai|ba|bốn|năm|lăm|sáu|bảy|tám|chín|mười|mươi|trăm|nghìn|ngàn)'
+const COUNTED = new RegExp(`(?<![\\p{L}\\p{N}])(?:an?|the|some|${COUNT})(?![\\p{L}\\p{N}])`, 'iu')
+/** What stands before the right number, set off from the rest: "wait two", "make that one" and "there are actually two" put nothing right, and go on. */
+const RATHER = `(?:[,.;–—-]\\s*|\\s(?=no,? wait ))(?:(?:(?:oh|uh|um|no(?! one)|no,? wait|sorry|actually|hold on|(?:or )?rather|i mean|i meant|à|không|khoan|nhầm|ý là|đổi thành)[\\s,.]+|wait[,.]\\s*|make (?:it|that) (?!one))+)`
+const PUT_RIGHT = new RegExp(`${RATHER}(?:(?:just|only|at|chỉ) )?${COUNT}(?:[\\s-]${COUNT})*(?:,? (?:please|instead|then|of them|nhé|thôi))*[.!]?\\s*$`, 'iu')
+/** So long is what puts it right at the most: looked for in all that they said, a long one took seconds. */
+const RATHER_LETTERS = 60
+/** They put a number right, and that was all: "Tell Site to draft a slogan, no, wait, two." What is counted they have said before it. */
+export function endsInCount(words: string): boolean {
+  const said = words.normalize('NFC'), from = Math.max(0, said.length - RATHER_LETTERS), end = said.slice(from), at = /\.{2,}\s*$/u.test(end) ? -1 : end.search(PUT_RIGHT)
+  return at >= 0 && COUNTED.test(said.slice(0, from + at))
+}
 const TAIL = /(?:^| )(?:but (?:not|only|just|also)|just|only|maybe|so|well|also|like|u+h*m+|u+h+|but|and|or|if|when|because|cause|unless|with|the|a|an|my|our|i|we|let s|let me|can|could|nhưng mà|nhưng|mà|và|chỉ|để|tại vì|tại|vì|nếu|khi|với|hay|hoặc|cho|thì|là)$/u
 /** The answer that they gave, where they broke off behind it: "sure" of "sure. Just", "open it" of "open it, but". [options]: what may be chosen. */
 export function breaksOff(words: string, options: string[] = []): string | undefined {
