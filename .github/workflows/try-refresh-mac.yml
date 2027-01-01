@@ -14,7 +14,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
-      ADDRESS: https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop-candidates/52967769300-1-eb2664c53ec4ec8162e80fe82e4335bb
+      ADDRESS: https://cdn.autonomous.ai/harness/desktop/1.5.9
       VERSION: 1.5.9
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

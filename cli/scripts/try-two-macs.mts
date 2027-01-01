@@ -25,7 +25,7 @@ copyFileSync(join(CLI_ROOT, '../.github/try/windows-answers.json'), join(C.env.H
 httpServer((q, r) => r.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: Array.from({ length: 600 }, (_, i) => ({ id: `maker-${i % 20}/model-${String(i).padStart(3, '0')}`, context_length: 200000 })) }))).listen(19565, '127.0.0.1')
 const apis = join(A.dataDir, 'api-connections'); mkdirSync(apis, { recursive: true, mode: 0o700 })
 writeFileSync(join(apis, 'connections.json'), JSON.stringify({ version: 1, connections: [{ id: 'longlist', provider: 'custom', name: 'Longlist', baseUrl: 'http://127.0.0.1:19565/v1', keyEnv: 'LONGLIST_API_KEY', authHeader: 'Authorization', authPrefix: 'Bearer', apiKey: 'made-up' }] }), { mode: 0o600 })
-await Promise.all([A.start(), B.start(), C.start()])
+for (const d of [A, B, C]) await d.start()
 // What the app looks for in the home: a Node, a CLI that answers its version, and the address of the stand-in backend.
 const home = A.env.HOME!; for (const d of ['.harness/runtime', '.harness/cli', '.harness/desktop-app-v2', 'projects/demo']) mkdirSync(join(home, d), { recursive: true, mode: 0o700 })
 const node = join(home, '.harness/runtime/node'); symlinkSync(process.execPath, node); writeFileSync(join(home, '.harness/runtime/current-node'), node)

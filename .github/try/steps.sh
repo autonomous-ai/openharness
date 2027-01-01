@@ -4,7 +4,7 @@ signed() { see "$1"; no "Continue with" "$1: no sign-in asked"; want Machines "$
 snap() { screencapture -x -R 0,0,1024,768 "$work/now.png"; "$L" words "$work/now.png" 2>/dev/null >"$work/words"; }
 # The words in the bar of tabs, from left to right.
 tabs() { snap; awk '$2>34 && $2<60 && $1>90 && $1<930' "$work/words" | sort -n | cut -d' ' -f3- | tr '\n' '|'; }
-plus() { snap; "$L" click "$(awk '$2>34 && $2<60 && $1>90 && $1<930' "$work/words" | sort -n | tail -1 | awk '{print $1+144}')" 44; sleep 2; }
+plus() { "$L" key 17 cmd; sleep 2; }
 pill() {
   snap; local y; y="$(grep -F 'Claude Code' "$work/words" | head -1 | cut -d' ' -f2)"; [ -n "$y" ] || { echo "note  no form"; return 1; }
   read -r x y _ <<<"$(awk -v y="$y" '$2>y-12 && $2<y+12' "$work/words" | sort -n | sed -n "$1p")"; "$L" click "$x" "$y"; sleep 1.5
@@ -25,8 +25,8 @@ lists() { # version, name of the agent, a word of its model in the pane's head
   quick "$1, $2, its model list" Longlist $xy; sleep 1; see "$1-$2-list"
   want Longlist "$1, $2: the API with 600 models is in the list"; want "600" "$1, $2: with its number of models"
   xy="$(at Longlist)"; [ -n "$xy" ] && { quick "$1, $2, the 600 opened" "model-0" $xy; sleep .5; see "$1-$2-open"; }
-  local m; for m in model-000 model-300 model-599; do "$L" key 0 cmd; "$L" type "$m"; sleep 1.2; snap; grep -v "^[0-9]* [0-9]* *$m\$" "$work/words" | grep -q -- "$m"; say $? "$1, $2: $m is found"; done
-  see "$1-$2-found"; "$L" key 53; sleep .8; "$L" key 53; sleep .8; "$L" key 53; sleep .8
+  local m; for m in model-000 model-300 model-599; do "$L" type "$m"; sleep 1.2; snap; grep -v "^[0-9]* [0-9]* *$m\$" "$work/words" | grep -q -- "$m"; say $? "$1, $2: $m is found"; [ "$m" = model-599 ] && see "$1-$2-found"; for _ in 1 2 3 4 5 6 7 8 9; do "$L" key 51; done; sleep .5; done
+  "$L" key 53; sleep .8; "$L" key 53; sleep .8; "$L" key 53; sleep .8
 }
 app_home="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["HOME"])' "$work/app-env.json")"
 runs() { pgrep -f '^/Applications/Tim.app/Contents/MacOS/' >/dev/null; }
