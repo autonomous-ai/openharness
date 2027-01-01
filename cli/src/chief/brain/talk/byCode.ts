@@ -16,7 +16,7 @@ import { REST } from './self.js'
 import { asSaid, bareWords, callsChief, withJoin } from '../lead.js'
 import { SURELY } from '../toWhom.js'
 import { type Exchange, LATELY_MS, type Stands, took } from '../brief.js'
-import { callsSaid, changeOf, meantSaid, isChange, isDismay, isForNext, isNoAfterAll, isStopping, lastOf, mayLeave, needless, neverMinds, notForIt, onlyNo, saysWait, startles, STOP_MS, stopping, stopsThat, stopsWhom, stopWork, wantsNone, isOnlyHowMany } from '../change.js'
+import { answersOpen, callsSaid, changeOf, meantSaid, isChange, isDismay, isForNext, isNoAfterAll, isStopping, lastOf, mayLeave, needless, neverMinds, notForIt, onlyNo, saysWait, startles, STOP_MS, stopping, stopsThat, stopsWhatWent, stopsWhom, stopWork, wantsBack, wantsNone, isOnlyHowMany } from '../change.js'
 import { asBehind, behindOf, forOther, goesOn, otherMeant, turnsRound } from '../behindIt.js'
 import { isBreach, isIdea, isOpen } from '../check.js'
 import { choiceOf, goesAhead } from '../choice.js'
@@ -774,13 +774,28 @@ export function openByCode(talk: Talking): ByCode {
   const asksToStop = (d: Decision): boolean => [d.question, d.spoken, ...d.options].some((one) => /(?:^| )(?:stop|halt|pause|dừng|ngừng|ngưng)/u.test(plain(one)))
   /** What went by the last that they said themselves: a question that Chief puts behind it is an exchange of its own. */
   const wentLast = (): Exchange | undefined => byTime().findLast(({ heard }) => heard !== '')
+  /** The words that the last went in, and those of the question that it answered. */
+  const wordsGone = (): string[] => {
+    const last = byTime().findLast(({ heard, sent }) => heard !== '' && sent?.length), of = talk.lastOrder?.t === last?.t ? talk.lastOrder?.of ?? [] : []
+    return [...(last?.sent ?? []).map(({ went = '' }) => went), ...of.flatMap((id) => { const d = talk.decisions.get(id); return d ? [d.question, d.options[d.yes ?? -1] ?? ''] : [] })]
+  }
   const stopsForGood: Talking['stopsForGood'] = (turn, words) => {
     const { asked, stands: { offer, crowd, opens, later, leaves } } = turn, last = wentLast()
-    if (!asked || turn.second || offer || crowd || opens || later || leaves || talk.saidLast?.isNews || !stopsThat(words) || !last?.sent?.length || !lasts(last)) return false
-    // "Should I stop the press?" is answered by it.
-    if (optionOf(asked.options, words) !== undefined || asksToStop(asked)) return false
+    if (turn.second || offer || crowd || opens || later || leaves || talk.saidLast?.isNews || !last?.sent?.length || !lasts(last)) return undefined
+    const isOfIt = stopsWhatWent(words, wordsGone(), asked ? [asked.question, ...asked.options] : []), ago = turn.from - orderedAt()
+    // "Should I send it?" "Don't send it.", "Cancel the meeting?" "Cancel it.": that is its answer.
+    if (asked && (asked.options.some((one) => plain(one) === plain(words)) || (!isOfIt && answersOpen(words, [asked.question, ...asked.options])))) return undefined
+    // "Should I stop the press?" is answered by a bare one.
+    if (!isOfIt && (!(wantsBack(words) || (asked && stopsThat(words))) || neverMinds(words) || (asked && (asksToStop(asked) || optionOf(asked.options, words) !== undefined)))) return undefined
     // The question may take a while to be heard out. Put to them later, by itself, it is the one they stop.
-    return turn.from - Math.max(orderedAt(), talk.saidLast?.at ?? 0) < STOP_MS && turn.from - orderedAt() < 3 * STOP_MS
+    if (turn.from - Math.max(orderedAt(), talk.saidLast?.at ?? 0) < STOP_MS && ago < 3 * STOP_MS) return 'goes'
+    // While it is at that still, it is never the other one that they stop (2027-01-02).
+    return ago < CHANGE_MS && last.sent.some(({ agent }) => talk.reader.agent(agent)?.state === 'working') ? isOfIt || !asked ? 'goes' : 'asks' : undefined
+  }
+  /** Whom they stop by name: with "Should I stop the press?" before them that may be its answer. */
+  const stopsByName = (turn: Answering, whole: string, heard: string): string[] => {
+    const names = new Map([...handles(talk.reader.agents())].filter(([id]) => !['stopped', 'gone'].includes(talk.reader.agent(id)?.state ?? 'gone')))
+    return !(turn.asked && asksToStop(turn.asked)) && stopsWhom(whole, names).length ? stopsWhom(heard, names) : []
   }
   /** What they were asked is "Stop Falcon?". */
   const isToStop = (asks: { words: string } | undefined): boolean => isStopping(asks?.words)
@@ -789,7 +804,7 @@ export function openByCode(talk: Talking): ByCode {
     if (!isToStop(offer ?? crowd)) return false
     const who = (offer ? [offer.agent] : crowd!.agents).map((id) => ` ${plain(talk.nameOf(id))}`), words = plain(heard).replace(/^(?:(?:yes|yeah|yep|i said|có|ừ|vâng) )+/u, '')
     const named = who.find((one) => words.includes(one)), said = named === undefined || who.length > 1 ? words : words.replace(named, '')
-    return !isNo(words.split(' ')[0]!) && (saysStop(said) || stopsThat(said)) && !/\?\s*$/.test(heard)
+    return !isNo(words.split(' ')[0]!) && (saysStop(said) || stopsThat(said) || stopsWhatWent(heard, wordsGone(), []) || (words !== plain(heard) && wantsBack(said))) && !/\?\s*$/.test(heard)
   }
   /** The end of the words by which something went last. Of a talk from before a restart: when they were heard. */
   const orderedAt = (): number => { const t = talk.past.findLast((one) => one.sent?.length)?.t; return t !== undefined && talk.lastOrder?.t === t ? talk.lastOrder.from : Date.parse(t ?? '') }
@@ -1071,7 +1086,7 @@ export function openByCode(talk: Talking): ByCode {
     const it = talk.isOut() ? undefined : talk.putTo(turn)
     if (!it) return undefined
     // "Stop!" behind a delete that went, and "Stop." to "Stop Garden?", are no answers to read: read as a no, or as none, the delete ran on (2027-01-02).
-    if (saysToStop(turn, turn.heard) || (turn.heard === 'Yes.' && saysToStop(turn, turn.whole ?? '')) || stopsForGood(turn, turn.whole ?? turn.heard)) return undefined
+    if (saysToStop(turn, turn.heard) || (turn.heard === 'Yes.' && saysToStop(turn, turn.whole ?? '')) || stopsForGood(turn, turn.whole ?? turn.heard) || stopsByName(turn, turn.whole ?? turn.heard, turn.heard).length) return undefined
     // What was before them no more is asked anew at their yes, whatever a reader makes of it: taken for no answer, the order was gone from what was asked, and the next yes sent nothing.
     if (turn.broke && it.own && isYesTo({ ...turn.stands, text: turn.before }, turn.heard)) return undefined
     // Read as no answer, the open question was gone from before them, and every yes behind it met silence.
@@ -1930,7 +1945,7 @@ export function openByCode(talk: Talking): ByCode {
       turn.heard = 'Yes.'
       return await byCode(turn)
     }
-    const names = new Map([...handles(talk.reader.agents())].filter(([id]) => !['stopped', 'gone'].includes(talk.reader.agent(id)?.state ?? 'gone'))), stopped = isTheirs && !(asked && asksToStop(asked)) && stopsWhom(whole, names).length ? stopsWhom(heard, names) : []
+    const stopped = isTheirs ? stopsByName(turn, whole, heard) : []
     if (stopped.length) {
       // A clear order by name: nobody is asked about it, but where the words or whose they are is in doubt.
       const isSure = !turn.forRoom && !mayBeOthers(turn), ids = [...talk.underWay].filter(([, one]) => stopped.includes(one.agent)).map(([id]) => id), isNext = asked !== undefined && !stopped.includes(asked.agent)
@@ -1938,12 +1953,16 @@ export function openByCode(talk: Talking): ByCode {
       if (isNext && !its) talk.queue = [asked!.id, ...talk.queue.filter((id) => id !== asked!.id)]
       return did('they stop an agent by its name: it is told at once, or they are asked where that may not be their word', () => talk.finish(turn, said, { ...(its ?? { went: true }), ...(isNext && { goesOn: true, ...(its && { asks: asked!.id, ...(its.offer && { offer: { ...its.offer, goesOn: true as const } }) }) }) }))
     }
-    if (isTheirs && asked && stopsForGood(turn, whole)) {
+    const ofWhatWent = isTheirs ? stopsForGood(turn, whole) : undefined
+    if (ofWhatWent) {
       const { sent } = wentLast()!, gone = [...new Set(sent!.filter((one) => one.ok).map(({ agent }) => agent))]
-      turn.isStop = true
-      if (await howToStop(turn) === 'others') return isRooms(turn, did)
-      const stop = gone.length ? await stops(turn, gone, sent!.map(({ id }) => id), { isNow: true }) : undefined
-      if (stop) {
+      // A bare "Stop." the judge cannot place. What says more may be to somebody in the room: the judge hears that, and they are asked, as in silence the delete had run on.
+      turn.isStop = stopsThat(whole) || ((await talk.oddsOf(turn)) ?? 0) >= 0 || undefined
+      const how = await howToStop(turn)
+      if (how === 'others' && turn.isStop) return isRooms(turn, did)
+      const stop = !gone.length ? undefined : ofWhatWent === 'asks' || how === 'others' ? askToStop(gone) : await stops(turn, gone, sent!.map(({ id }) => id), { isNow: true })
+      if (stop && !asked) return did('they stop what cannot be taken back', () => talk.finish(turn, stop.said, stop.stands ?? { went: true }))
+      if (stop && asked) {
         if (!stop.stands) talk.queue = [asked.id, ...talk.queue.filter((id) => id !== asked.id)]
         return did('they stop what cannot be taken back, and the question behind it is asked again', () => talk.finish(turn, stop.said, { ...stop.stands, ...(stop.stands && { asks: asked.id }), ...(stop.stands?.offer && { offer: { ...stop.stands.offer, goesOn: true as const } }), goesOn: true }))
       }

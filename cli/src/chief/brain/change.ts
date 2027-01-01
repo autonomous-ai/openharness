@@ -140,7 +140,7 @@ const NEVER = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', '
 
 /** "Không đổi ý.", "Khoan hủy đi." says the opposite, and only a comma tells it from "Không, hủy đi.": without one it takes nothing back. */
 const UNDOES_NOT = /(?:^|[^\p{L}])(?:chưa|đừng|(?<!(?:không|khoan)\s+)(?:không|khoan))\s+(?:huỷ|hủy|rút lại|đổi ý(?!\s+rồi)|bỏ đi|quên đi)/iu
-const wantsBack = (heard: string): boolean => { const words = plain(heard); return !UNDOES_NOT.test(heard.normalize('NFC')) && (BACK.test(words) || NEVER.test(words)) }
+export const wantsBack = (heard: string): boolean => { const words = plain(heard); return !UNDOES_NOT.test(heard.normalize('NFC')) && (BACK.test(words) || NEVER.test(words)) }
 
 /** All of it only stops: "Wait, stop.", "Hold on.", "No, don't do that." What they had said a moment before, and Chief was still thinking about, goes nowhere then. */
 const ONLY_STOPS = /^(?:(?:no|nope|nah|wait|stop|oh|sorry|actually|please|chief|hold (?:on|off|it|that)|hang on|not (?:that|yet|now)|don t(?: do| send)?(?: (?:it|that))?|do not(?: do| send)?(?: (?:it|that))?|(?:leave|stop|scratch|cancel|forget) (?:it|that)|không|khoan|đã|nhầm|thôi|dừng(?: lại)?|đừng|ơi|em|à|ơ)(?: |$))+$/u
@@ -168,6 +168,22 @@ export const stopsThat = (heard: string): boolean => {
   // "Stop, don't do that.": what comes behind the stop is that stop once more. "Don't. Stop at the shop." does not begin with one.
   const parts = heard.split(/[,.!;…]+/u).filter((one) => plain(one)), end = parts.findIndex((_, at) => STOP.test(plain(parts.slice(0, at + 1).join(' '))))
   return end >= 0 && !wantsBack(heard) && parts.slice(end + 1).every((one) => saysWait(one) || (NONE.test(plain(one)) && !UNDOES_NOT.test(one.normalize('NFC'))))
+}
+const ITS_STOP = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'no', 'stops'], 'hold on|hang on|hey|khoan|đã|dừng(?: lại)?|ngừng(?: lại)?|stop')}(stop|halt|cancel|dừng|ngừng|ngưng|hủy|huỷ|don t|do not|đừng|khoan) (.+)$`, 'u')
+const ITS_FILL = new Set('the a it them that this those these all any more now please yet no stop lại nữa nhé nha đi em ngay nó chúng việc mấy cái đó'.split(' '))
+const rootOf = (word: string): string => word.replace('oá', 'óa').replace(/(?:ment|ion|ing|es|ed|e|s)$/u, '').replace(/([^aeiou])\1$/u, '$1')
+const rootsOf = (texts: string[]): Set<string> => new Set(texts.flatMap((one) => plain(one).split(' ')).filter((word) => word && !ITS_FILL.has(word)).map(rootOf))
+/** "Don't send it." and "Cancel it." are of the question ([open]) that speaks of sending or cancelling. */
+export const answersOpen = (heard: string, open: string[]): boolean => {
+  const asked = rootsOf(open), its = plain(heard).split(' ').map(rootOf)
+  return (['send', 'gửi'].some((one) => its.includes(one)) && ['send', 'mail', 'email', 'post', 'share', 'forward', 'gửi', 'đăng'].some((one) => asked.has(rootOf(one)))) || ['cancel', 'undo', 'scratch', 'revert', 'hủy', 'huỷ', 'rút'].map(rootOf).some((one) => its.includes(one) && asked.has(one))
+}
+/** "Don't delete them!", "Stop deleting.", of the delete that [went]: it is that they stop, with another question ([open]) before them too.
+ *  "Don't print it." is of the question that has that word, and "Don't delete the blue ones." leaves the rest to go on. */
+export const stopsWhatWent = (heard: string, went: string[], open: string[]): boolean => {
+  if (/\?\s*$/.test(heard) || NO_STOP.test(heard.normalize('NFC')) || /(?:don['’]?t|do not|never)\s+(?:stop|halt|cancel)/iu.test(heard)) return false
+  const [, how, what] = ITS_STOP.exec(plain(heard)) ?? [], its = rootsOf(what ? [what] : []), has = rootsOf(went), asked = rootsOf(open)
+  return how !== undefined && its.size > 0 && [...its].every((one) => has.has(one)) && !(/^(?:do|đừng|khoan)/u.test(how) && !/(?:^| )(?:stop|dừng|ngừng)(?= )/u.test(plain(heard)) && [...its].some((one) => asked.has(one)))
 }
 const ENOUGH = /^(?:(?:no|oh|please|ok|okay|just|không|thôi|ơ|à) )*(?:leave (?:it|that)(?: (?:there|alone|be))?|(?:(?:that|it) (?:s|is) )?enough|để (?:đó|đấy|yên)|đủ|không cần)(?: (?:please|now|already|rồi|đi|em|nhé|nha|nữa|đã))*$/u
 /** So does "Dừng lại đi, đủ rồi." or "Leave it.": a stop in any words, with nothing to do instead. Only enough to ask by. */
