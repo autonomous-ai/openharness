@@ -324,7 +324,7 @@ describe('an order with others talking behind it', () => {
   it.each([true, false])('the last words of it count, and not those at its pause; others heard here before: %s', async (isMany) => {
     await opensIt(isMany); await say('What is there?'); isOrder = true
     expect(await inOne(['Tell Garden to print the menu.'], `Tell Site to print the menu. ${REST}`)).toMatch(/Site(?!.*Garden)/)
-    expect(await inOne([ORDER], `Tell Site not to print the menu. ${REST}`)).toMatch(/not to print|don.t print|hold/i)
+    expect(await inOne([ORDER], `Tell Site not to print the menu. ${REST}`)).toMatch(/Site not to print the menu\?/)
     expect(devices.sends).toEqual([])
   })
   it.each([['Tell Site to print the menu.', 'Tell Site to print the venue.', /venue/], ['Tell Site to print twenty five.', 'Tell Site to print 25.', /25/], ['Tell Site to fix the homepage.', 'Tell Site to fix the home page.', /home page/]])('nor is it lost where its last word is another by then: "%s", "%s"', async (stood, last, says) => {
