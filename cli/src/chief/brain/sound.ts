@@ -125,6 +125,9 @@ const any = (words: string[]) => `(?:${words.join('|')})`
 const AMOUNT = new RegExp(`\\b(?:(?:${any(SMALL)}|an?) (?=${any(Object.keys(LARGE))}\\b))?${any([...TEENS, ...TENS, ...Object.keys(LARGE)])}(?:[- ](?:and )?${any([...SMALL, ...TEENS, ...TENS, ...Object.keys(LARGE)])})*\\b`, 'gi')
 const DIGITS = /\d+(?:[.,:]\d+)*/g
 
+const IN_DIGITS: Record<string, string> = { một: '1', hai: '2', ba: '3', bốn: '4', năm: '5', sáu: '6', bảy: '7', tám: '8', chín: '9', mười: '10' }
+/** Plain, and each number in it as digits: "the two oldest" is "the 2 oldest". Only to hold one against the other. */
+export const withDigits = (text: string): string => plain(text).split(' ').map((word) => IN_DIGITS[word] ?? asDigits(word)).join(' ')
 /** "nine" as 9 and "seventy" as 70; any other word as it is. */
 export const asDigits = (word: string): string => {
   const value = SMALL.indexOf(word) + 1 || (TEENS.includes(word) ? TEENS.indexOf(word) + 10 : 0) || (TENS.includes(word) ? (TENS.indexOf(word) + 2) * 10 : 0)
