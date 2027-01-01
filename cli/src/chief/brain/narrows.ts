@@ -35,6 +35,8 @@ const OWNS = /(?:^| )(?:only|just|except|without|not|but) (?!(?:it|that|this|he|
 const PART = /^(?:(?:yes|yeah|yep|ok|okay|sure|no|but|and|please|just) )*(?:(?:not|without|except|minus|only|just) (?:the|any|our|my|his|her|their|those|these|\p{L}+ s) (?:\p{L}+ ){0,2}\p{L}+|(?:not|without|except|no) \p{L}{2,}[^\Ws]s|trừ (?:mấy|các|những|phần|cái) .+)(?: please)?$/u
 /** "Not my problem.", "No worries.", "Just the wind." */
 const SAYING = / (?:(?:days?|times?|points?|ends?|problems?|faults?|cases?|ways?|moments?|kinds?|places?|reasons?|business|questions?|things?|plans?|issues?|ideas?|chances?|doubts?|worries|thanks|regrets)(?= |$)|(?:best|worst|same|usual|wind|again|world|\p{L}+ of us)$)/u
+/** "Only the text.", and not "only the first two", which is so many of them. */
+export const isPart = (words: string): boolean => { const said = plain(words); return PART.test(said) && !SAYING.test(said) && !WHICH.test(said) }
 /** A no that goes on to something else than what they want instead. */
 const NO_MORE = /^(?:keep|too|wait|thanks|thank you|not|don t|do not|never|stop|leave|forget|hold|let|i|maybe|later|sorry|nothing|way|idea|no|that|it|please|khoan|đừng|thôi|để)(?= |$)/u
 const NOW = /^(?:.* )?(?:now|today|tonight|bây giờ|hôm nay|tối nay)$/u

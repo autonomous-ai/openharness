@@ -3,7 +3,7 @@
  * put behind it ("only the ones from May, only the ones from June"), or the whole was read back as if they had never said any of it (2027-01-01). It is always read back again.
  */
 import { isQuestion, plain, saysWhen } from './heard.js'
-import { narrows, wantsAll } from './narrows.js'
+import { isPart, narrows, wantsAll } from './narrows.js'
 
 const L = '(?<![\\p{L}\\p{N}])', R = '(?![\\p{L}\\p{N}])'
 const MONTH = new RegExp(`${L}(?:january|february|march|april|may|june|july|august|september|october|november|december|tháng (?:giêng|chạp|mười một|mười hai|\\p{L}+|\\d+))${R}`, 'giu')
@@ -94,6 +94,8 @@ export function limitNow(was: string, heard: string, of: string, isBack = false)
   // "No, with the video.", to "without the video": the two would say both.
   const its = plain(own).split(' ').filter((word) => !FRAMES.test(word)), had = new Set(plain(rest).split(' '))
   if (its.length > 0 && its.every((word) => had.has(word))) return undefined
+  // "Only the text.", to "only for members": what goes and whom it goes to are two things, and the post had gone to everybody.
+  if (ONLY.test(own) && isPart(own) && parts.every((part) => swapped(part, own) === undefined && !isPart(part))) return put([...parts, own])
   if (BESIDE.test(own)) return put([...parts, /^(?:yes,? )?but /iu.test(all) ? `but ${own}` : own])
   if (isMore) {
     const at = parts.findIndex((part) => !BESIDE.test(part) && swapped(part, own, true) !== undefined)

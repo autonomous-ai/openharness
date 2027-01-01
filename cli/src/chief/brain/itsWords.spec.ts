@@ -754,13 +754,40 @@ describe('a yes or a no alone behind something small they had asked is never met
     it('what the model would have its agent told has all that they said of it, or that is read back', async () => {
       await asked(DRAFTS)
       await then('Yes, but only the ones from May.')
-      says = ['Keep the last draft, or keep the last of the forty?']
-      await then('Can you keep the last one?')
+      says = ['The newest one of May, or of all forty?']
+      expect(await then("Shouldn't the newest stay?")).toBe('The newest one of May, or of all forty?')
       says = ['<offer to="Otter">Delete the 40 old drafts, but only the ones from May.</offer>']
       reading = 'else'
-      expect([await then('Yes.'), wentNow()]).toEqual([expect.stringMatching(/from May.*keep the last one\?$/), []])
+      expect([await then('Yes.'), wentNow()]).toEqual([expect.stringMatching(/from May.*keep the newest\?$/), []])
       await then('Yes.')
-      expect(wentNow()).toEqual([expect.stringMatching(/from May.*keep the last one/)])
+      expect(wentNow()).toEqual([expect.stringMatching(/from May.*keep the newest/)])
+    })
+    it.each([['Shall I have Otter keep them all for now?', 'Keep the old drafts for now.'], ['Shall I have Otter copy them first?', 'Make a copy of the old drafts first.'], ['Shall I have Otter list them?', 'List the 40 old drafts.'], ['Shall I have Otter put them away?', 'Move the old drafts to the archive.']])('a yes to something else is no yes to the delete: "%s"', async (asks, words) => {
+      await asked(DRAFTS)
+      await then('Yes, but only the ones from May.')
+      says = [asks]
+      await then('Is that safe?')
+      says = [`<offer to="Otter">${words}</offer>`]
+      reading = 'else'
+      const heard = await then('Yes.')
+      says = ['All right.']
+      reading = undefined
+      await then('Yes.')
+      expect([heard, wentNow().filter((one) => /May|^Delete/.test(one))]).toEqual([expect.not.stringMatching(/delete|May/), []])
+    })
+    it.each(['Delete the drafts of May.', 'Delete the drafts from May.', 'Delete the oldest drafts.'])('what they were offered goes as they heard it, and never as the whole: "%s"', async (words) => {
+      await asked(DRAFTS)
+      await then('Yes, but only the ones from May.')
+      says = ['Those of them, then?']
+      await then('Is that safe?')
+      says = [`<offer to="Otter">${words}</offer>`]
+      reading = 'else'
+      const heard = await then('Yes.')
+      expect([heard, wentNow()]).toEqual([expect.stringMatching(/May/), []])
+      says = ['All right.']
+      reading = undefined
+      await then('Yes.')
+      expect(wentNow().filter((one) => !/May/.test(one))).toEqual([])
     })
     it('and an offer of the model\'s that has it all stays its own', async () => {
       await asked(DRAFTS)
@@ -822,7 +849,7 @@ describe('a yes or a no alone behind something small they had asked is never met
       await then('Yes.')
       expect(wentNow().filter((one) => !/May/.test(one))).toEqual([])
     })
-    it.each([['Keep the last one.', /keep the last one\?$/], ['Not all of them.', /not all of them\?$/], ["Keep Dana's.", /keep Dana's\?$/], ['Not the last one.', /not the last one\?$/], ['Save the last one.', /save the last one\?$/], ['No, keep the last one.', /keep the last one\?$/], ['I want to keep the last one.', /keep the last one\?$/]])('"%s" behind the whole that was read back is no "Keep them."', async (words, back) => {
+    it.each([['Keep the last one.', /keep the last one\?$/], ['Not all of them.', /not all of them\?$/], ["Keep Dana's.", /keep Dana's\?$/], ['Not the last one.', /not the last one\?$/], ['Save the last one.', /save the last one\?$/], ['No, keep the last one.', /keep the last one\?$/], ['I want to keep the last one.', /keep the last one\?$/], ['Can you keep the last one?', /keep the last one\?$/], ["Can we keep Dana's?", /keep Dana's\?$/]])('"%s" behind the whole that was read back is no "Keep them."', async (words, back) => {
       await asked(DRAFTS)
       expect(await then('Yes.')).toMatch(/40 old drafts\?$/)
       expect([await then(words), wentNow()]).toEqual([expect.stringMatching(back), []])
