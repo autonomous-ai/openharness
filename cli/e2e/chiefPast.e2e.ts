@@ -10,19 +10,23 @@ import type { Look } from './harness/chiefRelay.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 
-const ASK = prompt('past-ask'), OWN = prompt('past-own')
+const ASK = prompt('past-ask'), SPEAKS = prompt('past-speaks'), ANSWERS = prompt('past-answers')
 const QUESTION = 'Which settings page is built?'
 
 /** The model of [world] reads what they typed: [its] answer settles which page is built, where it begins with "Neither" in a way of their own, and any other nothing. What it was asked for one word is kept in [words]. */
 function reads(world: ChiefWorld, its: RegExp, words: string[]): void {
   const story = new StoryMind()
-  world.relay.mind = (look) => look.request.system === ASK
-    ? [JSON.stringify({ question: QUESTION, options: ['One page', 'Three tabs'], agent: 0, facts: ['Tabs read quicker on a phone'], kind: 'design' })]
-    : look.request.system === OWN ? [JSON.stringify({ proposal: 'builds one page', decided: 'no settings page at all', word: 'wrong' })] : story.mind(look)
+  world.relay.mind = (look) => {
+    const { system } = look.request, now = look.asked.split('The person now wrote:\n')[1] ?? ''
+    if (system === ASK) return [JSON.stringify({ question: QUESTION, options: ['One page', 'Three tabs'], agent: 0, facts: ['Tabs read quicker on a phone'], kind: 'design' })]
+    // The last that it told, which is the one they answer here.
+    if (system === SPEAKS) return [JSON.stringify({ message: look.asked.split('\nThe agent, ').length - (look.asked.startsWith('The agent, ') ? 0 : 1), part: '', does: its.test(now) ? 'changes' : 'nothing' })]
+    return system === ANSWERS ? [JSON.stringify({ settles: 'They say which.', answer: now.startsWith('| Neither') ? 'own' : '1' })] : story.mind(look)
+  }
   world.relay.says = (system, told) => {
-    const step = (['past-who', 'past-settles', 'past-which', 'past-so', 'think-proposes'] as const).find((name) => prompt(name) === system)
+    const step = (['past-who', 'think-proposes'] as const).find((name) => prompt(name) === system)
     if (step) words.push(`${step}: ${told}`)
-    return step && { 'past-who': 'person', 'past-settles': its.test(told) ? 'decides' : 'other', 'past-which': /\n\| Neither/.test(told) ? '0' : 'a', 'past-so': 'yes', 'think-proposes': '0' }[step]
+    return step && { 'past-who': 'person', 'think-proposes': '0' }[step]
   }
 }
 
@@ -58,7 +62,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief\'s first day', () => {
     await world.plug()
     const found = await until('the call they made before', () => world.decisions().find(({ imported, call }) => imported && call !== null) ?? null, 150_000, 250)
     expect(found).toMatchObject({ how: 'typed', kind: 'design', question: QUESTION, options: ['One page', 'Three tabs'], call: 0, words: 'One page, because people print it', pick: -1 })
-    expect(found.id).toMatch(/^p\d+-[0-9a-f]{10}$/)
+    expect(found.id).toMatch(/^t\d+-[0-9a-f]{10}$/)
     // With what tells the agent of this story what to say.
     await until('the end of it', () => /past: looked back, 6 answers looked at, 2 kept, 1 settles nothing, 3 /.test(world.log) || null, 30_000, 250)
     expect(world.decisions()).toHaveLength(2)
@@ -91,7 +95,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief\'s first day', () => {
 })
 
 describe.skipIf(!REAL_CLAUDE)('Chief\'s first day, with two computers', () => {
-  it('has what they decided on the other one as well, the newest first', async () => {
+  it('has what they decided on the other one as well, each read once', async () => {
     const world = await ChiefWorld.start({ second: true }), second = world.second!, words: string[] = []
     try {
       reads(world, /One page|Three tabs/, words)
@@ -105,8 +109,9 @@ describe.skipIf(!REAL_CLAUDE)('Chief\'s first day, with two computers', () => {
       expect(found.map((one) => one.words).sort()).toEqual(['One page, as people print it', 'Three tabs, it is long'])
       expect(new Set(found.map(({ machine }) => machine)).size).toBe(2)
       await until('the end of it', () => /past: looked back, \d+ answers looked at, 2 kept/.test(world.log) || null, 30_000, 250)
-      const which = words.filter((told) => told.startsWith('past-which'))
-      expect(which.map((told) => /The owner answered:\n\| (\w+)/.exec(told)?.[1])).toEqual(['Three', 'One'])
+      // Which goes first hangs on whether the other computer is within reach as Chief begins. Where it is, the newest of both does (past.spec.ts).
+      const which = world.relay.looks.filter(({ request }) => request.system === ANSWERS)
+      expect(which.map(({ asked }) => /The person now wrote:\n\| (\w+)/.exec(asked)?.[1]).sort()).toEqual(['One', 'Three'])
     } catch (error) {
       console.log([world.desk, second].map(({ daemon }) => daemon.log().split('\n').filter((line) => /\[chief\]|past|notice/.test(line)).slice(-20).join('\n')).join('\n----\n'))
       throw error

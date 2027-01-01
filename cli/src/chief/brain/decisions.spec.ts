@@ -71,6 +71,17 @@ describe('what waits for the person', () => {
     if (process.platform !== 'win32') expect(statSync(join(dir, 'decisions.jsonl')).mode & 0o777).toBe(0o600)
   })
 
+  it('has what was read out of an old session with no key in it, and nothing of their answer once that is taken back', async () => {
+    const key = `sk-ant-${'a1B2'.repeat(12)}`, its: Decision = { id: 't3-0123456789', t: '2026-11-20T09:00:00.000Z', called: '2026-11-20T09:00:00.000Z', kind: 'design', agent: 's1', machine: 'm1', message: 0, question: 'Round or square?', options: ['Round', 'Square'],
+      facts: [], spoken: '', pick: -1, why: '', by: 'qwen', call: 0, words: 'round', settles: `They want it round, with ${key}.`, how: 'typed' }
+    decisions.bringIn(its)
+    expect(written().at(-1)).toMatchObject({ call: 0, settles: expect.stringMatching(/^They want it round, with /) })
+    expect(written().at(-1)!.settles).not.toContain('a1B2a1B2')
+    decisions.takeBack(its.id)
+    expect(written().at(-1)).toMatchObject({ id: its.id, how: 'moved_on' })
+    for (const field of ['call', 'words', 'settles']) expect(written().at(-1)).not.toHaveProperty(field)
+  })
+
   it('stands as it was after a restart, whatever the last line looks like', async () => {
     ask(site, 'Open the beta?')
     const done = ask(docs, 'Drop the video?')

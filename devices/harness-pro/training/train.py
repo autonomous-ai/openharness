@@ -3,8 +3,8 @@
     train.py decisions.jsonl --zone Asia/Tokyo --out adapter            on the older four fifths, to be judged by the newest
     train.py decisions.jsonl --zone Asia/Tokyo --out adapter --all      on all of them, to be used
 
-No past call stands before a question that it is taught, though Chief asks it with them (dataset.py `beside`): taught with them it is no better, 112 right of 144
-where it has 111 without, and 12 of the 30 where they chose otherwise than the agent where it has 13, and a step takes four times as long (2026-12-31).
+No past call stands before a question that it is taught, though Chief asks it with them (dataset.py `beside`): taught with them it picks no better, 147 right of 230
+where it has 149, and a step takes four times as long (2027-01-01).
 """
 
 import argparse
@@ -19,7 +19,7 @@ from datasets import Dataset
 from peft import LoraConfig
 from trl import DPOConfig, DPOTrainer, GRPOConfig, GRPOTrainer, SFTConfig, SFTTrainer
 
-from dataset import orders, read, split
+from dataset import SAYS, orders, read, split
 
 # Each decision is shown once, and where there are fewer than this, twice or three times, its options laid out another way each time.
 LESSONS = 1000
@@ -32,8 +32,9 @@ def often(count):
     return max(1, min(3, round(LESSONS / count)))
 
 
-def rows(tokenizer, questions, zone, shown):
-    """What the model reads, the letter it should answer with, and one it should not."""
+def rows(tokenizer, questions, zone, shown, says=False):
+    """What the model reads, the letter it should answer with, and one it should not. `says`: right behind each whose decision has a sentence of what they settled, the same once more
+    with that sentence before the letter."""
     laid = []
     for turn in range(shown):
         for place, question in enumerate(questions):
@@ -42,6 +43,8 @@ def rows(tokenizer, questions, zone, shown):
             right = ascii_uppercase[order.index(question.call)]
             wrong = [letter for letter in ascii_uppercase[: len(order)] if letter != right]
             laid.append({"prompt": prompt(tokenizer, question.asked, zone, order), "right": right, "wrong": wrong[turn % len(wrong)]})
+            if says and question.settles:
+                laid.append({**laid[-1], "prompt": prompt(tokenizer, question.asked, zone, order, system=SAYS), "right": f"{question.settles}\n{right}"})
     return laid
 
 
@@ -52,7 +55,7 @@ def is_right(completions, right, **_):
 # Each has a trainer of TRL's, what that reads, and its settings. DPO learns at a tenth of the rate: at SFT's it first makes
 # both letters unlikely. The first is the one that is used; the others are what sweep.py holds it against.
 METHODS = {
-    # Shown the person's letter.
+    # Shown the person's letter, and what they settled with it.
     "sft": (SFTTrainer, lambda row, end: {"prompt": row["prompt"], "completion": row["right"] + end}, lambda same: {"args": SFTConfig(max_length=None, **same)}),
     # Shown their letter over another.
     "dpo": (DPOTrainer, lambda row, end: {"prompt": row["prompt"], "chosen": row["right"] + end, "rejected": row["wrong"] + end}, lambda same: {"args": DPOConfig(max_length=None, **same | {"learning_rate": same["learning_rate"] / 10})}),
@@ -88,7 +91,7 @@ def train(questions, zone, out, base=BASE, method="sft", rate=RATE, shown=None):
     training = trainer(
         model=model,
         processing_class=tokenizer,
-        train_dataset=Dataset.from_list([reads(row, tokenizer.eos_token) for row in rows(tokenizer, questions, zone, shown or often(len(questions)))]),
+        train_dataset=Dataset.from_list([reads(row, tokenizer.eos_token) for row in rows(tokenizer, questions, zone, shown or often(len(questions)), says=method == "sft")]),
         peft_config=LoraConfig(r=16, lora_alpha=32, target_modules=LAYERS, task_type="CAUSAL_LM"),
         **settings(same),
     )

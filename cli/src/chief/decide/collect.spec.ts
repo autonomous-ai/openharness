@@ -66,7 +66,7 @@ describe('what they answered in old sessions', () => {
   it('is what an agent had said last, and what they then wrote themselves', async () => {
     claude(1, 30, [wrote(0, 'plant the beans'), agent(1, 'I can do it now, or on Monday.'), agent(2, 'I would wait for Monday.'), wrote(5, [{ type: 'text', text: 'monday is fine' }]), agent(6, 'Then Monday it is.')])
     // Nothing of an agent's stands before the first: it answers nothing.
-    expect(await all()).toEqual([{ agent: uuid(1), machine: 'mac-1', project: 'garden', at: at(5), said: 'I would wait for Monday.', began: 'plant the beans', words: 'monday is fine' }])
+    expect(await all()).toEqual([{ agent: uuid(1), machine: 'mac-1', project: 'garden', at: at(5), said: 'I would wait for Monday.', began: 'plant the beans', words: 'monday is fine', talk: [{ from: 'agent', message: 0, at: at(2), text: 'I would wait for Monday.' }] }])
   })
 
   it('is what they chose on an agent\'s own form, with all that stood there', async () => {
@@ -229,6 +229,59 @@ describe('what they answered in old sessions', () => {
     expect(found).not.toMatch(/10\.0\.0\.|hunter22x|abcdefghijklmnop/)
     expect(found).toContain('The door is at <link> and <address>')
     expect(await words()).toHaveLength(2)
+  })
+
+  describe('comes with the end of its talk', () => {
+    const talkOf = async (said: string): Promise<string[]> => (await all()).find((one) => one.words === said)!.talk!.map(({ from, message, at: when, text: its }) => `${from} ${(Date.parse(when) - DAY) / MINUTE}${message ? ' !' : ''}: ${its}`)
+    const long = [agent(1, 'Dig here?'), wrote(2, 'yes, dig'), agent(3, 'Dug. Beans?'), agent(4, 'Or peas?'), wrote(5, 'peas'), agent(6, 'Water them?'), wrote(7, 'tomorrow')]
+    const LONG = ['agent 1: Dig here?', 'person 2: yes, dig', 'agent 4: Or peas?', 'person 5: peas', 'agent 6: Water them?']
+    it('what the agent had said last before each of their words, and these, in Claude Code', async () => {
+      claude(1, 30, long)
+      expect(await talkOf('tomorrow')).toEqual(LONG)
+      expect(await talkOf('yes, dig')).toEqual(['agent 1: Dig here?'])
+    })
+    it('in Codex, as it lies there and packed', async () => {
+      const lines = [meta(), codexSays(1, 'assistant', 'Dig here?'), codexSays(2, 'user', 'yes, dig'), codexSays(4, 'assistant', 'Or peas?'), codexSays(5, 'user', 'peas'), codexSays(6, 'assistant', 'Water them?'), codexSays(7, 'user', 'tomorrow')]
+      put(rollout(1), 30, text(lines))
+      expect(await talkOf('tomorrow')).toEqual(LONG)
+      rmSync(join(home, '.codex'), { recursive: true })
+      collect.close(); collect = open()
+      put(`${rollout(2)}.zst`, 30, zstdCompressSync(text(lines)))
+      expect(await talkOf('tomorrow')).toEqual(LONG)
+    })
+    it('with a form of the agent\'s, at the time that it asked', async () => {
+      const questions = [{ question: 'Which colour?', options: [{ label: 'Red' }, { label: 'Blue' }] }]
+      claude(1, 30, [agent(1, 'The fence can be painted.'), calls(3, 'toolu_1', 'AskUserQuestion', { questions }), result(4, 'toolu_1', 'Answered.', { questions, answers: { 'Which colour?': 'Blue' } }), agent(5, 'Blue. Now?'), wrote(6, 'now')])
+      expect(await talkOf('Blue')).toEqual(['agent 3: The fence can be painted.'])
+      expect(await talkOf('now')).toEqual(['agent 3: The fence can be painted.', 'person 4: Blue', 'agent 5: Blue. Now?'])
+    })
+    it('has a message that they wrote to twice once', async () => {
+      claude(1, 30, [agent(1, 'Dig here?'), wrote(2, 'yes'), wrote(3, 'but not deep')])
+      expect(await talkOf('but not deep')).toEqual(['agent 1: Dig here?', 'person 2: yes'])
+    })
+    it('has eight of the agent\'s at most, each cut as one alone, and is the same on every page', async () => {
+      claude(1, 60, Array.from({ length: 12 }, (_, n) => [agent(2 * n, `${'so '.repeat(1_000)}part ${n}`), wrote(2 * n + 1, `${n} is fine${' really'.repeat(n === 10 ? 100 : 0)}`)]).flat())
+      const found = await all(), talk = found[0]!.talk!
+      expect(talk.filter(({ from }) => from === 'agent').map(({ text: its }) => [its.length, its.slice(-7).trim()])).toEqual([4, 5, 6, 7, 8, 9, 10, 11].map((n) => [2_500, `part ${n}`.slice(-7).trim()]))
+      expect(talk.filter(({ from }) => from === 'person').map(({ text: its }) => its.length)).toEqual([...Array<number>(6).fill(9), 400])
+      expect(talk.at(-1)).toMatchObject({ from: 'agent', text: found[0]!.said })
+      collect.close(); collect = open()
+      expect(await all(2)).toEqual(found)
+    })
+    it('has nothing that a guest may have typed, and no timer\'s words', async () => {
+      const timer = 'look after the greenhouse, and write down how warm it is there now'
+      writeFileSync(join(home, 'harness-share-control.json'), JSON.stringify({ version: 1, invitations: { i0: { endedAt: null, spans: [{ at: DAY + 4 * MINUTE, until: DAY + 6 * MINUTE, end: 'released' }] } } }))
+      claude(1, 90, [agent(1, 'Dig here?'), wrote(2, 'yes, dig'), agent(3, 'Dug. Beans?'), wrote(5, 'peas, says the guest'), ...[10, 20, 30].flatMap((minute) => [agent(minute, `Warm at ${minute}.`), wrote(minute + 1, timer)]), agent(40, 'Water them?'), wrote(41, 'tomorrow')])
+      expect(await talkOf('tomorrow')).toEqual(['agent 1: Dig here?', 'person 2: yes, dig', 'agent 40: Water them?'])
+    })
+    it('out of the search index', async () => {
+      const store = SessionSearchStore.open(join(home, 'session-search.db'))!
+      const turn = (n: number, ask: string, answer: string) => ({ turn: n, offset: n, at: DAY + n * MINUTE, ask, answer, tools: '' })
+      store.writeSession({ sessionId: uuid(8), agentId: 'a', engine: 'claude', path: join(home, 'gone.jsonl'), header: '', size: 1, mtime: DAY + 9 * MINUTE, resumeOffset: 0, resumeTurn: 0, lastAt: DAY + 9 * MINUTE, turns: 4, cwd: '/Users/kim/work/cellar' }, 0,
+        [turn(1, 'look at the beds', 'Dig here?'), turn(2, 'yes, dig', 'Or peas?'), turn(3, 'peas', 'Water them?'), turn(7, 'tomorrow', '')])
+      store.close()
+      expect(await talkOf('tomorrow')).toEqual(['agent 1: Dig here?', 'person 2: yes, dig', 'agent 2: Or peas?', 'person 3: peas', 'agent 3: Water them?'])
+    })
   })
 
   it('has the end of what the agent said, and the beginning of what they had said before', async () => {

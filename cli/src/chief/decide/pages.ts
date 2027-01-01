@@ -30,7 +30,12 @@ function askIn(value: unknown): Ask | null {
 function pageIn(value: unknown): PastPage | null {
   const { answers, more } = object(value)
   const isOne = (one: unknown): one is PastAnswer => ['agent', 'machine', 'project', 'at', 'said', 'began', 'words'].every((key) => typeof object(one)[key] === 'string')
-  return Array.isArray(answers) && answers.every(isOne) ? { answers, more: more === true } : null
+  // One whose Harness is older gives none.
+  const isTalk = (talk: unknown): boolean => talk === undefined || (Array.isArray(talk) && talk.every((one: unknown) => {
+    const { from, message, at, text } = object(one)
+    return (from === 'agent' || from === 'person') && typeof message === 'number' && typeof at === 'string' && typeof text === 'string'
+  }))
+  return Array.isArray(answers) && answers.every((one: unknown): one is PastAnswer => isOne(one) && isTalk(one.talk)) ? { answers, more: more === true } : null
 }
 
 export interface Pages {

@@ -59,6 +59,17 @@ describe('a page of what they answered before', () => {
     expect(theirs.page).toHaveBeenCalledExactlyOnceWith({ limit: 500, before: BEFORE })
   })
 
+  // Each message stands in the talk of eight answers, and the way packs that away.
+  it('is given whole where it is 200 answers of one session, with what stood before each', async () => {
+    const WORDS = 'gate fence beans water paint blue white wood stone door wall light garden kitchen oven table window floor roof plan'.split(' ')
+    let seed = 7
+    const prose = (letters: number): string => { let text = ''; while (text.length < letters) text += `${WORDS[(seed = (seed * 48_271) % 2_147_483_647) % WORDS.length]}${seed % 5 ? '' : seed % 1_000} `; return text }
+    const said = Array.from({ length: 207 }, () => prose(850)), line = (from: 'agent' | 'person', text: string) => ({ from, message: 0, at: BEFORE, text })
+    const answers = Array.from({ length: 200 }, (_, i) => answer(i, { said: said[i]!, words: `answer ${i}`, talk: Array.from({ length: 8 }, (_, n) => [line('agent', said[i + 7 - n]!), line('person', `answer ${i + 7 - n}`)]).flat().slice(0, -1) }))
+    expect(JSON.stringify(answers).length).toBeGreaterThan(1_000_000)
+    expect(await two({ answers, more: true }).a.page('b', { limit: 200 })).toEqual({ answers, more: true })
+  })
+
   // Letters that nothing makes smaller, as a page of many short ones in many languages may be.
   it('is no longer than the relay takes, and goes on behind what is there, never in the middle of a moment', async () => {
     const any = (n: number): string => Array.from({ length: 2_500 }, (_, i) => String.fromCodePoint(0x4e00 + ((n * 7919 + i * 104_729) % 20_000))).join('')
@@ -69,6 +80,14 @@ describe('a page of what they answered before', () => {
     expect(page!.answers.length).toBeGreaterThan(5)
     expect(page!.answers).toEqual(answers.slice(0, page!.answers.length))
     expect(page!.answers.length % 3).toBe(0)
+  })
+
+  it('has the end of each talk in it, and is none where that is no talk', async () => {
+    const talk = [{ from: 'agent' as const, message: 0, at: BEFORE, text: 'Paint it red?' }, { from: 'person' as const, message: 0, at: BEFORE, text: 'wait' }]
+    expect(await two({ answers: [answer(1, { talk }), answer(2)], more: false }).a.page('b', { limit: 5 })).toEqual({ answers: [answer(1, { talk }), answer(2)], more: false })
+    for (const wrong of ['red', [null], [{ ...talk[0], from: 'guest' }], [{ ...talk[0], message: '1' }], [{ ...talk[0], at: 7 }], [{ from: 'agent', message: 0, at: BEFORE }]]) {
+      expect(await two({ answers: [answer(1, { talk: wrong as never })], more: false }).a.page('b', { limit: 5 })).toBeNull()
+    }
   })
 
   it('ends with what reads them', () => {

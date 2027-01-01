@@ -118,8 +118,8 @@ describe.skipIf(!REAL_CLAUDE)('A model of the person\'s own', () => {
     expect(sent(), 'sent by a pick').toEqual([])
     // What goes is what they were told, once they say so.
     let did = await say('Okay, do that.')
-    // "Not yet" is no doing: it may be said back once, and nothing went until then.
-    if (/not yet\?$/i.test(did.text)) {
+    // "Not yet" is no doing: it may be said back once, with what it is for and whom it goes to, and nothing went until then.
+    if (/\bnot yet\b[^.!?]*\?$/i.test(did.text)) {
       expect(sent()).toEqual([])
       did = await say('Yes.')
     }

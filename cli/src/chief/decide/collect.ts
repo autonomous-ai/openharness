@@ -28,6 +28,8 @@ import type { Log, PastAnswer } from '../types.js'
 /** An agent asks at the end of what it says. */
 export const SAID_LETTERS = 2_500
 export const BEGAN_LETTERS = 400
+/** So much of what the agent told before their words is looked at, and what they wrote in between: they write while it works, and mostly do not answer its latest line. */
+export const TOLD = 8
 /** Longer words are a text that was handed on, not an answer. */
 const WORDS_LETTERS = 1_500
 /** What the relay takes in one answer, packed (chief/shared/share.ts PACK_BYTES), with room to spare. */
@@ -180,8 +182,10 @@ const codex: Engine = {
 interface Session { id: string; engine: Engine; /** Null: the search index has it, its file is gone. */ path: string | null; ended: number }
 /** Where in its file a line stands. */
 interface Place { offset: number; length: number }
-interface Row { at: number; said: string | Place; began: string; words: string; project: string; form?: PastAnswer['form'] }
-interface Found { row: Row; session: Session }
+/** [spoke]: when the agent had [said] that, or asked what stands on its form. */
+interface Row { at: number; said: string | Place; spoke: number; began: string; words: string; project: string; form?: PastAnswer['form'] }
+/** [before]: what they wrote just before it in that session. */
+interface Found { row: Row; before: Row[]; session: Session }
 /** When long words were said that begin alike on one day. */
 type Times = Map<string, Set<number>>
 
@@ -191,13 +195,13 @@ const alike = ({ at, words }: Pick<Row, 'at' | 'words'>): string | undefined => 
 
 /** Goes through what a session tells, from its beginning on, and has what they answered in it. [mayBeGuest]: what was typed between two times. */
 function answersOf(times: Times, mayBeGuest: (from: number, to: number) => boolean): { rows: Row[]; take(line: Line, said?: Place): void; asked: ReadonlySet<string> } {
-  const rows: Row[] = [], forms = new Map<string, Question & { said: Row['said'] }>(), asked = new Set<string>(), typed = new Set<string>()
+  const rows: Row[] = [], forms = new Map<string, Question & Pick<Row, 'said' | 'spoke'>>(), asked = new Set<string>(), typed = new Set<string>()
   let said: Row['said'] = '', began = '', project = ''
   /** When the agent spoke last, and the earliest that the last words to it may have been typed. */
   let spoke = NaN, from = Infinity
-  const add = (row: Pick<Row, 'at' | 'said' | 'words' | 'form'>): void => {
+  const add = (row: Pick<Row, 'at' | 'said' | 'spoke' | 'words' | 'form'>): void => {
     if (!Number.isFinite(row.at)) return
-    rows.push({ ...row, began, project })
+    rows.push({ ...row, spoke: Number.isFinite(row.spoke) ? row.spoke : row.at, began, project })
     if (rows.length > ROWS_MAX) rows.shift()
     const like = alike(row)
     if (like) times.set(like, (times.get(like) ?? new Set()).add(row.at))
@@ -213,11 +217,11 @@ function answersOf(times: Times, mayBeGuest: (from: number, to: number) => boole
       }
       for (const ask of asks) {
         asked.add(ask.id)
-        forms.set(`${ask.id} ${ask.key}`, { ...ask, said })
+        forms.set(`${ask.id} ${ask.key}`, { ...ask, said, spoke: at })
       }
       for (const [key, answer] of Object.entries(chosen?.answers ?? {})) {
         const form = forms.get(`${chosen!.id} ${key}`), words = clean(string(answer))
-        if (form && words && !mayBeGuest(at, at)) add({ at, said: form.said, words, form: { question: clean(form.question), options: form.options.map(({ label, description }) => ({ label: clean(label), description: clean(description) })) } })
+        if (form && words && !mayBeGuest(at, at)) add({ at, said: form.said, spoke: form.spoke, words, form: { question: clean(form.question), options: form.options.map(({ label, description }) => ({ label: clean(label), description: clean(description) })) } })
       }
       const start = person?.trim().slice(0, 200)
       // Words that waited for the end of its turn were typed some time after those it worked on. What was given in the middle of a turn has the time it was typed.
@@ -226,7 +230,7 @@ function answersOf(times: Times, mayBeGuest: (from: number, to: number) => boole
       const words = !start || (waited && typed.has(start)) || mayBeGuest(from, at) ? '' : theirs(person!)
       if (start) typed.add(start)
       // Words that nothing of an agent's stands before answer nothing.
-      if (words && said) add({ at, said, words })
+      if (words && said) add({ at, said, spoke, words })
       if (words) began = words.slice(0, BEGAN_LETTERS)
     },
   }
@@ -377,23 +381,38 @@ export function openCollect({ machine, places, dataDir, isTalking, log, pause = 
         if (isClosed) break
         kept.set(key, had = { before, rows })
       }
-      for (const row of had.rows) if (row.at < before) read.push({ row, session })
+      const { rows } = had
+      rows.forEach((row, i) => { if (row.at < before) read.push({ row, before: rows.slice(Math.max(0, i - TOLD + 1), i), session }) })
     }
     return after('', true)!
   }
 
-  const answer = async ({ row: { at, said, ...row }, session: { id, path, engine } }: Found): Promise<PastAnswer | null> => {
-    let words = said
-    if (typeof words !== 'string') {
-      const { offset, length } = words, handle = await openTranscript(path!).catch(() => null)
-      if (!handle) return null
-      try {
-        const { buffer, bytesRead } = await handle.read(Buffer.alloc(length), 0, length, offset), line = engine.tells(buffer.toString('utf8', 0, bytesRead))
-        words = clean((line !== 'others' && line?.agent) || '').slice(-SAID_LETTERS)
-      } finally { await handle.close().catch(() => {}) }
-      if (!words) return null
+  /** With the end of their talk: what stood before each of their last words, and these. A timer's are none of theirs. [texts]: what the agents told, as far as this page has it: each stands in
+   *  eight answers, and a page of 200 takes 30 ms with that, and 125 without. */
+  const answer = async ({ row: { at, said, spoke, ...row }, before, session: { id, path, engine } }: Found, texts: Map<Place, string>): Promise<PastAnswer | null> => {
+    const talk: NonNullable<PastAnswer['talk']> = [], had = new Set<Row['said']>(), time = (ms: number): string => new Date(ms).toISOString()
+    const places = [...before.map((one) => one.said), said].some((one) => typeof one !== 'string'), handle = places ? await openTranscript(path!).catch(() => null) : null
+    const textOf = async (one: Row['said']): Promise<string> => {
+      if (typeof one === 'string') return one
+      if (texts.has(one) || !handle) return texts.get(one) ?? ''
+      const { buffer, bytesRead } = await handle.read(Buffer.alloc(one.length), 0, one.length, one.offset), line = engine.tells(buffer.toString('utf8', 0, bytesRead))
+      const text = clean((line !== 'others' && line?.agent) || '').slice(-SAID_LETTERS)
+      texts.set(one, text)
+      return text
     }
-    return { agent: id, machine: machine(), at: new Date(at).toISOString(), said: words, ...row }
+    try {
+      for (const one of before) {
+        if (isOften(one)) continue
+        const text = had.has(one.said) ? '' : await textOf(one.said).catch(() => '')
+        had.add(one.said)
+        if (text) talk.push({ from: 'agent', message: 0, at: time(one.spoke), text })
+        talk.push({ from: 'person', message: 0, at: time(one.at), text: one.words.slice(0, BEGAN_LETTERS) })
+      }
+      const text = await textOf(said)
+      if (!text && typeof said !== 'string') return null
+      if (text && !had.has(said)) talk.push({ from: 'agent', message: 0, at: time(spoke), text })
+      return { agent: id, machine: machine(), at: time(at), said: text, talk, ...row }
+    } finally { await handle?.close().catch(() => {}) }
   }
 
   const read = async (before: number, limit: number): Promise<PastPage> => {
@@ -404,13 +423,13 @@ export function openCollect({ machine, places, dataDir, isTalking, log, pause = 
       for (let to = before; ;) {
         // What was given is not asked for again, but for this very page.
         for (const its of kept.values()) if (its.before > to) Object.assign(its, { before: to, rows: its.rows.filter(({ at }) => at < to) })
-        const { found, more } = await newest(store, to, limit), answers = new Map<string, PastAnswer>()
+        const { found, more } = await newest(store, to, limit), answers = new Map<string, PastAnswer>(), texts = new Map<Place, string>()
         let letters = 0, last = 0
         for (const one of found) {
           if (isClosed) break
           if (letters > PAGE_LETTERS && one.row.at !== last) return { answers: [...answers.values()], more: true }
           last = one.row.at
-          const its = await answer(one)
+          const its = await answer(one, texts)
           if (!its) continue
           letters += its.said.length + its.began.length + its.words.length
           // A session that somebody went on with in a copy has it twice, at one moment.

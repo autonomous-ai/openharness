@@ -24,13 +24,14 @@ import { isOpen } from '../brain/check.js'
 import type { Decisions } from '../brain/decisions.js'
 import { type LookAccess, LookFailed } from '../brain/reason.js'
 import { GIVEN_BY_CHIEF } from '../listen/again.js'
-import { BEGAN_LETTERS, clean, SAID_LETTERS, theirs } from './collect.js'
+import { BEGAN_LETTERS, clean, SAID_LETTERS, theirs, TOLD } from './collect.js'
 import { isHandedOver, isSecretAlone } from './handedOver.js'
-import { isOlder, LOOK, type None, PASS, pastId, read as readOne, typedId } from './read.js'
+import { isOlder, type None, PASS, pastId, read as readOne } from './read.js'
 import { flat, isSameCall } from './recall.js'
 
-/** Read at once while the model is as fast as ever, and one while nobody can tell. */
-export const AT_ONCE = 4
+/** Read at once while the model is as fast as ever, and one while nobody can tell. Nobody waits for it, it goes on for hours, and everybody's Chief asks the same server: with 24 calls at once it took others
+ *  three times as long and more (2027-01-01). */
+export const AT_ONCE = 2
 /** Asked of a computer at once. */
 export const PAGE = 200
 /** While the model is slow it looks so often whether it still is. */
@@ -43,15 +44,13 @@ const TRIES = 3
 const GONE_MS = 7 * 24 * 60 * 60_000
 /** What they typed is read so long after: Chief's own look at it, and what they answer to that, come first. */
 const AFTER_MS = 5 * 60_000
-/** So much of what the agent told before their words is looked at, and what they wrote in between. */
-const TOLD = 8
 /** Another computer that takes the thinking over begins so long before the newest that was kept. */
 const DAY_MS = 24 * 60 * 60_000
 
-/** `past.json`: which look back it is (`LOOK`; the number 2 is one of before), since when, how many answers it looked at, and for each computer how far back that is done: all since then, or `all` of it.
+/** `past.json`: which way of reading it is of (`PASS`; of an older one [typed] and [from] are kept), since when, how many answers it looked at, and for each computer how far back that is done: all since then, or `all` of it.
  *  [isAll]: nothing more is to come. One that says `isOver` in its place had stopped at a thousand decisions, and goes on. [typed]: of what they type since, the number of the last message to each
  *  agent that is done; and [from], from when on that is read of an agent with none, worked out once. */
-interface Saved { pass: string; began: string; looked: number; machines: Record<string, string>; isAll?: true; typed?: Record<string, number>; from?: string }
+interface Saved { pass: number; began: string; looked: number; machines: Record<string, string>; isAll?: true; typed?: Record<string, number>; from?: string }
 const ALL = 'all'
 
 export interface Past {
@@ -97,18 +96,17 @@ export function openPast({ book, reader, decisions, access, checks = access, log
   const silent = new Set<string>()
   let again: NodeJS.Timeout | undefined
   const kept = readState(file, 'cache', jsonObject)
-  const is: Saved = kept.state === 'ok' && kept.value.pass === LOOK ? kept.value as unknown as Saved : { pass: LOOK, began: new Date(now()).toISOString(), looked: 0, machines: elsewhere() }
-  /** How far back another computer's Chief had come, which did this before: what it kept is here. Only those with no option say so: a look of before kept none, and
-   *  what it passed over is still to be looked at. */
+  const is: Saved = kept.state === 'ok' && kept.value.pass === PASS ? kept.value as unknown as Saved : { pass: PASS, began: new Date(now()).toISOString(), looked: 0, machines: elsewhere(), ...(kept.state === 'ok' && { typed: kept.value.typed as Saved['typed'], from: kept.value.from as Saved['from'] }) }
+  /** How far back another computer's Chief had come, which did this before: what it kept is here. */
   function elsewhere(): Record<string, string> {
     const far: Record<string, string> = {}
-    for (const { id, machine, message, call, called = '' } of decisions.past()) if (!message && call === null && id.startsWith(`p${PASS}-`) && called < (far[machine] ?? '~')) far[machine] = called
+    for (const { id, machine, message, called = '' } of decisions.past()) if (!message && id.startsWith(`t${PASS}-`) && called < (far[machine] ?? '~')) far[machine] = called
     return far
   }
   const save = (): void => { atomicWriteFile(file, JSON.stringify(is), 'cache') }
 
   /** The model gives no answer, as its message says, a computer is out of reach, or it is to stop: what is left is looked at later. */
-  class Later extends Error {}
+  class Later extends Error { constructor(readonly kind = '') { super(kind) } }
   /** How often in a row each of the two stopped with nothing read since the last time. */
   const empty = { back: 0, on: 0 }
   const waits = (which: keyof typeof empty): number => Math.min(againMs, soonMs * 2 ** empty[which]++)
@@ -123,7 +121,7 @@ export function openPast({ book, reader, decisions, access, checks = access, log
       if (stop.signal.aborted) return false
       if (typeof found === 'string') { none.set(found, (none.get(found) ?? 0) + 1); return false }
       // It may answer another message than the last, of which Chief has the call itself.
-      if (answer.talk && isOwn({ agent: answer.agent, message: found.message, words: answer.words, at: Date.parse(answer.at) })) return false
+      if (message && isOwn({ agent: answer.agent, message: found.message, words: answer.words, at: Date.parse(answer.at) })) return false
       decisions.bringIn({ ...found, message: found.message || message })
       return true
     } catch (error) {
@@ -135,11 +133,12 @@ export function openPast({ book, reader, decisions, access, checks = access, log
     }
   }
 
-  /** Reads [items], and says of each that it is done once all before it are, so that a restart loses none. [looked]: at each that was read. Whether that was all of them. */
-  const through = async (items: AsyncGenerator<Item>, looked: (isKept: boolean) => void): Promise<boolean> => {
+  /** Reads [items], and says of each that it is done once all before it are, so that a restart loses none. [looked]: at each that was read. [between]: what goes before the next of them, as soon as it is due. Whether that was all of them. */
+  const through = async (items: AsyncGenerator<Item>, looked: (isKept: boolean) => void, between?: () => Promise<void>): Promise<boolean> => {
     const under = new Set<Promise<void>>(), order: Array<{ item: Item; isDone: boolean }> = []
     let cut: unknown, isAll = false
     while (!cut && !stop.signal.aborted) {
+      if (between && isDue) { await Promise.all(under); await between(); continue }
       const most = room()
       if (!most) { await sleep(slowMs, undefined, { signal: stop.signal }).catch(() => {}); continue }
       if (under.size >= most) { await Promise.race(under); continue }
@@ -173,7 +172,7 @@ export function openPast({ book, reader, decisions, access, checks = access, log
     }
     const seen = new Set(decisions.past().flatMap(({ words = '', called = '' }) => marks({ words, at: called }))), have = new Set(decisions.past().map(({ id }) => id))
     // What they typed since Chief is there stands in its own record (`since`).
-    const own = decisions.all()[0]?.t
+    const own = [decisions.all()[0]?.t, is.from].filter((at) => at !== undefined).sort()[0]
     const shelves: Shelf[] = ids.map((id) => ({ id, answers: [], before: is.machines[id] ?? own, more: true }))
     for (;;) {
       await Promise.all(shelves.map(async (shelf) => {
@@ -245,7 +244,7 @@ export function openPast({ book, reader, decisions, access, checks = access, log
         const talk = [...told.map(({ n, at: when, text }) => ({ from: 'agent' as const, message: n, at: when, text: clean(text).slice(-SAID_LETTERS) })), ...wrote.slice(Math.max(0, first)).map(({ n, at: when, text }) => ({ from: 'person' as const, message: n, at: when, text: theirs(text).slice(0, BEGAN_LETTERS) }))]
           .filter(({ text }) => text).sort((a, b) => a.message - b.message)
         const [answer] = !said || isOwn({ agent: id, message: said.n, words, at: Date.parse(message.at) }) ? [] : readable({ agent: id, machine, project: basename(folder), at: message.at, said: clean(said.text).slice(-SAID_LETTERS), began, talk, words })
-        yield { ...(answer && !have.has(typedId(answer)) && !old.has(at(words, message.at)) && { answer, message: said!.n }), done }
+        yield { ...(answer && !have.has(pastId(answer)) && !old.has(at(words, message.at)) && { answer, message: said!.n }), done }
       }
       // Nothing of theirs is left there, or they had typed nothing since then.
       if (!isYoung) yield { done: () => { marks[id] = Math.max(person, typed.at(-1)?.n ?? 0) } }
@@ -254,14 +253,19 @@ export function openPast({ book, reader, decisions, access, checks = access, log
 
   const lookBack = async (): Promise<void> => {
     const older = decisions.past().filter(isOlder)
-    for (const { id } of older) decisions.takeBack(id)
-    // Of what they typed since: it is all read once more.
+    // Of what they typed since: it is all read once more, also where this is stopped before the last of them.
     if (older.some(({ message }) => message)) { is.typed = {}; save() }
+    // Each is written down by itself, in 6 ms: while 1,605 went at once nobody who spoke was heard for 9 s (2027-01-01).
+    for (const { id } of older) {
+      await others()
+      if (stop.signal.aborted) return
+      decisions.takeBack(id)
+    }
     if (older.length) log(`[chief] past: ${older.length} of an older pass are taken back`)
     if (is.isAll || !reader.past) return
     const left = (): Array<{ id: string; reachable: boolean }> => reader.machines().filter(({ id }) => is.machines[id] !== ALL)
     const ids = left().filter(({ reachable }) => reachable).map(({ id }) => id)
-    if (await through(newest(ids), (isKept) => { is.looked++; empty.back = 0; if (isKept) told?.() })) for (const id of ids) if (!silent.has(id)) is.machines[id] = ALL
+    if (await through(newest(ids), (isKept) => { is.looked++; empty.back = 0; if (isKept) told?.() }, today)) for (const id of ids) if (!silent.has(id)) is.machines[id] = ALL
     if (stop.signal.aborted) return
     if (left().length && now() - Date.parse(is.began) < GONE_MS) { save(); throw new Later() }
     is.isAll = true
@@ -285,7 +289,7 @@ export function openPast({ book, reader, decisions, access, checks = access, log
     if (first < Infinity) later(first + afterMs - now())
   }
 
-  /** The look back, and what they type: never at once. */
+  /** The look back, and what they type: never at once. A look back takes hours, so what they type goes in between. */
   let working: Promise<void> = Promise.resolve(), said: string | undefined
   /** A round is in line already: it reads all that is there by then. */
   let isDue = false, next: NodeJS.Timeout | undefined, nextAt = 0
@@ -300,16 +304,21 @@ export function openPast({ book, reader, decisions, access, checks = access, log
       again = setTimeout(begin, isAway ? waits('back') : againMs)
     })
   }
-  const round = (): void => {
-    if (isDue) return
-    isDue = true
-    working = working.then(() => (stop.signal.aborted ? undefined : goOn())).catch((error: unknown) => {
+  /** A round, where one is due still: the look back may have had it in between. */
+  const today = async (): Promise<void> => {
+    if (stop.signal.aborted || !isDue) return
+    await goOn().catch((error: unknown) => {
       if (stop.signal.aborted) return
       const isFirst = !empty.on, isAway = error instanceof Later, ms = isAway ? waits('on') : againMs
       // Once, until something is read again.
-      if (isFirst || !isAway) log(`[chief] past: what they typed goes on in ${Math.round(ms / 1000)} s: ${isAway ? `the model gave no answer (${error.message})` : errorKind(error)}`)
+      if (isFirst || !isAway) log(`[chief] past: what they typed goes on in ${Math.round(ms / 1000)} s: ${isAway ? `the model gave no answer (${error.kind})` : errorKind(error)}`)
       later(ms)
     })
+  }
+  const round = (): void => {
+    if (isDue) return
+    isDue = true
+    working = working.then(today)
   }
   const later = (ms: number): void => {
     const at = now() + Math.max(0, ms)

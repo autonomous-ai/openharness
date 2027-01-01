@@ -6,7 +6,7 @@ import type { ChiefAgent, Decision, PastAnswer, Step, Trace } from '../types.js'
 import { FakeReader } from '../brain/testing/fakes.js'
 import { LookFailed, type LookAccess } from '../brain/reason.js'
 import { AT_ONCE, openPast, PAGE, type Past } from './past.js'
-import { LOOK, PASS, pastId, type None, typedId } from './read.js'
+import { PASS, pastId, type None } from './read.js'
 
 /** What somebody who does not exist typed on two computers. How one answer is read is read.spec.ts's, and who finds them collect.spec.ts's. */
 const at = (n: number): string => new Date(Date.parse('2026-10-01T00:00:00.000Z') + n * 60 * 60_000).toISOString()
@@ -23,7 +23,7 @@ let reads: (answer: PastAnswer) => Decision | None | Error, seen: number[], unde
 let past: Past | undefined
 /** The agents as Listen has them, and what was typed to them since. */
 let live: FakeReader, clock: number, answers: PastAnswer[]
-const decided = (answer: PastAnswer): Decision => ({ id: answer.talk ? typedId(answer) : pastId(answer), t: answer.at, called: answer.at, kind: 'design', agent: answer.agent, machine: answer.machine, message: answer.talk?.findLast(({ from }) => from === 'agent')!.message ?? 0, question: 'Which way?', options: ['One', 'Two'], facts: [], spoken: '', pick: -1, why: '', by: 'm', call: 0, words: answer.words, how: 'typed', imported: true })
+const decided = (answer: PastAnswer): Decision => ({ id: pastId(answer), t: answer.at, called: answer.at, kind: 'design', agent: answer.agent, machine: answer.machine, message: answer.talk?.findLast(({ from }) => from === 'agent')!.message ?? 0, question: 'Which way?', options: ['One', 'Two'], facts: [], spoken: '', pick: -1, why: '', by: 'm', call: 0, words: answer.words, how: 'typed', imported: true })
 const numberOf = ({ agent }: Pick<PastAnswer, 'agent'>): number => Number(agent.slice(1))
 
 beforeEach(() => {
@@ -116,7 +116,7 @@ describe('Chief looks back', () => {
   it('a page at a time, at every one that is there, however many it has already', async () => {
     shelf = numbers(3 * PAGE, 1).map((n) => typed(n, { machine: 'desk' }))
     kept = numbers(4_000, 1).map((n) => ({ ...decided(typed(n, { words: `other ${n}` })), id: `d${n}-aaa` }))
-    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: LOOK, began: new Date().toISOString(), looked: 30_000, machines: {} }))
+    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: PASS, began: new Date().toISOString(), looked: 30_000, machines: {} }))
     open()
     await isDone()
     expect(seen).toEqual(numbers(3 * PAGE, 1))
@@ -124,7 +124,7 @@ describe('Chief looks back', () => {
     expect(asked.filter(({ machine }) => machine === 'desk')).toHaveLength(3)
   })
   it('on from where one stopped that had thought it was enough', async () => {
-    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: LOOK, began: new Date().toISOString(), looked: 10_000, machines: { desk: at(31), laptop: at(30) }, isOver: true }))
+    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: PASS, began: new Date().toISOString(), looked: 10_000, machines: { desk: at(31), laptop: at(30) }, isOver: true }))
     open()
     expect(past!.isOver()).toBe(false)
     await isDone()
@@ -137,7 +137,7 @@ describe('Chief looks back', () => {
     expect(seen).toEqual(numbers(29, 1))
   })
 
-  it('has four read at once while the model is as fast as ever, one while nobody can tell, and none while it is slow', async () => {
+  it('has two read at once while the model is as fast as ever, one while nobody can tell, and none while it is slow', async () => {
     isHeld = true
     pace = undefined
     open()
@@ -154,7 +154,7 @@ describe('Chief looks back', () => {
     pace = 'usual'
     isHeld = false
     await isDone()
-    expect([most, seen.length, new Set(seen).size, logs.length]).toEqual([4, 40, 40, 1])
+    expect([most, seen.length, new Set(seen).size, logs.length]).toEqual([2, 40, 40, 1])
   })
 
   it.each([['in its turn', 0], ['with the newest still under way', 1]])('goes on after a restart in the middle, stopped %s, and loses none', async (_, held) => {
@@ -200,7 +200,7 @@ describe('Chief looks back', () => {
     await past!.close()
     kept = []
     neverGives.add('laptop')
-    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: LOOK, began: new Date(Date.now() - 8 * 86_400_000).toISOString(), looked: 0, machines: {} }))
+    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: PASS, began: new Date(Date.now() - 8 * 86_400_000).toISOString(), looked: 0, machines: {} }))
     open()
     await isDone()
     expect(found()).toEqual(numbers(40, 1).filter((n) => n % 3))
@@ -225,7 +225,7 @@ describe('Chief looks back', () => {
     // And not longer.
     kept = []
     isOff.add('laptop')
-    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: LOOK, began: new Date(Date.now() - 8 * 86_400_000).toISOString(), looked: 0, machines: {} }))
+    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: PASS, began: new Date(Date.now() - 8 * 86_400_000).toISOString(), looked: 0, machines: {} }))
     open()
     await isDone()
     expect(found()).toEqual(numbers(40, 1).filter((n) => n % 3))
@@ -253,50 +253,58 @@ describe('what counts once', () => {
 
 describe('of more than one Chief of theirs', () => {
   it('the next one goes on where another stopped', async () => {
-    // The oldest of each computer that took none of the options: 21 of the laptop, 22 of the other.
-    kept = numbers(40, 21).map((n) => ({ ...decided(typed(n)), on: 'bbbbbbbb', ...(n < 25 && { call: null }) }))
+    kept = numbers(40, 21).map((n) => ({ ...decided(typed(n)), on: 'bbbbbbbb' }))
     open()
     await isDone()
     expect(seen).toEqual(numbers(20, 1))
     expect(found()).toEqual(numbers(40, 1))
   })
-  it('and looks at all of it where the other was of before: that one kept none in a way of their own', async () => {
-    kept = numbers(40, 21).filter((n) => n % 2).map((n) => ({ ...decided(typed(n)), on: 'bbbbbbbb' }))
-    open()
-    await isDone()
-    expect(seen).toEqual(numbers(40, 1).filter((n) => n <= 20 || n % 2 === 0))
-    expect(found()).toEqual(numbers(40, 1))
-  })
 })
 
-it('takes back what an older way of reading brought in, and is done anew', async () => {
-  const older = typed(12), byHand = { ...decided(typed(50)), id: 'p001' }
-  kept = [{ ...decided(older), id: pastId(older, PASS - 1) }, { ...decided(typed(13)), id: 'p0123456789' }, byHand]
-  writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: PASS - 1, looked: 3, machines: { desk: 'all', laptop: 'all' }, isOver: true }))
-  open()
-  await isDone()
-  expect(tookBack).toEqual([pastId(older, PASS - 1), 'p0123456789'])
-  expect(found()).toEqual([50, ...numbers(40, 1)])
-  expect(logs[0]).toBe('[chief] past: 2 of an older pass are taken back')
-})
-it('looks at all of it once more where less made a decision when it did, and what is there stays, each once', async () => {
-  kept = numbers(40, 1).filter((n) => n % 4 === 0).map((n) => decided(typed(n)))
-  writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: 2, began: new Date().toISOString(), looked: 40, machines: { desk: 'all', laptop: 'all' }, isAll: true }))
-  reads = (answer) => (numberOf(answer) % 4 === 1 ? { ...decided(answer), call: null } : 'settles nothing')
+/** The id that an older way of reading gave it. */
+const older = (id: string, pass: string): string => `${pass}${id.split('-')[1]!}`
+it('takes back what an older way of reading brought in, and looks at all of it anew, once', async () => {
+  const ids = [older(pastId(typed(12)), 'p2-'), older(pastId(typed(13)), 'p')]
+  kept = [{ ...decided(typed(12)), id: ids[0]! }, { ...decided(typed(13)), id: ids[1]! }, { ...decided(typed(50)), id: 'p001' }]
+  writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: '2.1', began: at(0), looked: 3, machines: { desk: 'all', laptop: 'all' }, isAll: true }))
   open()
   expect(past!.isOver()).toBe(false)
   await isDone()
-  expect(seen).toEqual(numbers(40, 1).filter((n) => n % 4))
-  expect([tookBack, found()]).toEqual([[], numbers(40, 1).filter((n) => n % 4 < 2)])
-  expect(new Set(kept.map(({ id }) => id)).size).toBe(kept.length)
-  expect(JSON.parse(readFileSync(join(folder, 'past.json'), 'utf8'))).toMatchObject({ pass: LOOK, isAll: true })
-  // And that is the last time.
+  expect(tookBack).toEqual(ids)
+  expect(found()).toEqual([50, ...numbers(40, 1)])
+  expect(logs[0]).toBe('[chief] past: 2 of an older pass are taken back')
+  expect(JSON.parse(readFileSync(join(folder, 'past.json'), 'utf8'))).toMatchObject({ pass: PASS, isAll: true })
   await past!.close()
   const before = seen.length
   open()
   expect(past!.isOver()).toBe(true)
   await past!.close()
   expect(seen).toHaveLength(before)
+})
+
+it('takes them back one by one: what else Chief does has its turn in between, and one that is stopped on the way loses none', async () => {
+  kept = numbers(30, 1).map((n) => ({ ...decided(typed(n)), id: older(pastId(typed(n)), 'p2-') }))
+  // One of them was typed since Chief is there.
+  kept[0] = { ...kept[0]!, message: 4 }
+  writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: '2.1', began: at(0), looked: 3, machines: { desk: 'all', laptop: 'all' }, isAll: true, typed: { s30: 4 }, from: at(0) }))
+  isOff = new Set(['desk', 'laptop'])
+  open()
+  let turns = 0
+  while (tookBack.length < 20) { turns++; await new Promise((go) => setImmediate(go)) }
+  expect(turns).toBeGreaterThan(15)
+  await past!.close()
+  expect(tookBack.length).toBeLessThan(30)
+  expect(JSON.parse(readFileSync(join(folder, 'past.json'), 'utf8')).typed, 'all that was typed is read once more').toEqual({})
+  open()
+  await vi.waitFor(() => { expect(new Set(tookBack).size).toBe(30) })
+  expect(tookBack).toHaveLength(30)
+})
+it('goes back from where what they type is read since, where that is earlier than the first that it saw itself', async () => {
+  writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: '2.1', began: at(0), looked: 3, machines: { desk: 'all', laptop: 'all' }, isAll: true, typed: {}, from: at(30) }))
+  own = [{ ...decided(typed(35)), id: 'd1-aaa' }]
+  open()
+  await isDone()
+  expect(seen).toEqual(numbers(29, 1))
 })
 it('does not find again what they had Chief forget', async () => {
   forgot = { w: at(30) }
@@ -319,7 +327,7 @@ describe('and goes on, with what they type to their agents', () => {
     vi.useFakeTimers({ now: clock, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     shelf = []
     clock = Date.now()
-    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: LOOK, began: new Date(clock).toISOString(), looked: 40, machines: { desk: 'all', laptop: 'all' }, isAll: true }))
+    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: PASS, began: new Date(clock).toISOString(), looked: 40, machines: { desk: 'all', laptop: 'all' }, isAll: true }))
     // An agent's name is no number here.
     reads = decided
   })
@@ -346,7 +354,7 @@ describe('and goes on, with what they type to their agents', () => {
     await pass(2 * MIN)
     // The first had nothing of an agent's before it.
     expect(answers).toEqual([{ agent: site.id, machine: site.machine, project: 'garden', at: expect.any(String), said: asks.text, began: 'Draw the gate.', talk: [expect.objectContaining({ from: 'person', text: 'Draw the gate.' }), { from: 'agent', message: asks.n, at: asks.at, text: asks.text }], words: 'One, please.' }])
-    expect(kept).toMatchObject([{ agent: site.id, message: asks.n, call: 0, id: typedId(answers[0]!) }])
+    expect(kept).toMatchObject([{ agent: site.id, message: asks.n, call: 0, id: pastId(answers[0]!) }])
     expect(logs).toEqual(['[chief] past: 1 answers of today looked at, 1 kept'])
     expect([told, past!.isOver()]).toEqual([1, true])
   })
@@ -381,19 +389,36 @@ describe('and goes on, with what they type to their agents', () => {
     await pass(6 * MIN)
     expect([seen.length, kept]).toEqual([1, []])
   })
-  it('what was read as an answer to the last message alone is taken back, and all of it read once more, once', async () => {
+  it('what was read live in this way stays as an older look back is done anew, and is not read again', async () => {
+    const site = live.add('Site')
+    await starts()
+    says(site); types(site, 'One.')
+    await pass(6 * MIN)
+    const { typed: marks, from } = file(), its = kept[0]!, old = typed(3)
+    await past!.close()
+    shelf = [old]
+    kept = [its, { ...decided(old), id: older(pastId(old), 'p2-') }]
+    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: '2.1', began: from, looked: 1, machines: { desk: 'all', laptop: 'all' }, isAll: true, typed: marks, from }))
+    await starts()
+    await pass(MIN)
+    expect([tookBack, kept.map(({ id }) => id).sort(), words()]).toEqual([[older(pastId(old), 'p2-')], [its.id, pastId(old)].sort(), ['One.', old.words]])
+    expect(file()).toMatchObject({ typed: marks, from })
+  })
+  it.each(['p2-', 't2-'])('what was read live in an older way (%s) is taken back, and all of it read once more, once', async (pass2) => {
     const site = live.add('Site')
     says(site); types(site, 'One.')
+    says(site); types(site, 'Two.')
     await starts()
     await pass(6 * MIN)
-    const right = kept[0]!
-    kept = [{ ...right, id: pastId({ agent: site.id, at: right.called! }) }]
+    const [first, second] = kept as [Decision, Decision], id = older(first.id, pass2)
+    kept = [{ ...first, id }, second]
     await again()
     await pass(MIN)
-    expect([tookBack, kept.map(({ id }) => id), seen.length]).toEqual([[pastId({ agent: site.id, at: right.called! })], [right.id], 2])
+    // The second was read in this way already.
+    expect([tookBack, kept.map((one) => one.id).sort(), words()]).toEqual([[id], [first.id, second.id].sort(), ['One.', 'Two.', 'One.']])
     await again()
     await pass(MIN)
-    expect([tookBack.length, seen.length]).toEqual([1, 2])
+    expect([tookBack.length, seen.length]).toEqual([1, 3])
   })
   it('also of who types all day long, and none twice', async () => {
     const site = live.add('Site')
@@ -514,7 +539,7 @@ describe('and goes on, with what they type to their agents', () => {
     const day = async (word: string): Promise<void> => { says(site, `${word}: one way or two?`); types(site, `One ${word}.`); clock += 24 * HOUR; vi.setSystemTime(clock) }
     await day('before')
     // Chief came then.
-    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: LOOK, began: new Date(clock + HOUR).toISOString(), looked: 40, machines: { desk: 'all', laptop: 'all' }, isAll: true }))
+    writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: PASS, began: new Date(clock + HOUR).toISOString(), looked: 40, machines: { desk: 'all', laptop: 'all' }, isAll: true }))
     own = [{ ...decided(typed(1)), id: 'd1-aaa', imported: undefined, agent: 'other', message: 9, t: new Date(clock).toISOString() } as unknown as Decision]
     for (const word of ['first', 'second', 'third']) await day(word)
     await starts()
@@ -538,7 +563,7 @@ describe('and goes on, with what they type to their agents', () => {
     own = [{ ...decided(typed(1)), id: 'd1-aaa', imported: undefined, agent: 'other', message: 9, t: at(0) } as unknown as Decision]
     // The other had come to the third.
     const third = (await live.read(site.id, { by: 'person' }))[2]!
-    kept = [{ ...decided(typed(1)), id: typedId({ agent: site.id, at: third.at }), agent: site.id, message: 5, called: third.at }]
+    kept = [{ ...decided(typed(1)), id: pastId({ agent: site.id, at: third.at }), agent: site.id, message: 5, called: third.at }]
     await starts()
     expect(words()).toEqual(['One 2.', 'One 4.'])
     // And a restart begins no anew: the newest that was kept is its own now.
@@ -590,19 +615,43 @@ describe('and goes on, with what they type to their agents', () => {
     expect([tries[4], tries[5], tries[6], tries[7], tries[10], tries[15], tries[25]]).toEqual([1, 3, 4, 5, 6, 7, 8])
     expect(logs.filter((line) => line.includes('unreachable'))).toHaveLength(1)
   })
-  it('never beside the look back: it waits until that is through', async () => {
+  it('goes in between while it looks back, once what is under way is done, and never are more than two read at once', async () => {
     rmSync(join(folder, 'past.json'))
-    shelf = numbers(6, 1).map((n) => typed(n))
+    shelf = numbers(40, 1).map((n) => typed(n))
     isHeld = true
-    const site = live.add('Site')
+    const site = live.add('Site'), one = async (): Promise<void> => { under[0]!.go(); await pass(10_000) }
     await starts()
+    await one()
     says(site); types(site, 'One, now.')
-    await pass(20 * MIN)
+    await pass(4 * MIN)
+    await one()
     expect(words()).not.toContain('One, now.')
+    await pass(2 * MIN)
+    // What is under way goes first, and nothing new of the look back.
+    const before = words().length
+    for (let n = 0; n < AT_ONCE - 1; n++) { await one(); expect(words()).toHaveLength(before) }
+    await one()
+    expect([words().slice(before), under.length]).toEqual([['One, now.'], 1])
+    await one()
+    expect([under.length, past!.isOver(), kept.some((its) => its.words === 'One, now.')]).toEqual([AT_ONCE, false, true])
     isHeld = false
-    for (const one of [...under]) one.go()
+    for (const its of [...under]) its.go()
     await pass(MIN)
-    expect(words().at(-1)).toBe('One, now.')
+    expect([past!.isOver(), most, kept.length, new Set(kept.map(({ id }) => id)).size]).toEqual([true, AT_ONCE, 41, 41])
+    expect(seen).toHaveLength(41)
+  })
+  it('and where the model gives no answer to that, the look back goes on', async () => {
+    rmSync(join(folder, 'past.json'))
+    shelf = numbers(40, 1).map((n) => typed(n))
+    const site = live.add('Site')
+    let fails = 1
+    reads = (answer) => (answer.words === 'One, now.' && fails-- > 0 ? new LookFailed('unreachable') : decided(answer))
+    says(site); types(site, 'One, now.')
+    clock += HOUR; vi.setSystemTime(clock)
+    own = [{ ...decided(typed(1)), id: 'd1-aaa', imported: undefined, agent: 'other', message: 9, t: at(45) } as unknown as Decision]
+    await starts()
+    await pass(MIN)
+    expect([past!.isOver(), kept.length, kept.some((its) => its.words === 'One, now.')]).toEqual([true, 41, true])
   })
   it('nothing runs while nobody types', async () => {
     const site = live.add('Site')
