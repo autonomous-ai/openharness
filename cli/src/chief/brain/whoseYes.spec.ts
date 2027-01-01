@@ -313,6 +313,12 @@ describe('what changes the order that has just gone', () => {
     takes = undefined; await say('No.')
     expect([went().length, isOpen(decisions.get(d.id)!)]).toEqual([1, true])
   })
+  it('what Mill is answered has nothing of the order for Oven beneath it', async () => {
+    const d = await order(); takes = () => OWN
+    await say('Only the small clay one for Mill, please.'); if (isOpen(decisions.get(d.id)!)) await say('Yes.')
+    const its = devices.sends.filter(({ agentId }) => agentId === mill.id).map(({ text }) => text)
+    expect([its.length, its.join().includes('Oven')]).toEqual([1, false])
+  })
   it('nor what Mill would delete', async () => {
     const d = add({ topic: 'Old photos', spoken: 'Old photos: shall I delete the first ten?', options: ['Yes, delete them', 'No, keep them'] }, mill); await read(d)
     model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: 'Bake two loaves.', words: talk.turn()!.heard }); await say('Tell Oven to bake two loaves.')

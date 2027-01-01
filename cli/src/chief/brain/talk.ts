@@ -75,7 +75,7 @@ import { openStandsOn } from './talk/stands.js'
 import { openSays, type Unsent } from './talk/says.js'
 import { openAsksBack } from './talk/asksBack.js'
 import { openByList } from './talk/byList.js'
-import { openAnswers } from './talk/answer.js'
+import { openAnswers, sinceOwn } from './talk/answer.js'
 import { openByCode } from './talk/byCode.js'
 import { openByModel } from './talk/byModel.js'
 import { openStanding } from './talk/standing.js'
@@ -1153,7 +1153,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (!isGuess) isSaid(turn, { ms, from: last?.step })
     // Their words, or the rest of them, to a question: each is read once.
     if (reads) turn.reading = (d) => talk.readingOf(turn, d)
-    turn.sinceAsked = (d) => talk.since(turn, d)
+    turn.sinceAsked = (d) => sinceOwn(talk.since(turn, d), d.agent)
     turn.onUnread = (d, goes, reading, to) => {
       if (turn.spoken || turn.asking) return
       turn.code.push(`a second reader takes their words for ${readingSaid(reading, d.options)}: nothing is sent, and they are asked`)
