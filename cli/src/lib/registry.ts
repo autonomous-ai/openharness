@@ -52,7 +52,7 @@ import { copilotTranscriptPath } from '../engines/copilot/contract.js'
 import { OPENCLAW_KEY } from '../engines/openclaw/contract.js'
 import { bootChanged, currentBootId } from './bootId.js'
 import { AtomicWriteUnconfirmed, atomicWriteJson, readPrivateStateFile, secureStateDirectory } from './secureState.js'
-import { REGISTRY_WRITE_DEADLINE_MS, RegistryPersistenceUnavailable, RegistryWriteQueue, prepareRegistryImage, privateRegistryDirectory, readPrivateRegistryFile, registryFileLock, type RegistryWriteDeadline } from './registryPersistence.js'
+import { REGISTRY_WRITE_DEADLINE_MS, RegistryPersistenceUnavailable, RegistryWriteQueue, prepareRegistryImage, privateRegistryDirectory, readPrivateRegistryFile, registryFileLock, registryFileNow, type RegistryWriteDeadline } from './registryPersistence.js'
 import { mergeTerminalRuntimes, primaryRuntime, processIdentityKey, processIdentityOf, sameProcessIdentity, terminalPlacementKey, terminalRouteKey } from './terminalRuntime.js'
 import type { HookTerminalHint, ProcessIdentity, TerminalRuntimeRef } from './terminalTypes.js'
 import { externalReservations, externalResumePending, externalResumeIds, parseExternalResume, type ExternalResumeIntent } from './externalResume.js'
@@ -3705,7 +3705,8 @@ class Registry {
     mutationAgentId = externalAgentId ?? bindingCommit?.agentId): Promise<string | undefined> {
     // Discovery batches observations, but a recovered binding must be durable before interpretation
     // resumes. Commit a complete batch now; an incomplete batch remains held and retries next pass.
-    if (this.transactionDepth > 0 && !exiting && !bindingCommit?.allowTransaction) {
+    const mayWrite = () => this.transactionDepth === 0 || exiting || bindingCommit?.allowTransaction === true
+    if (!mayWrite()) {
       if (strict) throw new RegistryTransactionOpen()
       this.savePending = true
       return
@@ -3724,10 +3725,11 @@ class Registry {
     try {
       deadline.check()
       const asked = this.savesAsked
-      const currentRows = new Map(this.list().map((entry) => {
+      const copyRows = () => new Map(this.list().map((entry) => {
         const row = structuredClone(persistedRow(entry)) as unknown as Record<string, unknown>
         return [entry.agentId, row] as const
       }))
+      const currentRows = copyRows()
       // Preserve authority now; unchanged observations never need to serialize it.
       const beforeOwners = new Map(strict ? this.list().map(row => [row.agentId, {
         ...currentRows.get(row.agentId), evidenceRevision: row.evidenceRevision,
@@ -3750,13 +3752,15 @@ class Registry {
       let unconfirmed = this.unconfirmedBinding
       let confirming = !!unconfirmed && !!bindingCommit && unconfirmed.agentId === bindingCommit.agentId && unconfirmed.intent === intent
         && [...unconfirmed.affected].every(id => beforeCommit.get(id) === unconfirmed!.before.get(id))
-      if (bindingCommit) {
-        if (bindingCommit.candidate) currentRows.set(bindingCommit.agentId, structuredClone(persistedRow(bindingCommit.candidate)) as unknown as Record<string, unknown>)
-        else currentRows.delete(bindingCommit.agentId)
-        for (const displaced of bindingCommit.displaced ?? []) {
-          if (displaced.candidate) currentRows.set(displaced.agentId, structuredClone(persistedRow(displaced.candidate)) as unknown as Record<string, unknown>)
-          else currentRows.delete(displaced.agentId)
+      const ownChanges = bindingCommit ? [bindingCommit, ...bindingCommit.displaced ?? []] : []
+      const applyOwnChanges = (rows: Map<string, Record<string, unknown>>) => {
+        for (const own of ownChanges) {
+          if (own.candidate) rows.set(own.agentId, structuredClone(persistedRow(own.candidate)) as unknown as Record<string, unknown>)
+          else rows.delete(own.agentId)
         }
+      }
+      if (bindingCommit) {
+        applyOwnChanges(currentRows)
         if (bindingCommit.resumed) for (const [id, row] of currentRows) {
           if (row.previousAgentId !== bindingCommit.agentId) continue
           const { previousAgentId: _previous, ...resumed } = row
@@ -3787,6 +3791,7 @@ class Registry {
         return
       }
       await registryFileLock(env.ADAPTER_DATA_DIR, deadline, async checkOwner => {
+        const readFrom = registryFileNow(FILE)
         const latestValues: unknown[] = await (async () => {
           const contents = await readPrivateRegistryFile(FILE).catch(error => {
             if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
@@ -3939,42 +3944,73 @@ class Registry {
             }
           }
         }
-        const merged = [...mergedForSave(latest, currentRows, this.persistedBaseline, capturedIntents, snapshotFingerprint, identities).values()]
-        const rows = validatedRows(merged)
-        if (!rows) throw new Error('registry transaction would violate global identity invariants')
-        // Exact prepared objects may survive the fresh live rebase unchanged; their normalized rows
-        // are still private. Changed/live-derived objects must be parsed again after refresh.
-        const preparedRows = new Map<object, RegisteredSession>()
-        const serialized = rows.map(row => {
-          const saved = persistedRow(row)
-          preparedRows.set(saved, row)
-          return saved
-        })
-        const contents = JSON.stringify(serialized, null, 2)
-        const prepared = await prepareRegistryImage(FILE, contents, deadline)
+        /** The image of [merged] over the live rows [before], or null when those rows cannot all be held at once. */
+        const imageOf = (merged: Map<string, Record<string, unknown>>, before: Map<string, string>) => {
+          const rows = validatedRows([...merged.values()])
+          // Exact prepared objects may survive the fresh live rebase unchanged; their normalized rows
+          // are still private. Changed/live-derived objects must be parsed again after refresh.
+          const preparedRows = new Map<object, RegisteredSession>()
+          const serialized = rows?.map(row => {
+            const saved = persistedRow(row)
+            preparedRows.set(saved, row)
+            return saved
+          })
+          return serialized && { serialized, preparedRows, before, contents: JSON.stringify(serialized, null, 2) }
+        }
+        let image = imageOf(mergedForSave(latest, currentRows, this.persistedBaseline, capturedIntents, snapshotFingerprint, identities), beforeCommit)
+        if (!image) throw new Error('registry transaction would violate global identity invariants')
+        // A row this write removes stays removed. Its owner is verified before each rename, so what changed on it meanwhile
+        // (an attach finishing late set the engine's version) was said of a row now gone; rebased as a newer live change, it
+        // brought the row back, and the Stop that wrote the removal failed (e2e/enginehomes.e2e.ts).
+        const removed = new Set(ownChanges.filter(row => !row.candidate).map(row => row.agentId))
+        const rebase = ({ serialized, before }: NonNullable<typeof image>, live: Map<string, Record<string, unknown>>) => {
+          const committed = new Map(serialized.map(row => [row.agentId, row as unknown as Record<string, unknown>]))
+          const liveRows = new Map([...live].filter(([id]) => !removed.has(id)))
+          const remainingIntents = new Map([...this.intended].filter(([id, intent]) => capturedIntents.get(id) !== intent))
+          return mergedForSave(committed, liveRows, before, remainingIntents)
+        }
+        /** [held] with what changed in the live rows since, by the first image's rules: null while a pass is open that this
+         *  write may not write in, or has left rows no one image can hold. Merged, half a batch would look whole. */
+        const newest = (held: NonNullable<typeof image>) => {
+          if (!mayWrite()) return null
+          const live = copyRows(), own = new Map(live)
+          applyOwnChanges(own)
+          return validatedRows([...own.values()])
+            && imageOf(rebase(held, live), new Map([...live].map(([id, row]) => [id, rowFingerprint(row)])))
+        }
+        const prepared = await prepareRegistryImage(FILE, image.contents, deadline)
         let rebased: RegisteredSession[]
         try {
-          await bindingCommit?.refresh?.()
-          deadline.check()
-          checkOwner()
-          if (strict) this.verifyPreparedOwners(beforeOwners, currentRows, changed, mutationAgentId)
-          bindingCommit?.verify()
-          // This rebase and installation never yield; only the earlier preparation needs deep copies.
-          // A row this write removes stays removed. Its owner was verified just above, so what changed on it meanwhile (an
-          // attach finishing late set the engine's version) was said of a row now gone; rebased as a newer live change, it
-          // brought the row back, and the Stop that wrote the removal failed (e2e/enginehomes.e2e.ts).
-          const removed = new Set([...bindingCommit ? [bindingCommit] : [], ...bindingCommit?.displaced ?? []]
-            .filter(row => !row.candidate).map(row => row.agentId))
-          const liveRows = new Map(this.list().filter(row => !removed.has(row.agentId))
-            .map(row => [row.agentId, persistedRow(row) as unknown as Record<string, unknown>]))
-          const committed = new Map(serialized.map(row => [row.agentId, row as unknown as Record<string, unknown>]))
-          const remainingIntents = new Map([...this.intended].filter(([id, intent]) => capturedIntents.get(id) !== intent))
-          rebased = [...mergedForSave(committed, liveRows, beforeCommit, remainingIntents).values()].map(value => {
-            const row = preparedRows.get(value) ?? strictPersistedRow(value)
-            if (!row) throw new IdentityReadUnavailable('a live registry observation changed to an invalid row')
-            return row
-          })
-          prepared.publish()
+          // Windows can hold the file for a moment. The wait for it leaves every check here stale, so each try makes them
+          // all again, and nothing is awaited between them and the rename, nor between it and the installation below.
+          for (let again = false; ; again = true) {
+            if (again) {
+              await prepared.pause()
+              const next = newest(image)
+              if (next) {
+                await prepared.rewrite(next.contents)
+                image = next
+              }
+            }
+            await bindingCommit?.refresh?.()
+            deadline.check()
+            checkOwner()
+            // The lock does not stop a writer that takes none: the image was merged from the record read, never another.
+            if (again && registryFileNow(FILE) !== readFrom) {
+              throw new RegistryOwnershipChanged('the durable owner changed while its write was being prepared')
+            }
+            if (strict) this.verifyPreparedOwners(beforeOwners, currentRows, changed, mutationAgentId)
+            bindingCommit?.verify()
+            // This rebase and installation never yield; only the earlier preparation needs deep copies.
+            const { preparedRows } = image
+            rebased = [...rebase(image, new Map(this.list()
+              .map(row => [row.agentId, persistedRow(row) as unknown as Record<string, unknown>]))).values()].map(value => {
+              const row = preparedRows.get(value) ?? strictPersistedRow(value)
+              if (!row) throw new IdentityReadUnavailable('a live registry observation changed to an invalid row')
+              return row
+            })
+            if (prepared.publish()) break
+          }
         }
         catch (error) {
           if ((bindingCommit || unconfirmed) && error instanceof AtomicWriteUnconfirmed) {
@@ -3984,16 +4020,16 @@ class Registry {
               if (original) prior.set(id, original as Record<string, unknown>)
               else prior.delete(id)
             }
-            const image = new Map(serialized.map(row => [rowId(row), row]))
-            const affected = new Set([...new Set([...prior.keys(), ...image.keys()])].filter(id =>
+            const renamed = new Map(image.serialized.map(row => [rowId(row), row]))
+            const affected = new Set([...new Set([...prior.keys(), ...renamed.keys()])].filter(id =>
               (prior.has(id) ? rowFingerprint(prior.get(id)) : undefined)
-                !== (image.has(id) ? rowFingerprint(image.get(id)) : undefined)))
+                !== (renamed.has(id) ? rowFingerprint(renamed.get(id)) : undefined)))
             this.unconfirmedBinding = {
               // Own the actual serialized values, never nested objects a later
               // controller or caller can mutate through its live row/input.
-              image: JSON.parse(JSON.stringify(serialized)), prior: JSON.parse(JSON.stringify([...prior.values()])),
+              image: JSON.parse(JSON.stringify(image.serialized)), prior: JSON.parse(JSON.stringify([...prior.values()])),
               agentId: bindingCommit?.agentId ?? unconfirmed!.agentId, intent: intent ?? null,
-              before: beforeCommit, affected,
+              before: image.before, affected,
             }
           }
           await prepared.discard()
@@ -4001,7 +4037,7 @@ class Registry {
         }
         this.unconfirmedBinding = null
         this.savesLanded = asked
-        this.persistedContents = contents
+        this.persistedContents = image.contents
         for (const [id, intent] of capturedIntents) if (this.intended.get(id) === intent) this.intended.delete(id)
 
         // External refresh keeps controller references. Registration replaces its target only now:
@@ -4036,8 +4072,8 @@ class Registry {
           entered.push(entry.engine)
         }
         committedOwner = bindingCommit ? ownershipIdentity(this.byAgent(bindingCommit.agentId)) : undefined
-        this.persistedBaseline = new Map(serialized.map((row) => [rowId(row), rowFingerprint(row)]))
-        if (rebased.length !== serialized.length || rebased.some(row => this.persistedBaseline.get(row.agentId) !== rowFingerprint(persistedRow(row)))) void this.save()
+        this.persistedBaseline = new Map(image.serialized.map((row) => [rowId(row), rowFingerprint(row)]))
+        if (rebased.length !== image.serialized.length || rebased.some(row => this.persistedBaseline.get(row.agentId) !== rowFingerprint(persistedRow(row)))) void this.save()
       })
     } catch (err) {
       if (strict) throw persistenceFailure(err)
@@ -4076,36 +4112,49 @@ class Registry {
 
   private async persistNames(deadline: RegistryWriteDeadline, intent?: { key: string; value: string; verify: () => void }): Promise<void> {
     try {
-      const revision = this.namesRevision
-      const names = Object.fromEntries(NAME_OVERRIDES)
-      if (intent) names[intent.key] = intent.value
-      const deleted = new Set(this.deletedNames)
+      const asked = this.namesRevision
+      // A deletion admitted while this rename was being written is later intent: no image, nor the names here, may bring
+      // the name back before that queued deletion runs.
+      const deletedSince = () => !!intent && this.namesRevision !== asked && this.deletedNames.has(intent.key)
       await privateRegistryDirectory(env.ADAPTER_DATA_DIR)
       deadline.check()
-      let existing: Record<string, string> = {}
-      let contents: string | undefined
-      try {
-        contents = await readPrivateRegistryFile(NAMES_FILE, 1024 * 1024)
-        const obj = JSON.parse(contents) as Record<string, unknown>
-        existing = Object.fromEntries(Object.entries(obj).filter(([, value]) => typeof value === 'string')) as Record<string, string>
-      } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
-      deadline.check()
-      // Equal bytes can still be an unconfirmed rename. Only a clean observation may omit publication.
-      if (!intent && !this.namesUnsaved && deleted.size === 0 && revision === this.namesRevision
-        && contents === JSON.stringify(names, null, 2)) return
-      for (const id of deleted) delete existing[id]
-      const prepared = await prepareRegistryImage(NAMES_FILE, JSON.stringify({ ...existing, ...names }, null, 2), deadline)
-      try { intent?.verify(); prepared.publish() }
-      catch (error) { await prepared.discard(); throw error }
-      // A deletion admitted while this image waited is later intent. Installing the
-      // older rename must not resurrect its name before that queued deletion runs.
-      if (intent && (revision === this.namesRevision || !this.deletedNames.has(intent.key))) {
-        NAME_OVERRIDES.set(intent.key, intent.value)
-        if (revision === this.namesRevision) this.deletedNames.delete(intent.key)
+      // Read each time: the names have no lock, so another process may have saved its own since.
+      const read = async () => {
+        let existing: Array<[string, unknown]> = []
+        let onDisk: string | undefined
+        try {
+          onDisk = await readPrivateRegistryFile(NAMES_FILE, 1024 * 1024)
+          existing = Object.entries(JSON.parse(onDisk) as Record<string, unknown>).filter(([, value]) => typeof value === 'string')
+        } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+        deadline.check()
+        const deleted = new Set(this.deletedNames)
+        const names = Object.fromEntries([...existing.filter(([id]) => !deleted.has(id)), ...NAME_OVERRIDES,
+          ...intent && !deletedSince() ? [[intent.key, intent.value]] : []])
+        return { onDisk, deleted, revision: this.namesRevision, contents: JSON.stringify(names, null, 2) }
       }
-      if (revision === this.namesRevision) {
+      let image = await read()
+      // Equal bytes can still be an unconfirmed rename. Only a clean observation may omit publication.
+      if (!intent && !this.namesUnsaved && image.deleted.size === 0
+        && image.onDisk === JSON.stringify(Object.fromEntries(NAME_OVERRIDES), null, 2)) return
+      const prepared = await prepareRegistryImage(NAMES_FILE, image.contents, deadline)
+      try {
+        intent?.verify()
+        // Windows holds the file for a moment: the wait leaves the image and the intent's check stale.
+        while (!prepared.publish()) {
+          await prepared.pause()
+          image = await read()
+          await prepared.rewrite(image.contents)
+          intent?.verify()
+        }
+      }
+      catch (error) { await prepared.discard(); throw error }
+      if (intent && !deletedSince()) {
+        NAME_OVERRIDES.set(intent.key, intent.value)
+        if (image.revision === this.namesRevision) this.deletedNames.delete(intent.key)
+      }
+      if (image.revision === this.namesRevision) {
         this.namesUnsaved = false
-        for (const id of deleted) this.deletedNames.delete(id)
+        for (const id of image.deleted) this.deletedNames.delete(id)
       }
     } catch (error) { this.namesUnsaved = true; throw persistenceFailure(error, true) }
   }
