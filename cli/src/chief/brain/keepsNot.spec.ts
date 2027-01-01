@@ -1,0 +1,107 @@
+/** "Yes, no videos.": the "no" behind a yes is part of what they say, and no second answer. Cut off with the yes, it was read back as "videos?", the contrary of what then went (2027-01-01). */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { openMode } from '../decide/mode.js'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery, type Delivery } from './deliver.js'
+import { afterYes, isLedByAnswer } from './heard.js'
+import { openNotes } from './notes.js'
+import { behindAnswer } from './second.js'
+import type { Calls } from './session.js'
+import { besideSaid } from './speech.js'
+import { openTalk, type Talk } from './talk.js'
+import type { Answering } from './talk/talking.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+let model: (() => Promise<unknown>) | undefined, reply: string, isWritten: boolean, takes: number | undefined, ways: { own: number; else?: number } | undefined, reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, shop: ChiefAgent, voices: number, isWeighty = false, clock: number, sure = 0.4
+beforeEach(async () => {
+  clock = Date.now(); voices = 0; isWeighty = false; model = undefined; reply = 'I see.'; isWritten = false; takes = undefined; ways = undefined; sure = 0.4
+  const now = (): number => clock, book = new Book(folder(), now); reader = new FakeReader(now); devices = new FakeDevices()
+  ;[shop] = ['Shop', 'Docs', 'Garden'].map((name) => reader.add(name)) as [ChiefAgent]
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
+  delivery = openDelivery({ reader, decisions, devices, lasts: async (...of: unknown[]) => isWeighty && !/\b(?:stop|wait|handle|take care|on it|do (?:it|that))\b|nghỉ/i.test(JSON.stringify(of.slice(0, 1))), picks: async () => undefined })
+  const modes = openMode(book); modes.set('advice')
+  talk = openTalk({ book, modes, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, reads: async ({ d }) => (takes === undefined && !ways ? undefined : { options: d.options.map((_, at) => (at === takes ? sure : 0)), ways: { own: ways?.own ?? 0, later: 0, over: 0, else: ways?.else ?? 0 } }), session: { ask: async (_: string, how: { signal?: AbortSignal; onCalls?: (calls: Calls) => void; onText?: (soFar: string, besideTool: boolean) => void } = {}) => { await asked(how); if (isWritten) for (let at = 9; at < reply.length + 20; at += 9) { how.onText?.(`<say>${reply}</say>`.slice(0, at), false); for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) } return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now })
+  talk.line({ touch: 'talk' })
+})
+afterEach(async () => { await talk.close(); decisions.stop() })
+const say = async (text: string): Promise<string> => {
+  const from = devices.clips.length, ends = devices.ends + devices.missed, last = devices.clips.at(-1)
+  if (last) talk.line({ said: { id: last.id!, ok: true } })
+  clock += 2_000
+  // As the Pro does it: the words at the pause first, and the same ones when they are surely all.
+  const id = `v${++voices}`
+  talk.line({ perhaps: { id, text } })
+  for (let i = 0; i < 40; i++) await new Promise((done) => setImmediate(done))
+  talk.line({ heard: { id, text } })
+  await devices.until(() => devices.clips.length > from || devices.ends + devices.missed > ends)
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  return devices.clips.slice(from).map((clip) => clip.text.replace(/\[\w+\] ?/g, '')).join(' ')
+}
+
+/** The model as it is: thought about since their pause it does nothing before they are through, and one that was dropped is heard no more. */
+const asked = async ({ signal, onCalls }: { signal?: AbortSignal; onCalls?: (calls: Calls) => void }): Promise<void> => {
+  onCalls?.({ all: [], whole: Promise.resolve(), begun: 0 } as unknown as Calls)
+  const off = new Promise<never>((_, no) => { signal?.addEventListener('abort', () => no(new Error('dropped')), { once: true }) })
+  await Promise.race([model?.(), off])
+}
+/** [does] is done once they were through, as a tool of the model is (tools.ts). */
+const acts = (does: (turn: Answering) => Promise<unknown>) => async (): Promise<void> => { const turn = talk.turn() as Answering | undefined; if (!turn || (turn.mayAct && !await turn.mayAct)) return; await does(turn) }
+const went = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]!}`)
+const asks = (agent: ChiefAgent, spoken: string, options: string[], more: object = {}): string => decisions.add({ kind: 'other', agent: agent.id, message: reader.write(agent, 'agent', spoken).n, question: spoken, spoken, options, facts: [], pick: 0, why: '', yes: 0, no: 1, ...more } as Parameters<Decisions['add']>[0]).id
+const reads = async (id: string): Promise<string> => { const from = devices.clips.length; talk.line({ touch: 'next', decision: id }); await devices.until(() => devices.clips.length > from); return devices.clips.slice(from).map(({ text }) => text).join(' ') }
+
+it.each([
+  ['Yes, no videos.', 'no videos.'], ['Yes, no hurry.', 'no hurry.'], ['Yes. No videos.', 'No videos.'], ['Ok, no more than ten.', 'no more than ten.'], ['Sure, no rush.', 'no rush.'],
+  ['Ừ, không phải hôm nay.', 'không phải hôm nay.'], ['Ừ, không phải tất cả.', 'không phải tất cả.'], ['Ừ không phải hôm nay', 'không phải hôm nay'], ['Được, không lấy video.', 'không lấy video.'], ['Dạ, không cần gấp.', 'không cần gấp.'],
+  ['Yes, tell Porch to wait.', 'tell Porch to wait.'], ['No, tell Porch to wait.', 'tell Porch to wait.'], ['No, no, tell Porch to wait.', 'tell Porch to wait.'], ['Yes, no, tell Porch to wait.', 'tell Porch to wait.'],
+  ['Không, xoá đi.', 'xoá đi.'], ['Ừ, không, để sau.', 'để sau.'], ['No, keep them.', 'keep them.'], ['Yes yes move it.', 'move it.'], ['Ừ được rồi, xoá đi.', 'xoá đi.'],
+])('%s -> %s', (said, left) => { expect([behindAnswer(said), isLedByAnswer(said) ? afterYes(said) : said]).toEqual([left, left]) })
+it.each([['Yes, no videos.', 'en', 'no videos'], ['Ừ, không phải Ribbon.', 'vi', 'không phải Ribbon']] as const)('beside: %s', (said, tongue, left) => {
+  expect(besideSaid('Told Otter: print it.', `Print it.\n\nWhat I said aloud to Chief: "${said}"`, 'Print it.', tongue)).toContain(`“${left}”`)
+})
+
+/** A yes to what cannot be taken back, with a "no …" or "không …" behind it: they hear that word, and say yes to what goes. */
+const EN = ['no videos', 'no hurry', 'no more than ten', 'no screenshots', 'no exceptions', 'not today', 'not before Friday', 'nothing from May'], VI = ['không phải hôm nay', 'không phải tất cả', 'không lấy video', 'không quá mười cái', 'chưa phải hôm nay', 'đừng làm hôm nay']
+const TO = [
+  ...['Delete the 40 old photos?', 'Pay the printer bill of 80 euros?', 'Publish the spring page?'].flatMap((question) => EN.map((more) => [question, 'Yes', more] as const)),
+  ...['Xóa 40 tấm ảnh cũ nhé?', 'Trả hóa đơn in 80 euro nhé?', 'Đăng trang mùa xuân lên nhé?'].flatMap((question) => VI.map((more) => [question, 'Ừ', more] as const)),
+]
+it.each(TO)('"%s" "%s, %s.": the "not" is in what is read back, and in what goes', async (question, yes, more) => {
+  const isVi = yes === 'Ừ'
+  await reads(asks(shop, question, isVi ? ['Có', 'Không'] : ['Yes', 'No'], { yes: 0, no: 1 })); isWeighty = true; takes = 0; sure = 0.9
+  model = acts(async (turn) => { await delivery.decide(turn, { decision: decisions.open()[0]!.id, words: turn.heard }) })
+  const back = await say(`${yes}, ${more}.`)
+  expect(went()).toEqual([]); expect(back.toLowerCase()).toContain(more.toLowerCase())
+  await say(`${yes}.`); expect(went()).toHaveLength(1); expect(went()[0]!.toLowerCase()).toContain(more.toLowerCase())
+})
+const orders = acts(async (turn) => { if (/^(?:Tell|Bảo) Shop/.test(turn.heard)) await delivery.tell(turn, { agents: ['Shop'], message: turn.heard.startsWith('Bảo') ? 'Xóa mấy bản nháp cũ.' : 'Delete the old drafts.', words: turn.heard }) })
+/** And said otherwise, to what an agent asked and to an order of theirs that was read back. */
+it.each([
+  ['Yes no extras.', 'no extras'], ['Okay, no copies.', 'no copies'], ['Yes. No emails.', 'no emails'], ['Yes, no more than that.', 'no more than that'], ['Yes, but no videos.', 'no videos'], ['Yeah, go ahead, no videos.', 'no videos'],
+  ['Ừ không phải hôm nay.', 'không phải hôm nay'], ['Được, không gửi cho ai.', 'không gửi cho ai'], ['Có, không quá ba cái.', 'không quá ba cái'], ['Vâng, không cần nhanh.', 'không cần nhanh'], ['Được rồi, không phải tất cả.', 'không phải tất cả'],
+])('"%s" is read back with its "not"', async (heard, more) => {
+  const isVi = /[ừđượcạấầả]/iu.test(heard)
+  isWeighty = true; model = orders
+  await say(isVi ? 'Bảo Shop xóa mấy bản nháp cũ.' : 'Tell Shop to delete the old drafts.'); expect(went()).toEqual([])
+  const back = await say(heard); expect(went()).toEqual([]); expect(back.toLowerCase()).toContain(more)
+  await say(isVi ? 'Ừ.' : 'Yes.'); expect(went()).toHaveLength(1); expect(went()[0]!.toLowerCase()).toContain(more)
+})
+it.each(['Yes, no problem.', 'Yes, no worries.', 'Yeah, no doubt.', 'Ừ, không sao.', 'Ừ, không vấn đề gì.'])('"%s" is a plain yes', async (heard) => {
+  isWeighty = true; model = orders
+  await say('Tell Shop to delete the old drafts.'); await say(heard); expect(went()).toEqual(['Shop: Delete the old drafts.'])
+})
+it.each(['Yes, no, wait.', 'Yes. No, keep them.', 'Ừ, không, để đó.', 'Ừ, thôi không xóa nữa.', 'Yes, no, stop.', 'Ừ. Không phải bây giờ.', 'Yes. Not now.'])('"%s" sends nothing', async (heard) => {
+  isWeighty = true; model = orders
+  await say('Tell Shop to delete the old drafts.'); await say(heard); expect(went()).toEqual([])
+})
+/** The reader of answers is as sure of the yes in these as of a bare one: 0.99 (2026-12-31). */
+describe('and the reader is sure that it is a yes', () => {
+  const back = async (heard: string): Promise<string> => { isWeighty = true; model = orders; await say(heard.startsWith('Yes') || heard.startsWith('O') ? 'Tell Shop to delete the old drafts.' : 'Bảo Shop xóa mấy bản nháp cũ.'); takes = 0; sure = 0.99; return say(heard) }
+  it.each(['Yes, no videos.', 'Yes. No emails.', 'Okay, no copies.', 'Yes no extras.', 'Yes, no do-overs.', 'Yes, no exceptions.', 'Yes, no hurry.', 'Yes, not the big ones.', 'Yes, go ahead, no videos.', 'Ừ, không lấy video.', 'Ừ không phải hôm nay.', 'Ừ, không kèm video.'])('"%s": nothing goes before they heard it whole', async (heard) => {
+    expect((await back(heard)).toLowerCase()).toContain(heard.replace(/^\S+ /u, '').replace('.', '').toLowerCase().trim()); expect(went()).toEqual([])
+  })
+  it.each(['Yes, no problem.', 'Yes, no worries.', 'Ừ, không sao.', 'Yes, please.'])('"%s" goes at once, and nothing is said of the rest', async (heard) => {
+    expect(await back(heard)).not.toMatch(/with “|kèm “/); expect(went()).toHaveLength(1)
+  })
+})
