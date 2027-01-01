@@ -11,7 +11,7 @@ import { redact } from '../listen/redact.js'
 import type { ModelAccess } from '../types.js'
 import { usedUntil } from '../usedUp.js'
 import type { Heard } from '../shared/ownModel.js'
-import { type Away, BESIDE_MS } from './away.js'
+import { type Away, BACK_MS, BESIDE_MS } from './away.js'
 
 /** Where the model is, and the key that is good now. [refused]: one that no longer is. [isTheirs]: a model the person chose ("Your own model",
  *  model.ts), which gives no odds and is told no key of an agent's. */
@@ -284,26 +284,30 @@ export async function chancesOf({ system, text, access, words, timeoutMs, signal
 /** Ours judges worse than the first. Of 212 made-up messages that nobody wanted it held 63 to be right, and 2 when it was this sure, with 109 of 116 right ones still; of its 19 wrong
  *  readings of an answer 1 is left (2026-12-31). */
 const SURE = 0.95
-/** The first answer to come: of [access], or of the one in its place, asked after [besideMs] or as soon as the first fails. */
+/** The first answer to come: of [access], or of the one in its place, asked after [besideMs] or as soon as the first fails, and at once where that one is away. */
 async function eitherOf<T>(ask: (at: LookAccess, over: AbortSignal) => Promise<T>, access: LookAccess, { away, ...its }: NonNullable<LookAccess['instead']>, until: AbortSignal, besideMs: number): Promise<T> {
   const second = { ...access, ...its }, isUnread = (error: unknown): boolean => error instanceof LookFailed && error.kind === 'unreadable'
-  if (away.is()) return await ask(second, until)
   // A key that has to be fetched is no silence of the server.
   await whileAsked(access.key(), until)
-  const nth = away.asked(), stop = new AbortController(), over = AbortSignal.any([until, stop.signal])
-  let timer: NodeJS.Timeout | undefined, isKnown = false
-  const first = ask(access, over).then((found) => { isKnown = true; away.answered(); return found }, (error: unknown) => {
+  const isAway = away.is(), nth = away.asked(), stop = new AbortController(), over = AbortSignal.any([until, stop.signal])
+  // One that is away is asked to its own end, whoever answers: by its word it is back.
+  const own = isAway ? AbortSignal.timeout(BACK_MS) : over, answered = isAway ? away.back : away.answered
+  let timer: NodeJS.Timeout | undefined, isKnown = false, isThere = false
+  const first = ask(access, own).then((found) => { isKnown = true; answered(); return found }, (error: unknown) => {
     // Stopped is neither, and what could not be read was an answer.
-    if (!over.aborted) { isKnown = true; if (isUnread(error)) away.answered(); else away.failed() }
+    if (!own.aborted) { isKnown = true; if (isUnread(error)) answered(); else away.failed() }
+    // The other one was reached: what fails here is that server, and not the line.
+    if (isThere) sawLine()
     throw error
   })
-  const beside = new Promise<void>((go, not) => { timer = setTimeout(go, besideMs); first.catch((error: unknown) => (isUnread(error) ? not(error) : go())) }).then(() => { over.throwIfAborted(); return ask(second, over) })
+  const beside = new Promise<void>((go, not) => { timer = setTimeout(go, isAway ? 0 : besideMs); first.catch((error: unknown) => (isUnread(error) ? not(error) : go())) }).then(() => { over.throwIfAborted(); return ask(second, over) })
+    .then((found) => { isThere = true; return found }, (error: unknown) => { isThere = error instanceof LookFailed; throw error })
   try {
-    return await Promise.any([first, beside])
-  } catch (error) { throw (error as AggregateError).errors[0] } finally {
+    return await Promise.any([isAway ? whileAsked(first, until) : first, beside])
+  } catch (error) { throw (error as AggregateError).errors[isAway ? 1 : 0] } finally {
     clearTimeout(timer)
     // Ours came first, or both had their time and said nothing.
-    if (!isKnown && (!until.aborted || isTimeUp(until))) away.silent(nth)
+    if (!isAway && !isKnown && (!until.aborted || isTimeUp(until))) away.silent(nth)
     stop.abort()
   }
 }
