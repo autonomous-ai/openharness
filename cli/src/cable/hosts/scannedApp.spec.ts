@@ -407,11 +407,10 @@ describe('scannedApps on Windows', () => {
   it.each<[DialOtherApp, string[]]>([
     ['terminal_unnamed', ['pwsh.exe', 'explorer.exe']],
     ['terminal_unnamed', ['cmd.exe', 'Explorer.EXE']],
-    ['terminal_unnamed', ['node.exe', 'cmd.exe', 'pwsh.exe', 'explorer.exe']],
+    ['terminal_unnamed', ['cmd.exe', 'pwsh.exe', 'explorer.exe']],
     ['terminal_unnamed', ['bash.exe', 'pwsh.exe', 'explorer.exe']],
     ['windows_terminal', ['pwsh.exe', 'WindowsTerminal.exe', 'explorer.exe']],
     ['alacritty', ['pwsh.exe', 'alacritty.exe', 'explorer.exe']],
-    ['windsurf', ['pwsh.exe', 'Windsurf.exe', 'Windsurf.exe', 'explorer.exe']],
     ...['idea', 'pycharm', 'webstorm', 'phpstorm', 'goland', 'clion', 'rider', 'rubymine', 'datagrip', 'rustrover']
       .map((ide): [DialOtherApp, string[]] => ['jetbrains', ['powershell.exe', `${ide}64.exe`, 'explorer.exe']]),
   ])('hands back %s for the program that started its shell: %j', async (name, parents) => {
@@ -422,8 +421,13 @@ describe('scannedApps on Windows', () => {
     ['another program started it, Explorer further up', ['made-up.exe', 'explorer.exe']],
     ['another program started its shell, Explorer further up', ['cmd.exe', 'made-up.exe', 'explorer.exe']],
     ['a Node program started it, Explorer above', ['node.exe', 'explorer.exe']],
+    // npm's Codex looks the same: image names cannot tell the two apart.
+    ['a Node program in a shell Explorer started ran it', ['node.exe', 'pwsh.exe', 'explorer.exe']],
+    ['a Node program ran it through cmd', ['cmd.exe', 'node.exe', 'cmd.exe', 'explorer.exe']],
+    ['another agent ran it with no shell', ['claude.exe', 'pwsh.exe', 'explorer.exe']],
+    ['another agent ran it through cmd', ['cmd.exe', 'claude.exe', 'pwsh.exe', 'explorer.exe']],
     ['Explorer started it, with no shell', ['explorer.exe']],
-    ['an editor started it, with no shell', ['Windsurf.exe', 'explorer.exe']],
+    ['an IDE started it, with no shell', ['idea64.exe', 'explorer.exe']],
     ['another agent ran it from its shell tool', ['bash.exe', 'claude.exe', 'pwsh.exe', 'explorer.exe']],
     ['its shell\'s parent is gone', ['pwsh.exe']],
     ['a service started its shell', ['cmd.exe', 'svchost.exe']],

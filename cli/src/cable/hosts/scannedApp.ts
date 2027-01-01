@@ -380,13 +380,13 @@ function windowsAppOf(executable: string): string | undefined {
 /** What the program that started a Windows agent's shell says for the counts of the Other page, by its image name
  *  (windowsName). Explorer starts a shell from the Start menu, Win+R or a shortcut, and its parents are the same whether
  *  Windows Terminal, as the default terminal, or the old console window then shows it; neither sets a variable the hook
- *  could send (microsoft/terminal#13006): a terminal that names no app. Windsurf's name is from Scoop's manifest, the
- *  JetBrains IDEs' from their command-line help, RustRover's from Scoop's: none seen on a Windows computer. */
+ *  could send (microsoft/terminal#13006): a terminal that names no app. Windows Terminal and Alacritty are named by the
+ *  hook but where an editor's inherited variable ends its lookup first. The JetBrains IDEs' names are from their
+ *  command-line help, RustRover's from Scoop's manifest: none seen on a Windows computer. */
 const WINDOWS_OTHERS: Readonly<Record<string, DialOtherApp>> = {
   explorer: 'terminal_unnamed',
   windowsterminal: 'windows_terminal',
   alacritty: 'alacritty',
-  windsurf: 'windsurf',
   idea64: 'jetbrains',
   pycharm64: 'jetbrains',
   webstorm64: 'jetbrains',
@@ -399,12 +399,13 @@ const WINDOWS_OTHERS: Readonly<Record<string, DialOtherApp>> = {
   rustrover64: 'jetbrains',
 }
 
-/** The name WINDOWS_OTHERS gives [maker] (windowsPtyMaker), only where it started a shell: one that started the agent
- *  itself, or through Node, may be a program running it, in no terminal. */
+/** The name WINDOWS_OTHERS gives [maker] (windowsPtyMaker), only where shells alone are between it and the agent: a Node
+ *  program or another agent there may run this one in no terminal. So npm's Codex and a shim of the agent's own name,
+ *  which look the same, have no name either. */
 function windowsOther(pid: number, maker: number, table: ReadonlyMap<number, WindowsProcess>): DialOtherApp | undefined {
   const chain = parentChain(pid, table)
-  const started = windowsName(chain[chain.findIndex((p) => p.pid === maker) - 1].executable)
-  if (started !== WINDOWS_SCRIPT_SHELL && !WINDOWS_SHELLS.has(started)) return undefined
+  const between = chain.slice(1, chain.findIndex((p) => p.pid === maker)).map((p) => windowsName(p.executable))
+  if (!between.length || !between.every((name) => name === WINDOWS_SCRIPT_SHELL || WINDOWS_SHELLS.has(name))) return undefined
   const name = windowsName(table.get(maker)!.executable)
   return Object.hasOwn(WINDOWS_OTHERS, name) ? WINDOWS_OTHERS[name] : undefined
 }
