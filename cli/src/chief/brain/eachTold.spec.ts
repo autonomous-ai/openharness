@@ -72,9 +72,32 @@ describe('what cannot be taken back, for two at once', () => {
     await say('Yes.')
     expect(went().map((one) => one.replace(/(?:Write|Draw)/, 'Publish'))).toEqual(BOTH)
   })
-  it('"Garden to …, and Bakery the menu": the model lets it lie, and nobody gets all of it', async () => {
-    writes = [[['Garden,Bakery', 'Publish the trail map and the muffin menu.']]]; await say('Tell Garden to publish the trail map, and Bakery the muffin menu.'); await say('Yes.')
-    expect(went()).toEqual([])
+  it('"Garden to …, and Bakery the menu": the model lets it lie, and they are asked with what there is', async () => {
+    writes = [[['Garden,Bakery', 'Publish the trail map and the muffin menu.']]]
+    expect([await say('Tell Garden to publish the trail map, and Bakery the muffin menu.'), went()]).toEqual([ASKED, []])
+    await say('Yes.')
+    expect(went()).toEqual(BOTH)
+  })
+  const KEEPS = 'Ask Garden and Bakery to delete their drafts, but Garden should keep the trail map.'
+  it.each<[string, string, Tell[]]>([
+    ['as they said it', KEEPS, [['Garden,Bakery', KEEPS]]], ['without that part', KEEPS, [['Garden,Bakery', 'Delete the drafts.']]], ['one of them alone, and without it', KEEPS, [['Garden', 'Delete the drafts.'], ['Bakery', 'Delete the drafts.']]],
+    ['as they said it, in two sentences', 'Garden and Bakery can delete their drafts. Garden should keep the trail map.', [['Garden,Bakery', 'Garden and Bakery can delete their drafts. Garden should keep the trail map.']]],
+  ])('one keeps a part, and the model writes it %s: it is read back once with that, and one yes sends just that', async (_, heard, tells) => {
+    writes = [tells]
+    expect([await say(heard), went()]).toEqual([expect.stringMatching(/^Should I ask Garden to delete their drafts, but keep the trail map, and Bakery to delete the(?:ir)? drafts\?$/), []])
+    await say('Yes.')
+    expect(went()).toEqual([expect.stringMatching(/^Bakery: Delete the(?:ir)? drafts\.$/), 'Garden: Delete their drafts, but keep the trail map.'])
+  })
+  it('and in everyday things nothing of it is lost either', async () => {
+    writes = [[['Garden', 'Print the lists.'], ['Bakery', 'Print the lists.']]]
+    const said = await say('Ask Garden and Bakery to print their lists, but Garden only the seed list.'); await say('Yes.')
+    expect([said, went().filter((one) => one.startsWith('Garden') && !one.includes('seed'))]).toEqual([expect.stringMatching(/seed list/), []])
+  })
+  it('the model writes of one of them alone: the other is in the same question', async () => {
+    writes = [[EACH[0]!]]
+    expect([await say(TWO), went()]).toEqual([ASKED, []])
+    await say('Yes.')
+    expect(went()).toEqual(BOTH)
   })
   it('one of them runs no more as they say yes: the other has its own alone, and they hear of both', async () => {
     writes = [EACH]; await say(TWO)

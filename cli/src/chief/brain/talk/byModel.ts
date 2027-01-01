@@ -1,5 +1,5 @@
 /** What only the model can answer, held to what was done: nothing of it is said that code did not see happen. */
-import { eachIn, joined, splitFor } from '../eachOwn.js'
+import { eachAsked, eachIn, joined } from '../eachOwn.js'
 import { isUntold } from '../speech.js'
 import { lastingOf } from '../lasting.js'
 import { isAllTold, isUnnamed, whichThingSaid } from '../thatOne.js'
@@ -193,6 +193,8 @@ export function openByModel(talk: Talking): ByModel {
       const are = await Promise.all(missed.map(({ name, heard: words }) => talk.orders?.({ agents: [name], heard: words, isBeside: true }, signal).catch(() => undefined)))
       return missed.filter((_, n) => are[n])
     }
+    /** What is for those of several that were not told yet. */
+    const owes = (): Array<{ agents: string[]; words: string }> => (turn.owesEach && !turn.seconds ? eachAsked(talk.reader.agents(), heard, talk.nameOf)?.each ?? [] : []).filter((one) => !one.agents.some((id) => turn.sent.some(({ agent }) => agent === id)))
     onceTheirs(() => {
       // Said as soon as it is known, when that was all they said: what the model would add is only that it was sent.
       turn.onSent = (words, missed = []) => {
@@ -207,7 +209,7 @@ export function openByModel(talk: Talking): ByModel {
         if (isQuestion(other) || isForChief(other)) turn.left = other
         else turn.left ??= asksWith()
         // "Yes, and tell Shelf to wait": what became of all of it is said as the last of it is done.
-        if ((turn.calls && turn.calls.begun < turn.calls.all.length) || turn.judged?.size) return
+        if ((turn.calls && turn.calls.begun < turn.calls.all.length) || turn.judged?.size || owes().length) return
         code.push('what became of it is said at once')
         if (missed.length && !turn.left) wantsMissed = findMissed(missed)
         // What the model would add is only that it was sent.
@@ -808,14 +810,20 @@ export function openByModel(talk: Talking): ByModel {
     /** Nothing carried it, or it was refused: they hear so, and are asked for just that order. False: whom it is for is not plain, or they were asked for it already.
      *  [answer]: to what they asked in the same breath. */
     const asksOrder = async (answer = ''): Promise<boolean> => {
+      // One of several has got its own, and the model lets the other lie.
+      const left = turn.spoken || turn.mayBeCall ? [] : owes(), words_ = left.length > 1 ? joined(talk.reader.agents(), left, talk.nameOf) : left[0]?.words
+      if (did() && words_ !== undefined) {
+        code.push('one of several has not got what is for it: they are asked for that')
+        const agents = left.flatMap((one) => one.agents)
+        await talk.askSecond(turn, { key: keyOf(agents, words_), agents, words: words_ })
+        return true
+      }
       if (did() || turn.spoken || turn.mayBeCall) return false
       // Each has its own: all of it had been offered for the first alone.
-      const some = eachIn(talk.reader.agents(), heard), each = some && some !== 'unsure' ? splitFor(talk.reader.agents(), heard, [...new Set(some.each.flatMap(({ agents }) => agents))]) : undefined
-      const words = each ? joined(talk.reader.agents(), each.map((one) => ({ agents: one.agents, words: one.message })), talk.nameOf) : undefined
-      if (each && words !== undefined) {
+      const some = eachIn(talk.reader.agents(), heard), each = eachAsked(talk.reader.agents(), heard, talk.nameOf)
+      if (each) {
         code.push('each was told something of its own, and nothing went: they are asked for all of it')
-        const agents = each.flatMap((one) => one.agents)
-        await talk.askSecond(turn, { key: keyOf(agents, words), agents, words })
+        await talk.askSecond(turn, { key: keyOf(each.agents, each.words), agents: each.agents, words: each.words })
         return true
       }
       if (some || (!told_.length && !isToAsk)) return false

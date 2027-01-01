@@ -156,6 +156,8 @@ export interface Turn {
   over?: Pick<AbortController, 'signal'>
   /** These get nothing in this turn: they called that off before it went, or it went already. */
   notTo?: string[]
+  /** One of several was not told, as what the model wrote for it was not its own: nothing is through before that one has its order, or they are asked. */
+  owesEach?: true
   /** Their words name nobody, and may change what [agents] have just got: given to another by the model, nothing goes and they are asked whether it is for those. */
   behind?: { agents: readonly string[]; asks: () => void }
   /** What of theirs is being judged, an answer with no words, and neither goes yet nor is refused: the clock of their answer waits for that a little (says.ts). */
@@ -1376,6 +1378,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (!isAlone(turn)) void settledIn(turn, to.map(({ id }) => id), { message: orderIn(message) })
     },
     tell: (turn, input) => judging(turn, input, async (isJudged) => {
+      // What is judged is known by this, whatever its words become below.
+      const judgedAs = input
       // Copied wrongly, all that they just said counts.
       const quoted = theirs(turn, input.words), said = !quoted.ok && quoted.isUnsaid ? theirs(turn, turn!.heard) : quoted
       if (!said.ok) return said
@@ -1404,6 +1408,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const each = splitFor(reader.agents(), input.message, whose), apart = isAgreed || each ? undefined : isAnothersToo(reader.agents(), { heard, asked: earlier ?? questionsIn(before) }, whose, input.message)
       if (each) return await eachAlone(turn!, input, whose, each, isJudged)
       if (apart === 'unsure' || (each === null && whose.length > 1 && !apart)) return no(`Nobody can tell which of that is for whom: "${heard}". Nothing was sent. Ask in one short question who is to do what, with their names.`)
+      if (apart) said.turn.owesEach = true
       if (apart) return no(`Each of them has an order of its own: ${apart.each.map(({ agents, words }) => `${agents.map((id) => names.get(id) ?? id).join(' and ')}: "${words}"`).join('; ')}. Nothing was sent. Call tell once for each order now, with that one alone, as a whole sentence, and nothing of what is for another.`)
       // "Tell Shop to take the lighthouse." is Shop's own question answered, also where the model tells it on.
       const [one] = [...to, ...resting], chosen = said.turn.isOffered || !one || to.length + resting.length > 1 ? [] : decisions.open().filter((d) => d.agent === one.id && !isIdea(d) && !isUntold(d) && takesOne(d.options, heard, one.name) !== undefined)
@@ -1468,7 +1473,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         // "For Shop, or for Docs?": whom they named, or are talking of, and whom it was to go to.
         const { named } = namesIn(reader.agents(), names_), its = named.length ? named : said.turn.matter?.() ?? []
         // "Actually, Docs it is.": Docs is being told, and Shop was to be told in the same breath that it is not. Whom they named has got it, so there is nothing to ask.
-        const others = [...said.turn.judged?.values() ?? []].filter((one) => one !== input).flatMap(({ agents }) => agents.flatMap((one) => { const found = findAgent(reader.agents(), one); return found.ok ? found.agent.id : [] }))
+        const others = [...said.turn.judged?.values() ?? []].filter((one) => one !== judgedAs).flatMap(({ agents }) => agents.flatMap((one) => { const found = findAgent(reader.agents(), one); return found.ok ? found.agent.id : [] }))
         const hasIt = named.length > 0 && named.every((id) => others.includes(id) || said.turn.sent.some(({ agent, ok }) => ok && agent === id))
         if (!hasIt) said.turn.onWhich?.(input.message, { agents: [...new Set([...its, ...wrong])], n: 1 })
         return no(NOT_TO_THEM(heard, wrong.map((id) => names.get(id) ?? id)))
