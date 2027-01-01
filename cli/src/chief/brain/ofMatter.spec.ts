@@ -251,6 +251,19 @@ describe('a question that Chief told of in its own words, while they talk of it,
     expect(asks[from]).toContain(`They were just asked ${d.id}`)
     expect(said).not.toContain('Vậy là')
   })
+  it.each(['The second one.', 'The other one then.', 'The first.'])('"%s" is none of it by itself, where two things were told', async (words) => {
+    const d = await alone()
+    await say(WHAT, '[calm] The close-up or the wide view for the postcard, and glossy or matte for the paper.')
+    const from = asks.length; await say(words, '[curious] Which one?')
+    expect(asks.slice(from).join()).not.toContain(`They were just asked ${d.id}`)
+    expect(devices.sends).toEqual([])
+  })
+  it('"The other one then." is of it behind the one that Chief would take', async () => {
+    const d = await alone()
+    await say(WHAT, TOLD); await say('Which one would you take?')
+    const from = asks.length; await say('The other one then.', '[calm] The wide view it is.')
+    expect(asks.slice(from).join()).toContain(`They were just asked ${d.id}`)
+  })
   it('"Okay, I will wait." settles nothing, though to wait is one of the two', async () => {
     asked(garden, 'Print the map now, or wait for the new one?', ['Print it now', 'Wait for the new one'], 'Print the map now, or wait for the new one?', 'harbor map'); talk.changed(); await pass(500)
     expect(await say('I need a second to think.', '[calm] Okay, then I wait.')).toBe('Then I wait.')
