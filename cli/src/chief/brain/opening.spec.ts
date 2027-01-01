@@ -1148,8 +1148,10 @@ describe('as they come back', () => {
     [1, ['Docs', 'Site'], { tongue: 'vi' }, 'Về rồi à! Docs và Site đều làm xong rồi. Shop hỏi về Phone prices. Nghe luôn không?'],
     [1, ['Docs', 'Site', 'Mail'], {}, 'Welcome back. Three tasks are done. Shop has a question about phone prices. Want to hear it?'],
     [1, ['Docs', 'Site', 'Mail'], { tongue: 'vi' }, 'Về rồi à! Xong ba việc rồi. Shop hỏi về Phone prices. Nghe luôn không?'],
-    [2, ['Docs'], {}, 'Welcome back. Docs is done. Shop has a question about phone prices, and one more thing waits. Want to hear it?'],
-    [3, [], { tongue: 'vi' }, 'Về rồi à! Shop hỏi về Phone prices, và còn hai việc nữa. Nghe luôn không?'],
+    [2, [], {}, "Welcome back. Two things need your attention. First up, Shop's question about phone prices."],
+    [2, [], { isAgain: true }, "Welcome back. Two things still need your attention. First up, Shop's question about phone prices."],
+    [2, [], { broken: ['Mail'] }, "Welcome back. Mail stopped because of an error. Two things need your attention. First up, Shop's question about phone prices."],
+    [3, [], { tongue: 'vi' }, 'Về rồi à! Có ba việc cần quyết. Trước hết, Shop hỏi về Phone prices.'],
     [1, [], {}, 'Welcome back. Shop has a question about phone prices. Want to hear it?'],
     [1, [], { times: 1 }, 'There you are. Shop has a question about phone prices. Want to hear it?'],
     [0, ['Docs'], {}, 'Welcome back. Docs is done.'],
@@ -1177,15 +1179,15 @@ describe('the words it begins with', () => {
     expect(openingSaid(rows, { times: 0, tongue: 'vi', isAgain: true })).toBe('Nhãn vẫn đang chờ trả lời. Nghe câu hỏi nhé?')
   })
   it.each([
-    ['Site', 'en', true, "Site's still waiting for an answer. Want to hear the question again?"], ['Docs', 'en', true, 'Docs is still waiting for an answer. Want to hear the question again?'], ['Site', 'vi', true, 'Site vẫn đang chờ trả lời. Nghe lại câu hỏi nhé?'],
-    ['Site', 'en', false, "Site's still waiting for an answer. Want to hear the question?"], ['Site', 'vi', false, 'Site vẫn đang chờ trả lời. Nghe câu hỏi nhé?'],
+    ['Site', 'en', true, "Site's still waiting. Want to hear the question again?"], ['Docs', 'en', true, 'Docs is still waiting. Want to hear the question again?'], ['Site', 'vi', true, 'Site vẫn đang chờ trả lời. Nghe lại câu hỏi nhé?'],
+    ['Site', 'en', false, "Site's still waiting. Want to hear the question?"], ['Site', 'vi', false, 'Site vẫn đang chờ trả lời. Nghe câu hỏi nhé?'],
   ] as const)('one question that comes back says who waits, and "again" where they have heard it (%s, %s, %s)', (agent, tongue, isHeard, words) => {
     for (const times of [0, 1]) expect(openingSaid([{ id: 'a', topic: 'the beta', agent }], { times, tongue, isAgain: true, isHeard })).toBe(words)
   })
   // The same line came each time (2026-12-31).
   it('and is not said twice running: every other time in other words', () => {
     for (const [tongue, isHeard, first, other] of [
-      ['en', true, "Site's still waiting for an answer. Want to hear the question again?", 'Site still needs your answer. Want to hear it again?'], ['en', false, "Site's still waiting for an answer. Want to hear the question?", 'Site still needs your answer. Want to hear the question?'],
+      ['en', true, "Site's still waiting. Want to hear the question again?", 'Site still needs your answer. Want to hear it again?'], ['en', false, "Site's still waiting. Want to hear the question?", 'Site still needs your answer. Want to hear the question?'],
       ['vi', true, 'Site vẫn đang chờ trả lời. Nghe lại câu hỏi nhé?', 'Site vẫn đang chờ. Nghe lại câu hỏi nhé?'], ['vi', false, 'Site vẫn đang chờ trả lời. Nghe câu hỏi nhé?', 'Site vẫn đang chờ. Nghe câu hỏi nhé?'],
     ] as const) {
       const said: string[] = []
@@ -1201,8 +1203,8 @@ describe('the words it begins with', () => {
     for (const times of [0, 1, 2]) {
       expect(openingSaid(other, { times, tongue: 'en' })).toBe('Shop has a question for you. Want to hear it?')
       expect(openingSaid([{ ...other[0]!, topic: 'Phone prices', question: 'Shall I change the phone prices?' }], { times, tongue: 'vi' })).toBe('Shop có câu hỏi. Nghe luôn không?')
-      expect(openingSaid(more, { times, tongue: 'en' })).toBe('Two things need your attention. First, Shop has a question.')
-      expect(openingSaid(more, { times, tongue: 'en', isAgain: true })).toMatch(/two things.*Shop's question first/i)
+      expect(openingSaid(more, { times, tongue: 'en' })).toBe("Two things need your attention. First up, Shop's question.")
+      expect(openingSaid(more, { times, tongue: 'en', isAgain: true })).toBe("Two things still need your attention. First up, Shop's question.")
     }
     expect(openingSaid(other, { times: 0, isBack: true, tongue: 'en', done: ['Docs'] })).toBe('Welcome back. Docs is done. Shop has a question for you. Want to hear it?')
     expect(openingSaid([{ ...other[0]!, isTold: true }], { times: 0, tongue: 'en' })).toBe('Shop has something for you. Want to hear it?')
@@ -1214,15 +1216,15 @@ describe('the words it begins with', () => {
     expect([due(other, 'en', at, true), due(other, 'vi', at), due(other, 'vi', at, true)]).toEqual(['Shop still needs your answer by 6 pm.', 'Shop cần câu trả lời về Giá điện thoại trước 6 giờ tối.', 'Shop vẫn cần câu trả lời về Giá điện thoại trước 6 giờ tối.'])
     expect(newsAndSaid('Docs is done.', other, { tongue: 'en' })).toBe('Docs is done. And Shop has a question for you. Got a minute?')
     expect(openingSaid(one, { times: 0, tongue: 'en' })).toBe('a has a question about phone prices. Got a minute?')
-    expect(openingSaid(three, { times: 0, tongue: 'en' })).toBe('Three things need your attention. First, a asks about phone prices.')
+    expect(openingSaid(three, { times: 0, tongue: 'en' })).toBe("Three things need your attention. First up, a's question about phone prices.")
     expect(openingSaid(one, { times: 0, tongue: 'vi' })).toBe('a hỏi về Phone prices. Nghe luôn không?')
     expect(openingSaid(three, { times: 0, tongue: 'vi' })).toBe('Có ba việc cần quyết. Trước hết, a hỏi về Phone prices.')
-    expect(openingSaid([{ ...one[0]!, isTold: true }, two[1]!], { times: 0, tongue: 'en' })).toBe('Two things need your attention. First, a has news about phone prices.')
+    expect(openingSaid([{ ...one[0]!, isTold: true }, two[1]!], { times: 0, tongue: 'en' })).toBe("Two things need your attention. First up, a's news about phone prices.")
     for (const tongue of ['en', 'vi'] as const) for (const all of [one, three]) for (const isBack of [false, true]) for (let times = 0; times < 6; times++) {
       const said = openingSaid(all, { times, isBack, tongue })
       expect(said.length, said).toBeLessThanOrEqual(isBack ? 100 : 80)
       if (isBack) expect(said).not.toBe(openingSaid(all, { times: times + 1, isBack, tongue }))
-      expect(said).toMatch(isBack || all === one ? /\?$/ : /first|trước hết/i)
+      expect(said).toMatch(all === one ? /\?$/ : /First up|Trước hết/)
     }
   })
 

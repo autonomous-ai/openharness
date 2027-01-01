@@ -101,7 +101,7 @@ it.each(['is Otter done yet', 'what is Otter doing', 'did Otter finish the crate
   says = ['Nobody has said whether Otter is done.']
   expect(await say(heard)).toContain('Four of the six crates are painted')
 })
-it('of two that Chief came for the second still comes where the first had to wait', async () => {
+it('of two that Chief came for the second waits for their asking where they had been at something else, and is not lost', async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
   try {
     await talk.close()
@@ -124,7 +124,8 @@ it('of two that Chief came for the second still comes where the first had to wai
     expect(await heard('how did the market go')).not.toContain('?')
     says = ['Good.']
     expect(await heard('good, thanks')).toContain('Tie the ribbon on the small box, or the tall one?')
-    expect(await heard('the small one')).toContain('Buy the brass lamp, or the glass one?')
+    expect(await heard('the small one')).not.toContain('lamp')
+    expect(await heard('What else?')).toContain('uy the brass lamp, or the glass one?')
   } finally { vi.useRealTimers() }
 })
 it.each([
@@ -899,7 +900,7 @@ describe('a yes or a no alone behind something small they had asked is never met
       expect(wentNow().filter((one) => !/May/.test(one))).toEqual([])
     })
     // The judge has them for somebody else's, by -5 (605fa9699f, 4 of 4): Chief was silent, and the next "Yes." sent without them.
-    it.each(['My wife wants to keep the first two.', 'My wife would like to keep the last one.', 'I want to keep the first two.'])('"%s" right behind a read-back is for Chief, whatever the judge says, and a yes never goes without it', async (words) => {
+    it.each(['My wife wants to keep the first two.', 'My wife would like to keep the last one.', 'I want to keep the first two.', 'Yes, my wife wants to keep the letters.', 'The letters should stay.', 'Ừ, vợ anh muốn giữ mấy lá thư.'])('"%s" right behind a read-back is for Chief, whatever the judge says, and a yes never goes without it', async (words) => {
       for (const first of ['Yes.', 'Yes, but only the ones from May.']) {
         await asked({ ...DRAFTS, topic: `Old drafts ${first}` }); odds = 7
         expect(await then(first)).toMatch(/\?$/)
@@ -907,10 +908,10 @@ describe('a yes or a no alone behind something small they had asked is never met
         expect(await then(words)).not.toBe(''); odds = 7
         expect(wentNow().slice(length)).toEqual([])
         await then('Yes.'); await then('Yes.')
-        expect(wentNow().slice(length).filter((one) => !/first two|last one/.test(one))).toEqual([])
+        expect(wentNow().slice(length).filter((one) => !/first two|last one|letters|lá thư/.test(one))).toEqual([])
       }
     })
-    it.each(['My wife took the last one.', 'They moved the desk over there.', 'Anna, keep the first two.', 'Did you lock the back door?'])('"%s" there is still for somebody else, and the judge is heard', async (words) => {
+    it.each(['My wife took the last one.', 'They moved the desk over there.', "I'll leave the door open.", 'My wife took the letters.', 'Nobody wants to keep the cat.', 'Anna, keep the first two.', 'Did you lock the back door?'])('"%s" there is still for somebody else, and the judge is heard', async (words) => {
       await asked(DRAFTS); odds = 7
       await then('Yes, but only the ones from May.'); odds = -5
       expect([await then(words), wentNow()]).toEqual(['', []])

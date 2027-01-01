@@ -798,6 +798,18 @@ describe('an order to the one that asks, to take one of its options', () => {
     model = acts(async (turn) => { if (how === 'tells it') await delivery.tell(turn, { agents: ['Shop'], message: words, words: turn.heard }); if (how === 'decides') await delivery.decide(turn, { decision: decisions.open()[0]!.id, words: turn.heard }) })
     await say(words); expect(went()).toEqual([`Shop: ${options[0]}`])
   })
+  it.each(['tells it', 'decides', 'is late', 'is not asked, as the reader has it'] as const)('and where it is weighed for the price in it, it is read back as that option, said once, and goes as that: the model %s', async (how) => {
+    await reads(asks(shop, 'Paper or waffle cones?', CONES, { yes: undefined, no: undefined })); isWeighty = true; takes = how === 'is not asked, as the reader has it' ? 0 : undefined as unknown as number; sure = 0.97; ways = how === 'is late' ? { own: 0.97 } : undefined
+    model = acts(async (turn) => { if (how === 'tells it') await delivery.tell(turn, { agents: ['Shop'], message: 'Use the paper cones.', words: turn.heard }); if (how === 'decides') await delivery.decide(turn, { decision: decisions.open()[0]!.id, words: turn.heard }) })
+    const back = await say('Tell Shop to use the paper cones.'); expect(went()).toEqual([]); expect(back.toLowerCase().split('paper cones')).toHaveLength(2)
+    model = undefined; ways = undefined; takes = undefined as unknown as number; await say('Yes.'); expect(went()).toEqual(['Shop: Paper cones, 12 cents each'])
+  })
+  it.each((['tells it', 'decides', 'is late'] as const).flatMap((how) => [['Tell Shop not to use the blue cones.', 'do not use the blue cones'], ['Bảo Shop đừng dùng ốc quế xanh.', 'đừng dùng ốc quế xanh']].map(([words, goes]) => [how, words!, goes!] as const)))('and so with a "not" in it, read back and sent: the model %s, "%s"', async (how, words, goes) => {
+    await reads(asks(shop, 'Paper or waffle cones?', CONES, { yes: undefined, no: undefined })); isWeighty = true; takes = undefined as unknown as number; ways = how === 'is late' ? { own: 0.97 } : undefined
+    model = acts(async (turn) => { if (how === 'tells it') await delivery.tell(turn, { agents: ['Shop'], message: words, words: turn.heard }); if (how === 'decides') await delivery.decide(turn, { decision: decisions.open()[0]!.id, words: turn.heard }) })
+    const back = await say(words); if (!went().length) { expect(back.toLowerCase()).toContain(goes); expect(back.toLowerCase()).not.toMatch(/tell shop not|bảo shop.*bảo shop/u); model = undefined; ways = undefined; await say('Yes.') }
+    expect(went().map((one) => one.toLowerCase().replace(/[.]$/u, ''))).toEqual([`shop: ${goes}`])
+  })
   it.each((['tells it', 'decides', 'is late'] as const).flatMap((how) => [false, true].flatMap((weighs) => ([['Tell Shop to use the blue cones.', 'use the blue cones'], ['Bảo Shop dùng ốc quế xanh.', 'dùng ốc quế xanh']] as const).map(([words, goes]) => [how, weighs, words, goes] as const))))('and gets what it is to do, never that it is to be told: the model %s, weighed %s, "%s"', async (how, weighs, words, goes) => {
     await reads(asks(shop, 'Paper or waffle cones?', CONES, { yes: undefined, no: undefined })); isWeighty = weighs; takes = undefined as unknown as number; ways = how === 'is late' ? { own: 0.97 } : undefined
     model = acts(async (turn) => { if (how === 'tells it') await delivery.tell(turn, { agents: ['Shop'], message: words, words: turn.heard }); if (how === 'decides') await delivery.decide(turn, { decision: decisions.open()[0]!.id, words: turn.heard }) })

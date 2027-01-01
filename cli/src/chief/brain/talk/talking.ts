@@ -248,6 +248,10 @@ export interface Answering extends Turn {
   unsent?: string
   /** All they said, where a part of it is done already and [heard] is the rest. */
   whole?: string
+  /** What had stood whole at the pauses of the same recording, where more was heard behind it: the longest first. */
+  stood?: string[]
+  /** Nobody else was heard in this talk, and it names an agent of theirs: the judge's no was not heard for that. */
+  isNamedHere?: true
   /** It stopped in the middle, and nothing more came of it. */
   isHalf?: true
   /** They asked something beside a wish for quiet: that is answered, and then it is quiet until this. */
@@ -432,6 +436,8 @@ export interface State {
   before?: Before
   /** What they picked and has not come yet: it goes on with the next by itself. */
   queue: string[]
+  /** What else Chief named as it began, where they said yes to that: the next comes once the one before it is through, as long as they stayed with it, [of], since [at]. */
+  after?: { ids: string[]; of: string; at: number }
   /** Of more they were asked a minute for so many: that these are done with is said after the last. */
   some?: number
   /** Those the session has not been told of: a new one, what code answered by itself, or what was said at another computer. */
@@ -532,6 +538,8 @@ export interface Turns {
   whichFor(turn: Answering, agents?: string[]): Decision | Decision[] | undefined
   /** Nothing goes, and they are asked which of these. */
   askWhichOpen(turn: Answering, its: Decision[]): Promise<void>
+  /** Whom an order has gone to since that was asked, where nothing in their words is of the question: it may change the order. */
+  ofOrder(turn: Answering, d: Decision): string[] | undefined
   stayOn(): void
   iso(at: number): string
   /** What came of this order they were not told, or not when it was said to an empty room: that once more (opening.ts). */

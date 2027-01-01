@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
+import { isOpen } from './check.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
@@ -9,7 +10,7 @@ import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 /** The reader finds an answer in their own words. */
-const OWN = -1
+const OWN = -1, ELSE = -2
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, mill: ChiefAgent, oven: ChiefAgent, model: (() => Promise<unknown>) | undefined, takes: ((d: { question: string }) => number | undefined) | undefined, voices: number, clock: number, reply: string, silent: boolean
 beforeEach(async () => {
   clock = Date.now(); voices = 0; model = undefined; takes = undefined; reply = 'I see.'; silent = false
@@ -20,16 +21,16 @@ beforeEach(async () => {
   delivery = openDelivery({ reader, decisions, devices })
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {}, now, whom: async () => (silent ? -4 : 4), session: { ask: async () => { const does = model; model = undefined; await does?.(); return { text: does || silent ? '<say></say>' : `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} },
-    reads: async ({ d }) => { const is = takes?.(d); return is === undefined ? undefined : { options: d.options.map((_, at) => (at === is ? 0.95 : 0)), ways: { own: is === OWN ? 0.95 : 0, later: 0, over: 0, else: 0 } } },
+    reads: async ({ d }) => { const is = takes?.(d); return is === undefined ? undefined : { options: d.options.map((_, at) => (at === is ? 0.95 : 0)), ways: { own: is === OWN ? 0.95 : 0, later: 0, over: 0, else: is === ELSE ? 0.95 : 0 } } },
   })
   talk.line({ touch: 'talk' })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
-const say = async (text: string, unsure?: string[]): Promise<string> => {
+const say = async (text: string, unsure?: string[], loud?: number): Promise<string> => {
   const from = devices.clips.length, ends = devices.ends + devices.missed, last = devices.clips.at(-1)
   if (last) talk.line({ said: { id: last.id!, ok: true } })
   clock += 2_000
-  talk.line({ heard: { id: `v${++voices}`, text, ...(unsure && { unsure }) } })
+  talk.line({ heard: { id: `v${++voices}`, text, ...(unsure && { unsure }), ...(loud !== undefined && { loud }) } })
   await devices.until(() => devices.clips.length > from || devices.ends + devices.missed > ends)
   while (talk.turn()) await new Promise((done) => setImmediate(done))
   return devices.clips.slice(from).map((clip) => clip.text.replace(/\[\w+\] ?/g, '')).join(' ')
@@ -183,6 +184,42 @@ describe('a yes is to what Chief said last', () => {
     expect([asked, went()]).toEqual([expect.stringMatching(/rolls\?$/), []])
     await say('Yes.'); expect(went()).toEqual([expect.stringMatching(/^Oven: Bake two trays of rolls/)])
   })
+  // Two others in the room had talked with each other, and Chief knew them for that: the yes to what it had read back was asked for once more, 7 times of 7 (2027-01-01).
+  const NEAR = -20, AWAY = -40, others = async (words: string[]): Promise<void> => { silent = true; for (const one of words) expect(await say(one, undefined, AWAY)).toBe(''); silent = false }
+  const known = async (): Promise<void> => { for (let n = 0; n < 3; n++) await say('How is Mill?', undefined, NEAR); await offers() }
+  it.each([['Did you lock the shed?', 'The key is on the hook.'], ['The van is late again.'], ['Mấy giờ xe tới?', 'Chắc tầm ba giờ.']])('what others say from further away, "%s", does not stand between what was offered and their yes', async (...words) => {
+    await known(); await others(words); await say('Yes.', undefined, NEAR)
+    expect(went()).toEqual([expect.stringMatching(/^Oven: Bake two trays of rolls/)])
+  })
+  // The judge gave the answer of one to the other to Chief, and it spoke up; the person's yes after that had nothing left to go to (2027-01-01).
+  it.each([['Did you lock the shed?', 'Yes, and the key is on the hook.'], ['Did you lock the shed?', 'No, Tom has the key.'], ['Did you lock the shed?', 'Yes.'], ['Em khoá nhà xe chưa?', 'Ừ, chìa treo trên móc.']])('"%s" and "%s", both from further away: Chief says nothing, whatever the judge makes of the answer, and the yes behind it goes', async (asks, answer) => {
+    await known(); await others([asks])
+    expect(await say(answer, undefined, AWAY)).toBe('')
+    await say('Yes.', undefined, NEAR)
+    expect(went()).toEqual([expect.stringMatching(/^Oven: Bake two trays of rolls/)])
+  })
+  it('nor to one who goes on with what another has said', async () => {
+    await known(); await others(['Did you lock the shed?', 'The key is on the hook.'])
+    expect(await say('Yes, Tom told me.', undefined, AWAY)).toBe('')
+    await say('Yes.', undefined, NEAR)
+    expect(went()).toEqual([expect.stringMatching(/^Oven: Bake two trays of rolls/)])
+  })
+  it.each(['Yes, tell Oven.', 'Yes, two trays.', 'Chief, yes, and add a loaf.', 'Chief, yes.', 'No, be quiet.'])('"%s" from further away, which is of what was offered, is not theirs', async (heard) => {
+    await known(); await others(['Did you lock the shed?'])
+    expect(await say(heard, undefined, AWAY)).not.toBe('')
+  })
+  it('a question of theirs that nobody has answered may be what the yes is to: they are asked once more', async () => {
+    await known(); await others(['Is the kettle on?'])
+    expect([await say('Yes.', undefined, NEAR), went()]).toEqual([expect.stringMatching(/rolls\?$/), []])
+  })
+  it('a yes of one of those sends nothing', async () => {
+    await known(); await others(['Did you lock the shed?', 'Yes.'])
+    expect(went()).toEqual([])
+  })
+  it('and what may have been their own does stand between, as it was said as near as they are', async () => {
+    await known(); silent = true; await say('The van is late again.', undefined, NEAR); silent = false
+    expect([await say('Yes.', undefined, NEAR), went()]).toEqual([expect.stringMatching(/rolls\?$/), []])
+  })
   it.each(['Hm.', 'Let me think.'])('"%s" leaves it standing', async (heard) => {
     await offers(); silent = true; await say(heard); silent = false; await say('Yes.')
     expect(went()).toEqual([expect.stringMatching(/^Oven: Bake two trays of rolls/)])
@@ -217,5 +254,43 @@ describe('and what is theirs goes as ever', () => {
   it.each(['Ginger.', 'Oven, ginger.', 'Yes, Oven, ginger.', 'Ginger, for Oven.', 'Mill can wait. Ginger.'])('"%s" goes to Oven', async (heard) => {
     add(SHELF, mill); await read(add(CAKE, oven)); takes = () => 0; const says = await say(heard)
     expect([says, went()]).toEqual([expect.anything(), ['Oven: Ginger']])
+  })
+})
+
+/** Mill's question is open, Oven has just got an order of theirs, and the next words change that order. The reader, which has only Mill's question, takes them for an answer to it: Mill got them,
+ *  its question was closed, and Oven kept the old order (2027-01-01). */
+describe('what changes the order that has just gone', () => {
+  const order = async (heard = 'Tell Oven to bake two trays of rolls.', message = 'Bake two trays of rolls.'): Promise<Decision> => {
+    const d = add(SHELF, mill); await read(d)
+    model = () => delivery.tell(talk.turn(), { agents: [oven.id], message, words: talk.turn()!.heard }); await say(heard)
+    expect(went()).toEqual([expect.stringMatching(/^Oven: /)])
+    return d
+  }
+  const FORMS = ['Actually, make it all the loaves on the list.', 'Only the big ones.', 'Make it three.', 'No, for all of them.', 'And add a few raisins.', 'Not that one, the blue.', 'Only for the morning.', 'À mà làm ba khay đi.', 'Không, cho tất cả luôn.', 'Thêm ít nho khô nữa.', 'Không phải cái đó, cái xanh.']
+  it.each(FORMS.flatMap((heard) => [[heard, OWN], [heard, 0], [heard, 1], [heard, undefined]] as const))('"%s", read as an answer (%s): nothing goes to Mill, and its question stays open', async (heard, is) => {
+    const d = await order(); takes = () => is
+    model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: heard, words: talk.turn()!.heard }); await say(heard)
+    expect([went().filter((one) => one.startsWith('Mill')), isOpen(decisions.get(d.id)!)]).toEqual([[], true])
+  })
+  it.each(['Actually, make it all the loaves on the list.', 'And add a few raisins.', 'Thêm ít nho khô nữa.'])('"%s": they are asked whether that is for Oven, and the yes brings it there', async (heard) => {
+    await order(); takes = () => OWN
+    expect(await say(heard)).toMatch(/Oven.*\?$/); expect(went()).toHaveLength(1)
+    takes = undefined; await say('Yes.')
+    expect(went().slice(1)).toEqual([expect.stringMatching(/^Oven: /)])
+  })
+  it.each(['No, for all of them.', 'Không, cho tất cả luôn.'])('"%s", which the model itself gives to Mill: they are asked whether it is for Oven, and not once more what Mill asks', async (heard) => {
+    const d = await order(); takes = () => ELSE; model = () => delivery.decide(talk.turn(), { decision: d.id, words: talk.turn()!.heard })
+    expect(await say(heard)).toMatch(/Oven.*\?$/); expect(went()).toHaveLength(1)
+    takes = undefined; await say('Yes.')
+    expect(went().slice(1)).toEqual([expect.stringMatching(/^Oven: /)])
+  })
+  it('nor does a change that comes one turn later go to Mill', async () => {
+    const d = await order(); await say('What is the weather like?'); takes = () => OWN
+    model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: 'Make it three.', words: talk.turn()!.heard }); await say('Actually, make it three.')
+    expect([went().filter((one) => one.startsWith('Mill')), isOpen(decisions.get(d.id)!)]).toEqual([[], true])
+  })
+  it.each([['A toy boat.', 1], ['The boat.', 1], ['Put the boat there.', 1], ['Mill, something green.', OWN], ['Neither the jug nor the boat.', OWN], ['The second one.', 1], ['Something soft for the shelf.', OWN]])('"%s", which is of what Mill asks, goes to Mill as it did', async (heard, is) => {
+    await order(); takes = () => is; await say(heard)
+    expect(went().slice(1)).toEqual([expect.stringMatching(/^Mill: /)])
   })
 })

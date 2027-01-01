@@ -240,7 +240,7 @@ const REASON = /^(?:because|since|as (?:it|the|we|i|they)|so that|vì|tại vì|
 const OF_WHEN = /\d|(?:^| )(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight|morning|afternoon|evening|night|tonight|today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day|week|month|giờ|sáng|trưa|chiều|tối|mai|tuần|tháng|thứ)(?= |$)/u
 /** What went and to whom, so that who hears a wrong one can take it back: "Told Shop: use navy." Of a longer one its beginning, and that there is more. Undefined where it cannot be said aloud. [isHeld]: a busy one gets it later. */
 export function wentSaid(went: string, to: string[], tongue: Tongue, isHeld = false): string | undefined {
-  const isVi = tongue === 'vi', who = some([...new Set(to)], isVi ? 'và' : 'and', (n) => `${n} ${isVi ? 'agent khác' : 'others'}`), said = sayable(went, 1_000).replace(/["“”]/gu, '').trim(), all = said.split(/\s+/u).filter(Boolean)
+  const isVi = tongue === 'vi', who = some([...new Set(to)], isVi ? 'và' : 'and', (n) => `${n} ${isVi ? 'agent khác' : 'others'}`), said = sayable(unlabelled(went), 1_000).replace(/["“”]/gu, '').trim(), all = said.split(/\s+/u).filter(Boolean)
   if (!all.length || tongueOf(said, tongue) !== tongue || redact(went) !== went) return undefined
   const long = all.join(' '), parts = long.split(/(?<=[,.;!?…])\s+/u), count = (text: string): number => text.split(/\s+/u).filter(Boolean).length
   const matter = count(long) <= WENT_WORDS[tongue] ? long : parts.filter((one) => !REASON.test(one) || OF_WHEN.test(plain(one))).join(' ').replace(COURTESY, '').replace(/^[\s,]+/u, '').trim() || long
@@ -464,8 +464,11 @@ export function anotherSaid(spoken: string, tongue: Tongue): string | undefined 
 }
 /** Their own last call. [topic]: as a person says it. */
 export const decidedSaid = (topic: string, words: string, tongue: Tongue): string => { const said = few(words, { sentences: 1, letters: 80 }).replace(/[.!?…]+$/, ''); return tongue === 'vi' ? `[calm] Về ${topic}: đã trả lời "${said}".` : `[calm] On ${topic}, you said "${said}".` }
-/** An option without the yes or no it begins with, as it is said back. */
-export const bareOption = (option: string): string => option.replace(/^(?:yes|no|có|không|ừ|vâng|dạ|thôi)\s*[,:–-]\s*(?=\S)/iu, '').replace(/[.!?…]+$/, '').replace(/^\p{Ll}/u, (first) => first.toUpperCase())
+/** The letter or number that an option stood under, with what it says behind it: "A: one family ticket", and not "Gate A: open", "A. Keller", "E. coli", the drive "C:", a list of its own or a bare "B". */
+const LABEL = /^(?!E\. coli|C: (?:drive|disk|is|has)(?!\p{L})|1[.)].*\s2[.)]\s)(?:(?:[Oo]ption|[Cc]hoice|[Pp]hương án|[Ll]ựa chọn) )?(?:\(?(?:[A-Ha-h]|[1-9])[:)]|(?:[A-Ha-h]|[1-9])\.(?=\s+\p{Ll})|[1-9]\.(?=\s+\p{L}))\s+(?=\S)/u
+export const unlabelled = (option: string): string => option.replace(LABEL, '')
+/** An option without its label, and the yes or no it begins with, as it is said back. */
+export const bareOption = (option: string): string => unlabelled(option).replace(/^(?:yes|no|có|không|ừ|vâng|dạ|thôi)\s*[,:–-]\s*(?=\S)/iu, '').replace(/[.!?…]+$/, '').replace(/^\p{Ll}/u, (first) => first.toUpperCase())
 /** They chose it by its place, before they had heard it: what that is, and whether it goes. */
 export function chosenSaid(option: string, at: number, who: string, tongue: Tongue): string {
   const its = bareOption(option).replace(INSIDE, (first) => first.toLowerCase())
@@ -676,15 +679,17 @@ export function askedOf(message: string, said: string, names: readonly string[],
   const known = take(`^hỏi (?:${whom} )?(?:(?:xem|coi|thử|là) )*(\\S.*)$`)
   return known === undefined ? undefined : whole('Cho biết', known)
 }
+/** "Tell Kite not to print it.", to Kite: "do not print it." [name]: for a RegExp. */
+const notTo = (words: string, name: string): string => words.replace(new RegExp(`^(?:please )?(?:tell|ask) ${name} (?:not to|to not) (?=\\S)`, 'iu'), 'do not ')
 /** What [who] is to do, of all they said: "Shall I tell Kite: tell Kite to print it., Go ahead?" said whom it is for twice (2026-12-30). */
 export function partOf(whole: string, who: string): string {
   const words = askedOf(whole, whole, [who], true) ?? whole
-  const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = words.trim().replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name}(?: to |: ?)|(?:nhờ |bảo |nhắn |nói (?:với )?)${name}(?:: ?| )|${name}(?: ơi)?[,:] )(?=\\S)`, 'iu'), '')
+  const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = notTo(words.trim(), name).replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name}(?: to |: ?)|(?:nhờ |bảo |nhắn |nói (?:với )?)${name}(?:: ?| )|${name}(?: ơi)?[,:] )(?=\\S)`, 'iu'), '')
   return own.replace(/[.!…]+,\s+(\p{L})/gu, (_, first: string) => `, ${first.toLowerCase()}`)
 }
 /** "Tell Kite to print it.", to Kite: "Print it." They said it of Kite, to Chief, and Kite had got it as it was (2027-01-01). "Kite, tell them to wait" and "nói với Kite là mình đóng cửa" stay as they are. */
 export function orderTo(words: string, who: string): string {
-  const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = words.replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name} to |(?:nhờ|bảo|kêu|nhắn|nói với) ${name} (?!(?:là|rằng) ))(?=\\S)`, 'iu'), '')
+  const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = notTo(words, name).replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name} to |(?:nhờ|bảo|kêu|nhắn|nói với) ${name} (?!(?:là|rằng) ))(?=\\S)`, 'iu'), '')
   return own === words ? words : own.replace(/^\p{Ll}/u, (one) => one.toUpperCase())
 }
 /** "Remember to ask Kite for the bill": what Kite is asked or told, and nothing of the asking, for it is not to ask itself. Undefined: they said it another way. */
@@ -730,7 +735,8 @@ export function offerSaid(who: string, words: string, tongue: Tongue, asks = wor
   if (tongue === 'vi') return `[curious] Bảo ${who} ${isOne ? what : `‘${what}’`} nhé?`
   return isOne && ORDERS.test(plain(words)) ? `[curious] Should I tell ${who} to ${what}?` : `[curious] Should I tell ${who}, ‘${what}’?`
 }
-const TOLD = /^[^?]*?(?<!\p{L})(?:asks|asked|said|says|wrote|writes|hỏi|nói|viết)\s*:\s*/iu
+/** "Shop asks: …": whose it is, before what it asks. */
+export const TOLD = /^[^?]*?(?<!\p{L})(?:asks|asked|said|says|wrote|writes|hỏi|nói|viết)\s*:\s*/iu
 /** What an agent asks, told with its name. The mark stands last: by it all that hears a question knows one. */
 export const asksSaid = (who: string, question: string, tongue: Tongue): string => `[curious] ${who} ${tongue === 'vi' ? 'hỏi' : 'asks,'} ‘${question.replace(TOLD, '').replace(INSIDE, (first) => first.toLowerCase()).replace(/\?+$/u, '')}’?`
 /** The model would tell [who] something, and handed over nothing that a yes could be to. */

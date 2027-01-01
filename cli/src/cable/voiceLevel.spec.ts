@@ -307,6 +307,11 @@ describe('the sound that words may stand in', () => {
     expect(isTooMany(SENTENCE, sounded(speaks(0, 0, room, 2_000)))).toBe(true)
   })
   it('and a bang holds no sentence', () => { expect(isTooMany(SENTENCE, sounded(speaks(125, 4_000, 60, 1_500)))).toBe(true) })
+  it('is told of a part of it: behind their sentence a knock has less of it than a word in a low voice', () => {
+    const behind = (ms: number, rms: number) => { const level = new VoiceLevel(16_000); level.add(Buffer.concat([speaks(2_000, 1_800, 40, 400), speaks(ms, rms, 40, 800)])); return level.mayHaveSpoken(3_300, 4_800) }
+    expect(behind(120, 2_000)).toBeLessThan(200)
+    for (const rms of [1_800, 600, 250]) expect(behind(300, rms), String(rms)).toBeGreaterThanOrEqual(200)
+  })
   it('of a room that is as loud as a voice nothing is known, so nothing is dropped for it', () => { expect(isTooMany(SENTENCE, sounded(speaks(0, 0, 420, 2_000)))).toBe(false) })
 })
 

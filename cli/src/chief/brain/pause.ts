@@ -15,9 +15,12 @@ export interface Paused { said: string; silentMs: number; talk: Pick<Overheard, 
 /** How likely it is that they are through, and that they only tell something, with more to come. The rest is that they stopped in the middle. */
 export interface Chances { through: number; telling: number }
 
+/** Whether what they had said at a pause stood whole, once that is read. */
+export interface Stood { isWhole?: true }
+
 export interface Pause {
   /** They paused in what `perhaps` [id] told, [silentMs] ago. The same words at another pause are the same silence still. */
-  at(id: string, asked: Omit<Paused, 'silentMs'>, silentMs?: number): void
+  at(id: string, asked: Omit<Paused, 'silentMs'>, silentMs?: number): Stood
   /** In that pause [text] was heard, softer than they mostly are, or before they had begun ([isBefore]): whether it is theirs is told for [n]. */
   aside(aside: { id: string; n: number; text: string; isBefore?: true }): void
   /** They said more, or that was it: what is read of it is of no use any more. */
@@ -43,7 +46,7 @@ const TOLD = { ms: 3_000, sure: 0.95 }
 const TOLD_MS = 450
 
 export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<Chances | undefined>, devices: Pick<Devices, 'through' | 'aside'>, whose: (asked: HeardThere, signal: AbortSignal) => Promise<number | undefined> = async () => undefined, /** What [id] told surely only tells something, and nothing came behind it. */ onlyTells: (id: string) => void = () => {}): Pause {
-  let now: { said: string; before: string | undefined; id: string; stop: AbortController; since: number; next?: NodeJS.Timeout; /** What the longest silence read until now says. */ last?: { at: number; chance: number } } | undefined
+  let now: { stood: Stood; said: string; before: string | undefined; id: string; stop: AbortController; since: number; next?: NodeJS.Timeout; /** What the longest silence read until now says. */ last?: { at: number; chance: number } } | undefined
   /** How their words read at the longest silence of up to five seconds. At half a second one whole sentence in ten reads as half, and from ten on the model lets go of
    *  everything, as its prompt says: what it read until then tells which it was. */
   let early: { said: string; at: number; chance: number } | undefined
@@ -63,6 +66,7 @@ export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<
       const least = endsInThat(its.said) || endsInCount(its.said) ? EVEN : 0
       const whole = Math.max(least, is.through + is.telling), chance = SILENCES[n]! < TELLS_MS ? Math.max(least, is.through) : whole
       its.last = { at: n, chance }
+      if (SILENCES[n]! <= EARLY_MS && chance >= EVEN) its.stood.isWhole = true
       if (SILENCES[n]! <= EARLY_MS && (early?.said !== its.said || n >= early.at)) early = { said: its.said, at: n, chance: whole }
       const isTold = chance < EVEN && SILENCES[n] === TOLD.ms && whole >= TOLD.sure, left = its.since + TELLS_MS - performance.now()
       if (chance >= EVEN || (isTold && left > 0)) clearTimeout(its.next)
@@ -78,12 +82,13 @@ export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<
       if (now?.said === asked.said) {
         now.id = id
         if (now.last) void devices.through(id, now.last.chance)
-        return
+        return now.stood
       }
       over()
       early = undefined
-      now = { said: asked.said, before: asked.talk.before?.text, id, stop: new AbortController(), since: performance.now() - silentMs }
+      now = { stood: {}, said: asked.said, before: asked.talk.before?.text, id, stop: new AbortController(), since: performance.now() - silentMs }
       reads(now, asked, 0)
+      return now.stood
     },
     aside({ id, n, text, isBefore }) {
       const its = now, words = withoutMachines(text.trim())

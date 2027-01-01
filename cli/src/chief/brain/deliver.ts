@@ -30,7 +30,7 @@ import { byEar, hasNear } from './nearName.js'
 import { holdsBoth } from './withChange.js'
 import { waitsInApp } from '../blocked.js'
 import { otherMeant } from './behindIt.js'
-import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, notItsAsker, saysMany, saysThem } from './saidWhom.js'
+import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, notItsAsker, saysIt, saysMany, saysThem } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import type { Fit, Written } from './fits.js'
@@ -1088,14 +1088,17 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (!turn.isOffered && isOnlyLimit(d, turn.heard)) return askLimit(turn, d)
       const held = turn.isOffered ? undefined : holdsIt(turn, d)
       if (held) return held
-      return give(turn, d, option, { first: d.options[option], heard: turn.heard, words: turn.heard })
+      // "Tell Shop to use the paper cones." says no more than that option: read back with it, they heard it twice.
+      const isJust = !turn.isOffered && !isIdea(d) && takesOne(d.options, turn.heard, reader.agent(d.agent)?.name ?? '') === option
+      return give(turn, d, option, { first: d.options[option], heard: isJust ? d.options[option] : turn.heard, words: turn.heard })
     },
     async handOver(turn, decision) {
       const d = decisions.get(decision)
       if (turn.signal.aborted || !d || !isOpen(d) || isUntold(d)) return no('It is not open any more. Nothing was sent.')
       // "Tell Shop to take the lighthouse.", to "The lighthouse, or the harbor?", is that option, and not words of theirs to be read back.
       const takes = turn.isOffered || isIdea(d) ? undefined : takesOne(d.options, turn.heard, reader.agent(d.agent)?.name ?? '')
-      return give(turn, d, takes ?? null, { first: takes === undefined ? turn.heard : d.options[takes]!, heard: turn.heard, words: turn.heard })
+      const its = takes === undefined ? turn.heard : d.options[takes]!
+      return give(turn, d, takes ?? null, { first: its, heard: its, words: turn.heard })
     },
     async entrust(turn, decision, agent) {
       const d = decisions.get(decision)
@@ -1315,11 +1318,14 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       let isLost = false
       const asks: Needs | undefined = needs && ((over, signal) => needs(over, signal).catch((error: unknown) => { isLost = true; throw error }))
       const going = orderGoes(message, partFor(reader.agents(), words, to), partFor(reader.agents(), aloud, to))
-      before.set(key, {
+      const its: Checks = {
         of: keyOfGoing(going), says: lasts ? lasts(going[0]!, turn.signal).catch(() => undefined) : Promise.resolve(undefined),
         shown: shownTo({ message, words, to }, [turn.earlier, turn.heard], asks, turn.signal).then((shown) => (isLost ? undefined : shown)),
         weighed: weigh(turn, to, message, isPointed(turn, to.map(({ id }) => id))),
-      })
+      }
+      before.set(key, its)
+      // Nobody could tell, and there is time still: it is asked once more as it goes, and they are not asked for that.
+      if (turn.isGuess) void its.weighed.how.then((how) => { if (how === undefined && turn.isGuess && before.get(key) === its) before.delete(key) })
       // Kept with the turn by what is asked: the same question is not asked again, and another is.
       if (!isAlone(turn)) void settledIn(turn, to.map(({ id }) => id), { message: orderIn(message) })
     },
@@ -1435,6 +1441,16 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (Array.isArray(whom) && goesTo.length === 1 && !isShown && said.turn.onWhich) {
         said.turn.onWhich(input.message)
         return no(WHICH_ONE(heard))
+      }
+      // "Bảo nó nghỉ tay đi.", with nobody spoken of: it went to one that the model picked, as its judge had found something in it that shows whom (2027-01-01). The judge is asked where
+      // something may: the talk names somebody, or the order is of what that one wrote or was told last.
+      if (goesTo.length === 1 && !isShown && !isGiven && !earlier && !input.isById && !input.isSure && !isOffered && theOther === undefined && said.turn.onWhich && saysIt(heard) && !matter?.length && !namesIn(reader.agents(), heard).named.length) {
+        const { before, talk } = talkOfWhom(said.turn), isTalkOfOne = namesIn(reader.agents(), [...talk.flatMap((one) => [one.heard, one.said]), before].join('. ')).named.length > 0 || talk.some(({ sent }) => sent?.length)
+        const { wrote = '', told = '' } = isTalkOfOne ? {} : await lastsOf([...to, ...resting][0]!)
+        if (!isTalkOfOne && !shares(`${wrote} ${told}`, heard)) {
+          said.turn.onWhich(input.message)
+          return no(WHICH_ONE(heard))
+        }
       }
       // Of those that run not two are left: then it is which one.
       if (Array.isArray(whom) || (whom === 'ask' && to.length === 1)) return no(`"${heard}" does not say that all of them should have it, nor which one. Nothing was sent. Ask which one they mean, with the names of those you think of in the question: a yes to that is enough.`)

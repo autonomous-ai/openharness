@@ -53,6 +53,8 @@ const PAUSE_MS = 450
 /** And so long without a word after one, as far as the recognizer has listened: it tells about once a second, now a little sooner and now a
  *  little later. */
 const WORDLESS_MS = 900
+/** The Pro tells of a sound a little after it began. */
+const HEARD_MS = 200
 /** A word was said so long before the Pro was told that it was made out, as the Pro counts too (`CHIEF_WORD_MS`). */
 const WORD_MS = 500
 /** What they say is over so long after their last sound, once it reads as all of it: no length of silence tells that, their words do (chief/brain/through.ts). On the light a
@@ -154,6 +156,8 @@ export interface ChiefPort {
   isNearAnew(fromMs: number): boolean
   /** What was made out from [fromMs] to [toMs] follows their near voice in one breath, though it is softer. */
   isOneBreath(fromMs: number, toMs: number): boolean
+  /** For how many ms somebody may have spoken in it from [fromMs] to [toMs], or to its end, be it ever so low. */
+  mayHaveSpoken(fromMs: number, toMs?: number): number
   /** How loud the voice in that sound is so far, in dB of full scale. */
   loud(): number | undefined
   /** Whether somebody speaks in that sound, whatever was made out of it. */
@@ -641,7 +645,7 @@ export class ChiefPro {
   /** Since when they pause in a note to Chief, and what it was told they had said by then. */
   private paused: number | undefined
   private perhaps: { id: string; text: string; isFinal: boolean; unsure: string[]; loud?: number; /** When they had stopped, and when Chief was told; what it knows of it, how
-   *  often it was read and at which silence last. */ since: number; at: number; known: ChiefRead; /** When the last of that came. */ knownAt?: number; reads: number; silentMs?: number } | undefined
+   *  often it was read and at which silence last. */ since: number; at: number; known: ChiefRead; /** When the last of that came, when Chief had what comes next, and when the Pro was told that it is over. */ knownAt?: number; readyAt?: number; toldAt?: number; reads: number; silentMs?: number } | undefined
   /** Chief was told that the person speaks to it. */
   private speaking = false
   /** The note that they record for an agent, and the green key whose clip they wait for. */
@@ -1281,6 +1285,7 @@ export class ChiefPro {
   private ends(by: 'ear' | 'words'): void {
     clearTimeout(this.waiting)
     this.isOverBy = by
+    if (this.perhaps) this.perhaps.toldAt = performance.now()
     void this.port.send({ t: 'chief.heard', over: true })
   }
 
@@ -1296,6 +1301,7 @@ export class ChiefPro {
     if (perhaps?.id !== id) return
     Object.assign(perhaps.known, read)
     perhaps.knownAt = performance.now()
+    if (read.ready) perhaps.readyAt ??= perhaps.knownAt
     if (read.chance !== undefined) {
       if (read.chance >= EVEN) this.stands(this.stoodAt ?? perhaps.since)
       const silentMs = performance.now() - perhaps.since
@@ -1310,8 +1316,9 @@ export class ChiefPro {
   /** What came of a pause, and how long it was since their last word, for whoever sets those times. */
   private waited(how: 'went on' | 'over' | 'they tapped'): void {
     if (!this.perhaps) return
-    const { since, known: { chance, ready }, reads, silentMs } = this.perhaps
-    this.port.log(`chief: paused · through=${chance?.toFixed(2) ?? '-'} read=${reads} silent=${silentMs === undefined ? '-' : `${silentMs / 1_000}s`} ready=${ready ? 'yes' : '-'} · ${how} after ${Math.round((this.back?.at ?? performance.now()) - since)}ms`)
+    const { since, known: { chance, ready }, reads, silentMs, readyAt, toldAt } = this.perhaps, now = performance.now(), after = (at: number | undefined) => (at === undefined ? '-' : `${Math.round(at - since)}ms`)
+    const sound = this.heardSounds.at(-1), voiced = sound && this.port.mayHaveSpoken(Math.max(0, sound.from - HEARD_MS), (sound.to ?? Infinity) + HEARD_MS)
+    this.port.log(`chief: paused · through=${chance?.toFixed(2) ?? '-'} read=${reads} silent=${silentMs === undefined ? '-' : `${silentMs / 1_000}s`} ready=${ready ? 'yes' : '-'} · ${how} after ${after(this.back?.at ?? now)} · ready=${after(readyAt)} told=${after(toldAt)} sounds=${this.heardSounds.length}${sound ? ` last=${after(sound.at)} long=${sound.to === undefined ? '-' : `${Math.round(sound.to - sound.from)}ms`} voiced=${voiced}ms` : ''}`)
   }
 
   /** Chief thinks about it as it stands. */
