@@ -122,6 +122,63 @@ describe('in a talk', () => {
     expect(await say(order)).not.toMatch(/Who should I tell|Nhắn cho ai/u)
     expect([went(), picked]).toEqual([['Shop: How long does it take?'], []])
   })
+  // They had named two, or Chief's words held one that is also a name, and 9 of 24 such orders were asked "Who should I tell?" (2027-01-01).
+  const LATER: Array<[string, string, string]> = [
+    ['Did Docs get it from Shop?', 'Shop has sent it.', 'they named two, Chief one'], ['Is Docs done?', 'Not yet. Shop has the list now.', 'they named one, Chief another'],
+    ['How is Shop?', 'Shop has the new docs ready.', 'a word that is a name too'], ['Shop gửi cho Docs chưa?', 'Shop gửi rồi.', 'in Vietnamese'],
+  ]
+  it.each(LATER.flatMap(([first, last, why]) => ['Tell it to add the prices.', 'Ask it how long it takes.', 'Have it add the prices.', 'Let it know the hall is free.', 'Bảo nó thêm giá vào.'].map((order) => [why, order, first, last] as const)))('a name left out is the agent of what Chief said last (%s): "%s"', async (_, order, first, last) => {
+    mind = async () => `<say>${last}</say>`
+    await say(first)
+    let told = ''
+    mind = async (text) => { told = text; return tells(['Shop'], 'Do as they said.')() }; picked = []
+    expect(await say(order)).not.toMatch(/\?/u)
+    expect([went(), picked]).toEqual([['Shop: Do as they said.'], []])
+    expect(told).toContain('are Shop, the one that was just spoken of: do not ask which.')
+  })
+  it.each(['Shop waits for Docs.', 'Shop has the list. Docs wants to know the colour.'])('and they are asked where that names two: "%s"', async (last) => {
+    mind = async () => `<say>${last}</say>`
+    await say('How is Shop?')
+    mind = tells(['Shop'], 'Add the prices.')
+    expect(await say('Tell it to add the prices.')).toMatch(/\?$/u)
+    expect(went()).toEqual([])
+  })
+  // The question stood there without its agent's name, and the model asked whom "it" was (2027-01-01).
+  it.each(['Tell it to draw a pear.', 'Ask it for a line about a rug.', 'Tell them to draw a pear.', 'Bảo nó vẽ trái lê.'])('behind a question that names nobody it is the agent that asks: "%s"', async (order) => {
+    const shop = reader.agents().find(({ name }) => name === 'Shop')!, asks = reader.write(shop, 'agent', 'Should the lamps be round?')
+    decisions.add({ kind: 'yesno', agent: shop.id, message: asks.n, question: 'Should the lamps be round?', spoken: 'Should the lamps be round?', options: ['Yes, round', 'No, square'], pick: -1, why: '', facts: [] } as never)
+    talk.line({ touch: 'next', decision: decisions.open()[0]!.id })
+    await devices.until(() => devices.clips.some(({ text }) => text.includes('lamps be round')))
+    let told = ''
+    mind = async (text) => { told = text; return tells(['Shop'], 'Draw a pear.')() }
+    await say(order)
+    expect(told).toContain('are Shop, the one that was just spoken of: do not ask which.')
+    expect([went(), picked]).toEqual([['Shop: Draw a pear.'], []])
+  })
+  // "How is Walnut?" of the day before made two of the one that was just spoken of: it heard both, and asked which.
+  it('what was said the day before is not what was just spoken of', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2027-01-04T08:00:00Z') })
+    try {
+      mind = async () => '<say>All is well there.</say>'
+      await say('How is Docs?')
+      talk.line({ over: 'tap' }); vi.setSystemTime(Date.parse('2027-01-05T07:00:00Z')); talk.line({ touch: 'talk' })
+      mind = async () => '<say>Shop has the list.</say>'
+      await say('Who has the list?')
+      let told = ''
+      mind = async (text) => { told = text; return tells(['Shop'], 'Write down the hours.')() }
+      await say('Tell them to write down the hours.')
+      expect(told).toContain('are Shop, the one that was just spoken of: do not ask which.')
+      expect(told).not.toContain('Those whom they mean')
+      expect(went()).toEqual(['Shop: Write down the hours.'])
+    } finally { vi.useRealTimers() }
+  })
+  it('"them" are still the two that they named, whatever Chief said of one', async () => {
+    mind = async () => '<say>Docs is done.</say>'
+    await say('How are Docs and Shop?')
+    mind = async () => { for (const agent of ['Docs', 'Shop']) await delivery.tell(talk.turn(), { agents: [agent], message: 'Rest now.', words: talk.turn()!.heard }); return '<say></say>' }
+    await say('Tell them to rest now.')
+    expect(went()).toEqual(['Docs: Rest now.', 'Shop: Rest now.'])
+  })
   it.each(['Which of the two is further along?', 'Can the first one go on by itself?', 'Do either of them need anything?', 'Is the other one done?'])('"%s": the model hears whom the talk was about, in order', async (words) => {
     let told = ''
     mind = async () => '<say>Shop has the list.</say>'; await say('How is Shop?')
@@ -192,6 +249,7 @@ describe('in a talk', () => {
     expect(told).not.toContain('"the other one" and "the two" are said of these')
   })
   it('"it", after two were named, is still open', async () => {
+    mind = async () => '<say>Docs and Shop both have the old ones.</say>'
     await say('Docs and Shop still have the old colours.')
     mind = tells(['Docs'], 'Take the new ones.')
     expect(await say('Tell it to take the new ones.')).toBe('Who should I tell?')

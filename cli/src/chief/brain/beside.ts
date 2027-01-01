@@ -7,6 +7,7 @@ import { asksIn, outward } from './outward.js'
 import type { ChiefAgent, ChiefMessage, Reader } from '../types.js'
 import { withoutOrders } from './describe.js'
 import { asksDecided, content, decidedOf, plain } from './heard.js'
+import { veiled, veiledFound } from './notAloud.js'
 import { mentioned } from './names.js'
 import { stamp } from './page.js'
 
@@ -96,14 +97,14 @@ export async function beside(reader: Reader, heard: string, { nameOf, now, befor
   if (!agents.length || !words.length) return []
   const yours = isOwn ? undefined : yoursOf(heard)
   const found = await reader.search(words.join(' '), { agents, by: isOwn ? ['person'] : ['person', 'agent'], limit: SHOWN * 4, since: new Date(now - BACK_MS).toISOString(), ...(yours && { called: yours }) })
-  return oldestFirst(linesOf(found.filter(({ part }) => part >= LEAST), words.join(' '), nameOf).slice(0, SHOWN))
+  return oldestFirst(linesOf(await veiledFound(reader, found.filter(({ part }) => part >= LEAST)), words.join(' '), nameOf).slice(0, SHOWN))
 }
 
 /** The newest that these agents wrote, as far as it goes on where the line on them in the page's news ends ([shown] letters): "Bakery hasn't said which costs less." was
  *  said of a message whose last sentence told it (2026-12-31). Whoever they write to themselves or not: it is what the two are talking of. */
 export async function lastOf(reader: Reader, ids: readonly string[], heard: string, { nameOf, shown }: { nameOf: Beside['nameOf']; shown: number }): Promise<string[]> {
   const agents = reader.agents().filter(({ id }) => ids.includes(id)).slice(0, ABOUT)
-  const all = await Promise.all(agents.map(async (agent) => ({ agent, message: (await reader.read(agent.id, { limit: NEWEST })).findLast(({ from, text }) => from === 'agent' && text.trim()) })))
+  const all = await Promise.all(agents.map(async (agent) => ({ agent, message: veiled(await reader.read(agent.id, { limit: NEWEST })).findLast(({ from, text }) => from === 'agent' && text.trim()) })))
   const cut = all.flatMap(({ agent, message }) => (message && outward(withoutOrders(message.text), { flat: true }).length > shown ? [{ agent, message }] : []))
   return linesOf(cut, wordsFor(heard).words.join(' '), nameOf).map(({ line }) => line)
 }
@@ -111,7 +112,7 @@ export async function lastOf(reader: Reader, ids: readonly string[], heard: stri
 /** What this one asked them lately, and what was said there since: they want to hear its question, and it has no card, or none yet. Its last word was of the other thing it had asked, and
  *  they heard "Bakery hasn't asked you anything yet." (2026-12-31). */
 export async function askedBy(reader: Reader, id: string, { nameOf }: { nameOf: Beside['nameOf'] }): Promise<string[]> {
-  const agent = reader.agent(id), all = agent ? (await reader.read(id, { limit: ASKED_BACK })).filter(({ text }) => text.trim()) : []
+  const agent = reader.agent(id), all = agent ? veiled(await reader.read(id, { limit: ASKED_BACK })).filter(({ text }) => text.trim()) : []
   const isAsked = (message: ChiefMessage): boolean => message.from === 'agent' && asksIn(message.text), since = all.slice(Math.max(0, all.findIndex(isAsked)))
   if (!agent || !since.some(isAsked)) return []
   // What it asked and what they answered is never what is left out. A second "Yes." is the answer to the second question, so each is told.
@@ -130,10 +131,10 @@ export async function further(reader: Reader, heard: string, { nameOf, before = 
   const agents = (of.length ? reader.agents() : all).filter(({ id }) => ids.includes(id)).slice(0, ABOUT)
   const [found, read] = await Promise.all([
     words.length ? reader.search(near, { agents: all.map(({ id }) => id), by: ['person', 'agent'], limit: SHOWN * 4 }) : [],
-    Promise.all(agents.map(async (agent) => (await reader.read(agent.id, { limit: NEWEST })).filter(({ from }) => from === 'person' || from === 'agent').map((message) => ({ agent, message })))),
+    Promise.all(agents.map(async (agent) => veiled(await reader.read(agent.id, { limit: NEWEST })).filter(({ from }) => from === 'person' || from === 'agent').map((message) => ({ agent, message })))),
   ])
   // What was found by its words counts before what is only new.
-  const lines = [...linesOf(found.filter(({ part }) => part >= LEAST), near, nameOf).slice(0, SHOWN), ...linesOf(read.flat(), near, nameOf).reverse()]
+  const lines = [...linesOf(await veiledFound(reader, found.filter(({ part }) => part >= LEAST)), near, nameOf).slice(0, SHOWN), ...linesOf(read.flat(), near, nameOf).reverse()]
   const fresh = [...new Map(lines.map((one) => [one.line, one])).values()].filter(({ line }) => !given.includes(line))
   let letters = 0
   return { lines: oldestFirst(fresh.filter(({ line }) => (letters += line.length) <= MOST_LETTERS)), isAll: words.length > 0 && !naming(heard).length }

@@ -8,7 +8,7 @@ import { withoutOrders } from './describe.js'
 import { content, isBare, isQuestion, isYesOrNo, plain, shares, tongueOf, type Tongue } from './heard.js'
 import { handles, mentioned, NAMED } from './names.js'
 import { countSaid } from './picking.js'
-import { HALTS, HOW, type News, writeReport } from './report.js'
+import { exchangeIn, HALTS, HOW, keptSaid, type News, writeReport } from './report.js'
 import type { Reason } from './reason.js'
 import { namesSaid } from './second.js'
 import { MOST_LETTERS } from './speech.js'
@@ -73,7 +73,7 @@ const asksFor = (text: string, what: string): boolean => {
 /** How it stands with one of them. `silent`: not a word since. `nothing`: it wrote, and none of it is of that. `unclear`: it may be done, and no words
  *  of its bear that out. `unread`: nobody could read what it wrote. */
 export type How = News['how'] | 'waits' | 'not yet' | 'at it' | 'unclear' | 'unread' | 'silent' | 'nothing'
-export interface Part { agent: string; ask: string; at: number; how: How; what?: string }
+export interface Part { agent: string; ask: string; at: number; how: How; what?: string; /** Of what is never said aloud (notAloud.ts). */ isKept?: true }
 
 /** What they ask the state of, where it is no agent of theirs: whoever is called that is asked for by name (plain.ts). */
 export function asksOfWork(heard: string, agents: ChiefAgent[]): string | undefined {
@@ -85,7 +85,7 @@ export interface AskedFor { /** How it stands with [what], agent by agent. None:
 
 export function openAskedFor({ reader, waits, reason, log, trace, now }: { reader: Reader; waits: () => Decision[]; reason?: Reason; log: Log; trace?: Trace; now: () => number }): AskedFor {
   /** What was read of an ask with that last word, so that only what is new is read again. */
-  const read = new Map<string, Pick<Part, 'how' | 'what'>>()
+  const read = new Map<string, Pick<Part, 'how' | 'what' | 'isKept'>>()
 
   const asks = async (what: string): Promise<Array<{ agent: ChiefAgent; message: ChiefMessage }>> => {
     const words = what.split(' ').map((word) => (/^[a-z]{3,}[^s]s$/.test(word) ? word.slice(0, -1) : word)), isVi = tongueOf(what) === 'vi' || CALLED.test(what)
@@ -103,7 +103,7 @@ export function openAskedFor({ reader, waits, reason, log, trace, now }: { reade
     return [...newest.values()].sort((a, b) => b.message.at.localeCompare(a.message.at)).slice(0, AGENTS)
   }
 
-  const stands = async ({ agent, message }: { agent: ChiefAgent; message: ChiefMessage }, what: string, { signal, tongue }: { signal: AbortSignal; tongue: Tongue }): Promise<Pick<Part, 'how' | 'what'>> => {
+  const stands = async ({ agent, message }: { agent: ChiefAgent; message: ChiefMessage }, what: string, { signal, tongue }: { signal: AbortSignal; tongue: Tongue }): Promise<Pick<Part, 'how' | 'what' | 'isKept'>> => {
     const is = reader.agent(agent.id) ?? agent
     if (is.state === 'asking' || waits().some((d) => d.agent === agent.id && d.message > message.n)) return { how: 'waits' }
     const later = (await reader.read(agent.id, { limit: READ })).filter(({ n }) => n > message.n), since = later.filter(({ from }) => from === 'agent'), last = since.at(-1)
@@ -113,11 +113,12 @@ export function openAskedFor({ reader, waits, reason, log, trace, now }: { reade
     const key = `${agent.id} ${message.n} ${last.n} ${tongue}`, had = read.get(key)
     if (had) return had
     const about = `${what} ${message.text}`, given = [...since.slice(0, -1).filter(({ text }) => shares(text, about)).slice(-GIVEN), last]
+    const before = exchangeIn(await reader.read(agent.id, { before: message.n, limit: READ }))
     let late: NodeJS.Timeout | undefined
     const stop = new AbortController(), gone = new Promise<undefined>((done) => { late = setTimeout(() => { stop.abort(); done(undefined) }, READS_MS) })
     try {
-      const its = reason && await Promise.race([gone, writeReport({ who: handles(reader.agents()).get(agent.id) ?? agent.name ?? 'It', heard: firstLine(message.text), given: message.text, since: given.map(({ text }) => withoutOrders(text)), tongue }, { reason, signal: AbortSignal.any([signal, stop.signal]), log, agent: agent.id, trace, isAsked: true })])
-      const of: Pick<Part, 'how' | 'what'> | undefined = its?.news ? { how: its.news.how, what: its.news.what } : its?.not === 'not done' ? { how: 'not yet' } : its?.not === 'nothing' ? { how: 'nothing' } : its?.not === 'part' || its?.not === 'cannot' ? { how: its.not } : its?.not ? { how: 'unclear' } : undefined
+      const its = reason && await Promise.race([gone, writeReport({ who: handles(reader.agents()).get(agent.id) ?? agent.name ?? 'It', heard: firstLine(message.text), given: message.text, since: given.map(({ text }) => withoutOrders(text)), before, tongue }, { reason, signal: AbortSignal.any([signal, stop.signal]), log, agent: agent.id, trace, isAsked: true })])
+      const of: Pick<Part, 'how' | 'what' | 'isKept'> | undefined = its?.news?.isKept ? { how: its.news.how, isKept: true } : its?.news ? { how: its.news.how, what: its.news.what } : its?.not === 'not done' ? { how: 'not yet' } : its?.not === 'nothing' ? { how: 'nothing' } : its?.not === 'part' || its?.not === 'cannot' ? { how: its.not } : its?.not ? { how: 'unclear' } : undefined
       if (!of) return { how: 'unread' }
       if (read.size >= KEPT) read.delete(read.keys().next().value!)
       read.set(key, of)
@@ -164,7 +165,8 @@ export function standsSaid(all: Part[], names: ReadonlyMap<string, string>, tong
         : isVi ? `${who} có viết, nhưng chưa rõ đã xong chưa.` : `${who} has written since, and I can't tell from it yet.`
       case 'silent': return isVi ? `${namesSaid(quiet('silent'), tongue)} chưa báo gì.` : `I've heard nothing from ${namesSaid(quiet('silent'), tongue)} yet.`
       case 'nothing': return isVi ? `${namesSaid(quiet('nothing'), tongue)} chưa nói gì về việc đó.` : `${namesSaid(quiet('nothing'), tongue)} said nothing about it.`
-      default: return `${who} ${HOW[part.how][tongue]}${part.what === undefined ? '' : `: ${part.what}`}.`
+      default: if (part.isKept) return keptSaid(part.how, who, tongue)
+        return `${who} ${HOW[part.how][tongue]}${part.what === undefined ? '' : `: ${part.what}`}.`
     }
   }
   // Those that said nothing are one sentence, however many they are.

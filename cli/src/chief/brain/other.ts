@@ -259,6 +259,16 @@ const A_LIMIT = /^(?:(?:but|and|yes|nhưng|mà) )*(?:(?:just|only|not|except|wit
 export const isLimit = (one: string): boolean => A_LIMIT.test(plain(one)) || SPARES.test(plain(one))
 /** It is said to another agent, or begins with one: "Docs too.", "Tell Docs as well." One that is named further on ("once Docs has read them") stands in what is said of the yes. */
 export const isToOther = (one: string, agents: ChiefAgent[], its: readonly string[]): boolean => mentioned(agents, one).some((it) => it.score >= NAMED && !its.includes(it.agent.id) && new RegExp(`^${LEADS}(?:(?:tell|ask|have|get|let|remind|bảo|hỏi|nhờ|kêu|nói|nhắn|nhắc|dặn|để)(?: (?:the|cho|với))? )?${plain(it.heard)}(?= |$)`, 'u').test(plain(one)))
+/** "Garden told me.", "I asked Garden about it.", "Garden will be happy.": how they know, or what comes of it. */
+const KNOWN_OF_IT = /(?:^| )(?:told|said|says|asked|agrees?|agreed|(?:is|was|will be) (?:fine|happy|glad|okay|ok)(?: with (?:it|that))?|knows|i ll (?:tell|ask)|nói|bảo|hỏi|biết|đồng ý)(?= |$)/u
+/** "Yes. Garden's stay.", "Yes, skip what Garden made.": what stands behind the yes names another agent and tells that one nothing, so it may limit what they say yes to. Taken for a remark of that one it was
+ *  left out, and the delete went whole (2027-01-01). */
+export function limitNaming(heard: string, agents: ChiefAgent[], its: readonly string[]): string | undefined {
+  const behind = afterYes(heard).replace(/^[\s,.;!–-]+/u, '').replace(/[\s.!…]+$/u, ''), first = heard.slice(0, heard.lastIndexOf(behind)).replace(/[\s,.;!–-]+(?:(?:but|and|nhưng|mà|và)\s*)?$/iu, ''), others = !isYes(first) ? [] : mentioned(agents, behind).filter((one) => one.score >= NAMED && !its.includes(one.agent.id))
+  // "Yes, like Docs.", "okay so Docs has it" and "ừ, Docs làm đi" limit nothing.
+  if (!others.length || isQuestion(behind) || /^(?:like|so|as|such|như|giống)(?= )|(?: (?:đi|nhé|nha))$/u.test(plain(behind)) || KNOWN_OF_IT.test(plain(behind)) || whomTold(behind, agents).some((id) => !its.includes(id)) || others.some(({ heard: name }) => toIt(plain(name), true).test(plain(behind)) || plain(behind).replace(/^(?:but|not|nhưng|không phải) /u, '') === plain(name))) return undefined
+  return behind.replace(/^(?:but|and|nhưng|mà|và)\s+(?=(?:keep|leave|skip|only|giữ|chừa|chỉ)\s)/iu, '')
+}
 /** What stands beside an order for another is of their yes as well. Behind "tell Garden to stop" nothing more is Garden's; behind any other order only what spares some, or what [isLeft] of it. */
 export const isOfTheYes = (one: string, { before, isOver, isOthers, isLeft }: { before: string; isOver: boolean; isOthers: (one: string) => boolean; isLeft?: (one: string) => boolean }): boolean =>
   !isOthers(one) && !isOfThem(one, before) && !(isMoreOfIt(one) && !MAY_BE_OF_IT.test(plain(one))) && (isOver || SPARES.test(plain(one)) || (content(one).length > 0 && content(one).some((word) => content(before).includes(word))) || isLeft?.(one) === true)

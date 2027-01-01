@@ -62,3 +62,7 @@ it.each([
   'No, Sven set that up.', 'No, disks fail all the time.', 'No, the list stinks.'
 ])('"%s" is a no', (words) => expect(ASKED.filter(([asked, yes]) => saysInstead(words, asked, yes))).toEqual([]))
 it('"No, leave the photos." to a question about them spares them all', () => expect(saysInstead('No, leave the photos.', ...ASKED[1]!)).toBe(false))
+/** "The page has twelve photos. Cut to six?": twelve is what there is now, so to keep it is the no, and nothing else instead. */
+const CUT: [string, string] = ['The front page has twelve photos. Cut it to six? Yes, cut it to six No, leave it', 'Yes, cut it to six'], BOT: [string, string] = ['Trang chủ đang có mười hai ảnh. Bớt còn sáu ảnh nhé? Có, bớt còn sáu Không, để nguyên', 'Có, bớt còn sáu']
+it.each([['No, keep twelve.', CUT], ['No, leave it at twelve.', CUT], ['No, keep all twelve photos.', CUT], ['No, just keep the twelve.', CUT], ['Không, cứ để mười hai ảnh.', BOT], ['Không, giữ mười hai ảnh.', BOT], ['Không, để nguyên mười hai ảnh nhé.', BOT]] as const)('"%s" leaves it as it is', (heard, asked) => expect(saysInstead(heard, ...asked)).toBe(false))
+it.each([['No, keep eight.', CUT], ['Không, giữ mười ảnh.', BOT], ['No, keep the twelve.', ['There are forty photos, twelve of them of the wedding. Delete them? Yes, delete them No, keep them', 'Yes, delete them']]] as const)('"%s" is something else', (heard, asked) => expect(saysInstead(heard, ...(asked as [string, string]))).toBe(true))

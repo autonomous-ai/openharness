@@ -35,6 +35,15 @@ const HOW = /^(?!money|copy|weekly|monthly|daily|yearly|monday|friday)\p{L}*(?:y
 const REASON_VI = /^(?:(?:thôi|thì|mà|vì|tại) )*(?:anh|em|chị|tôi|mình|bọn|tụi|nó|họ|ai|con|cô|chú|bác|để|giữ|khoan|đợi|chờ|hỏi|xem|coi|kiểm tra|gọi|nói|bảo|nhắn|đưa|bỏ|dừng|hủy|huỷ|nghe|đọc|nghĩ|từ từ|cho chắc|bằng mọi giá|cho xong|cảm ơn|cám ơn|đừng|chưa|khỏi|không|chẳng|sai|hỏng|dở|xấu|sớm|muộn|đắt|mắc|vô lý|bậy|kỳ|tiếc|nhầm|hôm qua|vì|tại|nếu|sao|gì|thế|vậy|ừ|tốt|thật|chắc|lạ|chết|trời|ok)(?= |$)|(?: |^)(?:rồi|quá|đã|cần|còn|thích|muốn|chưa|đang|sai|hỏng|hư|mà|là|có|không|được|bị|vẫn|sẽ|phải|thật|đâu|gì|sao|nào|đắt|mắc|lắm|nữa|cả|hết|đi)(?= |$)/u
 const LATER = /^(?:(?:only|just|chỉ) )?(?:tonight|this (?:evening|afternoon|weekend)|later today|tối nay|chiều nay|cuối (?:tháng|tuần|ngày))(?= |$)/u
 
+const KEEPS = /^(?:just |only |cứ |chỉ )*(?:keep|leave|giữ|để)(?: (?:it|them|at|on|with|all|the|nguyên|đủ|cả))* (?=\S)/u
+/** The numbers in [text], each whole: "mười" is none of "mười hai". */
+const counts = (text: string): string[] => plain(text).split(' ').map((one) => (ONLY_SUM.test(one) ? one : ',')).join(' ').split(',').map((one) => one.trim()).filter(Boolean)
+/** "No, keep twelve.", where twelve is what there is and the yes would cut it to six. To a yes that names no number they may keep some of them: that is something else. */
+function keepsCount(said: string, asked: string, yes: string): boolean {
+  const kept = said.replace(KEEPS, ''), [count, ...more] = counts(kept), its = counts(yes)
+  return kept !== said && count !== undefined && !more.length && kept.startsWith(count) && kept.split(' ').length - count.split(' ').length < 3 && its.length > 0 && !its.includes(count) && counts(asked).includes(count)
+}
+
 /** [asked] with its answers, and [yes], the one that has it done. */
 export function saysInstead(words: string, asked: string, yes: string): boolean {
   const heard = words.replace(/^\s*(?:(?:uh|um|er|oh|hmm?|well|ờ|à)(?=[\s,.…])[\s,.…]*)+/iu, '')
@@ -48,6 +57,7 @@ export function saysInstead(words: string, asked: string, yes: string): boolean 
   if (HAS_SUM.test(asked) && !isNo(head) && ONLY_SUM.test(bare)) return !isQuestion(heard) && !` ${plain(asked)} `.includes(` ${bare.replace(/ \p{L}+$/u, '')} `)
   if (!isNo(head) || rest === '' || isQuestion(heard)) return false
   const said = plain(rest).replace(FILLS, ''), size = said.split(' ').length
+  if (keepsCount(said, asked, yes)) return false
   // "No, leave the weddings." spares some. "Leave the photos." spares them all.
   const spared = /^leave (?!it|them|that|this|those|these|everything|all|me|us)(?:the |my |our )?(\p{L}+)$/u.exec(said)?.[1]
   if (spared && !plain(asked).includes(spared)) return true

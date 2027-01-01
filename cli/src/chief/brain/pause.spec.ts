@@ -224,6 +224,19 @@ describe('what is over in the middle of a sentence', () => {
     expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).not.toContain('what?')
     expect(devices.read.at(-1)![1]).toBeGreaterThanOrEqual(0.5)
   })
+  // "Tell Beacon to draft a slogan, no, wait, two." kept the microphone open for 12 s, was asked "… what?" and was not sent, 8 of 8 (2027-01-01).
+  it.each(['Tell Site to draft a slogan, no, wait, two.', 'Tell Site to draft a slogan. No, wait. Two.', 'Tell Site to draft a slogan, actually, make it three.', 'Tell Site to add one picture, no, two', 'Tell Site to order 5 lamps, I mean 12.', 'Tell Site to plant ten trees, sorry, twenty five.', 'Tell Site to draft a slogan, no, um, two please.', 'Remind Site at three, no, at four.', 'Remind Site at 3, no, 4:30.', 'Tell Site to draft the slogan, no, wait, two.', 'Bảo Site viết một câu, à không, hai.'])('"%s" is whole: the number is put right, and that was all', async (words) => {
+    isOrder = true
+    await says(words, 0.03)
+    expect(devices.clips.map(({ text }) => text).join(' ')).not.toContain('what?')
+    expect(devices.read.at(-1)![1]).toBeGreaterThanOrEqual(0.5)
+    expect(heard.join(' ')).toContain(words)
+  })
+  it.each(['Tell Site to draft a slogan, no, wait.', 'Tell Site to draft two', 'Tell Site to add one, two', 'Tell Site to draft a slogan, no, wait, two…', 'Tell Site to draft a slogan, no, wait, two or', 'Tell Site that there is no one', 'Tell Site to wait two', 'Tell Site to add a button, wait two', 'Tell Site to make that one', 'Tell Site to add a banner, make that one', 'Tell Site there are actually two', 'Tell Site to make it three'])('"%s" is half as before', async (words) => {
+    isOrder = true
+    await says(words, 0.03)
+    expect(devices.read.at(-1)![1]).toBe(0.03)
+  })
   it.each(['My boss has to say that', 'I think that.', 'Only the one that.', 'The problem is that.', 'If you delete that.', 'When you get to it.', 'Because of that.', 'And after that.', 'I just found out that.', 'We wait so that.', 'Tell the cook that.'])('"%s" is half as before', async (words) => {
     talk.line({ touch: 'next', decision: beta().id })
     await devices.says()
