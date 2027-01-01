@@ -404,3 +404,28 @@ describe('an order to another is no answer to what one of them asks', () => {
     expect([await say('Tell Shop the beach folder should stay.'), went().filter((one) => !/beach/.test(one))]).toEqual([expect.stringMatching(/beach/), []])
   })
 })
+
+/** "The dog needs a walk.", beside "Delete the 9 old photo folders?": "and say: the dog needs a walk?" was read back, and two yeses sent it to the agent (2027-01-01). Only what a rule knows for a part or a limit goes along. */
+describe('what they say of their own day beside a question goes to no agent', () => {
+  const DAY = ["I'll stay at the beach house tonight.", 'The dog needs a walk.', "I'm done with lunch.", 'My sister comes on Sunday.', 'It is so hot in here.', 'Thanks for the help yesterday.', 'I have to see the dentist at four.', "I can't find my glasses.", 'My knee still hurts.', 'The kids want ice cream.', 'I need a coffee.', 'We need milk.', 'My brother still has the keys.', 'I want to go home.', 'Leave the door open, Ben.']
+  const NGAY = ['Chị tôi chủ nhật mới về.', 'Trời nóng quá.', 'Tôi ăn trưa xong rồi.', 'Con chó cần đi dạo.', 'Bé Na cần uống sữa.', 'Anh phải đi nha sĩ lúc bốn giờ.']
+  const READS = [[undefined, undefined], [undefined, { own: 0, else: 0 }], [undefined, { own: 0, else: 0.95 }]] as const, SAYS = ['Good luck there.', 'Good luck there. So, delete all nine?', 'So, delete all nine?', ''] as const
+  it.each([...DAY.map((words) => [words, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Yes.'] as const), ...NGAY.map((words) => [words, 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại'], 'Ừ.'] as const)].flatMap((row) => READS.flatMap(([, way]) => SAYS.map((answer) => [...row, way, answer] as const))))('"%s"', async (words, question, options, yes, way, answer) => {
+    await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); isWeighty = true; takes = undefined; ways = way && { ...way }; reply = answer
+    const heard = [await say(words)]; takes = 0; ways = undefined; sure = 0.95; reply = 'I see.'
+    for (let i = 0; i < 3 && !went().length; i++) heard.push(await say(yes))
+    expect([heard, went()]).toEqual([heard, [`Shop: ${options[0]}`]])
+  })
+  it.each(['The girl still needs the beach folder.', 'Dana wants two of them.', 'Sam uses the blue one.', 'Dad needs the soups.', 'Ben wants a copy of the photos.', 'Everybody uses the last one.', "Grandma needs Dana's.", 'Ben still needs May.', 'Ben uses some of them.', 'Mom wants a few.', 'We need at least two.', 'Sam needs boat pictures for the club.', 'Nora wants a copy first.', 'Dad needs what Sam took.'])('but what somebody needs of it does: "%s"', async (words) => {
+    await reads(asks(shop, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true; ways = { own: 0, else: 0.95 }
+    const heard = [await say(words)]; takes = 0; ways = undefined; sure = 0.95
+    for (let i = 0; i < 3 && !went().length; i++) heard.push(await say('Yes.'))
+    expect([heard, went()]).toEqual([heard, [expect.stringContaining(words.slice(1, -1))]])
+  })
+  it.each(['Ben uses some of them.', 'Nora wants a copy first.', 'We need at least two.'])('and behind the read-back it is read back once more, and never goes unheard: "%s"', async (words) => {
+    await reads(asks(shop, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true; takes = 0; sure = 0.95
+    const limit = words.slice(4, -1), heard = [await say('Yes.'), await say(`Yes, ${words[0]!.toLowerCase()}${words.slice(1)}`)]
+    expect([heard, went()]).toEqual([[heard[0], expect.stringContaining(limit)], []])
+    heard.push(await say('Yes.')); expect([heard, went()]).toEqual([heard, [expect.stringContaining(limit)]])
+  })
+})

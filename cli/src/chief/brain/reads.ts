@@ -41,7 +41,8 @@ const sum = (all: number[]): number => all.reduce((a, b) => a + b, 0)
 /** What it most likely is: an option by its place, or one of the others. */
 export function mostly({ options, ways }: Reading): number | Way {
   const all: Array<[number | Way, number]> = [...options.map((chance, i): [number, number] => [i, chance]), ...WAYS.map((way): [Way, number] => [way, ways[way]])]
-  return all.reduce((best, one) => (one[1] > best[1] ? one : best))[0]
+  // With nothing for any of them it says nothing, and that is no pick of the first.
+  return all.reduce((best, one) => (one[1] > best[1] ? one : best), ['else', 0])[0]
 }
 /** From here on it says the same. */
 const SAME = 0.5
