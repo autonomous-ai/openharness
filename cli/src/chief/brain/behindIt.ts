@@ -4,7 +4,9 @@
  * they name is put as a choice between the two: code knows that Beacon is an agent, and the reader does not. Of 150 made-up ones in English and
  * Vietnamese 141 were read as they were meant, in 0.4 s (testing/behindScore.ts).
  */
+import type { ChiefAgent } from '../types.js'
 import { plain, type Tongue } from './heard.js'
+import { handles, shorten, twinsOf } from './names.js'
 import type { Heard, Reading } from './reads.js'
 
 export type Behind = 'stops' | 'other' | 'more'
@@ -46,3 +48,21 @@ export function forOther(first: string, was: string, behind: string, name: strin
   const at = first.toLowerCase().indexOf(was.toLowerCase())
   return at < 0 ? '' : `${first.slice(0, at)}${name}${first.slice(at + was.length)}`
 }
+
+/** "No, the other one.", right after an order went to [to], and another has the same name: that one. "Wrong one." is that too, where two have it.
+ *  "The one in Cursor", "Docs in Cursor": as what tells them apart says. Undefined: they say more than that, or mean the one that has it. */
+export function otherMeant(heard: string, to: string, agents: ChiefAgent[]): string | undefined {
+  const its = agents.find(({ id }) => id === to), twins = its ? twinsOf(its, agents) : []
+  if (!its || !twins.length || heard.includes('?')) return undefined
+  const name = plain(shorten(its.name)), words = plain(heard).replace(LEADS, ''), rest = words.replace(NOT_THAT, '').replace(LEADS, '').replace(MEANS, '').replace(ENDS, '').trim()
+  const names = handles(agents), apart = (agent: ChiefAgent): string[] => { const say = plain(names.get(agent.id) ?? ''), where = say.slice(name.length + 1); return say.startsWith(`${name} `) ? [say, `the ${say}`, `the one ${where}`, where] : [] }
+  const said = twins.filter((one) => apart(one).includes(rest))
+  if (said.length === 1) return said[0]!.id
+  const isOther = rest ? OTHERS.has(rest) || rest === `the other ${name}` || rest === `${name} kia` : words !== '' && NOT_THAT.test(`${words} `)
+  return isOther && twins.length === 1 ? twins[0]!.id : undefined
+}
+const LEADS = /^(?:(?:no|nope|nah|oh|wait|sorry|actually|oops|chief|à|ơ|ê|không|khoan|nhầm|rồi)(?: |$))+/u
+const NOT_THAT = /^(?:not (?:that|this)(?: one)?|(?:(?:that|it) (?:s|is|was) )?(?:the )?wrong (?:one|agent)|(?:không phải|nhầm) (?:cái|đứa|con)(?: (?:đó|đấy|này))?)(?: |$)/u
+const MEANS = /^(?:(?:i )?(?:mean|meant)|(?:(?:it|that) (?:s|is|was) )?(?:meant )?for|(?:tell|to|give it to|send it to)|ý là|gửi cho|cho|bảo) /u
+const ENDS = / (?:please|instead|not that one|not this one|nhé|đi|cơ|mà)$/u
+const OTHERS = new Set(['the other one', 'the other', 'other one', 'the other agent', 'the second one', 'cái kia', 'đứa kia', 'con kia'])

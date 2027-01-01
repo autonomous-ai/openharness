@@ -281,10 +281,11 @@ export function sendingSaid(state: Sending, to: string | string[], tongue: Tongu
     case 'not gone': return SAID.unsaid[tongue]
   }
 }
-/** They took back what these had already, and each was told to stop: what became of that ([told]). */
-export function stoppedSaid(told: Told[], tongue: Tongue): string {
+/** They took back what these had already, and each was told to stop: what became of that ([told]). [isBeside]: who gets it instead is said behind it. */
+export function stoppedSaid(told: Told[], tongue: Tongue, isBeside = false): string {
   const isVi = tongue === 'vi', all = [...new Set(told.map((one) => one.who))], who = some(all, isVi ? 'và' : 'and', (n) => `${n} ${isVi ? 'agent khác' : 'others'}`)
   const hadIt = isVi ? `[calm] Lời đã tới ${who} rồi` : `[calm] It had reached ${who} already`
+  if (isBeside && told.every((one) => one.ok && !one.held)) return isVi ? `[calm] Đã nhắn ${who} dừng lại.` : `[calm] I told ${who} to stop.`
   if (told.every((one) => one.ok && !one.held)) return isVi ? `${hadIt}, nên đã nhắn ${who} dừng lại.` : `${hadIt}. I told ${who} to stop.`
   if (told.every((one) => one.ok && !one.asks)) return `${isVi ? `[calm] Đã nhắn ${who} dừng lại.` : `[calm] I told ${who} to stop.`} ${sendingSaid('busy', all, tongue, { isAsked: true })}`
   // Whether the first ones are there is not known by this. One that asks something gets this once that is over.
@@ -491,6 +492,12 @@ export function takesYes(question: string): boolean {
 }
 /** Where what they said yes to is answered. */
 export const isThereSaid = (app: string, tongue: Tongue): string => (tongue === 'vi' ? `Đang ở ${app}.` : `It is in ${app}.`)
+/** The same of several: by their names only where they are not all in one app. */
+export const areThereSaid = (all: ReadonlyArray<{ name: string; app: string }>, tongue: Tongue): string => {
+  const [one, ...more] = all, vi = tongue === 'vi'
+  if (more.every(({ app }) => app === one!.app)) return more.length ? (vi ? `Đều đang ở ${one!.app}.` : `They are in ${one!.app}.`) : isThereSaid(one!.app, tongue)
+  return vi ? `${list(all.map(({ name, app }) => `${bareOf(name, app)} ở ${app}`), 'và')}.` : `${list(all.map(({ name, app }) => `${bareOf(name, app)} is in ${app}`), 'and')}.`
+}
 /** All of them, for when they ask what they can choose from. Nothing where there are not two: that is no choice. */
 export const optionsSaid = (options: string[], tongue: Tongue): string => {
   const each = options.map(bareOption).filter((one) => one.trim())
@@ -575,6 +582,9 @@ export function promisedAsk(text: string, names: readonly string[]): { rest: str
 }
 /** "Ask them.", and nobody knows what. */
 export const askWhatSaid = (who: string, tongue: Tongue): string => (tongue === 'vi' ? `[curious] Hỏi ${who} chuyện gì?` : `[curious] What should I ask ${who}?`)
+/** A bare yes behind a no of theirs, with something else in between: nothing is open there, and silence had said nothing of it (2027-01-01). [isNo]: they had said it in so many words. */
+export const noStandsSaid = (who: string, isNo: boolean, tongue: Tongue): string => (tongue === 'vi' ? (isNo ? `Vừa nãy đã nói không với ${who} rồi, vẫn vậy nhé.` : `${who} có câu trả lời rồi, vẫn vậy nhé.`)
+  : isNo ? `You said no to ${who}, and that stands.` : `${who} has your answer, and that stands.`)
 export const askedSaid = (who: string[], tongue: Tongue): string => (tongue === 'vi' ? `Đã hỏi ${list(who, 'và')}, đang chờ trả lời.`
   : `I've asked ${list(who, 'and')}, and ${who.length > 1 ? 'they have' : 'it has'} not answered yet.`)
 /** They called it off before it went. */
@@ -606,11 +616,13 @@ export function stillSaid(who: string, words: string, tongue: Tongue): string {
 }
 /** Of two orders in one breath that both need their yes, one is asked about, and the other is not dropped without a word. */
 export const laterSaid = (who: string, tongue: Tongue, isSame = false): string => (tongue === 'vi' ? `Việc ${isSame ? 'kia ' : ''}của ${who} chưa gửi, lát nói lại giúp nhé.` : isSame ? `The other thing for ${who} did not go yet, so tell me that one again after this.` : `Nothing went to ${who} yet, so tell me that one again after this.`)
+/** "Docs in iTerm", as one of two is called, where the app is said beside it. */
+const bareOf = (name: string, app?: string): string => (app !== undefined && name.endsWith(` in ${app}`) ? name.slice(0, -` in ${app}`.length) : name)
 /** Leave to run a command, which nothing said can give: who asks for it and on which computer (as said after "On your", names.ts `yourComputer`; none for
  *  one it no longer knows), one after the other, and nothing asked, nor the command (part 8). Then those outside Harness, by their [app]: whatever
  *  one asks there is answered there. */
 export function leaveSaid(asks: ReadonlyArray<{ who: string[]; machine?: string; app?: string }>, tongue: Tongue): string {
-  const vi = tongue === 'vi', every = asks.map(({ who, ...its }) => ({ names: [...new Set(who)], ...its }))
+  const vi = tongue === 'vi', every = asks.map(({ who, ...its }) => ({ names: [...new Set(who)].map((one) => bareOf(one, its.app)), ...its }))
   const all = every.filter(({ app }) => app === undefined), apps = every.filter(({ app }) => app !== undefined), isOne = apps.flatMap(({ names }) => names).length === 1
   const inApps = list(apps.map(({ names, app }) => inApp(list(names, vi ? 'và' : 'and'), app!, vi)), vi ? 'và' : 'and')
   const there = !apps.length ? [] : [vi ? `${inApps} ${isOne ? '' : 'đều '}đang chờ trả lời. Mở lên để trả lời nhé.` : `${inApps} ${isOne ? 'needs' : 'need'} you. Open ${isOne ? 'it' : 'them'} to answer.`]
@@ -653,7 +665,7 @@ export function askedOf(message: string, said: string, names: readonly string[],
 /** What [who] is to do, of all they said: "Shall I tell Kite: tell Kite to print it., Go ahead?" said whom it is for twice (2026-12-30). */
 export function partOf(whole: string, who: string): string {
   const words = askedOf(whole, whole, [who], true) ?? whole
-  const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = words.trim().replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name}(?: to |: ?)|(?:nhờ |bảo |nhắn |nói (?:với )?)${name}(?:: ?| ))(?=\\S)`, 'iu'), '')
+  const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = words.trim().replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name}(?: to |: ?)|(?:nhờ |bảo |nhắn |nói (?:với )?)${name}(?:: ?| )|${name}(?: ơi)?[,:] )(?=\\S)`, 'iu'), '')
   return own.replace(/[.!…]+,\s+(\p{L})/gu, (_, first: string) => `, ${first.toLowerCase()}`)
 }
 /** "Remember to ask Kite for the bill": what Kite is asked or told, and nothing of the asking, for it is not to ask itself. Undefined: they said it another way. */

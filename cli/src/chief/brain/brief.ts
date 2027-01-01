@@ -22,7 +22,7 @@ import type { Again } from './deliver.js'
 import type { Turn } from './deliver.js'
 import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhy, content, doubts, isOrder, isQuestion, leavesIt, plain, wantsMore, type PutOf, type Tongue, type Advice } from './heard.js'
 import { asSaid } from './lead.js'
-import { mentioned, NAMED, named, namesOf, type Name } from './names.js'
+import { madeBy, mentioned, NAMED, named, namesOf, type Name } from './names.js'
 import { byPlace, inOrderOf, justOf, justThose, whomTheyMean, mayName, saysWhom, talkOfWhom } from './saidWhom.js'
 import { changeOf, givesIt, slipOf } from './slip.js'
 import type { Notes } from './notes.js'
@@ -139,7 +139,7 @@ export interface Stands {
   /** The report they were just asked about. It has no order to approve. */
   replyTo?: string
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
-  offer?: { agent: string; words: string; warning?: string; decision?: string; /** The agent's message that the person's fact would change. */ fact?: number; /** What Chief had said that it would do, as they said them. */ advice?: string; /** What is before them comes once more after it. */ goesOn?: true;
+  offer?: { agent: string; words: string; warning?: string; /** The question of another that this one does it for: it is over once this has gone. */ instead?: string; decision?: string; /** The agent's message that the person's fact would change. */ fact?: number; /** What Chief had said that it would do, as they said them. */ advice?: string; /** What is before them comes once more after it. */ goesOn?: true;
     /** The judge took their order for undecided, and they were asked for just that (deliver.ts). */ isLeft?: true;
     /** One of these words may have been heard wrong, and whether they were said back since. */ isDoubted?: true; isSaid?: true;
     /** The model thought of it: what cannot be taken back is read back once more after their yes. */ isChiefs?: true;
@@ -218,6 +218,8 @@ export interface Talked {
   background?: { who: string; order?: string; wrote?: string }
   /** They ask why Chief would do what it said last, and have heard its reason. */
   isWhy?: boolean
+  /** They ask for a song or a joke: what they were just asked is not put before the model. */
+  isAside?: boolean
   /** The model server refused what an agent had written: nothing of theirs is quoted for a while. */
   isBare?: boolean
   /** What was written of what they ask (beside.ts), the newest last. The page has it better where they ask how a project stands. */
@@ -342,7 +344,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
   const agentLine = (agent: ChiefAgent, { say, full }: Name, isBare = false, wrote?: ReadonlySet<string>): string => {
     const words = lastWords.get(agent.id), theirs = wrote?.has(agent.id) ? theirWords.get(agent.id) : undefined
     return [
-      `${say}${full.length > say.length ? ` (whole title: ${full})` : ''}`, `${agent.engine} on ${agent.machineName}`, `${agent.state} since ${stamp(agent.at)}`,
+      `${say}${full.length > say.length ? ` (whole title: ${full})` : ''}`, madeBy(agent, reader.agents()), `${agent.state} since ${stamp(agent.at)}`,
       ...(agent.personAt ? [`they wrote to it last at ${stamp(agent.personAt)}${theirs ? `: "${theirs.text}"` : ''}`] : []),
       ...(agent.startedBy ? [`works for ${agent.startedBy}`] : []),
       ...(agent.state === 'asking' && agent.question ? [`asks: "${itsLine(agent.question.text, 200)}"`] : words && !isBare ? [`said: "${words.text}"`] : []),
@@ -391,7 +393,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       return best && best.shared >= least ? best.agent : undefined
     },
     cannot,
-    compose(turn, { asked, matter, past, unheard, theirs: today = [], unsaid = [], tongue, behind, background, isWhy, isBare, written, wrote = [], asks = [], since: after, stretch, quietUntil }) {
+    compose(turn, { asked, matter, past, unheard, theirs: today = [], unsaid = [], tongue, behind, background, isWhy, isAside, isBare, written, wrote = [], asks = [], since: after, stretch, quietUntil }) {
       const at = now(), isNew = told.isEmpty
       const all = reader.agents()
       const names = namesOf(all)
@@ -469,6 +471,8 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       else if (turn.speaksUp) text += 'You were quiet, as they asked, and with this that is over.\n'
       // What this turn needs stands right before what they said, where a small model heeds it.
       if (turn.points === 'last') text += `With this they point at what you said last, and at nothing else: "${turn.before}" Answer of that alone, in one short sentence, and not in the words that they have heard. It is about no other question that waits, and about nothing that they chose before. Where nothing more is known of it, say that, and do not ask what they mean. No tool.\n`
+      // It sang of the beta, with the question of the beta right in front of what they said: 5 songs of 9 (2027-01-01).
+      else if (asked && isAside) text += 'They want a moment off from work. Sing or joke of anything else in the world: the sea, a cat, the coffee. No word of their work, of their agents, or of what waits.\n'
       else if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${asked.advice ? `Behind it you said what you would do: "${asked.advice.said}" A bare yes is to that, and takes "${asked.options[asked.advice.option]}".\n` : ''}${isIdea(asked) ? 'That is your own idea: nobody asked for it, and nobody waits for it.\n' : ''}${asked.about ? `What it is: ${asked.about}\n` : ''}${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`
       if (asks.length && !isBare) text += `They want to hear what it asks them. What it asked, and all that was said there since, the newest last:\n${asks.map((line) => `- ${line}`).join('\n')}\n`
       if (wrote.length) text += `All that it wrote last, and its line above is only the beginning of it. Never say that it has not said what stands here:\n${wrote.map((line) => `- ${line}`).join('\n')}\n`

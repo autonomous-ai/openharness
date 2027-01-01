@@ -530,9 +530,9 @@ describe('a no to what is before them is a no', () => {
     await ask('Keep the old garden pages?', { kind: 'delete', options: ['Yes, keep them', 'No, delete them'] })
     expect([await say("No, don't keep them."), sent()]).toEqual([expect.stringMatching(/\?$/), []])
   })
-  it('"No, not today." never stands behind the order', async () => {
+  it('"No, not today." goes as they said it, and never stands behind the order', async () => {
     await ask('Delete the old garden pages?', { kind: 'delete' })
-    expect([await say('No, not today.'), sent()]).toEqual([expect.stringMatching(/^To "Delete the old garden pages\?" should I tell Docs: no, not today\?$/), []])
+    expect([await say('No, not today.'), sent()]).toEqual(['Told Docs: no, not today.', [expect.stringMatching(/^No, not today\.\n\nThat is my answer to/)]])
   })
   it.each(["No, don't.", "Don't delete them.", 'No, never.'])('to an order read back, "%s" lets go of it', async (words) => {
     await say('Tell Docs to delete the old photos.'); await say(words); await say('Yes.')
@@ -830,4 +830,28 @@ it.each(['Friday.', 'On Friday.', 'Friday, please.'])('"%s", behind what was rea
   expect([await say(words), sent()]).toEqual(['On Friday, yes?', []])
   await say('Yes.')
   expect(sent()).toEqual([expect.stringMatching(/^On Friday/)])
+})
+// "Should I ask Harbor to last year's builds can go now?" (2027-01-01)
+it.each([["Last year's builds can go now.", "Should I tell Harbor: last year's builds can go now?"], ['Old drafts can go.', 'Should I tell Harbor: old drafts can go?'], ['Delete the May photos.', 'Should I ask Harbor to delete the May photos?'], ['Empty the can today.', 'Should I ask Harbor to empty the can today?'], ['Delete the old builds.', 'Should I ask Harbor to delete the old builds?'], ['Harbor, delete the old builds.', 'Should I ask Harbor to delete the old builds?']])('a wish that is no order is told, and nobody is asked "to" it: "%s"', (heard, back) => { expect(wholeSaid('Harbor', { heard }, 'en')).toBe(back) })
+
+// "Bảo Lamp xóa đi, đúng không?" named nothing, and that a limit was gone was not to be heard (2027-01-01).
+describe('an option that says only what is done has its thing from the question', () => {
+  const back = (question: string, spoken: string, option: string, tongue: 'vi' | 'en' = 'vi'): string =>
+    wholeSaid('Lamp', { d: { question, spoken, options: [option, tongue === 'vi' ? 'Không, giữ lại' : 'No, keep them'], yes: 0, no: 1 } as never, option: 0, heard: tongue === 'vi' ? 'Ừ.' : 'Yes.' }, tongue)
+  it.each(['Có, xóa đi', 'Có, xoá đi', 'Xóa luôn', 'Có, xóa luôn đi', 'Có, xóa chúng đi', 'Có, xóa hết đi', 'Có, xóa'])('"%s"', (option) => {
+    expect(back('Xóa mấy tấm mờ?', 'Lamp thấy mấy tấm mờ. Xóa mấy tấm mờ nhé?', option)).toMatch(/^Bảo Lamp xóa mấy tấm mờ(?:, xóa hết đi)?, đúng không\?$/)
+    // It stands only before the question.
+    expect(back('Xóa luôn?', 'Lamp tìm thấy bốn mươi tấm mờ. Xóa luôn không?', option)).toMatch(/bốn mươi tấm mờ.*Bảo Lamp xóa.*đúng không\?$/)
+  })
+  it.each([['Trả hóa đơn in 80 đô?', 'Có, trả đi', 'Bảo Lamp trả hóa đơn in 80 đô, đúng không?'], ['Đăng bài về mùa hè?', 'Có, đăng đi', 'Bảo Lamp đăng bài về mùa hè, đúng không?']])('%s "%s"', (question, option, said) => {
+    expect(back(question, question, option)).toBe(said)
+  })
+  // The agent gets the option's words alone: no limit, time or second act of the question is read back as if it went along.
+  it.each([['Xóa bản cũ khi chép xong?', 'Xóa luôn đi', 'khi chép'], ['Xóa bản cũ sau khi chép?', 'Có, xóa ngay đi', 'sau khi'], ['Xóa mấy tấm mờ, trừ tháng Năm?', 'Có, xóa hết đi', 'trừ'], ['Đăng bài rồi xóa bản nháp?', 'Có, đăng đi', 'rồi xóa'], ['Xóa mấy tấm mờ và đăng album?', 'Có, xóa đi', 'đăng album']])('%s "%s"', (question, option, not) => {
+    expect(back(question, question, option)).not.toMatch(new RegExp(`Bảo Lamp[^?]*${not}`))
+  })
+  it('what the option has of its own stays', () => {
+    expect(back('Xóa mấy tấm mờ?', 'Xóa mấy tấm mờ nhé?', 'Có, xóa mấy tấm của tháng Năm')).toContain('xóa mấy tấm của tháng Năm')
+    expect(back('Delete the blurred photos?', 'Delete the blurred photos?', 'Yes, delete', 'en')).toBe('Should I ask Lamp to delete the blurred photos?')
+  })
 })

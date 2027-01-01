@@ -2597,9 +2597,9 @@ check(now[:2] == ["w2", "w3"] and wire(before) == [] and on_line() == "", f"as t
 place = sim.hit("follow", "w3")
 sim.cmd({"at": 9700, "touch": [[1, place["x"] + 60, place["y"] + 60, 9600]]})
 news(9750, "w6", "w2", "w3")
-wait(9750, 10300)
+wait(9750, 10100)   # a longer one would pin it
 check(keys()[:2] == ["w2", "w3"], f"nothing moves under a finger: {keys()}")
-sim.cmd({"at": 10400, "touch": [[0, place["x"] + 60, place["y"] + 60, 10350]]})
+sim.cmd({"at": 10180, "touch": [[0, place["x"] + 60, place["y"] + 60, 10150]]})
 sim.cmd({"at": 10600})
 check(on_line() == "w3" and keys()[:2] == ["w2", "w3"], "nor while a key waits for its clip")
 check(tells(10700, 1, "w3", ms=900), "which comes")
@@ -2630,13 +2630,37 @@ sim.cmd({"at": 23800})
 check(keys()[:2] == ["w1", "w6"], f"and so it is as the glass is lit again: {keys()}")
 ends("the order")
 
+# Held, a key's agent is pinned to the front, and kept there over a start of the Pro. Nothing of it goes to the computer.
 lines_on("a long press on a key")
-key = sim.hit("follow", "w1")
-long_press(1500, key["x"] + 60, key["y"] + 60)
-check(page() == "live" and on_line() == "w1" and mic() and not count("agent.open"), f"it records, and nothing else opens: {told_him()}")
-long_press(4500, key["x"] + 60, key["y"] + 60)
-check(page() == "live" and on_line() == "" and not mic() and ended() == [(False, "tap")], f"and sends: {ended()}")
+def pins(): return sim.screen()["pins"]
+before = len(sim.sent)
+key = sim.hit("follow", "w4")
+at = (key["x"] + 60, key["y"] + 60)
+sim.cmd({"at": 2050, "touch": [[1, *at, 1500]]})
+check(keys()[0] == "w0" and pins() == [] and button("w4")["is"] == "down", "not before its time")
+sim.cmd({"at": 2150})   # no touch comes while the finger rests: the clock sees it
+check(keys()[:3] == ["w4", "w0", "w1"] and pins() == ["w4"], f"pinned under the finger: {keys()}, {pins()}")
+sim.cmd({"at": 3000, "touch": [[0, *at, 3000]]})
+long_press(3500, *[sim.hit("follow", "w2")[k] + 60 for k in "xy"])
+sim.cmd({"at": 5500})
+check(keys()[:3] == ["w4", "w2", "w0"] and pins() == ["w4", "w2"] and not mic() and on_line() == "" and wire(before) == [], f"the next one behind it: {keys()}, {wire(before)}")
+kept = ",".join(pins())
 ends("a long press on a key")
+boot("its pins after a start", dict(t="agents.begin"), *agents, dict(t="agents.end", total=len(ids), tab="desk-1"), dict(t="chief.keys", ids=ids), args=(f"pins={kept}",))
+slide(900, True)
+sim.cmd({"at": 1500})
+check(keys()[:2] == ["w0", "w1"], f"a computer that knows no voice notes has the keys as ever: {keys()}")
+sim.rx(1600, LINES)
+sim.cmd({"at": 2400})
+check(keys()[:3] == ["w4", "w2", "w0"] and pins() == ["w4", "w2"], f"and with them they stand where they were: {keys()}")
+news(2500, "w5", "w2")
+sim.cmd({"at": 3200})
+check(keys()[:3] == ["w4", "w2", "w5"], f"before the green ones: {keys()}")
+dial(4000, "w4")
+check(mic() and on_line() == "w4", "a quick press records")
+long_press(6000, *[sim.hit("follow", "w4")[k] + 60 for k in "xy"])
+check(pins() == ["w4", "w2"] and not mic() and ended() == [(False, "tap")], f"and while it does, a long one ends the note: {ended()}")
+ends("its pins after a start")
 
 # ---- a talk on the light, among others ----
 # Others talk on without a pause: their own turn ends all the same as they stop, and the words of the others do not undo it.
@@ -3117,6 +3141,31 @@ sim.rx(63300, READY)
 sim.cmd({"at": 65000})
 check(voices()[known:] == ["on"], f"after the cable was out he is told again: {voices()}")
 ends("voices")
+
+# And that is all of it: the same minute with people who talk near it and with nobody differs in two words to the computer, on and off, and in nothing else.
+def minute(name, talk):
+    global sim
+    sim = Sim(name)
+    sim.cmd({"at": 0, "host": True})
+    sim.cmd({"at": 0})
+    sim.rx(300, FIXTURE[:1])
+    sim.rx(500, READY)
+    wait(1000, 5000)
+    sim.cmd({"at": 5000, "room": talk})
+    wait(5100, 40000)
+    sim.cmd({"at": 40000, "room": False})
+    wait(40100, 60000)
+    ends(name)
+    return sim.sent, sim.sounds
+
+
+(quiet, no_sound), (busy, sounds) = minute("nobody near", False), minute("people near", True)
+words = [m for m in busy if m.get("op") == "voices"]
+bare = [{k: v for k, v in m.items() if k not in ("seq", "id")} for m in words]
+check(bare == [{"t": "chief.control", "op": "voices", "by": by} for by in ("on", "off")], f"on and off, and no more in either: {words}")
+unnumbered = lambda all: [{k: v for k, v in m.items() if k != "seq"} for m in all if m.get("op") != "voices"]
+check(unnumbered(busy) == unnumbered(quiet), "everything else it sends is the same")
+check(not sounds and not no_sound, f"and no sound goes: {len(sounds)} frames")
 
 # 8. A fault: a heap read past its block, in the middle of an answer, ends the sim with one line that says so and
 # nothing of the answer it cut, so the driver's first read is the fault.

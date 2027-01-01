@@ -11,7 +11,7 @@ import type { Waits } from '../picking.js'
 import { hasAll } from '../second.js'
 import { bareOption, isUntold } from '../speech.js'
 import { namedOf, saidTo, whichAgentSaid, whichOf, whichOpenSaid } from '../whichOpen.js'
-import { putsOwn, STILL_MS, TABLE_MS, type Answering, type Talking, type Before } from './talking.js'
+import { isAskedBy, putsOwn, wouldDo, STILL_MS, TABLE_MS, type Answering, type Talking, type Before } from './talking.js'
 
 /** What they typed is read within so long, also where the first try fails, and Chief waits for it no longer than this: it takes 1.4 s. */
 const DONE = Promise.resolve(), TYPED_MS = 20_000, TYPED_WAIT_MS = 2_000
@@ -26,6 +26,8 @@ export interface StandsOn {
   /** A talk that is over has no question before them. */
   forget(last: { id: string; at: number } | undefined): void
   breaks(): void
+  /** What was read back to them or offered is before them no more: they were silent, or cut it off before its end. */
+  lapse(): void
   /** Those of these that still wait, in this order. */
   openOf(ids: string[]): Decision[]
   whichFor: Talking['whichFor']
@@ -81,6 +83,8 @@ export function openStandsOn(talk: Talking): StandsOn {
         // Chief began anew there: what was asked before that is before them no more.
         else if (lines.some((one) => one.began)) talk.table = undefined
       }
+      // The talk went on there: what they had left open here may have gone since.
+      talk.lapsed = undefined
     }
     if (lost > (talk.lastAt ?? '')) {
       talk.lastAt = lost
@@ -148,9 +152,15 @@ export function openStandsOn(talk: Talking): StandsOn {
     if (talk.before) talk.before = { ...talk.before, broke: true }
     if (talk.table) talk.table = { ...talk.table, broke: true }
   }
+  const lapse = (): void => {
+    const { before } = talk
+    // "Nothing sent." asks nothing, whatever still stood behind it. What they had asked about in between is no more to it than they are silent now.
+    talk.lapsed = before && before.text.includes('?') && (before.second || before.offer || before.crowd) ? { ...before, broke: true } : before && isAskedBy(before) ? undefined : talk.lapsed
+  }
   /** A talk that is over has no question before them. */
   const forget = (last: { id: string; at: number } | undefined): void => {
-    talk.askedLast = last
+    talk.askedLast = last && { would: wouldDo(talk.before), ...last }
+    if (talk.before) lapse()
     talk.before = talk.table = talk.some = undefined
     talk.queue = []
   }
@@ -260,5 +270,5 @@ export function openStandsOn(talk: Talking): StandsOn {
     await talk.finish(turn, whichOpenSaid(its.map((d) => ({ spoken: d.spoken, ...(d.topic !== undefined && { topic: talk.topics.of(talk.asWritten(d), talk.tongue) ?? d.topic }) })), talk.tongue), { place: { ids: its.map(({ id }) => id), words: turn.heard, rest } })
   }
 
-  return { whichFor, askWhichOpen, readOn, lastTongue, onTable, forget, breaks, openOf, typedFirst, nextUp, lay, keep, heed, row, waits, ideaRows, nextIdea, toldOf, recent, letGoBy }
+  return { whichFor, askWhichOpen, readOn, lastTongue, onTable, forget, breaks, lapse, openOf, typedFirst, nextUp, lay, keep, heed, row, waits, ideaRows, nextIdea, toldOf, recent, letGoBy }
 }

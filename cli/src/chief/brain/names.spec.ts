@@ -40,6 +40,9 @@ describe('the name of an agent', () => {
     expect(twins({ machineName: 'DESKTOP-0TFH0OJ' }, { machineName: 'LAPTOP-9QK2M1VB' })).toEqual(['Site on the desktop', 'Site on the laptop'])
     expect(twins({ folder: '/w/shop' }, { folder: '/w/blog' })).toEqual(['Site in shop', 'Site in blog'])
     expect(twins({}, { engine: 'Codex' })).toEqual(['Site, the Claude Code one', 'Site, the Codex one'])
+    // In which app each is, as they call it, before what made it (2027-01-01).
+    expect(twins({ app: 'iTerm' }, { app: 'Cursor', engine: 'Codex' })).toEqual(['Site in iTerm', 'Site in Cursor'])
+    expect(twins({ app: 'iTerm' }, { folder: '/w/blog' })).toEqual(['Site in iTerm', 'Site in Harness'])
     // The computer is the same for both, and tells nothing.
     expect(twins({}, {})).toEqual(['Site', 'the other Site'])
     expect(twins({}, {}).join()).not.toMatch(/[0-9a-f]{4}/)

@@ -37,6 +37,13 @@ bool config_save_muted(bool muted);
 uint64_t config_load_speech(void);
 void     config_save_speech(uint64_t kept);
 
+// The agents that are pinned on Live, in their order: ids with their nul. Loaded once, as the app starts; anything odd in the store is no pins. A save
+// waits for nothing: config_store_tick writes it, on the cable reader's task, or config_store_flush. One that failed is tried again once a second.
+#define CFG_PINS_MAX 32   // 1.5 KB of the 20 KB that the store has for all
+#define CFG_PIN_BYTES 48
+int  config_load_pins(char ids[CFG_PINS_MAX][CFG_PIN_BYTES]);
+void config_save_pins(const char (*ids)[CFG_PIN_BYTES], int n);
+
 // The voice language the device captures in. The daemon PROPOSES one from the computer's locale on every
 // `welcome`; once the user has picked here, this wins — the person holding the device may well speak
 // something other than the laptop is set to.

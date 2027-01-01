@@ -110,3 +110,32 @@ function whatOf(question: string, d: OfWhat): string {
   const of = topic === undefined ? `"${d.spoken}"` : `${isVi || /^(?:the|a|an|my|our|your) |['’]s /iu.test(topic) ? '' : 'the '}${topic}${has ? `, ${ways}` : ''}`
   return `${isVi ? 'Về' : 'About'} ${of}: `
 }
+
+/** An order whose "that" or "it" is all it says of what: "Add that.", "Put it on the page.". "Say that we open at six." has it in itself, and "Make it shorter." is of what that agent works on. */
+const POINTED = /(?:^| )(?:(?:that|this|those|these|it|them)(?= (?:to|on|in|into|at|with|for|by|from|now|too|please|as well|today|tonight|first|there|over|all)(?= |$)|$)|(?:nó|chúng(?! (?:ta|tôi|mình|em|con)(?= |$)))(?= |$)|(?:cái|điều|chuyện|việc|mấy cái|những cái) (?:đó|này|ấy|kia|nãy)(?= |$)|như vậy$)/u
+/** It says what is to be done, and of the thing no more than "that": "Delete it.". "Take the old menu and delete it." has named it. */
+export const isUnnamed = (order: string): boolean => { const said = plain(order), at = POINTED.exec(said)?.index; return at !== undefined && content(said.slice(0, at).replace(/ (?:all|every one|both|hết|sạch|cả|luôn)(?= |$)/gu, '')).length < 2 }
+/** "Delete what?": asked in their own verb, where [order] is unnamed. */
+export function whichThingSaid(order: string): string {
+  const said = plain(order), does = said.slice(0, POINTED.exec(said)?.index).trim()
+  return `[curious] ${does.charAt(0).toUpperCase()}${does.slice(1)} ${tongueOf(order) === 'vi' ? 'cái gì' : 'what'}?`
+}
+/** So many letters of what Chief said go with it, the last of them. */
+const TOLD_LETTERS = 240
+/** What Chief had told them in [before]: what it asked is none of it, nor is a nod. */
+function toldLast(before: string): string {
+  const told = sentences(before.replace(/\[\w+\]\s*/gu, '')).filter((one) => !one.endsWith('?') && content(one).length > 1)
+  while (told.join(' ').length > TOLD_LETTERS) told.shift()
+  return told.join(' ').replace(/["“”]/gu, "'")
+}
+const whatBefore = (order: string, before: string): string => { const told = toldLast(before); return told && `${tongueOf(order) === 'vi' ? 'Về' : 'About'} "${told}": ` }
+/** An order that only points, with what Chief had just told them. Docs got "Add that.", and nobody there knew of what (2027-01-01). */
+export const withWhatBefore = (order: string, before: string): string => {
+  const what = POINTED.test(plain(order)) && !isQuestion(order) ? whatBefore(order, before) : ''
+  return what && `${what}${order.replace(INSIDE, (first) => first.toLowerCase())}` || order
+}
+/** [went] as they hear it back: without that again. */
+export const withoutWhatBefore = (went: string, before: string): string => {
+  const what = whatBefore(went, before)
+  return what && went.startsWith(what) ? went.slice(what.length).replace(/^\p{Ll}/u, (first) => first.toUpperCase()) : went
+}

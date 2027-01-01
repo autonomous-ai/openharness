@@ -164,11 +164,11 @@ it('has the rows of before this computer started for a minute, none running, the
   await until(() => expect(file.rows()).toEqual([row(1)]))
 })
 
-it('is no list at all where there never was one, and nothing runs until there is', async () => {
+it('is no list at all where there never was one, and nothing runs until there is but a look now and then', async () => {
   const file = listen()
   devices()
   await vi.advanceTimersByTimeAsync(120_000)
-  expect([file.rows(), changes, vi.getTimerCount(), readdirSync(folder)]).toEqual([null, 0, 0, []])
+  expect([file.rows(), changes, vi.getTimerCount(), readdirSync(folder)]).toEqual([null, 0, 1, []])
   // An empty one is a list.
   await until(() => { putRows(); expect(file.rows()).toEqual([]) })
   expect(changes).toBe(1)

@@ -138,10 +138,14 @@ export const saysMany = (heard: string): boolean => { const said = plain(heard);
 export interface Missed { agent?: string; name: string; heard: string; /** What they called it, where that was no name: "the other one". */ as?: string }
 /** "The other one", as somebody who is told. "The other page" is a thing. */
 const OTHER_ONE = /(?<![\p{L}\p{N}])(?:the other (?:one|agent)|the other(?= (?:to|should|can|must|may|has to|needs to)(?![\p{L}\p{N}]))|(?:đứa|con|agent|bên) (?:kia|còn lại))(?![\p{L}\p{N}])/iu
+/** "Both Docs", of two that have that name. */
+const SAYS_TWO = /(?:^| )(?:both|cả hai|hai)(?= )/u
 /** Whom they speak of in [heard], by a name or as "the other one", beside [got], where [message] is not what speaks of them. Whether they want something of it is not known by that. */
 export function missedIn(agents: ChiefAgent[], picked: Pick<Picked, 'heard' | 'before' | 'talk'>, message: string, got: ReadonlySet<string>): Missed[] {
   const { heard } = picked, names = handles(agents), isSaid = (words: string): boolean => placeOf(plain(message), plain(words)) >= 0, all = mentioned(agents, heard).filter(({ score }) => score >= NAMED)
-  const named = all.filter(({ agent, heard: word }) => !got.has(agent.id) && !plain(message).includes(plain(word))).map(({ agent }): Missed => ({ agent: agent.id, name: names.get(agent.id) ?? agent.name, heard }))
+  // A name that two have, said once, is for the one that got it: the report says which that was.
+  const isIts = (word: string): boolean => !saysMany(heard) && !SAYS_TWO.test(plain(heard)) && ` ${plain(heard)} `.split(` ${plain(word)} `).length === 2 && all.some((one) => got.has(one.agent.id) && one.heard === word)
+  const named = all.filter(({ agent, heard: word }) => !got.has(agent.id) && !isIts(word) && !plain(message).includes(plain(word))).map(({ agent }): Missed => ({ agent: agent.id, name: names.get(agent.id) ?? agent.name, heard }))
   // "Tell them", of two, and one alone was told.
   const them = named.length ? [] : themIn(agents, picked), missing = them.length === 2 && them.some((id) => got.has(id)) ? agents.find(({ id }) => id === them.find((one) => !got.has(one))) : undefined, word = missing && THEM_WORD.exec(heard)?.[0]
   if (missing && word) { const name = names.get(missing.id) ?? missing.name; return isSaid(name) ? [] : [{ agent: missing.id, name, as: word, heard: heard.replace(THEM_WORD, () => name) }] }

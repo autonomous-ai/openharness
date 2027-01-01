@@ -206,6 +206,10 @@ static void synced(pod_ui_t *u)
     pod_nav_sync(&u->nav, &u->model);
     const struct pod_chief *c = &u->model.chief;
     if (on_line(c) && u->nav.screen == POD_LIVE && !pod_has_tile(&u->model, c->line)) pod_ui_key_over(u, "tap");   // gone, or a plain terminal by now: the note goes, and the computer knows what becomes of it
+    for (int i = 0; i < u->model.agent_count && !u->unsettled; i++) {   // a pinned one is there again: it has a place of its own
+        const pod_agent_t *a = &u->model.agents[i];
+        u->unsettled = !a->live_order && pod_is_pinned(&u->model, a->id) && pod_home_key(&u->model, a);
+    }
     // The tile of an open note is gone, and its agent with it: nothing would show the microphone, and nothing end it.
     if (!c->recording || !c->direct[0] || c->sending) return;
     if (shown(u, c->direct)) {
@@ -938,11 +942,59 @@ static void touched_at(pod_ui_t *u, int x, int y, uint32_t now)
     u->trail[u->trails++ % TRAIL].ms = now;
 }
 
+// The keys go to the places that the order as it is now gives them. Whether one has another by that.
+static bool take_places(pod_ui_t *u, uint32_t now)
+{
+    static const pod_agent_t *before[POD_AGENTS_MAX], *after[POD_AGENTS_MAX];   // under the app's lock, as all of this
+    u->unsettled = false;
+    u->nav.slides_by = 0;
+    const int n = pod_members(&u->nav, &u->model, before);
+    for (int i = 0; i < u->model.agent_count; i++) u->model.agents[i].live_was = 0;
+    for (int i = 0; i < n; i++) u->model.agents[before[i] - u->model.agents].live_was = (uint8_t)(i + 1);
+    pod_live_arrange(&u->model);
+    if (pod_members(&u->nav, &u->model, after) == n && !memcmp(before, after, (size_t)n * sizeof before[0])) return false;
+    if (!u->nav.picking) u->nav.slides_at = now ? now : 1;   // out of sight none is on its way, and a finger is for an app
+    u->dirty = u->moved = true;
+    return true;
+}
+
+// Something goes on on Live: a hold is a press then.
+static bool goes_on(const pod_ui_t *u, uint32_t now)
+{
+    const struct pod_chief *c = &u->model.chief;
+    return !c->lines || c->talk || c->recording || c->speaking || key_does(u, now);
+}
+
+// A finger that has rested on a key for so long pins its agent, or unpins it, and is for nobody from then on: the key goes to its place under it.
+static bool holds(pod_ui_t *u, uint32_t now)
+{
+    if (u->ota || !u->may_pin || !on_key(u)) return false;
+    u->may_pin = !goes_on(u, now);
+    if (!u->may_pin || now - u->down_ms < POD_HOLD_MS) return false;
+    char id[ID_MAX];
+    set_id(id, u->hit.id);
+    u->cancelled = u->dirty = true;
+    u->tap_ms = 0;
+    if (!pod_has_tile(&u->model, id)) return true;   // it closed under the finger
+    if (!pod_pin(&u->model, id)) {
+        pod_ui_notice(u, "Unpin one first", now);
+        return true;
+    }
+    u->pins_new = true;
+    const int from = *grid_y(u);
+    u->grid = (pod_glide_t){0};
+    (void)take_places(u, now);
+    if (pod_is_pinned(&u->model, id)) reveal(u, id);
+    u->nav.slides_by = from - *grid_y(u);
+    return true;
+}
+
 static void touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *changed)
 {
     *changed = false;
     if (u->ota) return;
     struct pod_chief *c = &u->model.chief;
+    const bool pins = u->down && still(u, x, y) && holds(u, now_ms);
     if (down && !u->down) {
         u->down = true;
         u->down_ms = now_ms;
@@ -976,6 +1028,7 @@ static void touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
             u->hit = hits[i];
             u->hit_valid = true;
         }
+        u->may_pin = !POD_LIVE_BY_APP && on_key(u) && !goes_on(u, now_ms);   // the round dial, which shows one app, has none
         touched_at(u, x, y, now_ms);
         return;
     }
@@ -984,6 +1037,7 @@ static void touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
     if (u->down && !u->cancelled && !note && !(line && !sliding_apps(u)) && u->nav.screen != POD_LIGHT && !u->sideways &&
         drag(u, down, x, y, now_ms, changed)) return;
     if (down) {
+        *changed |= pins;
         if (!u->down || u->cancelled) return;
         if (!still(u, x, y)) u->hit_valid = false;
         if ((int32_t)(now_ms - u->sw_last_ms) > 0) {
@@ -999,6 +1053,7 @@ static void touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
     const bool was = u->down && !u->cancelled, tap = was && !u->dragging && u->hit_valid && inside(&u->hit, x, y);
     u->down = u->sideways = false;
     *changed = u->nav.screen == POD_LIVE && ((!u->grid.takes && u->grid.from) || (!u->apps.takes && u->apps.from) || *grid_y(u) % POD_LIVE_STEP);   // it was held, and goes on
+    *changed |= pins;
     if (!was) return;
     if (note) { note_up(u, x, y, tap, now_ms); *changed = true; return; }
     if (line && stroke_up(u, x, y)) {   // it throws the note away, or stops the clip
@@ -1131,19 +1186,10 @@ void pod_ui_unsettle(pod_ui_t *u) { u->unsettled = true; }
 // again as soon as that is over. The list stays where it is scrolled to.
 static bool live_settles(pod_ui_t *u, uint32_t now)
 {
-    static const pod_agent_t *before[POD_AGENTS_MAX], *after[POD_AGENTS_MAX];   // under the app's lock, as all of this
     const struct pod_chief *c = &u->model.chief;
     if (!u->unsettled || u->nav.screen != POD_LIVE || !c->lines) return false;
     if (u->down || key_does(u, now) || c->recording || u->grid.takes || u->grid.from) return false;
-    u->unsettled = false;
-    const int n = pod_members(&u->nav, &u->model, before);
-    for (int i = 0; i < u->model.agent_count; i++) u->model.agents[i].live_was = 0;
-    for (int i = 0; i < n; i++) u->model.agents[before[i] - u->model.agents].live_was = (uint8_t)(i + 1);
-    pod_live_arrange(&u->model);
-    if (pod_members(&u->nav, &u->model, after) == n && !memcmp(before, after, (size_t)n * sizeof before[0])) return false;
-    if (!u->nav.picking) u->nav.slides_at = now ? now : 1;   // out of sight none is on its way, and a finger is for an app
-    u->dirty = u->moved = true;
-    return true;
+    return take_places(u, now);
 }
 
 static uint32_t edge_ms(const pod_ui_t *u, uint32_t now_ms)
@@ -1166,6 +1212,10 @@ static uint32_t edge_ms(const pod_ui_t *u, uint32_t now_ms)
         if (left < 1) left = 1;
         if ((uint32_t)left < edge) edge = (uint32_t)left;
     }
+    if (u->may_pin && on_key(u)) {   // no touch comes while a finger rests
+        const uint32_t held = now_ms - u->down_ms, left = held < POD_HOLD_MS ? POD_HOLD_MS - held : 1;
+        if (left < edge) edge = left;
+    }
     return edge;
 }
 
@@ -1179,7 +1229,7 @@ bool pod_ui_clock_tick(pod_ui_t *u, uint32_t now_ms)
     }
     // clock_stamp is the time of the next edge. Due: redraw and set the next. A screen whose edge comes sooner than the
     // one waited for (a pet after a quiet screen) also redraws now.
-    const bool toasted = toast_due(u, now_ms), followed = decisions_follow(u, now_ms), moved = live_settles(u, now_ms) || followed;
+    const bool toasted = toast_due(u, now_ms), followed = decisions_follow(u, now_ms), moved = holds(u, now_ms) || live_settles(u, now_ms) || followed;
     uint32_t next = now_ms + edge_ms(u, now_ms);
     bool due = (int32_t)(now_ms - u->clock_stamp) >= 0, sooner = (int32_t)(next - u->clock_stamp) < 0;
     if (due || sooner) u->clock_stamp = next;

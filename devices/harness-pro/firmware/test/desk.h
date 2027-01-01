@@ -23,6 +23,17 @@ static double desk_voice(int t)   // t samples into the words: four syllables a 
     const double s = (double)t / FS, syllable = .5 - .5 * cos(6.2832 * 4 * s), pitch = 140 * s - .8 * cos(6.2832 * 1.3 * s);
     return (sin(6.2832 * pitch) + .7 * sin(6.2832 * 3 * pitch + 1) + .5 * sin(6.2832 * 9 * pitch) + .3 * desk_noise()) * syllable * 1.3;
 }
+static double desk_tone(double hz)   // a tone of so many hertz just now, and what rings with it
+{
+    static double turns;
+    turns += hz / FS;
+    return .9 * sin(6.2832 * turns) + .7 * sin(6.2832 * 2 * turns + 1) + .5 * sin(6.2832 * 3 * turns + 2) + .3 * desk_noise();
+}
+static double desk_talk(int t)   // of rms 1: who speaks holds no tone: up and down by a seventh, nearly twice a second
+{
+    const double s = (double)t / FS;
+    return desk_tone(150 + 22 * sin(6.2832 * 1.7 * s)) * (1 - cos(6.2832 * 4 * s)) * .88;
+}
 static double desk_knock(int t, int ms)   // t samples after it: a damped ring of 1 at its loudest
 {
     const double s = (double)t / FS;

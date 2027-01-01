@@ -169,13 +169,13 @@ describe('a yes is to what Chief said last', () => {
     await offers('Bảo Oven nướng hai khay bánh mì.', 'Nướng hai khay bánh mì.'); await say('Ừ, Oven.')
     expect(went()).toEqual([expect.stringMatching(/^Oven: Nướng hai khay bánh mì/)])
   })
-  it.each(['Yes, Mill.', 'Yes. Mill.', 'Mill, yes.', 'Okay, Mill.'])('"%s" does not send the offer to Oven, nor to Mill', async (yes) => {
+  it.each([['Yes, Mill.', 1], ['Yes. Mill.', 1], ['Mill, yes.', 0], ['Okay, Mill.', 1]])('"%s" does not send the offer to Oven: it is for Mill, where the yes comes first', async (yes, n) => {
     await offers(); await say(yes)
-    expect(went()).toEqual([])
+    expect(went()).toEqual(Array.from({ length: n }, () => expect.stringMatching(/^Mill: Bake two trays of rolls/)))
   })
-  it.each(['Yes, Mill.', 'Mill, yes.'])('"%s": nor by the tool of the model', async (yes) => {
+  it.each([['Yes, Mill.', 1], ['Mill, yes.', 0]])('"%s": nor does the tool of the model send it to Oven', async (yes, n) => {
     await offers(); model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: 'Bake two trays of rolls.', words: talk.turn()!.heard }); await say(yes)
-    expect(went()).toEqual([])
+    expect(went()).toEqual(Array.from({ length: n }, () => expect.stringMatching(/^Mill: Bake two trays of rolls/)))
   })
   it.each(['It is cold today.', 'The van is late again.', 'Hôm nay trời lạnh ghê.'])('"%s", which Chief says nothing to, ends it: "Yes." is asked once more', async (remark) => {
     await offers(); silent = true; await say(remark); silent = false

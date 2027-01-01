@@ -20,6 +20,8 @@ const PAST = 8
 const FITS_MS = 2_000
 /** So sure that it is what they want. */
 export const LEAST = 0.4
+/** So sure of their words by themselves, where the talk before spoke against it. */
+const ALONE = 0.6
 
 /** The talk before, a line for each thing said and for each that went. */
 export const talkLines = (past: Written['past']): string[] => past.flatMap((one) => [one.heard && `They said: "${one.heard}"`, ...(one.went ?? []).map((its) => `Went to ${its.to}: "${its.message}"`), one.said && `Chief said: "${one.said.replace(/\[\w+\]\s*/g, '')}"`]).filter(Boolean).slice(-PAST)
@@ -33,5 +35,10 @@ export async function fitOf(written: Written, access: LookAccess, signal: AbortS
   const odds = await twice((timeoutMs, until) => fitsOdds(written, access, until, timeoutMs), access, signal, FITS_MS)
   if (!odds) return undefined
   if (odds[0]! >= LEAST) return 'so'
-  return WAYS[odds.indexOf(Math.max(...odds.slice(1)), 1)]
+  const is = WAYS[odds.indexOf(Math.max(...odds.slice(1)), 1)]
+  // "Stop." had gone to it, and behind that "Tell it to go on." was held for the opposite of what they want (2027-01-01). The later word counts: it is asked about once more by itself. Of 14 made-up
+  // ones that are to be held none came through by that.
+  if (is !== 'against' || !written.past.some(({ went }) => went?.some(({ to }) => written.to.split(', ').includes(to)))) return is
+  const alone = await fitsOdds({ ...written, past: [] }, access, signal).catch(() => undefined)
+  return alone && alone[0]! >= ALONE ? 'so' : is
 }

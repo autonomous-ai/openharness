@@ -315,11 +315,11 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
   })
 
   // "Delete it?" "My boss has to say that." "Take your time." "Yes.", and it was gone: whatever they had said of themselves in between, a yes was to
-  // the question still (2026-12-30). It is where they had only asked about it.
+  // the question still (2026-12-30). It is where they had only asked about it. Either way the whole is read back at that yes, and the next one sends.
   it.each([
-    ['My boss has to say that.', 'Take your time.', 'Yes.', false], ['I had noodles for lunch.', 'Good choice.', 'Do it.', false], ['Did you watch the game last night?', 'I did not.', 'Yes.', false],
-    ['What does it cost?', 'Forty a month.', 'Yes.', true], ['Who asked for that?', 'The shop did.', 'Yes.', true],
-  ] as const)('is one to the question only while they talk about that: “%s” “%s” “%s”', async (words, answer, yes, isIt) => {
+    ['My boss has to say that.', 'Take your time.', 'Yes.'], ['I had noodles for lunch.', 'Good choice.', 'Do it.'], ['Did you watch the game last night?', 'I did not.', 'Yes.'],
+    ['What does it cost?', 'Forty a month.', 'Yes.'], ['Who asked for that?', 'The shop did.', 'Yes.'],
+  ] as const)('sends nothing by itself, whatever they talked about before it: “%s” “%s” “%s”', async (words, answer, yes) => {
     failure()
     const { pro } = world, price = ids.get('price page')!, banner = `banner ${++banners}`
     story.brings.push({ when: `The old ${banner}`, open: { kind: 'delete', topic: `Banner ${banners}`, question: `Delete the old ${banner}?`, options: ['Yes, delete it', 'No, keep it'], spoken: `The old ${banner} is still there. Delete it?` } })
@@ -331,11 +331,8 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     story.hears.unshift({ when: new RegExp(words.replace(/[?.]/g, '\\$&')), answer: [answer] })
     expect(await say(words)).toContain(answer)
     const told = await say(yes)
-    if (!isIt) {
-      expect(await got(before), `sent; heard “${told}”`).toEqual([])
-      expect(told, 'the question once more').toMatch(/\?$/)
-      expect(await say('Yes.')).toMatch(READ_BACK)
-    } else expect(told).toMatch(READ_BACK)
+    // They may have forgotten what it was: they hear the thing by its name.
+    expect(told).toMatch(READ_BACK); expect(told).toContain(banner)
     // It cannot be taken back, so it goes at their yes to the whole of it.
     expect(await got(before), 'nothing before that').toEqual([])
     expect(await say('Yes.')).toMatch(SAYS_SENT)

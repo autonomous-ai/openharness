@@ -5,10 +5,10 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
-import { thinksAloud } from './heard.js'
+import { withoutYes, thinksAloud } from './heard.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
-import { withWhatOf } from './thatOne.js'
+import { isUnnamed, withoutWhatBefore, withWhatBefore, withWhatOf } from './thatOne.js'
 import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, falcon: ChiefAgent, says: string, asked: number, delivery: Delivery, order: string | undefined
@@ -45,6 +45,7 @@ const put = async (question: string, options: string[]): Promise<Decision> => {
 }
 const TEST = 'Falcon wants to run the long test overnight. Start it tonight?', GRAMS = 'Should Falcon write the units in grams?', FILES = 'Falcon muốn viết lại phần đọc tệp cho nhanh hơn. Cho viết lại nhé?'
 
+it.each([['Yes, pay the two bills.', 'Pay the two bills.'], ['Sure. Go on with the tests.', 'Go on with the tests.'], ['Ừ, chạy lại đi.', 'Chạy lại đi.'], ['Có bản sao không?', undefined], ['Ok button is too small.', undefined], ['Được rồi.', undefined], ['Yes, but only the small ones.', undefined], ['Ừ, nhưng chỉ tháng năm thôi.', undefined], ['Pay the two bills.', undefined], ['Yes.', undefined], ['Yes, go ahead.', undefined], ['Ừ, làm đi.', undefined], ['Yes, do it.', undefined]])('"%s" without its yes is %j', (words, goes) => { expect(withoutYes(words)).toBe(goes) })
 describe('what they ask of a question that waits', () => {
   it.each([
     [TEST, 'How long does it take?', "Falcon hasn't said how long it takes.", 'How long does the long test take?', "I'm asking Falcon."],
@@ -412,3 +413,114 @@ describe('a half question goes with what it hangs on', () => {
   })
 })
 
+// "Tell Docs to add that.", behind "Thursday has the most, with 41 orders.": Docs got "Add that." and no word of what, 3 of 3 (2027-01-01).
+describe('an order that only points goes with what Chief had just told them', () => {
+  it.each([
+    ['Tell Falcon to add that.', 'Add that.', 'Thursday has the most, with 41 orders.', 'About "Thursday has the most, with 41 orders.": add that.', 'Told Falcon: add that.'],
+    ['Tell Falcon to put it on the page.', 'Put it on the page.', '[calm] Thursday has the most, with 41 orders. Want to hear the rest?', 'About "Thursday has the most, with 41 orders.": put it on the page.', 'Told Falcon: put it on the page.'],
+    ['Bảo Falcon thêm cái đó vào.', 'Thêm cái đó vào.', 'Thứ năm nhiều nhất, 41 đơn.', 'Về "Thứ năm nhiều nhất, 41 đơn.": thêm cái đó vào.', undefined],
+  ])('"%s"', async (words, message, told, goes, hears) => {
+    says = told; await say(/[ạ-ỹ]/u.test(words) ? 'Ngày nào nhiều đơn nhất?' : 'Which day has the most orders?')
+    says = 'Okay.'; order = message
+    const heard = await say(words)
+    expect(sent()).toEqual([`Falcon: ${goes}`]); if (hears) expect(heard).toBe(hears); else expect(heard).not.toContain('Về "')
+  })
+  it.each([
+    ['Add that.', 'Which one do you mean?', 'a question tells nothing'], ['Add that.', 'Okay.', 'nor does a nod'], ['Add that.', '', 'nor nothing'],
+    ['Say that we open at six.', 'Thursday has the most orders.', 'it has its own what'], ['Make it shorter.', 'Thursday has the most orders.', 'and this is of what it works on'], ['Add the total.', 'Thursday has the most orders.', 'and this points at nothing'],
+    ['Is that done?', 'Thursday has the most orders.', 'and a question is no order'],
+  ])('"%s" behind "%s" goes as it is: %s', (words, before) => { expect(withWhatBefore(words, before)).toBe(words) })
+  it('behind an order that went nothing is quoted: that was no telling', async () => {
+    order = 'Use the old font again.'; await say('Tell Falcon to use the old font again.')
+    order = 'Do that today.'; await say('Tell Falcon to do that today.')
+    expect(sent()).toEqual(['Falcon: Use the old font again.', 'Falcon: Do that today.'])
+  })
+  it('nor is what Chief had only asked them, of another agent above all', async () => {
+    says = 'Should I ask Harbor to delete the old drafts?'; await say('There are many old drafts.')
+    says = 'Okay.'; order = 'Add that.'; await say('Tell Falcon to add that.')
+    expect(sent()).toEqual(['Falcon: Add that.'])
+  })
+  it('and what is read back to them for a yes is what then goes, word for word', async () => {
+    says = 'The old menu is still there.'; await say('What is in there?')
+    says = 'Okay.'; order = 'Delete the old menu.'
+    expect(await say('Tell Falcon to delete that.')).toBe('Should I ask Falcon to delete the old menu?'); expect(sent()).toEqual([])
+    await say('Yes.'); expect(sent()).toEqual(['Falcon: Delete the old menu.'])
+    // Whoever brings it, a bare one is never read back.
+    order = 'Delete that.'; expect(await say('Tell Falcon to delete that.')).toBe('Delete what?'); await say('Yes.'); expect(sent()).toHaveLength(1)
+  })
+  // "Bảo Thông xoá mấy bản nháp cũ." read back, "Sóng đang làm gì?", its answer, "Ừ.": nothing was said, four times (2027-01-01).
+  it.each(['Yes.', 'Yeah.', 'Yeah, yeah.', 'Ừ.', 'Vâng.', 'Vâng ạ.', 'Dạ.', 'Ừ em.', 'Có.'])('behind something else they had asked, "%s" has what was read back asked anew, and the next one sends it, once', async (yes) => {
+    const isVi = !yes.startsWith('Y')
+    order = isVi ? 'Xoá mấy bản nháp cũ.' : 'Delete the old drafts.'
+    const back = await say(isVi ? 'Bảo Falcon xoá mấy bản nháp cũ.' : 'Tell Falcon to delete the old drafts.'); expect(back).toMatch(/\?$/)
+    says = isVi ? 'Harbor đang làm hướng dẫn, chưa có gì mới.' : 'Harbor is on the guide, and has nothing new.'; await say(isVi ? 'Harbor đang làm gì?' : 'What is Harbor doing?'); says = 'Okay.'
+    expect([await say(yes), sent()]).toEqual([back, []])
+    await say(yes); expect(sent()).toHaveLength(1)
+    await say(yes); expect(sent()).toHaveLength(1)
+  })
+  it.each(['Okay.', 'Right.', 'Ừm.'])('"%s" there only says that they heard: nothing is asked, and nothing goes', async (note) => {
+    order = 'Delete the old drafts.'; await say('Tell Falcon to delete the old drafts.')
+    says = 'Harbor is on the guide, and has nothing new.'; await say('What is Harbor doing?'); says = ''
+    expect([await say(note), sent()]).toEqual(['', []])
+  })
+  it('and they hear it back without that', () => {
+    const goes = withWhatBefore('Send it to print.', 'The "old" flyer is ready.')
+    expect(goes).toBe("About \"The 'old' flyer is ready.\": send it to print."); expect(withoutWhatBefore(goes, 'The "old" flyer is ready.')).toBe('Send it to print.'); expect(withoutWhatBefore('Stop.', 'The flyer is ready.')).toBe('Stop.')
+  })
+  // "Should I ask Docs to delete that?": they said yes to a thing that nobody had named (2027-01-01).
+  describe('and what cannot be taken back is read back by the name of the thing', () => {
+    let tells: string[], answers: string[]
+    /** The model writes the order, and once more as it is told why it did not go. */
+    const tell = async (words: string, first: string, then?: string): Promise<string> => {
+      [tells, answers] = [[first, ...(then ? [then] : [])], []]
+      const was = delivery.tell
+      order = 'x'; delivery.tell = async (turn) => { let given = await was(turn, { agents: ['Falcon'], message: tells[0]!, words }); answers.push(given.ok ? 'went' : given.why); if (!given.ok && tells[1]) { given = await was(turn, { agents: ['Falcon'], message: tells[1], words }); answers.push(given.ok ? 'went' : given.why) } return given }
+      try { return await say(words) } finally { delivery.tell = was }
+    }
+    it.each([
+      ['Tell Falcon to delete that.', 'Delete that.', 'Delete the old menu.', 'The old menu is still in the folder.', 'Should I ask Falcon to delete the old menu?'],
+      ['Tell Falcon to publish it.', 'Publish it.', 'Publish the autumn page.', 'The autumn page is ready.', 'Should I ask Falcon to publish the autumn page?'],
+      ['Tell Falcon to delete them all.', 'Delete them all.', 'Delete the old drafts.', 'The old drafts are in the folder.', 'Should I ask Falcon to delete the old drafts?'],
+    ])('"%s"', async (words, bare, whole, told, back) => {
+      says = told; await say('What is left there?'); says = ''
+      expect(await tell(words, bare, whole)).toBe(back)
+      expect(answers[0]).toContain('does not say what'); expect(sent()).toEqual([])
+      says = 'Okay.'; await say('Yes.'); expect(sent()).toEqual([`Falcon: ${whole}`])
+    })
+    // "Should I ask Harbor to yes, pay the two open bills?" (2027-01-01).
+    it.each([['Yes, delete the old menu.', 'Delete the old menu.'], ['Okay, sure, delete the old menu.', 'Delete the old menu.'], ['Ừ, xoá thực đơn cũ đi.', 'Xoá thực đơn cũ đi.'], ['Được, xoá thực đơn cũ đi.', 'Xoá thực đơn cũ đi.']])('an agent that asked nothing is told no yes: "%s" goes as "%s"', async (message, goes) => {
+      const isVi = goes.startsWith('Xoá')
+      says = isVi ? 'Thực đơn cũ vẫn còn đó.' : 'The old menu is still there.'; await say(isVi ? 'Còn gì trong đó?' : 'What is in there?'); says = ''
+      expect(await tell(isVi ? 'Bảo Falcon xoá thực đơn cũ đi.' : 'Tell Falcon to delete the old menu.', message)).not.toMatch(/to (?:yes|okay)|falcon (?:ừ|được)/i); expect(sent()).toEqual([])
+      says = 'Okay.'; await say(isVi ? 'Ừ.' : 'Yes.'); expect(sent()).toEqual([`Falcon: ${goes}`])
+    })
+    it('and where it is not clear nothing is read back, and they are asked what', async () => {
+      // Also where the model says nothing of it: what it is asked by code, and their own "that" is never read back.
+      for (const model of ['Delete what?', '', 'Okay.']) { says = model; expect(await tell('Tell Falcon to delete that.', 'Delete that.')).toBe('Delete what?') }
+      expect(answers[0]).toContain('"Delete what?"')
+      says = ''; expect(await tell('Bảo Falcon xoá cái đó đi.', 'Xoá cái đó đi.')).toBe('Xoá cái gì?')
+      expect(sent()).toEqual([]); await say('Yes.'); expect(sent()).toEqual([])
+    })
+    // The model had written it softer, and their own bare words were read back in its place: "Should I ask Magnet to delete them?" (2027-01-01).
+    it.each([
+      ['Falcon, delete them.', 'Clear out the old imports.', 'Delete the old imports.', 'Should I ask Falcon to delete the old imports?'],
+      ['Falcon, delete all of those.', 'Get the old imports out of there.', 'Delete all of the old imports.', 'Should I ask Falcon to delete all of the old imports?'],
+    ])('also where the model leaves out the act: "%s"', async (words, soft, whole, back) => {
+      says = 'The old imports are still there.'; await say('How are the old imports?'); says = ''
+      expect(await tell(words, soft, whole)).toBe(back); expect(answers[0]).toContain('does not say what'); expect(sent()).toEqual([])
+      says = 'Okay.'; await say('Yes.'); expect(sent()).toEqual([`Falcon: ${whole}`])
+    })
+    // "Imports" may be lines of code, so the order alone was none that is final, and their bare words were read back in place of it.
+    it.each([['Falcon, delete them.', 'Delete the old imports.', 'delete the old imports'], ['Delete those, Falcon.', 'Delete the old imports.', 'delete the old imports'], ['Falcon ơi, xoá mấy cái đó đi.', 'Xoá mấy tệp cũ đi.', 'xoá mấy tệp cũ']])('and where the model names it at once, that is what they hear and what goes: "%s"', async (words, whole, back) => {
+      const isVi = /[ạ-ỹ]/u.test(words)
+      says = isVi ? 'Mấy tệp cũ vẫn còn đó.' : 'The old imports are still there.'; await say(isVi ? 'Mấy tệp cũ sao rồi?' : 'How are the old imports?'); says = ''
+      expect((await tell(words, whole)).toLowerCase()).toContain(back); expect(sent()).toEqual([])
+      says = 'Okay.'; await say(isVi ? 'Ừ.' : 'Yes.'); expect(sent()).toEqual([`Falcon: ${whole}`])
+    })
+    it('one that names it is read back as before', async () => {
+      says = ''; expect(await tell('Tell Falcon to delete the old menu.', 'Delete the old menu.')).toBe('Should I ask Falcon to delete the old menu?')
+    })
+  })
+  it.each(['Delete that.', 'Delete it from the site.', 'Publish it today.', 'Delete them all.', 'Xoá cái đó đi.', 'Xoá nó đi.', 'Pay it.', 'Delete them.', 'Delete these.', 'Delete those.', 'Delete all of it.', 'Delete all of those.', 'Xoá mấy cái đó đi.', 'Xoá hết mấy cái đó.'])('"%s" names no thing', (one) => { expect(isUnnamed(one)).toBe(true) })
+  it.each(['Delete the old menu.', 'Take the old menu and delete it.', 'Delete that old menu.', 'Delete it, the old menu.', 'Xoá thực đơn cũ đi.', 'Xoá cái thực đơn đó.', 'Pay the invoice.'])('"%s" does', (one) => { expect(isUnnamed(one)).toBe(false) })
+})

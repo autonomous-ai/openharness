@@ -855,14 +855,14 @@ static void keys_glide_to_their_places(void)
         CHECK(C->recording && !strcmp(C->line, "a07"));
     }
     // However many there are, and wherever they go: never more than fit.
-    live(POD_AGENTS_MAX, 1);
+    live(POD_AGENTS_MAX, POD_APPS_MAX);
     C->ready = C->lines = true;
     for (int round = 0; round < 60; round++) {
         for (int k = 0; k < POD_FAMILIAR_MAX; k++) snprintf(U.model.familiar[k], sizeof U.model.familiar[k], "%s", U.model.agents[rand() % U.model.agent_count].id);
         U.nav.live_y = rand() % 40 * POD_LIVE_STEP;
         pod_ui_unsettle(&U);
         now += 1000;
-        for (int t = 0; t < 400; t += 33) { now += 33; (void)pod_ui_clock_tick(&U, now); render(); CHECK(S.count <= HT_RUNS && U.frame.hit_count <= 32); }
+        for (int t = 0; t < 400; t += 33) { now += 33; (void)pod_ui_clock_tick(&U, now); render(); CHECK(S.count < HT_RUNS && U.frame.hit_count <= 32); }
     }
 }
 
@@ -950,6 +950,260 @@ static void a_note_has_its_pet(void)
         pod_ui_note_over(&U, !way, now);
         CHECK(pet_of("a04") == (way ? PH_PET_NONE : PH_PET_SENDS));
     }
+}
+
+// ---- a hold pins (docs/live-talk.md, "Pinned keys") -------------------------------------------------------------------
+
+static void with_lines(int agents, int apps)
+{
+    live(agents, apps);
+    C->ready = C->lines = true;
+    render();
+}
+static void passes(uint32_t ms) { for (uint32_t t = 0; t < ms; t += 20) { now += 20; if (pod_ui_clock_tick(&U, now)) render(); } }   // the clock alone: no touch comes while a finger rests
+static void rests_on(const char *id, uint32_t ms)   // a finger comes down on that key, and stays
+{
+    const pod_hit_t *h = hit(POD_A_FOLLOW, id);
+    CHECK(h);
+    bool changed;
+    pod_ui_touch(&U, true, h->x + 100, h->y + 100, now, &changed);
+    render();
+    passes(ms);
+}
+static pod_out_t lifts(void) { const pod_out_t o = touch(false, U.start_x, U.start_y); render(); return o; }
+static void pins(const char *id) { rests_on(id, 620); CHECK(lifts().fx == POD_FX_NONE && !C->recording && !C->talk); passes(400); }
+static bool stands(const char *want)   // the first keys, as "a04 a07"
+{
+    char is[256] = "";
+    for (int k = 0; strlen(is) < strlen(want); k++) snprintf(is + strlen(is), sizeof is - strlen(is), "%s%s", k ? " " : "", at_place(k));
+    if (strcmp(is, want)) fprintf(stderr, "stands %s, not %s\n", is, want);
+    return !strcmp(is, want);
+}
+
+// Held for 0.6 s its agent is pinned, under the finger: the key comes up and goes to its place. Each new one stands behind those before it. Held again it is unpinned, and the others move up.
+static void a_hold_pins(void)
+{
+    with_lines(20, 1);
+    rests_on("a04", 580);
+    CHECK(stands("a00 a01") && depth("a04") == POD_KEY_DOWN && !U.pins_new);
+    passes(40);
+    CHECK(stands("a04 a00 a01 a02 a03 a05") && U.down && U.nav.slides_at && U.frame.moves && U.pins_new);
+    passes(400);
+    CHECK(U.down && !U.nav.slides_at && depth("a04") == POD_KEY_UP);
+    passes(3000);                                                          // however long it stays there
+    CHECK(stands("a04 a00") && lifts().fx == POD_FX_NONE && !C->recording && !C->talk && !U.outs);
+    pins("a07");
+    pins("a02");
+    CHECK(stands("a04 a07 a02 a00 a01 a03 a05"));
+    pins("a04");
+    CHECK(stands("a07 a02 a00 a01 a03 a04 a05") && !pod_is_pinned(&U.model, "a04"));
+    pins("a04");
+    CHECK(stands("a07 a02 a04 a00") && U.model.pin_count == 3);
+    ranked("a09");
+    passes(400);
+    CHECK(stands("a07 a02 a04 a09 a00"));
+    CHECK(tap_on(POD_A_FOLLOW, "a02").fx == POD_FX_VOICE_BEGIN && C->recording && !strcmp(C->line, "a02") && stands("a07 a02 a04"));   // a quick press is as ever
+    // The finger may leave before the clock has come round: it was held all the same.
+    with_lines(20, 1);
+    const pod_hit_t *h = hit(POD_A_FOLLOW, "a04");
+    CHECK(hold(h->x + 50, h->y + 50).fx == POD_FX_NONE && !C->recording && stands("a04 a00"));
+    with_lines(20, 1);
+    rests_on("a04", 560);
+    (void)lifts();
+    CHECK(C->recording && !U.model.pin_count);
+}
+
+static void a_finger_that_goes_on_pins_nothing(void)
+{
+    enum { STROKE, SWIPE, LOST, MOVING, WAYS };
+    for (int way = 0; way < WAYS; way++) {
+        with_lines(40, 1);
+        if (way == MOVING) {
+            ranked("a30");
+            passes(20);
+            CHECK(U.nav.slides_at);
+            (void)touch(true, 130, 180);
+        } else rests_on("a04", 300);
+        if (way == STROKE) (void)touch(true, U.start_x, U.start_y - 60);
+        if (way == SWIPE) (void)touch(true, U.start_x - 60, U.start_y);
+        if (way == LOST) pod_ui_touch_cancel(&U);
+        passes(1000);
+        if (way == SWIPE) (void)touch(true, U.start_x, U.start_y);         // and back
+        passes(1000);
+        CHECK(!U.model.pin_count && !U.pins_new);
+        (void)lifts();
+        CHECK(!U.model.pin_count && !C->recording);
+    }
+}
+
+// While something goes on there a hold is the press that it was: on that key, and on another. What ends under the finger does not make a pin of it.
+static void a_hold_while_something_goes_on_is_a_press(void)
+{
+    with_lines(20, 1);
+    (void)tap_on(POD_A_FOLLOW, "a04");
+    now += 1000;
+    rests_on("a04", 1500);
+    CHECK(C->recording && !U.model.pin_count);
+    (void)lifts();
+    CHECK(!C->recording && !C->talk && !U.model.pin_count);                // it ends its note
+    with_lines(20, 1);
+    (void)tap_on(POD_A_FOLLOW, "a04");
+    now += 1000;
+    rests_on("a05", 1500);
+    (void)lifts();
+    CHECK(C->recording && !strcmp(C->line, "a05") && !U.model.pin_count);   // and goes on to that one
+    for (int speaks = 0; speaks < 2; speaks++) {
+        with_lines(20, 1);
+        pod_model_news(&U.model, (const char *const[]){"a04"}, 1);
+        (void)tap_on(POD_A_FOLLOW, "a04");
+        CHECK(C->talk && C->thinking);                                     // it waits for its clip, and plays it
+        if (speaks) { C->thinking = false; C->speaking = true; }
+        now += 1000;
+        rests_on("a04", 1500);
+        CHECK(C->talk && !U.model.pin_count);
+        (void)lifts();
+        CHECK(!C->talk && !U.model.pin_count);
+    }
+    with_pets();
+    begins_to("a01", true);
+    (void)tap_on(POD_A_FOLLOW, "a01");
+    CHECK(pet_of("a01") == PH_PET_SENDS);
+    now += 400;
+    rests_on("a02", 7000);                                                 // its pet is through long before the finger leaves
+    CHECK(pet_of("a01") == PH_PET_NONE && !U.model.pin_count);
+    (void)lifts();
+    CHECK(C->recording && !strcmp(C->line, "a02") && !U.model.pin_count);
+}
+
+// A green one is pinned as any other, and does not play. Pinned ones stand before the green ones, and turn green where they stand.
+static void pins_and_green_keys(void)
+{
+    with_lines(20, 1);
+    pins("a05");
+    pins("a06");
+    pod_model_news(&U.model, (const char *const[]){"a09", "a06"}, 2);
+    pod_ui_unsettle(&U);
+    passes(400);
+    CHECK(stands("a05 a06 a09 a00"));
+    pins("a09");
+    CHECK(stands("a05 a06 a09 a00") && U.model.pin_count == 3 && pod_has_news(&U.model, "a09") && !C->talk);
+    pins("a06");
+    CHECK(stands("a05 a09 a06 a00"));                                      // unpinned, it is green among the others
+    (void)tap_on(POD_A_FOLLOW, "a09");
+    CHECK(C->talk && C->fresh && !strcmp(C->line, "a09"));
+}
+
+static void roster_without(const char *gone)   // as the computer lists them: that one closed, NULL none
+{
+    pod_roster_row_t rows[20];
+    int n = 0;
+    for (int i = 0; i < 20; i++) if (!gone || strcmp(IDS[i], gone)) rows[n++] = (pod_roster_row_t){IDS[i], IDS[i], "claude", "mac", NULL, 0};
+    pod_ui_roster(&U, rows, n);
+}
+// One that is closed has no key and leaves no gap. As it comes back it is where it was.
+static void a_pin_waits_for_its_agent(void)
+{
+    with_lines(20, 1);
+    pins("a04");
+    pins("a07");
+    U.pins_new = false;
+    roster_without("a04");
+    passes(400);
+    CHECK(stands("a07 a00 a01 a02 a03 a05") && U.model.pin_count == 2 && !U.pins_new);
+    roster_without(NULL);
+    passes(400);
+    CHECK(stands("a04 a07 a00") && !U.pins_new);
+}
+
+static void kept_were(char ids[][ID_MAX], int n)   // what the Pro has in its store as it starts
+{
+    memcpy(U.model.pins, ids, (size_t)n * sizeof ids[0]);
+    U.model.pin_count = (uint8_t)n;
+}
+// With all places taken the oldest pin whose agent is not there makes room. Where all are there the hold says what is to be done, and changes nothing.
+static void a_full_store_says_so(void)
+{
+    char kept[POD_PINS_MAX][ID_MAX];
+    for (int gone = 1; gone >= 0; gone--) {
+        with_lines(40, 1);
+        for (int i = 0; i < POD_PINS_MAX; i++) snprintf(kept[i], sizeof kept[i], gone && (i == 3 || i == 5) ? "x%02d" : "a%02d", i);
+        kept_were(kept, POD_PINS_MAX);
+        pod_ui_unsettle(&U);
+        passes(400);
+        CHECK(U.model.pin_count == POD_PINS_MAX);
+        U.nav.live_y = pod_live_max(40);
+        render();
+        now += 1000;
+        pins("a39");
+        CHECK(U.model.pin_count == POD_PINS_MAX && pod_is_pinned(&U.model, "a39") == gone && U.pins_new == gone);
+        if (gone) CHECK(!pod_is_pinned(&U.model, "x03") && pod_is_pinned(&U.model, "x05") && !strcmp(U.model.pins[POD_PINS_MAX - 1], "a39") && !U.notice_on);
+        else CHECK(U.notice_on && !strcmp(U.notice, "Unpin one first"));
+    }
+}
+
+static void pins_stand_first_in_their_app(void)
+{
+    with_lines(20, 2);   // the odd ones are of k1
+    pins("a04");
+    pins("a07");
+    (void)tap_on(POD_A_PICK_APP, "k1");
+    CHECK(stands("a07 a01 a03 a05"));
+    pins("a05");
+    CHECK(stands("a07 a05 a01 a03"));
+    (void)tap_on(POD_A_PICK_APP, "");
+    CHECK(stands("a04 a07 a05 a00"));
+}
+
+// A new pin is seen: the list goes as far as it must. An unpinned one goes, and the list stays. Nothing leaps meanwhile: what stood at one place of the glass leaves from there.
+static void the_list_goes_to_a_new_pin(void)
+{
+    with_lines(60, 1);
+    U.nav.live_y = 5 * POD_LIVE_STEP;
+    render();
+    now += 1000;
+    const pod_hit_t *h = hit(POD_A_FOLLOW, "a19");
+    const int x = h->x, y = h->y;
+    rests_on("a19", 580);
+    now += 20;
+    CHECK(pod_ui_clock_tick(&U, now));
+    render();
+    CHECK(stands("a19 a00") && U.nav.live_y == 0 && U.nav.slides_by == 5 * POD_LIVE_STEP);
+    CHECK(pod_key_read(&S, x, y).depth != POD_KEY_UP);                     // it is there still, on its way up
+    for (int t = 0; t < 400; t += 20) { passes(20); CHECK(S.count < HT_RUNS); }
+    CHECK(depth("a19") == POD_KEY_UP && U.nav.live_y == 0 && !U.nav.slides_at);
+    (void)lifts();
+    for (int i = 1; i < 8; i++) pins(IDS[i]);
+    U.nav.live_y = POD_LIVE_STEP;
+    render();
+    now += 1000;
+    pins("a03");
+    CHECK(!pod_is_pinned(&U.model, "a03") && U.nav.live_y == POD_LIVE_STEP && !U.nav.slides_by);
+    pins("a08");                                                           // its place is in sight
+    CHECK(stands("a19 a01 a02 a04 a05 a06 a07 a08") && U.nav.live_y == POD_LIVE_STEP);
+}
+
+// A computer that knows no voice notes: a hold is a press there, and the keys stand as they always did.
+static void no_pins_without_voice_notes(void)
+{
+    with_lines(20, 1);
+    pins("a04");
+    C->ready = C->lines = false;
+    (void)drag(200, 360, 600, 360);
+    (void)drag(600, 360, 200, 360);
+    CHECK(on("live") && stands("a00 a01") && U.model.pin_count == 1);
+    rests_on("a02", 1000);
+    CHECK(lifts().fx == POD_FX_VOICE_BEGIN && C->recording && U.model.pin_count == 1);
+}
+
+static void pins_outlive_a_start(void)
+{
+    char kept[3][ID_MAX] = {"a06", "gone", "a02"};
+    live(20, 1);
+    kept_were(kept, 3);
+    C->ready = C->lines = true;
+    pod_ui_unsettle(&U);
+    passes(400);
+    CHECK(stands("a06 a02 a00") && U.model.pin_count == 3 && !U.pins_new);
 }
 
 // The round dial's side button: to the light and talk, from any screen. What it asks of the app, but for what the computer hears of screens: a letter each.
@@ -1060,6 +1314,16 @@ int main(void)
     an_answer_ends_what_its_pet_sends();
     the_next_key_sends_the_first();
     a_note_has_its_pet();
+    a_hold_pins();
+    a_finger_that_goes_on_pins_nothing();
+    a_hold_while_something_goes_on_is_a_press();
+    pins_and_green_keys();
+    a_pin_waits_for_its_agent();
+    a_full_store_says_so();
+    pins_stand_first_in_their_app();
+    the_list_goes_to_a_new_pin();
+    no_pins_without_voice_notes();
+    pins_outlive_a_start();
     a_button_talks_at_once();
     a_button_leaves_live();
     a_button_opens_nothing_without_him();

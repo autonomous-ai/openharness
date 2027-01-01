@@ -1484,10 +1484,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     museTold: (sessionId, pid, at) => { museTold.tell(sessionId, pid, at); return rowsDial } }) : null
   /** What Chief's copy says: a scan's lines, while no dial has `observed` scan. Of all else it hears `observed` hears too, and says. */
   const sayForChief = (line: string): void => { if (isScanChiefs() && !/^\[observed\] (?!scan )/.test(line)) log(line) }
+  /** The conversations that some process held open as Chief's last scan looked. */
+  let heldOpen: ReadonlySet<string> | undefined
   /** Chief's copy hears hooks only once the person has been told. A hook can itself start a read of the app's files. */
   const observeForChief = (): ObservedSource | null => {
     if (!scan) return null
-    const source = observedSource(core.dataDir, apps.platform, sayForChief, orcaHomes, scan, actions, undefined, undefined,
+    const source = observedSource(core.dataDir, apps.platform, sayForChief, orcaHomes, scan, actions, undefined, (owners) => { heldOpen = new Set(owners.keys()) },
       hcTerminal(() => hcSource), outer, ptyOwner, nesting(sayForChief), undefined, { museTold: () => chiefReads })
     source.onChange(() => part.call('outside', () => outsideList?.changed()))
     return source
@@ -1555,7 +1557,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // An agent of Harness's own that this process has not heard of yet would be told of as one outside it.
       await refresh()
       await recentTalks?.scanned()
-      outsideList?.scanned()
+      outsideList?.scanned(heldOpen)
     })
     if (rowsDial) await observed!.scanOpen()
     // The dialog look reads the process list this scan read (#5624), for a dial still there. Not waited for: the dial's

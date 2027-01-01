@@ -19,7 +19,7 @@ static int failures;
 // ---- the fake NVS: one namespace's keys, as stored; what is set is stored at the commit ----
 static int opens, commits;
 static bool fail_commit;
-static struct { bool has_bright, has_muted, has_lang; uint8_t bright, muted; char lang[16]; uint64_t speech; } stored, staged;
+static struct { bool has_bright, has_muted, has_lang; uint8_t bright, muted; char lang[16]; uint64_t speech; char pins[2048]; size_t pins_len; } stored, staged;
 static int64_t now_us;
 
 int64_t esp_timer_get_time(void) { return now_us; }
@@ -73,6 +73,27 @@ esp_err_t nvs_set_str(nvs_handle_t h, const char *key, const char *value)
 {
     (void)h;
     if (!strcmp(key, "vlang")) { staged.has_lang = true; snprintf(staged.lang, sizeof staged.lang, "%s", value); }
+    return ESP_OK;
+}
+esp_err_t nvs_get_blob(nvs_handle_t h, const char *key, void *out, size_t *len)
+{
+    (void)h;
+    if (strcmp(key, "pins") || !stored.pins_len || stored.pins_len > *len) return ESP_FAIL;
+    memcpy(out, stored.pins, *len = stored.pins_len);
+    return ESP_OK;
+}
+esp_err_t nvs_set_blob(nvs_handle_t h, const char *key, const void *value, size_t len)
+{
+    (void)h;
+    if (strcmp(key, "pins") || !len || len > sizeof staged.pins) return ESP_FAIL;
+    memcpy(staged.pins, value, staged.pins_len = len);
+    return ESP_OK;
+}
+esp_err_t nvs_erase_key(nvs_handle_t h, const char *key)
+{
+    (void)h;
+    if (strcmp(key, "pins") || !staged.pins_len) return ESP_FAIL;
+    staged.pins_len = 0;
     return ESP_OK;
 }
 esp_err_t nvs_commit(nvs_handle_t h)
@@ -188,6 +209,62 @@ static void test_speech_is_kept(void)
     CHECK(stored.speech == 5);
 }
 
+typedef char pin_t[CFG_PIN_BYTES];
+// The pins: a save writes nothing where it is asked, the next tick does, and a start has them in their order. None is no key in the store.
+static void test_pins_are_kept(void)
+{
+    boot(100, true, "en");
+    static pin_t is[CFG_PINS_MAX];
+    CHECK(config_load_pins(is) == 0);
+    const int before = commits, opened = opens;
+    config_save_pins((const pin_t[]){"b", "a"}, 2);
+    CHECK(opens == opened && commits == before);
+    config_store_tick();
+    config_store_tick();
+    CHECK(commits == before + 1);
+    config_store_init();
+    CHECK(config_load_pins(is) == 2 && !strcmp(is[0], "b") && !strcmp(is[1], "a") && config_load_brightness() == 100);
+    fail_commit = true;
+    config_save_pins((const pin_t[]){"c"}, 1);
+    at_ms(20000);
+    const int tries = opens;
+    for (int ms = 20000; ms < 21000; ms += 100) { at_ms(ms); config_store_tick(); }
+    CHECK(opens == tries + 1);                 // once a second
+    fail_commit = false;
+    config_store_flush();                      // a planned restart does not wait for it
+    config_store_init();
+    CHECK(config_load_pins(is) == 1 && !strcmp(is[0], "c"));
+    config_save_pins(NULL, 0);
+    at_ms(30000);
+    config_store_tick();
+    CHECK(!stored.pins_len);
+    config_store_init();
+    CHECK(config_load_pins(is) == 0);
+    static pin_t many[CFG_PINS_MAX];
+    for (int i = 0; i < CFG_PINS_MAX; i++) snprintf(many[i], sizeof many[i], "agent-%d", i);
+    config_save_pins((const pin_t *)many, CFG_PINS_MAX);
+    at_ms(40000);
+    config_store_tick();
+    config_store_init();
+    CHECK(config_load_pins(is) == CFG_PINS_MAX && !memcmp(is, many, sizeof is));
+}
+
+static void test_odd_pins_are_none(void)
+{
+    enum { CUT, NO_END, EMPTY, TWICE, TOO_MANY, WAYS };
+    for (int way = 0; way < WAYS; way++) {
+        boot(100, true, "en");
+        pin_t *at = (pin_t *)stored.pins;
+        strcpy(at[0], "a");
+        strcpy(at[1], way == TWICE ? "a" : way == EMPTY ? "" : "b");
+        if (way == NO_END) memset(at[1], 'x', sizeof at[1]);
+        stored.pins_len = way == CUT ? 2 * sizeof *at - 5 : way == TOO_MANY ? (CFG_PINS_MAX + 1) * sizeof *at : 2 * sizeof *at;
+        config_store_init();
+        static pin_t is[CFG_PINS_MAX];
+        CHECK(config_load_pins(is) == 0 && config_load_brightness() == 100);
+    }
+}
+
 static void test_flush_before_a_restart(void)
 {
     boot(100, true, "en");
@@ -232,6 +309,8 @@ int main(void)
     test_brightness_drag_commits_once_a_second_and_its_last_level();
     test_muted_and_language_commit_at_once();
     test_speech_is_kept();
+    test_pins_are_kept();
+    test_odd_pins_are_none();
     test_flush_before_a_restart();
     test_a_failed_commit_is_said_and_kept_pending();
     if (failures) return 1;

@@ -113,6 +113,8 @@ const IS_HUM = whole(HUM_YES)
 export const isHum = (text: string): boolean => IS_HUM.test(plain(text)) || HUM_NO.test(text)
 /** One with no word in it at all, which may be anybody's in the room: "Mhmm.", "uh-huh", "uh-uh". "Ừ" and "dạ" are words. */
 export const isBareHum = (text: string): boolean => isHum(text) && !/^(?:ừ+|ừa|dạ)$/u.test(plain(text))
+/** A yes to something that is before them no more. "Mm-hm" may be to anybody, "ừ" is a word. */
+export const isYesAnew = (text: string): boolean => !isBareHum(text) && (isHum(text) || (isYes(text) && isYesOrNo(text)))
 /** A sound, not a turn: nobody expects an answer to it. */
 export const isNoise = (text: string): boolean => !isHum(text) && !ONE_SOUND.test(text) && plain(text).split(' ').every((word) => !word || SOUNDS.has(word))
 
@@ -744,6 +746,11 @@ export function clauses(words: string): string[] {
 export const isLedByAnswer = (words: string): boolean => afterYes(words) !== words && !/^\s*(?:no|không) (?=\S)/iu.test(words)
 /** What comes after a yes or a no: "tell Porch to wait" of "yes, tell Porch to wait". */
 export const afterYes = (words: string): string => words.replace(/^\s*(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|no|nope|nah|có|không|ừ|vâng|dạ|được|rồi)(?:\s*[,.!…–-]+\s*|\s+))+(?=\S)/iu, '')
+/** An order that begins with a yes, without it: "Pay the two bills." of "Yes, pay the two bills.". Undefined: it has none, or what comes after it hangs on it ("yes, but only the small ones"), or is a yes as well ("yes, go ahead"). */
+export function withoutYes(words: string): string | undefined {
+  const rest = /^\s*(?:(?:yes|yeah|yep|yup|sure|ok(?:ay)?|ừ|vâng|dạ|có|được)\s*[,.!…–-]+\s*)+(?!(?:but|and|only|just|if|as|nhưng|mà|và|chỉ|nếu)(?!\p{L}))(\p{L}.*)$/isu.exec(words)?.[1]
+  return rest === undefined || isYes(rest) ? undefined : `${rest.charAt(0).toUpperCase()}${rest.slice(1)}`
+}
 /** "Có bản sao không?" asks, and its "có" is no yes. "Có, sao không?" is one, and so may "có sao không" be, "có nhưng chưa" and "có em à". */
 const HAS_IT = /^\s*có\s+(?!(?:chứ|rồi|nhé|nha|sao|nhưng|mà|thì)(?!\p{L}))[^,.;:!?…–]*[^\s,.;:!?…–]\s+(?:(?:không|chưa)(?:\s+(?:ạ|vậy|thế|em|anh|chị)){0,2}\s*[.?]*|(?:à|hả)(?:\s+(?:em|anh|chị))?\s*\?+)\s*$/iu
 const BUT_NOT = /(?:^| )(?:nhưng|mà|thì|còn) (?:không|chưa)(?= |$)/u
@@ -1271,6 +1278,26 @@ export function asksOfIt(words: string, d: Pick<Decision, 'question' | 'spoken' 
   const its = `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${d.facts.join(' ')}`
   return OF_IT.test(said) || shares(asked, its) || (content(said.replace(/(?:^| )(?:xong|chưa|rồi)(?= |$)/gu, ' ')).length === 0 && all.length <= 4 && !/(?:^| )(?:you|we|i|everyone|everybody|anyone|anybody|there|chief|em|con|mẹ|bố|đi)(?= |$)/u.test(said))
 }
+const OF_A_DAY = /(?<![\p{L}\p{N}])(?:now|today|tonight|tomorrow|morning|evening|night|hôm nay|tối nay|ngày mai)(?![\p{L}\p{N}])/giu
+const OF_WHAT = /(?:^| )(?:is|are|was|were|does|do|did|has|have|will|can) (?:there (?=(?:a|an|any|some|no) ))?(?:(?:the|my|our|your|a|an|any|some|no) )?(\p{L}+)(?: (\p{L}+))?/u
+/** "Which shops are open?" */
+const OF_WHICH = /(?:^| )(?:which|what) (?!(?:is|are|was|were|does|do|did|has|have|will|can|s) )(\p{L}+)(?: (\p{L}+))?/u
+/** What an agent makes, under any name, or nothing named at all: "Is the app ready?", "Is everything tested?" */
+const OF_WORK = /^(?:apps?|sites?|website|pages?|tests?|builds?|versions?|release|code|everything|everyone|anything|anyone|all|there|we|i|you)$/u
+/** How any thing may be, by what it begins with (content): a pharmacy is open or closed as a beta is. */
+const HOW_IT_IS = /^(?:open|close?|ready|done|pass|free|finis|late|live|start|stop)$/u
+/** What they asked shares no more with [d] than a word that anything has, and neither has the answer: "Is the shop open?" "It is open until nine."
+ *  "Yes." had opened the beta. "Is the page ready?" "All 31 checks pass." is of it. */
+export function sharesByChance(words: string, answer: string, d: Parameters<typeof asksOfIt>[1], agent: string): boolean {
+  if (OF_IT.test(plain(words)) || asksMore(words) || asksWhy(words) || asksWhatFor(words) || asksOptions(words)) return false
+  const its = `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${d.facts.join(' ')}`, known = new Set(content(its.replace(OF_A_DAY, ' ')))
+  if (!shares(words, its)) return false
+  const both = new Set(content(`${words} ${answer}`.replace(OF_A_DAY, ' ')).filter((word) => known.has(word))), [, of, next = ''] = OF_WHICH.exec(plain(words)) ?? OF_WHAT.exec(plain(words)) ?? []
+  return both.size === 0 || ((both.size === 1 || [...both].every((word) => HOW_IT_IS.test(word))) && of !== undefined && !OF_WORK.test(of) && !OF_WORK.test(next) && !shares(of, `${its} ${agent}`))
+}
+/** They only ask something, of the day or of another matter, and nothing of [d]: "What if we skip it?" and "That is too expensive." may be of it. Nor
+ *  do they chat with Chief of itself: a "No." behind "Did you watch the game?" goes on with that. */
+export const asksElsewhere = (words: string, d: Parameters<typeof asksOfIt>[1]): boolean => isQuestion(words) && !proposes(plain(words)) && !/^(?:did|do|have|would) you /u.test(plain(words)) && (OF_THE_DAY.test(plain(words)) || !maybeOfIt(words, d))
 /** They speak of [d], or of what may be it: "can we take them back?" */
 export const maybeOfIt = (words: string, d: Parameters<typeof asksOfIt>[1]): boolean => asksOfIt(words, d) || OF_IT.test(plain(words)) || shares(words, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`)
 const PUTS_FORWARD = /^(?:how about|what about|what if|why (?:not|don t|can t|shouldn t)|sao không)(?= |$)/u
@@ -1424,6 +1451,11 @@ export function stopsShort(words: string, names: string[] = []): boolean {
   if (STOPS.test(said)) return !/(?:^| )(?:so|think|hope|guess|where was|where am) i$/u.test(said) && !/^(?:yes|no|ok|okay) (?:it is|they are|i was|it was)$/u.test(said)
   return HANGS.test(said) && !all.slice(0, -1).some((word) => GOES_TOGETHER.test(word))
 }
+/** "I think that", "the one that", "so that": what they say of it is still to come. */
+const LEADS_ON = /(?:^| )(?:(?:so|such|now|given|provided|except|think|thinks|thought|hope|hopes|believe|guess|suppose|mean|means|is|was|one|ones|all|everything|something|anything|nothing|sure|afraid|glad|sorry|aware|out)|(?:the|a|an|any|every|some|my|your|our|their|his|her|its) \p{L}+|(?:tell|tells|told|remind|reminds) (?:(?:the|my|our) )?\p{L}+) that$/u
+const HALF_OPENS = /^(?:(?:and|but|so|or|well|okay|ok|yes|no) )*(?:if|when|whenever|while|before|after|because|unless|until|since|once|though|although|as|with|for|like|about|of)(?= )/u
+/** A whole sentence that ends in "that" or "it", with its full stop: "My boss has to say that." */
+export const endsInThat = (words: string): boolean => { const said = plain(words); return /[.!]\s*$/u.test(words) && !/(?:…|\.{2,})\s*$/u.test(words) && /^\S+ .*\S+ (?:that|this|it|them)$/u.test(said) && !LEADS_ON.test(said) && !HALF_OPENS.test(said) }
 const TAIL = /(?:^| )(?:but (?:not|only|just|also)|just|only|maybe|so|well|also|like|u+h*m+|u+h+|but|and|or|if|when|because|cause|unless|with|the|a|an|my|our|i|we|let s|let me|can|could|nhưng mà|nhưng|mà|và|chỉ|để|tại vì|tại|vì|nếu|khi|với|hay|hoặc|cho|thì|là)$/u
 /** The answer that they gave, where they broke off behind it: "sure" of "sure. Just", "open it" of "open it, but". [options]: what may be chosen. */
 export function breaksOff(words: string, options: string[] = []): string | undefined {

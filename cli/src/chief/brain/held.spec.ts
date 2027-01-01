@@ -5,7 +5,7 @@ import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
-import { asTold } from './ownOffer.js'
+import { askedIn, asTold, isRemark } from './ownOffer.js'
 import { limitsIt } from './second.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
@@ -200,6 +200,166 @@ describe('what Chief asks back is what their yes is to', () => {
     ['Năm phút một lần, thay vì mỗi phút — vậy nhé?', 'vi', 'Năm phút một lần, thay vì mỗi phút'],
     ['Which months do you mean?', 'en', undefined], ['By month, or by week?', 'en', undefined], ['Should it be once a day?', 'en', undefined], ['Tháng nào vậy?', 'vi', undefined], ['Theo mùa hay theo tháng?', 'vi', undefined],
   ] as const)('a yes to "%s" says (%s) %s', (question, tongue, told) => { expect(asTold(question, tongue)).toBe(told) })
+  // "Pay them?" "Yes, ask Shop." "Shop builds and tests, not the bills — did you mean Docs should pay them?" "Yes." "Yes.": Docs had got that whole sentence (2027-01-01).
+  const BILLS = ['Docs can pay the two open bills now, 80 and 200 dollars. Pay them?', 'Pay the two open bills.', 'Leave the bills.'] as const
+  const DOUBLES = ['Docs found forty doubles in the import and can delete them. Delete them?', 'Delete the forty doubles.', 'Keep the doubles.'] as const
+  const FONT = ['Docs wants to use a lighter font for the menu. Use it?', 'Use a lighter font for the menu.', 'Keep the font.'] as const
+  const ANH = ['Docs tìm thấy bốn mươi ảnh trùng, xoá được. Xoá luôn không?', 'Xoá bốn mươi ảnh trùng.', 'Giữ lại ảnh trùng.'] as const
+  it.each([
+    [BILLS, 'Yes, ask Shop about it as well.', 'Shop builds and tests, not the bills — did you mean Docs should pay them?', 'Pay the two open bills.'],
+    [BILLS, 'Yes, ask Shop about it as well.', 'Shop builds and tests, so did you mean Docs should pay them?', 'Pay the two open bills.'],
+    [BILLS, 'Yes, ask Shop about it as well.', 'Did you mean Docs should pay them?', 'Pay the two open bills.'],
+    [BILLS, 'Yes, ask Shop about it as well.', "That's not for Shop. Do you mean Docs should pay the bills?", 'Pay the two open bills.'],
+    [BILLS, 'Yes, ask Shop about it as well.', 'Shop builds and tests, not bills — did you mean Docs, who asked about paying them?', 'Pay the two open bills.'],
+    [BILLS, 'Yes, ask Shop about it as well.', 'Did you mean Docs?', 'Pay the two open bills.'],
+    [DOUBLES, 'Yes, tell Shop about it as well.', "That's Docs's question, not Shop's — delete the forty doubles?", 'Delete the forty doubles.'],
+    [DOUBLES, 'Yes, tell Shop about it as well.', "That's Docs's question, not Shop's, delete the forty doubles?", 'Delete the forty doubles.'],
+    [DOUBLES, 'Yes, tell Shop about it as well.', 'It is Docs that asks: should it delete them?', 'Delete the forty doubles.'],
+    [DOUBLES, 'Yes, tell Shop about it as well.', "That question was Docs's, about the forty doubles — should I tell Docs to delete them?", 'Delete the forty doubles.'],
+    [DOUBLES, 'Yes, tell Shop about it as well.', "The doubles are Docs's to delete — shall I tell Docs to delete them?", 'Delete the forty doubles.'],
+    [DOUBLES, 'Yes, tell Shop about it as well.', 'Just to be sure, you mean Docs should delete the doubles, not Shop?', 'Delete the forty doubles.'],
+    [DOUBLES, 'Yes, tell Shop about it as well.', 'Docs has the doubles, not Shop. You want Docs to delete them, yes?', 'Delete the forty doubles.'],
+    [ANH, 'Ừ, bảo cả Shop nữa.', 'Ảnh là việc của Docs — bảo Docs xoá chúng nhé?', 'Xoá bốn mươi ảnh trùng.'],
+    [FONT, 'Yes, tell Shop about it as well.', "That's Docs's question, not Shop's — use the lighter font?", 'Use a lighter font for the menu.'],
+    [FONT, 'Yes, ask Shop about it as well.', 'Shop builds and tests, not the menu — did you mean Docs should use it?', 'Use a lighter font for the menu.'],
+    [ANH, 'Ừ, bảo cả Shop nữa.', 'Đó là câu của Docs, không phải của Shop — xoá bốn mươi ảnh trùng nhé?', 'Xoá bốn mươi ảnh trùng.'],
+    [ANH, 'Ừ, bảo cả Shop nữa.', 'Shop lo phần dựng, không phải ảnh — ý bạn là Docs xoá chúng nhé?', 'Xoá bốn mươi ảnh trùng.'],
+  ] as const)('%j "%s" "%s": the yes to it is to "%s", and nothing that Chief said goes', async ([spoken, yes, no], words, asks, goes) => {
+    await ask(spoken, yes, no); reply = asks
+    await say(words); reply = 'I see.'
+    expect(sent()).toEqual([])
+    const isVi = goes.startsWith('Xoá'), back = await say(isVi ? 'Ừ.' : 'Yes.')
+    if (!sent().length) {
+      expect(back.toLowerCase()).toContain(goes.slice(0, -1).toLowerCase())
+      await say(isVi ? 'Ừ.' : 'Yes.')
+    }
+    expect(sent()).toEqual([expect.stringMatching(new RegExp(`^(?:Yes: |Có: )?${goes.slice(0, -1)}`, 'i'))])
+  })
+  // "Pay them?" "Yes, ask Harbor.": it went round in circles, "Who should I tell, and what should I say?" "Yes." "Yes to paying the bills, or yes to Harbor?" (2027-01-01).
+  it.each([
+    [BILLS, 'Yes, ask Shop.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'Yes, tell Shop to do it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'Yes, but ask Shop.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'Yes, let Shop handle it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'Yes, let Shop take care of it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'Yes, ask Shop to pay them.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'Ask Shop to do it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'Let Shop do it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'No, let Shop do it.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'Go ahead, ask Shop.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [BILLS, 'Okay, have Shop do that, please.', 'Should I ask Shop to pay the two open bills?', 'Pay the two open bills.'],
+    [DOUBLES, 'Yes, let Shop do it instead.', 'Should I ask Shop to delete the forty doubles?', 'Delete the forty doubles.'],
+    [FONT, 'Yes, ask Shop.', 'Should I ask Shop to use a lighter font for the menu?', 'Use a lighter font for the menu.'],
+    [ANH, 'Ừ, bảo Shop đi.', 'Bảo Shop xoá bốn mươi ảnh trùng, đúng không?', 'Xoá bốn mươi ảnh trùng.'],
+    [ANH, 'Ừ, để Shop làm đi em.', 'Bảo Shop xoá bốn mươi ảnh trùng, đúng không?', 'Xoá bốn mươi ảnh trùng.'],
+    [ANH, 'Để Shop làm đi.', 'Bảo Shop xoá bốn mươi ảnh trùng, đúng không?', 'Xoá bốn mươi ảnh trùng.'],
+    [ANH, 'Không, để Shop làm.', 'Bảo Shop xoá bốn mươi ảnh trùng, đúng không?', 'Xoá bốn mươi ảnh trùng.'],
+    [ANH, 'Ừ, để Shop lo.', 'Bảo Shop xoá bốn mươi ảnh trùng, đúng không?', 'Xoá bốn mươi ảnh trùng.'],
+    [ANH, 'Vâng, bảo Shop làm ạ.', 'Bảo Shop xoá bốn mươi ảnh trùng, đúng không?', 'Xoá bốn mươi ảnh trùng.'],
+    [ANH, 'Ừ, bảo Shop xoá đi.', 'Bảo Shop xoá bốn mươi ảnh trùng, đúng không?', 'Xoá bốn mươi ảnh trùng.'],
+    [ANH, 'Ừ, để Shop làm nhé.', 'Bảo Shop xoá bốn mươi ảnh trùng, đúng không?', 'Xoá bốn mươi ảnh trùng.'],
+  ] as const)('%j "%s": it is read back for the one they name, and goes there with the next yes, once', async ([spoken, yes, no], words, back, goes) => {
+    const d = await ask(spoken, yes, no), isVi = goes.startsWith('Xoá'); reply = 'Who?'
+    expect([(await say(words)).replace(/^\[\w+\] /, ''), sent()]).toEqual([back, []])
+    await say(isVi ? 'Ừ.' : 'Yes.'); expect([devices.sends.map(({ agentId }) => reader.agent(agentId)!.name), sent()]).toEqual([['Shop'], [goes]])
+    await say(isVi ? 'Ừ.' : 'Yes.'); expect(sent()).toHaveLength(1)
+    // The one that asked has no answer by it, and its question is over: brought back later, a yes to it had both do it (2027-01-01).
+    expect(decisions.get(d.id)?.how).toBe('moved_on')
+  })
+  it('and whatever yes comes after it, it goes there no second time', async () => {
+    await ask(...BILLS); await say('Yes, ask Shop.'); await say('Yes.'); reply = 'Okay.'
+    for (let i = 0; i < 5; i++) await say('Yes.')
+    expect(devices.sends.filter(({ agentId }) => reader.agent(agentId)!.name === 'Shop')).toHaveLength(1)
+  })
+  // Part of it, or the contrary, is another thing than the whole of it.
+  it.each(['Yes, have Shop delete the photos from May.', 'Yes, let Shop do May.', 'Yes, let Shop keep the old copies.', 'Yes, and tell Shop.', 'Okay, then tell Shop that.'])('"%s" does not have all of it read back for Shop', async (words) => {
+    await ask('Docs found old copies. Delete them?', 'Delete the old copies of the photos from May and June, and keep the new ones.', 'Leave them.'); reply = 'I see.'
+    expect(await say(words)).not.toMatch(/Should I ask Shop to delete/)
+  })
+  it('and "Let Shop do it." behind something else is of that', async () => {
+    await ask(...BILLS); reply = 'Shop has the flyer half done, and is stuck on the colours.'; await say('What is Shop doing with the flyer?'); reply = 'I see.'
+    expect(await say('Let Shop do it.')).not.toMatch(/Should I ask Shop to pay/)
+  })
+  // To ask it something, or to have it get the thing, is not to have it done.
+  it.each(['Ừ, hỏi Shop đi.', 'Yes, ask Shop about it.', 'Yes, tell Shop about it.', 'Yes, give it to Shop.', 'Yes, get it to Shop.'])('"%s" does not have Shop do it', async (words) => {
+    const isVi = words.startsWith('Ừ'); if (isVi) await ask(...ANH); else await ask('Docs has the price list ready. Send it?', 'Send the price list.', 'Keep it.'); reply = 'I see.'
+    expect(await say(words)).not.toMatch(/Should I ask Shop to send|Bảo Shop xoá/)
+  })
+  it.each(["I'll write the summary myself.", 'Push my branch to main.', 'Let Docs open the folder.'])('nor is "%s" for anybody but the one that asks', async (option) => {
+    await ask('Docs is through with the summary. Go on?', option, 'Leave it.'); reply = 'I see.'
+    expect(await say('Yes, ask Shop.')).not.toMatch(/Should I ask Shop/)
+  })
+  it('and it stays open after a no', async () => {
+    const d = await ask(...BILLS); await say('Yes, ask Shop.'); expect(decisions.get(d.id)?.how).toBeUndefined()
+    await say('No.'); expect(decisions.get(d.id)?.how).toBeUndefined()
+  })
+  it.each([{ ok: false, why: 'it is gone' }, { ok: false, why: 'no word came back', unknown: true }])('nor where it did not get there, or nobody knows: %j', async (came) => {
+    const d = await ask(...BILLS); await say('Yes, ask Shop.'); devices.taking = async () => came as never
+    await say('Yes.'); expect(decisions.get(d.id)?.how).toBeUndefined()
+  })
+  it('an order of their own to another one closes nothing, though it is of the same', async () => {
+    const d = await ask(...BILLS); model = async () => { await delivery.tell(talk.turn()!, { agents: ['Shop'], message: 'Use only the first two.', words: talk.turn()!.heard }) }
+    await say('Tell Shop to use only the first two.'); model = undefined; expect([sent().length, decisions.get(d.id)?.how]).toEqual([1, undefined])
+  })
+  it('and ten minutes later no yes pays them a second time', async () => {
+    await ask(...BILLS); await say('Yes, ask Shop.'); await say('Yes.'); reply = 'Mail is on the letters.'; await say('How is Mail?'); await say('What else is waiting?'); reply = 'I see.'
+    for (let i = 0; i < 4; i++) await say('Yes.')
+    expect(sent().filter((one) => /pay the two/i.test(one))).toHaveLength(1)
+  })
+  it('a no to that sends nothing, to nobody', async () => {
+    await ask(...BILLS); await say('Yes, ask Shop.'); await say('No.')
+    expect(sent().filter((one) => /pay/i.test(one))).toEqual([])
+  })
+  it.each(['Yes, ask Docs.', 'Yes, ask Shop when it closes.', 'Ask Shop how it did that.', 'Ask Shop.', 'Yes, ask Shop first.', 'No, ask Shop.', 'Yes, but not Shop.'])('"%s" is not read back as that', async (words) => {
+    await ask(...BILLS); reply = 'I see.'
+    expect(await say(words)).not.toMatch(/ask Shop to pay/i); expect(sent().filter((one) => /pay the two/i.test(one))).toEqual([])
+  })
+  it('nor where the question speaks of that one itself: it is the answer', async () => {
+    await ask('Docs cannot read the scan. Should it ask Shop?', 'Ask Shop.', 'Leave the scan.'); reply = 'I see.'
+    expect(await say('Yes, ask Shop.')).not.toMatch(/Should I ask Shop/)
+  })
+  // What the model asked is taken out, and "A yes won't do here." was all they got for theirs.
+  it.each(['Should I tell Shop?', 'Shall I ask them?', ''])('where nothing is left of what the model says ("%s"), the question that waits is put again, and a yes is to that', async (says) => {
+    await ask(...BILLS); reply = says
+    expect(await say('Yes, ask Shop as well.')).toMatch(/Pay them\?$/); expect(sent()).toEqual([]); reply = 'I see.'
+    expect(await say('Yes.')).toBe('Should I ask Docs to pay the two open bills?')
+    await say('Yes.'); expect(sent()).toEqual([expect.stringMatching(/^Pay the two open bills/)])
+  })
+  it.each([
+    ["That's Docs's question, not Shop's — save it every five minutes, not every one?", /^Save it every five minutes, not every one$/],
+    ['Shop only builds and tests, so did you mean Docs should save it every five minutes?', /^Save it every five minutes$/],
+    ['Save it every five minutes, not every one, yes?', /^Save it every five minutes, not every one$/],
+  ])('"%s", which changes what was asked: a yes sends what it asks for, and nothing that it says beside it', async (asks, goes) => {
+    await ask('Docs wants to save the draft every minute. Okay?', 'Save the draft every minute.', 'Keep it as it is.'); reply = asks
+    await say('Yes, tell Shop five minutes is enough.'); reply = 'I see.'; expect(sent()).toEqual([])
+    for (let n = 0; n < 2 && !sent().length; n++) await say('Yes.')
+    expect(sent()).toEqual([expect.stringMatching(goes)])
+  })
+  it.each(['Did you mean Docs, and something else for Shop?', 'Did you mean Shop should pay them?', "That's a question of Docs, not Shop's, or is it?", 'Shop has no hand in the bills, and Docs has: what now, wait?'])('"%s": no yes to it sends any of it, to anybody', async (asks) => {
+    await ask(...BILLS); reply = asks
+    await say('Yes, ask Shop about it as well.'); reply = 'I see.'
+    await say('Yes.')
+    expect(sent()).toEqual([])
+    await say('Yes.')
+    expect(sent().filter((one) => !/^(?:Yes: )?Pay the two open bills/i.test(one))).toEqual([])
+  })
+  it.each(['Shop builds and tests, not the bills — did you mean Docs should pay them?', 'Shop builds and tests, not the bills, did you mean Docs should pay them', "That's Docs's question, not Shop's — pay the two open bills?"])('nor does "%s" go where the model itself sends it, or offers it', async (asks) => {
+    await ask(...BILLS); reply = asks
+    await say('Yes, ask Shop about it as well.'); tells(asks); await say('Yes.'); await say('Yes.')
+    expect(sent().filter((one) => /did you mean|builds and tests|question/i.test(one))).toEqual([])
+    model = undefined; reply = `</say><offer to="Docs">${asks}</offer><say>`; await say('What about the bills?'); reply = 'I see.'
+    await say('Yes.'); await say('Yes.')
+    expect(sent().filter((one) => /did you mean|builds and tests|question/i.test(one))).toEqual([])
+  })
+  it.each([['Harbor builds and tests', true], ['Walnut pays only the small one', true], ["That's the other one", true], ['The one I told you of', true], ['Every five minutes, not every one', false], ['Only the big ones', false], ['Pay them on Friday', false]])('"%s" is a remark: %s', (words, is) => { expect(isRemark(words, ['Walnut', 'Harbor'])).toBe(is) })
+  it.each([
+    ['Harbor builds and tests, not the bills — did you mean Walnut should pay them?', { act: 'Pay them', to: 'Walnut' }],
+    ["That's Walnut's question, not Harbor's, pay the two bills?", { act: 'Pay the two bills' }],
+    ['Did you mean Harbor should pay them?', { act: 'Pay them', to: 'Harbor' }],
+    ['Harbor builds and tests — the two open ones?', { act: 'The two open ones' }],
+    ['Harbor builds and tests, not the bills?', undefined], ['Shall I tell Walnut to pay them?', { act: 'Pay them', to: 'Walnut' }], ['You mean Walnut should pay both, not Harbor?', { act: 'Pay both', to: 'Walnut' }],
+    ['Pay them on Friday, not today?', undefined], ['Every five minutes, not every one?', undefined], ['Walnut pays only the small one, not both?', undefined], ['Pay both bills — the small one first?', undefined],
+  ])('what "%s" asks for is %j', (question, asks) => { expect(askedIn(question, ['Walnut', 'Harbor', 'Magnet'], ['pay', 'leave'], 'en')).toEqual(asks) })
   it.each(['No.', 'No, every ten.', 'Wait.'])('"%s" to it sends no yes to it', async (words) => {
     await ask('Harbor wants to save the draft every minute. Okay?', 'Save the draft every minute.', 'Keep it as it is.'); reply = 'Save the draft every five minutes instead?'
     await say('Five minutes is enough.'); reply = 'I see.'; await say(words)
@@ -272,5 +432,62 @@ describe('asked for whom, a yes with the name is the answer', () => {
     expect(await say(name)).not.toMatch(/^(?:Để xác nhận|To confirm)/)
     if (!sent().length) await say(yes)
     expect(sent()).toEqual([expect.stringMatching(goes)])
+  })
+})
+
+// Docs's delete is open, "Bảo Shop chỉ dùng hai tấm đầu thôi.", and four times "Ừ.": not a word to any, where "Yes." has the question put again (2027-01-01).
+describe('a yes in either tongue, with the question of an agent still open', () => {
+  describe.each(['without a reader', 'where the reader finds no answer in the first one'])('%s', (which) => {
+    let isFirst: boolean
+    beforeEach(async () => {
+      isFirst = true
+      if (which === 'without a reader') return
+      await talk.close(); const book = new Book(folder(), now)
+      talk = openTalk({ book, reader, reads: async ({ d }) => ({ options: d.options.map((_, at) => (at === 0 && !isFirst ? 1 : 0)), ways: { own: 0, later: 0, over: 0, else: isFirst ? 1 : 0 } }), decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => { await model?.(); return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now, whom: async () => odds, bears: async () => [] })
+      talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
+      for (let n = 0; n < 6; n++) await say('how is Docs')
+    })
+    const GONE = async (isVi: boolean): Promise<void> => { model = async () => { await delivery.tell(talk.turn()!, { agents: ['Shop'], message: isVi ? 'Chỉ dùng hai tấm đầu thôi.' : 'Use only the first two.', words: talk.turn()!.heard }) }; const told = await say(isVi ? 'Bảo Shop chỉ dùng hai tấm đầu thôi.' : 'Tell Shop to use only the first two.'); model = undefined; expect([told, sent().length]).toEqual([expect.stringMatching(/Shop: /), 1]) }
+    const ASIDE = async (isVi: boolean): Promise<void> => { reply = isVi ? 'Shop đang làm hướng dẫn, chưa có gì mới.' : 'Shop is on the guide, and has nothing new.'; await say(isVi ? 'Shop đang làm gì?' : 'What is Shop doing?'); reply = 'I see.' }
+    it.each([['Yes.', GONE], ['Yeah.', GONE], ['Ừ.', GONE], ['Vâng ạ.', GONE], ['Dạ.', GONE], ['Yes.', ASIDE], ['Ừ.', ASIDE], ['Dạ.', ASIDE]] as const)('"%s" behind something else', async (yes, between) => {
+      const isVi = !yes.startsWith('Y')
+      await (isVi ? ask('Docs muốn xoá bốn mươi dòng trùng. Xoá nhé?', 'Xoá bốn mươi dòng trùng.', 'Giữ các dòng trùng.') : ask('Docs found forty doubles. Delete them?', 'Delete the forty doubles.', 'Keep the doubles.'))
+      await between(isVi); const before = sent().length
+      // The first behind "Told Shop" may be a nod to that, and get no word (office.spec.ts). The next is none.
+      const nod = between === GONE ? await say(yes) : ''; expect(sent()).toHaveLength(before)
+      const back = [nod || await say(yes)]; isFirst = false; expect([back[0], sent().length]).toEqual([expect.stringMatching(/\?$/), before])
+      for (let i = 0; i < 3 && sent().length === before; i++) { back.push(await say(yes)); expect(back.at(-1)).not.toBe('') }
+      expect(sent().slice(before)).toEqual([expect.stringMatching(/^(?:Delete the forty doubles|Xoá bốn mươi dòng trùng)/)]); expect(back.length).toBeLessThan(4)
+    })
+    it.each([['Yes, ask Shop.', 'Yes.'], ['Ừ, để Shop làm đi em.', 'Ừ.']])('"%s", and what it asked is with another: more yeses give it to nobody else', async (words, yes) => {
+      isFirst = false
+      await (yes === 'Ừ.' ? ask('Docs muốn xoá bốn mươi dòng trùng. Xoá nhé?', 'Xoá bốn mươi dòng trùng.', 'Giữ các dòng trùng.') : ask('Docs found forty doubles. Delete them?', 'Delete the forty doubles.', 'Keep the doubles.'))
+      await say(words); await say(yes); expect(sent()).toHaveLength(1)
+      for (let i = 0; i < 4; i++) await say(yes)
+      expect(sent()).toHaveLength(1)
+    })
+  })
+})
+
+// "Ừ." right behind what was read back was read as no answer eight times of nine (2027-01-01): code knows it. What is less plain than that stays with the reader.
+describe('a bare yes to what cannot be taken back, where the reader finds no answer in it', () => {
+  beforeEach(async () => {
+    await talk.close(); const book = new Book(folder(), now)
+    talk = openTalk({ book, reader, reads: async ({ d }) => ({ options: d.options.map(() => 0), ways: { own: 0, later: 0, over: 0, else: 1 } }), decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => { await model?.(); return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now, whom: async () => odds, bears: async () => [] })
+    talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
+    for (let n = 0; n < 6; n++) await say('how is Docs')
+  })
+  const back = async (yes: string): Promise<void> => { model = async () => { await delivery.tell(talk.turn()!, { agents: ['Docs'], message: 'Delete the old drafts.', words: 'Tell Docs to delete the old drafts.' }) }; expect(await say(yes)).toMatch(/delete the old drafts\?$/); model = undefined }
+  it.each(['Yes.', 'Yeah!', 'Ừ.', 'Vâng ạ.', 'yes'])('"%s" sends it', async (yes) => {
+    await back('Tell Docs to delete the old drafts.'); await say(yes); expect(sent()).toHaveLength(1)
+  })
+  it.each(['Yes,', 'Yes -', 'Yes…', 'Yes?'])('"%s" does not', async (yes) => {
+    await back('Tell Docs to delete the old drafts.'); await say(yes); expect(sent()).toEqual([])
+  })
+  it('nor does one that may be to somebody else, or that comes minutes later', async () => {
+    await back('Tell Docs to delete the old drafts.'); odds = -0.5; await say('Yes.'); odds = 4
+    expect(sent()).toEqual([])
+    await back('Tell Docs to delete the old drafts.'); await say('Yes.', 50_000)
+    expect(sent()).toEqual([])
   })
 })

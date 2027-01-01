@@ -3,12 +3,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { fitOf, type Written } from './fits.js'
 
 const model = { baseUrl: 'http://127.0.0.1:1', model: 'm', key: async () => 'k' }
-let given: string[], odds: Record<string, number>, status: number
+let given: string[], odds: Record<string, number>, alone: Record<string, number> | undefined, status: number
 beforeEach(() => {
-  [given, odds, status] = [[], { so: 0.9, more: 0.1 }, 200]
+  [given, odds, alone, status] = [[], { so: 0.9, more: 0.1 }, undefined, 200]
   vi.stubGlobal('fetch', async (_: string, { body }: { body: string }) => {
     given.push(JSON.parse(body).messages[1].content)
-    return new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ token: '', top_logprobs: Object.entries(odds).map(([token, is]) => ({ token, logprob: Math.log(is) })) }] } }] }), { status })
+    return new Response(JSON.stringify({ choices: [{ logprobs: { content: [{ token: '', top_logprobs: Object.entries(alone && given.at(-1)!.startsWith('They say now') ? alone : odds).map(([token, is]) => ({ token, logprob: Math.log(is) })) }] } }] }), { status })
   })
 })
 afterEach(() => { vi.unstubAllGlobals() })
@@ -30,4 +30,21 @@ it('and nobody could say where the model fails or says another word', async () =
   expect(await ask()).toBeUndefined()
   status = 500
   expect(await ask()).toBeUndefined()
+})
+// "Stop Site." and then "Tell it to go on.": read behind the old order the new one was near even, and 7 of 9 were asked back (2027-01-01).
+it('what turns round an order that went to that agent is asked about by itself: the later word counts', async () => {
+  const stopped = [{ heard: 'Tell the painter to start.', said: 'Told Painter: start.', went: [{ to: 'Painter', message: 'Start.' }] }]
+  odds = { so: 0.3, against: 0.7 }; alone = { so: 0.9, against: 0.1 }
+  expect(await ask(stopped)).toBe('so')
+  expect(given.at(-1)).toBe('They say now: "The second one."\nMessage to Painter: "Wait until Friday."')
+  // Nor is it, by itself, what they said: it stays held back.
+  alone = { so: 0.5, against: 0.5 }
+  expect(await ask(stopped)).toBe('against')
+})
+it('and only that: what went to another, or an order from before, is asked about once', async () => {
+  odds = { so: 0.3, against: 0.7 }; alone = { so: 1 }
+  expect(await ask([{ heard: 'Tell Docs to stop.', said: 'Told Docs: stop.', went: [{ to: 'Docs', message: 'Stop.' }] }])).toBe('against')
+  odds = { so: 0.1, before: 0.9 }
+  expect(await ask([{ heard: 'Tell the painter to start.', said: 'Told Painter: start.', went: [{ to: 'Painter', message: 'Start.' }] }])).toBe('before')
+  expect(given).toHaveLength(2)
 })

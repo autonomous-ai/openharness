@@ -16,6 +16,7 @@ typedef struct {
     int live_y, app_y;            // how far everyone's grid is scrolled, and that of the app
     int apps_x;                   // and the line of the apps over it
     uint32_t slides_at;           // when Live's keys last changed places by themselves, 0 never: they glide there for POD_SLIDE_MS
+    int slides_by;                // and how far the grid itself went with that, up to where it is now
     // The round dial, which shows one app at a time: the other apps to pick from are on the glass, and how far they are scrolled; and the app in front on the
     // computer that it last followed.
     bool picking;

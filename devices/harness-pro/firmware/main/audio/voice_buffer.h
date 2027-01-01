@@ -56,6 +56,7 @@ unsigned voice_activity_since(const voice_activity_t *state);
 // behind it for five seconds: a fan, music, a full office. person 0: it is not known how loud they are, and any voice is as near.
 unsigned voice_activity_near(const voice_activity_t *state, unsigned person);
 
-// Whether people talk near the Pro while nobody records: Chief speaks up at another time then. A cough, a "hi" or a ring is none.
-typedef struct { unsigned voiced, quiet; bool talk; } voice_room_t;
-bool voice_room_feed(voice_room_t *room, bool near);   // each 10 ms: whether a voice near enough was heard just now
+// Whether people talk near the Pro while nobody records: Chief speaks up at another time then. A cough, a "hi" or a ring is none, nor is a machine: its pitch stands.
+enum { ROOM_GLIDE = 4 };
+typedef struct { int voiced; unsigned quiet, at; float period[ROOM_GLIDE]; bool talk; } voice_room_t;   // period: of the last blocks, 0 where no voice was near
+bool voice_room_feed(voice_room_t *room, const voice_activity_t *state, bool near);   // each 10 ms, after voice_activity_feed: whether a voice near enough was heard just now

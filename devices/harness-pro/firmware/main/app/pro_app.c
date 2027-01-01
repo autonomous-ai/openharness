@@ -211,6 +211,12 @@ static void settle(void)
             s_end_pending = true;
         }
     }
+#ifndef PRO_APP_ROOM   // the round dial has no pins
+    if (s_pod.pins_new) {
+        s_pod.pins_new = false;
+        config_save_pins((const char (*)[ID_MAX])s_pod.model.pins, s_pod.model.pin_count);
+    }
+#endif
     if (s_pod.cut) {
         s_pod.cut = false;
         clip_drop();
@@ -420,6 +426,7 @@ void pro_app_chief_ready(bool lines, bool overs)
         c->ready = true;
         change();
     }
+    if (c->ready && lines && !c->lines) pod_ui_unsettle(&s_pod);   // the pinned ones stand first from now on
     c->lines = c->ready && lines;
     c->overs = overs;
     s_voices_anew = true;
@@ -2174,6 +2181,10 @@ void pro_app_start(void)
     s_lock = xSemaphoreCreateRecursiveMutex();
     assert(s_lock);
     pod_ui_init(&s_pod);
+#ifndef PRO_APP_ROOM
+    _Static_assert(POD_PINS_MAX == CFG_PINS_MAX && ID_MAX == CFG_PIN_BYTES, "the store takes them as they are");
+    s_pod.model.pin_count = (uint8_t)config_load_pins(s_pod.model.pins);
+#endif
     s_dirty = true;
     pro_frame_init();
     pro_display_set_brightness(config_load_brightness());

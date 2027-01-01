@@ -31,6 +31,8 @@ enum { POD_SAW_MS = 400, POD_SPOKE_MS = 700 };   // from the eye to the finger o
 enum { POD_TWICE_MS = 700, POD_TWICE_SOON_MS = 350 };   // two taps in quick succession are one; at the mode they read the word and tap on, and on a key of Live a short note ends so soon
 enum { POD_TILE_SENT_MS = 1800, POD_TILE_SEEN_MS = 1000 };   // a note's tile shows that it is sent; and is seen to, before a talk begins
 
+enum { POD_HOLD_MS = 600 };   // so long a finger rests on a key of Live to pin its agent
+
 typedef struct {
     pod_model_t model;
 #ifdef PRO_APP_ROOM
@@ -44,6 +46,7 @@ typedef struct {
     bool moved;                  // the person moved it since: a stroke, another screen, tab or app
     pod_out_t out[8];            // what the touches and the clock ask of the app (pod_ui_take_outs), in order
     uint8_t outs;
+    bool pins_new;               // the pins are others: the app keeps them (model.pins)
     bool cut;                    // Chief's clip is over: the app silences it, and refuses what is still to come of it
     // The swarm frame the model was last built from. Tab membership holds roster indices, so a roster change
     // rebuilds it from these.
@@ -77,6 +80,7 @@ typedef struct {
     } sweep;
     // touch
     bool down, cancelled, dragging, hit_valid;
+    bool may_pin;                // this contact began on Live with nothing going on there: held, it pins
     bool sideways;               // this contact is a swipe, or nothing
     int start_x, start_y;
     int sw_vx, sw_last_x;        // finger velocity along x, px per second
