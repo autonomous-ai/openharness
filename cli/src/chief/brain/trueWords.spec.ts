@@ -37,13 +37,17 @@ describe('it has it, and is at it', () => {
   const OF_SIGN = 'Did you ask Site about the sign?', has = (one: string, heard = OF_SIGN, all = WENT, isAtWork = true): boolean => hasItNow(one, heard, all, () => (isAtWork ? 'signs and doors' : undefined))
   it.each(['Site has it and is at it now.', 'Yes, Site has it and is working on the sign now.', "Site has it, and says it's working on signs and doors.", "Site has it: it says it's working on the sign now.", 'Site has it and is on it.', 'Site has it.', 'Yes, Site has it already.', 'Site got it, and is working on it.'])('"%s" is so', (one) => expect(has(one)).toBe(true))
   it.each(['Did you tell Site to paint the sign?', 'Have you asked Site about the sign?', 'And did you ask Site to paint the sign red?'])('to "%s" as well', (heard) => expect(has('Site has it and is at it now.', heard)).toBe(true))
+  it('a time in the order is no limit to that', () => {
+    const all = [went('Site', 'Run the tests again before lunch.')]
+    expect([has('Site has it and is working on signs and tests now.', 'Did you ask Site about the tests?', all), has('Site has it.', 'Did you tell Site to run the tests again?', all), has('Site has it.', 'Did you tell Site to run the tests again after lunch?', all)]).toEqual([true, true, false])
+  })
   it('at work only where its agent is', () => expect([has('Site has it and is at it now.', OF_SIGN, WENT, false), has('Site has it.', OF_SIGN, WENT, false)]).toEqual([false, true]))
   it('and at that only where nothing newer went there, and it went of late', () => {
     const later = [...WENT, went('Site', 'Fix the door.', 2)], long = WENT.map((one) => ({ ...one, ago: 20 * 3_600_000 }))
     expect([later, long].flatMap((all) => [has('Site has it and is at it now.', OF_SIGN, all), has('Site has it.', OF_SIGN, all)])).toEqual([false, true, false, true])
   })
   it.each(['Site has it and is working on the crates.', "Site has it, and says it's working on the fence and the roof.", 'Site has it and is working on the blue sign now.'])('what it works on is what went, or its own work: "%s"', (one) => expect(has(one)).toBe(false))
-  it.each([
+  it.each<[string, string?]>([
     ['Site has it, and the door is red too.'], ['Site has it and is done.'], ['Site has it and has painted it.'], ['Site has it, and says it is working on it and told Docs.'], ['Site has it and is working on it, and Docs has it too.'], ['Site has them.'], ['Docs has it and is at it now.'], ['Site has the crates.'], ['I told Site, and it is at it now.'], ['Site has it, does it not?'],
     ['Site has it.', 'Did you ask Site about the crates?'], ['Site has it.', 'Did you tell Site?'], ['Site has it.', 'Did Site get the sign?'], ['Site has it.', 'Did you tell Site not to paint the sign?'], ['Site has it.', 'Can you ask Site about the sign?'], ['Site has it.', 'Is the sign red?'], ['Lamp has it.', 'Did you ask Lamp about the sign?'],
   ])('and no more than that: "%s" "%s"', (one, heard) => expect(has(one, heard)).toBe(false))

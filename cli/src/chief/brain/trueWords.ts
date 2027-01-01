@@ -26,7 +26,7 @@ const FRAME = new RegExp(String.raw`^(?:(?:yes|yeah|no)[,.]? )?(?:${TIME},? )?(?
 const ONLY_IT = /^(?:to|that) /iu, TAIL = new RegExp(String.raw`,? (?:in your (?:own )?words|${TIME})$`, 'iu')
 
 /** What turns it round, or holds it to a part, is never left out. */
-const TURNS = new Set('not no never nobody avoid stop from mustn needn aren isn don doesn didn won can shouldn only before after until till without except all on off up down first last now yet'.split(' '))
+const NOTS = new Set('not no never nobody avoid stop mustn needn aren isn don doesn didn won can shouldn without except'.split(' ')), TURNS = new Set([...NOTS, ...'from only before after until till all on off up down first last now yet'.split(' ')])
 /** Every time that [one] names is when it went: "just", "a minute ago", "At 10:05". */
 const isThen = (one: string, { at, ago }: Went): boolean => (!/\b(?:just|a minute ago|a moment ago|a few minutes ago)\b/iu.test(one) || ago < 10 * 60_000) && [...one.matchAll(/\b(\d{1,2}):(\d{2})\b/gu)].every(([, hour, minute]) => +hour! % 12 === new Date(at).getHours() % 12 && +minute! === new Date(at).getMinutes())
 /** [told] is [went], word for word and in its order. Only what is not wanted instead may be left out: ", not ten". */
@@ -77,7 +77,7 @@ export function hasItNow(one: string, heard: string, all: readonly Went[], works
     if (own === undefined || of.ago > AT_IT_MS || all.findLast((went) => went.who === of.who) !== of || !words(what ?? '').every((word) => SMALL.has(word) || word === 'and' || [...words(of.went), ...words(own)].includes(word))) return false
   }
   const its = new Set(words(of.went)), asked = words(heard).filter((word) => !ASKING.has(word) && !words(of.who).includes(word)), told = / to (.+)$/u.exec(plain(heard))?.[1]
-  return asked.some((word) => !COMMON.has(word)) && asked.every((word) => its.has(word)) && ![...asked, ...its].some((word) => TURNS.has(word)) && (told === undefined || isAsItWent(told, of.went, '') || isPartOf(told, of.went))
+  return asked.some((word) => !COMMON.has(word)) && asked.every((word) => its.has(word)) && !asked.some((word) => TURNS.has(word)) && ![...its].some((word) => NOTS.has(word)) && (told === undefined || isAsItWent(told, of.went, '') || isPartOf(told, of.went))
 }
 /** "to paint the sign", of "Paint the sign red.": its first words, and not one left out between them. */
 const isPartOf = (told: string, went: string): boolean => { const [says, its] = [told, went].map((text) => words(text).filter((word) => !SMALL.has(word))) as [string[], string[]]; return says.length > 1 && says.every((word, i) => its[i] === word) }

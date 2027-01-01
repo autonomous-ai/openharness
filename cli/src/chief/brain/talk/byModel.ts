@@ -470,7 +470,7 @@ export function openByModel(talk: Talking): ByModel {
       if (!talk.claims || ONLY_ASKS.test(one) || (sentBefore && isToldSo) || (did() && !turn.left)) return IS_SO
       // What the record of what went bears out, and the pick that they ask for: true words had been thrown away as a claim.
       const went = acting || maybe ? [] : wentTo(talk.past, talk.nameOf, talk.now()), isNoneOpen = !turn.second && !turn.stands.offer && !turn.stands.crowd
-      if (isNoneOpen && hasItNow(one, said, went, (who) => (talk.reader.agents().some(({ id, state }) => state === 'working' && talk.nameOf(id) === who) ? talk.notes.page().split('\n').filter((line) => ` ${plain(line)} `.includes(` ${plain(who)} `)).join(' ') : undefined))) return IS_SO
+      if (isNoneOpen && hasItNow(one, said, went, (who) => { const its = talk.reader.agents().find(({ id, state }) => state === 'working' && talk.nameOf(id) === who); return its && talk.brief.line(its) })) return IS_SO
       if (!acting && !maybe && (tellsWhatWent(one, said, went) || (asked !== undefined && givesView(one, said, asked.options, names_())))) return IS_SO
       // "Docs hasn't said how many pages it has.", to who asked just that, says of nothing that it was done: it was taken out, twice, and they heard "I have no answer to that." (2026-12-31)
       if (asksFact(said) && !/[,;:–—]|\bI\b/u.test(one) && saysUntold(one, talk.reader.agents().map(({ id }) => talk.nameOf(id)))) return IS_SO
