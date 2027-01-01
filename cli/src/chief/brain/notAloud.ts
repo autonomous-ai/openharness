@@ -234,10 +234,11 @@ export function withoutKept<M extends Said>(messages: readonly M[]): M[] {
   return messages.map((message, i) => {
     if (message.from === 'person') { left = 2; return message }
     if (message.from !== 'agent' || !left || !isLeftOut(open[i]!.text) || STARTS.test(message.text.trim())) return message
-    const said = message.text.split(/(?<=[.!?])(?=\s)|(?=\n)/u), isAlone = said.filter((one) => one.trim() && !one.trim().endsWith('?') && !isJustDone(one) && !OF_THAT.test(one)).length === 1
+    // First what its name tells: "Username anna, password marble otter" without "anna" had nothing left to know the password by.
+    const named = redact(message.text), said = named.split(/(?<=[.!?])(?=\s)|(?=\n)/u), isAlone = said.filter((one) => one.trim() && !one.trim().endsWith('?') && !isJustDone(one) && !OF_THAT.test(one)).length === 1
     const text = said.map((one) => {
       // What it asks is no answer.
-      if (one.trim().endsWith('?')) return one
+      if (one.trim().endsWith('?') || one.includes(MASK)) return one
       const inDigits = one.replace(CODE_IN, MASK)
       if (inDigits !== one) return inDigits
       const by = (GAVE.exec(one) ?? NEW_IS.exec(one)), from = by ? by.index + by[0].length : isAlone ? 0 : -1

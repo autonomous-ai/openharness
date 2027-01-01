@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChiefAgent, ChiefMessage } from '../types.js'
 import { describe as told, LEFT_OUT, withoutOrders } from './describe.js'
+import { redact } from '../listen/redact.js'
 
 describe('words that give Chief orders', () => {
   it.each([
@@ -62,6 +63,16 @@ describe('an answer that opens something', () => {
   })
   it.each(['Mật khẩu đã đổi. Gửi cho khách luôn nhé?', 'Xong: trang đã lên. In thẻ mới nhé?', 'Khách làm mất thẻ.', 'Máy in hết giấy.', 'Tôi chọn bản thứ hai.'])('in Vietnamese too: "%s"', (text) => {
     expect(shown(['person', 'Đổi mật khẩu wifi cho khách.'], ['agent', text])).toContain(text)
+  })
+  it.each([
+    ['Username anna, password marble otter.', 'Username anna, password [secret]'], ['Wifi Harbour, password marble otter.', 'Wifi Harbour, password [secret]'], ['SSID harbour guest, password: marble otter', 'SSID harbour guest, password: [secret]'],
+    ['Account desk, password marble otter. Print it?', 'Account desk, password [secret]. Print it?'], ['Tài khoản lễ tân, mật khẩu hoa nắng sớm.', 'Tài khoản lễ tân, mật khẩu [secret]'], ['Wifi Bến Cảng, mật khẩu: hoa nắng sớm', 'Wifi Bến Cảng, mật khẩu: [secret]'],
+  ])('and beside the name of whose it is the password goes, and not that name: "%s"', (text, left) => {
+    for (const asked of ['Make a new wifi password for the guests.', 'Đổi mật khẩu wifi cho khách.']) {
+      const all = shown(['person', asked], ['agent', text])
+      expect(all).toContain(left)
+      expect(redact(all)).not.toMatch(/marble|otter|hoa nắng|sớm/i)
+    }
   })
   it('but the thing itself beside it is not read', () => {
     expect(shown(['person', 'Make a new wifi password for the guests.'], ['agent', 'Marble otter. Print it?'])).toContain('[secret]. Print it?')
