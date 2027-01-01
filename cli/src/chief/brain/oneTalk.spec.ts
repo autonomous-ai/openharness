@@ -4027,7 +4027,7 @@ describe('an order for an agent that asks something on its screen', () => {
     docs = reader.agent(docs.id)!
     reader.change(docs, { state: 'working', question: undefined })
     talk.line({ sent: { id: 'w1', agentId: docs.id, ok: true } }); await pass(50)
-    expect(await say('did Docs get it')).toBe('Docs has it.')
+    expect(await say('did Docs get it')).toBe('Docs has it: stop until tomorrow.')
   })
   it('"Actually, no need." has it go nowhere, as "Never mind." does, where its question is not before them', async () => {
     await asks(false)
@@ -4280,9 +4280,9 @@ describe('what did not arrive goes once more by itself', () => {
     await pass(60 * 60_000)
     expect([devices.clips.length - clips, devices.sends.length]).toEqual([0, 2])
     talk.line({ touch: 'talk' }); await pass(50)
-    expect(await say('Did Docs get my message?')).toBe('Docs has it.')
+    expect(await say('Did Docs get my message?')).toBe('Docs has it: stop the tests.')
     await talk.close(); await start(); talk.line({ touch: 'talk' }); await pass(50)
-    expect(await say('Did Docs get my message?')).toBe('Docs has it.')
+    expect(await say('Did Docs get my message?')).toBe('Docs has it: stop the tests.')
   })
   it('an answer goes so too, and its question is settled', async () => {
     const [d] = await there('Beta')
@@ -4403,10 +4403,10 @@ describe('words that were held for a busy agent and never got there', () => {
     expect(await say('did Shop get it')).toContain('is busy')
     talk.line({ sent: { id: 'h2', agentId: agents[2].id, ok: true } })
     await pass(50)
-    expect(await say('did Shop get it')).toBe('Shop has it.')
+    expect(await say('did Shop get it')).toBe('Shop has it: stop until tomorrow.')
     await talk.close()
     await start()
-    expect(await say('did Shop get it')).toBe('Shop has it.')
+    expect(await say('did Shop get it')).toBe('Shop has it: stop until tomorrow.')
   })
 
   it('are told at once in a talk, stay in the list with a no, and one that arrived is nothing to say', async () => {

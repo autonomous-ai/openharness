@@ -187,6 +187,8 @@ export interface Answering extends Turn {
   isAfterTouch?: true
   /** Nobody can be sure that it was theirs at all: what it would send is asked first. */
   isWhose?: true
+  /** They asked whether something got there, and it did not: what is offered with that goes at their yes alone. */
+  isOfSent?: true
   /** It cut Chief short while the order before it was still going: it is to that one. */
   isToSending?: true
   /** What was before them has had its answer (Talking.given): these words are to what goes, or went, by that. */
@@ -495,8 +497,10 @@ export interface State {
   /** How often in a row every word of theirs was doubted, and the turn that was counted last. */
   garbled: { in: string; times: number }
   closed: boolean
-  /** The microphone is open for them, and looks give way. [isStill]: nobody has spoken into it for STILL_MS, as far as is known here: that is a pause. */
+  /** The microphone is open for them, and looks give way. [isStill]: nobody has spoken into it for PAUSE_MS, as far as is known here: that is a pause. */
   speaking?: { release: () => void; late: NodeJS.Timeout; still: NodeJS.Timeout; isStill?: true }
+  /** When a clip of Chief's last came to its end. */
+  saidAt?: number
   /** Told as they are through, or had said nothing: what came of an order waits for that (says.ts). */
   isThrough?: (() => void) | undefined
   /** They paused in what they say, and it was no lamp, no other Chief and nobody far off. */

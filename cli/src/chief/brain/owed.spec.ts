@@ -52,16 +52,16 @@ describe('the answer to what Chief asked for them', () => {
     answers(answer); await pass(2_000)
     // Chief still says that it asks.
     expect(clips(from)).toBe('')
-    await heardAll(); await pass(2_000)
+    await heardAll(); await pass(3_100)
     expect(clips(from)).toBe(said)
     await heardAll(); await pass(5 * 60_000)
     expect(clips(from)).toBe(said)
   })
   // It was told 18 to 20 s after the agent was done: the microphone is open behind each clip, and that was taken for their speaking (2027-01-01).
-  it.each(ROWS)('is said while the microphone is open and nobody has spoken for two seconds: "$question"', async ({ question, first, answer, said }) => {
+  it.each(ROWS)('is said while the microphone is open and nobody has spoken for three seconds: "$question"', async ({ question, first, answer, said }) => {
     await asks(question, first); await heardAll(); answers(answer)
     const from = devices.clips.length
-    talk.line({ speaking: true }); await pass(1_900)
+    talk.line({ speaking: true }); await pass(2_900)
     expect(clips(from)).toBe('')
     await pass(200)
     expect(clips(from)).toBe(said)
@@ -83,28 +83,28 @@ describe('the answer to what Chief asked for them', () => {
     talk.line({ speaking: true }); await pass(1_800)
     expect(clips(from)).toBe('')
     says = isEn ? 'All right.' : 'Ừ, đẹp thật.'
-    await say(all); await heardAll(); await pass(2_000)
+    await say(all); await heardAll(); await pass(3_100)
     expect(clips(from)).toContain(said)
   })
   // The Pro holds a clip that comes as they begin, and drops it at their words: no sound of it was made.
   it('one that they began to speak over is told behind the answer to that, and their words are to what they had heard before', async () => {
     await asks(ROWS[0].question, ROWS[0].first); await heardAll()
-    talk.line({ speaking: true }); answers(ROWS[0].answer); await pass(3_000)
+    talk.line({ speaking: true }); answers(ROWS[0].answer); await pass(4_000)
     const { id, text } = devices.clips.at(-1)!, from = devices.clips.length
     expect(text).toContain('It has 40 pages.')
     talk.line({ said: { id, ok: false } }); says = 'All right.'
     await say('The roses are nice this year.')
     expect(clips(from)).toBe('All right.')
-    await heardAll(); await pass(2_000)
+    await heardAll(); await pass(3_100)
     expect(clips(from)).toBe(`All right. | ${ROWS[0].said}`)
   })
   it('one of which no sound was made is said again at the next pause and not before, until they have heard it', async () => {
     await asks(ROWS[0].question, ROWS[0].first); await heardAll()
     const from = devices.clips.length, times = (): number => clips(from).split('It has 40 pages.').length - 1
     const fails = (): void => { const { id } = devices.clips.at(-1)!; talk.line({ said: { id, ok: false } }); talk.line({ failed: { id, isSilent: true } }) }
-    answers(ROWS[0].answer); await pass(3_000); fails(); await pass(60_000)
+    answers(ROWS[0].answer); await pass(4_000); fails(); await pass(60_000)
     expect(times()).toBe(1)
-    talk.line({ speaking: true }); await pass(2_100); fails(); await pass(15_000)
+    talk.line({ speaking: true }); await pass(3_100); fails(); await pass(15_000)
     expect(times()).toBe(2)
     says = 'All right.'
     await say('The roses are nice this year.'); await heardAll(); await pass(3_000); await heardAll()
@@ -119,7 +119,7 @@ describe('the answer to what Chief asked for them', () => {
     await say(order)
     expect(devices.sends).toHaveLength(2)
     reader.write(falcon, 'person', devices.sends.at(-1)!.text, { state: 'working' })
-    await heardAll(); await pass(2_000)
+    await heardAll(); await pass(3_100)
     expect(clips(from)).toContain(said)
   })
   it.each(ROWS)('comes at once where the microphone has closed, before any other news: "$question"', async ({ question, first, answer, said }) => {
@@ -139,19 +139,74 @@ describe('the answer to what Chief asked for them', () => {
     says = 'Blue ink is in.'
     const from = devices.clips.length
     expect(await say(what)).toBe(said)
-    await heardAll(); await pass(2_000)
+    await heardAll(); await pass(3_100)
     expect(clips(from)).toBe(said)
     void order
+  })
+  // It came once more two seconds later as news, and took the microphone from the order that they had begun (2027-01-01).
+  it.each(['It has 40 pages.', 'Forty pages, all in all.', "It's 40 pages long."])('told as the answer to what they ask of that agent it is no news any more, whatever the words: "%s"', async (answer) => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    talk.line({ speaking: true }); await pass(300); answers(ROWS[0].answer); await pass(900)
+    says = answer
+    const from = devices.clips.length
+    expect(await say('What did Falcon come up with?')).toBe(answer)
+    await heardAll(); talk.line({ speaking: true }); await pass(20_000); await over(); await pass(5 * 60_000)
+    expect(clips(from)).toBe(answer)
+  })
+  it.each([['Is Falcon printing in blue?', 'It is, in blue.'], ['What did Falcon come up with?', 'I don\'t know that yet.']])('but an answer that does not tell it leaves it news: "%s" "%s"', async (question, answer) => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    talk.line({ speaking: true }); await pass(300); answers(ROWS[0].answer); await pass(900)
+    says = answer
+    const from = devices.clips.length
+    await say(question); await heardAll(); talk.line({ speaking: true }); await pass(20_000)
+    expect(clips(from)).toMatch(/40 pages/)
+  })
+  it.each([
+    ['What did Falcon say about the ink?', 'Blue ink is in.'], ['What did Falcon decide on the cover?', 'A plain one.'], ['What did Falcon write yesterday?', 'A list of maps.'], ['Falcon viết gì hôm qua?', 'Một danh sách.'],
+    ['What did I say about Falcon?', 'You like its maps.'], ['What did Falcon come up with?', 'Nothing yet.'], ['What did Falcon come up with?', 'Falcon is counting the pages.'],
+  ])('nor is it told where they ask of something else, or nothing came yet: "%s" "%s"', async (question, answer) => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    talk.line({ speaking: true }); await pass(300); answers(ROWS[0].answer); await pass(900)
+    says = answer
+    const from = devices.clips.length
+    await say(question); await heardAll(); talk.line({ speaking: true }); await pass(20_000)
+    expect(clips(from)).toMatch(/40 pages/)
+  })
+  it('nor where no sound of that answer was made', async () => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    talk.line({ speaking: true }); await pass(300); answers(ROWS[0].answer); await pass(900)
+    says = 'Forty, all in all.'; await say('What did Falcon come up with?')
+    talk.line({ said: { id: devices.clips.at(-1)!.id, ok: false } }); await pass(50)
+    says = 'It is four.'; const from = devices.clips.length
+    await say('What time is it?'); await heardAll(); talk.line({ speaking: true }); await pass(20_000)
+    expect(clips(from)).toMatch(/40 pages/)
+  })
+  it('what came only behind that answer is news still', async () => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    says = 'It is counting them.'
+    const from = devices.clips.length
+    expect(await say('How is Falcon doing?')).toBe(says)
+    answers(ROWS[0].answer); await heardAll(); talk.line({ speaking: true }); await pass(20_000)
+    expect(clips(from)).toBe(`It is counting them. | ${ROWS[0].said}`)
+  })
+  it('never begins as a clip ends and the microphone is theirs', async () => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    says = 'It is four o\'clock.'
+    await say('What time is it?'); answers(ROWS[0].answer); await pass(1_000)
+    const from = devices.clips.length, { id } = devices.clips.at(-1)!
+    talk.line({ speaks: { id, voice: 1, began: 1 } }); talk.line({ said: { id, ok: true } }); await pass(300); talk.line({ speaking: true }); await pass(1_500)
+    expect(clips(from)).toBe('')
+    await pass(3_000); expect(clips(from)).toBe(ROWS[0].said)
   })
   it('a question of Chief\'s that stands is not talked over', async () => {
     await asks(ROWS[0].question, ROWS[0].first); await heardAll()
     says = 'Should the roses be red or white?'
     await say('Which roses?')
     const from = devices.clips.length
-    await heardAll(); answers(ROWS[0].answer); await pass(3_000)
+    await heardAll(); answers(ROWS[0].answer); await pass(4_000)
     expect(clips(from)).toBe('')
     says = 'White it is.'
-    await say('White.'); await heardAll(); await pass(2_000)
+    await say('White.'); await heardAll(); await pass(3_100)
     expect(clips(from)).toContain(ROWS[0].said)
   })
   it('a long one is told in one sentence by the model, as what it says and not as work that is done', async () => {
@@ -198,7 +253,7 @@ describe('the answer to what Chief asked for them', () => {
     const from = devices.clips.length
     answers("I'm waiting for the count, I'll report back."); await pass(3_000)
     expect(clips(from)).toBe('')
-    answers(ROWS[0].answer); await pass(3_000)
+    answers(ROWS[0].answer); await pass(4_000)
     expect(clips(from)).toBe(ROWS[0].said)
   })
   it('what they typed to it themselves is theirs to read', async () => {

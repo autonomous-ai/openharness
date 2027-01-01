@@ -6,7 +6,7 @@ import type { ChiefState, Decision, Over, Reader } from '../types.js'
 import { FEELINGS } from './feeling.js'
 import { blockedSaid, inApp } from '../blocked.js'
 import { AWAY, SHORT } from '../standby.js'
-import { isNo, isGladYes, afterYes, NO_LIMIT, buildersWords, content, isYesOrNo, plain, tongueOf, onlyWhen, wrongTongue, type Tongue, isQuestion, shares } from './heard.js'
+import { isNo, isYes, isGladYes, afterYes, NO_LIMIT, buildersWords, content, isYesOrNo, plain, tongueOf, onlyWhen, wrongTongue, type Tongue, isQuestion, shares } from './heard.js'
 import { MASK, redact } from '../listen/redact.js'
 import { DOES_VI } from './words.js'
 import { thenSaid, wasSaid } from './when.js'
@@ -346,6 +346,22 @@ export function toldThen(told: string, when: string, none: { who?: string } | un
   return none ? `Nothing${none.who ? ` to ${none.who}` : ''} in this talk. The last was ${when}: ${told}` : `That was ${when}: ${told}`
 }
 /** They ask what was told, and the last that they wanted sent never went. */
+/** What went, in a few words, for behind "Shop has it:". Undefined for a yes or a no alone. */
+const whatWent = (went: string): string | undefined => {
+  const words = sayable(went, 1_000).replace(/["“”]+/gu, '').replace(/[.!…]+$/u, '').trim(), some = words.split(' ')
+  return !words || isYesOrNo(words) ? undefined : `${some.slice(0, TOLD_WORDS).join(' ')}${some.length > TOLD_WORDS ? '…' : ''}`.replace(INSIDE, (first) => first.toLowerCase())
+}
+/** They ask whether [who] got something, and it did: said with what that was, as they walk away on it. */
+export function hasThatSaid(who: string[], went: string, tongue: Tongue): string {
+  const isVi = tongue === 'vi', what = whatWent(went), isNo = !what && isYesOrNo(went) && !isYes(went), all = list(who, isVi ? 'và' : 'and'), has = isVi ? `${all} nhận được` : `${all} ${who.length > 1 ? 'have' : 'has'}`
+  if (!went) return sendingSaid('gone', who, tongue, { isAsked: true })
+  if (!what) return isVi ? `${has} câu trả lời rồi: ${isNo ? 'không' : 'có'}.` : `${has} your ${isNo ? 'no' : 'yes'}.`
+  return `${has}${isVi ? ' rồi' : ' it'}: ${what}${/[.!?…]$/u.test(what) ? '' : '.'}`
+}
+/** It went to [to], and not to [who], of whom they ask. */
+export const wentElsewhereSaid = (to: string[], who: string, tongue: Tongue): string => tongue === 'vi' ? `Lời đó gửi cho ${list(to, 'và')}, chưa gửi cho ${who}.` : `That went to ${list(to, 'and')}, not to ${who}.`
+/** They ask whether [who] has what went nowhere. Behind it comes [asks], whether it goes now. With no "Not yet." in front: another Chief in the room takes that for its own person's (withoutAnswer). */
+export const notYetThat = (who: string | undefined, asks: string, tongue: Tongue): string => `${tongue === 'vi' ? (who ? `${who} chưa nhận được lời đó.` : 'Lời đó chưa gửi.') : who ? `${who} doesn't have that yet.` : "That hasn't gone yet."} ${asks.replace(/^\[\p{L}+\] /u, '')}`
 export const neverWentSaid = (who: string | undefined, tongue: Tongue): string => tongue === 'vi' ? `Lời đó chưa gửi được${who ? ` cho ${who}` : ''}. Nói lại là gửi ngay.` : `That did not go${who ? ` to ${who}` : ''}. Say it again, and I will send it.`
 /** Whether [said] told them that what they wanted sent did not go. */
 export const saysUnsent = (said: string): boolean => /(?:I didn't send|Chưa gửi lời nhắn) "/u.test(said) || Object.values(SAID.unsent).some((one) => said.includes(sentences(one)[0]!.replace(/^\[\w+\] /u, '')))
