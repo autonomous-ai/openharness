@@ -1,8 +1,9 @@
 /** What came of what they asked for, an order or a question (report.ts): said by itself at the next pause of a talk. With none on, Chief begins one with it (opening.ts). */
 import { errorKind } from '../../../lib/log.js'
 import { finishOf } from '../../listen/presence.js'
+import { isOpen } from '../check.js'
 import { tellable } from '../names.js'
-import { reportSaid, type Report } from '../report.js'
+import { ownReport, reportSaid, type Report } from '../report.js'
 import type { Exchange } from '../brief.js'
 import type { Clip } from '../voice.js'
 import { standsOf, type Talking } from './talking.js'
@@ -12,16 +13,35 @@ export interface OwedAnswers {
   owedNow(): Report[]
   /** How it is said. */
   owedSaid(rows: Report[]): string
+  /** It was done hours ago, or by an agent that is closed by now: behind what waits it is told only as they ask. */
+  isOldNews(one: Pick<Report, 'agent' | 'since'>): boolean
   /** Says it, where a talk is on and nobody speaks. The Pro holds a clip that comes as they begin to, and drops it at a word of theirs. */
   tellsOwed(): void
   /** Whether [clip], which is over, told one and no sound of it was made: that one is owed still, and they answer what they had heard before it. */
   dropped(clip: Clip): boolean
 }
 
+/** So long after it was done it is no news that they wait for. */
+const OLD_MS = 2 * 60 * 60_000
+
 export function openOwed(talk: Talking): OwedAnswers {
   /** Of an agent that is closed by now it is told once, and not again as they come back. */
   const isClosed = (id: string): boolean => { const state = talk.reader.agent(id)?.state; return state === undefined || state === 'stopped' || state === 'gone' }
-  const owedNow = (): Report[] => talk.reports.rows().filter(({ id, agent }) => talk.isNews(id) && !(talk.begun.raised.has(id) && isClosed(agent)))
+  const isOldNews = ({ agent, since }: Pick<Report, 'agent' | 'since'>): boolean => isClosed(agent) || talk.now() - Date.parse(since) > OLD_MS
+  /** What waited as they came back is through: each was answered, or is open no more. One that they put off is not. */
+  const isThrough = (): boolean => talk.then!.ids.every((id) => { const d = talk.decisions.get(id); return !d || (!isOpen(d) && d.how !== 'later') })
+  /** What they had typed to an agent themselves, and was done while they were away: not where they have written to it since. Of one that is not clearly done, and has no words that can be said, nothing is told. */
+  const finishedThen = (): Report[] => talk.then!.finished.flatMap(({ agent, asked, said, isDone }) => {
+    const news = ownReport({ order: asked.text.split('\n')[0]!, words: said.text, tongue: talk.tongue }) ?? (isDone ? { how: 'done' as const, what: '' } : undefined)
+    return news && talk.reader.agent(agent.id)?.person === agent.person ? [{ id: finishOf(agent.id, said.at), agent: agent.id, order: asked.text, news, since: said.at }] : []
+  })
+  const owedNow = (): Report[] => {
+    const { then } = talk, isLeft = ({ id, agent }: Report): boolean => talk.isNews(id) && !(talk.begun.raised.has(id) && isClosed(agent))
+    if (!then) return talk.reports.rows().filter(isLeft)
+    // It comes behind what waits, so none of it is there before that is through.
+    const isHeld = !isThrough()
+    return [...(isHeld ? [] : finishedThen().filter((one) => !isOldNews(one))), ...talk.reports.rows().filter((one) => !then.reports.includes(one.id) || !(isHeld || isOldNews(one)))].filter(isLeft)
+  }
   const owedSaid = (rows: Report[]): string => reportSaid(rows, tellable(talk.reader.agents()), talk.tongue)
   let isAtIt = false
   /** The clip that told one last, what was kept of it, and what they had heard before. */
@@ -56,5 +76,5 @@ export function openOwed(talk: Talking): OwedAnswers {
     since = { speaking: talk.speaking, newest: talk.newest }
     return true
   }
-  return { owedNow, owedSaid, tellsOwed, dropped }
+  return { owedNow, owedSaid, isOldNews, tellsOwed, dropped }
 }
