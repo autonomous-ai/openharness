@@ -38,9 +38,9 @@ export const PAGE_CASES: PageCase[] = [
       ['Six rooms have their sound again: whoever holds the guide up to a picture hears its story within a second, in both languages, and it stops by itself once they walk on to the next one', -200],
       ['Still wrong: in the two small rooms at the end the guide tells the story of the painting beside the one they hold it to, where the frames hang closer than half a metre; the cause is not known', -170],
       ['The story of the blue vase was held back, as the guide asked visitors a question that nobody could answer: what it asks there is being written anew, and until then the guide says nothing at the vase', -140],
-      ['Three changes for the small rooms, the stop button and the pause between two stories are being made, and go onto the twelve guides together once all three are ready', -90],
+      ['All twelve guides go out charged each morning and come back whole; three changes for them are being made: the small rooms, the stop button and the pause between two stories', -90],
       ['A guide that fell down works again after a restart, and no story is told twice for it any more', -75],
-      ['Next: the stories for children, in the summer, if the museum finds somebody who reads them aloud', -60],
+      ['The stories for children are being recorded, 4 of 11 so far, and come onto the guides in the summer', -60],
     ] },
     agents: [
       { name: 'guide lead', engine: 'Claude Code', folder: 'museum-guide', said: [

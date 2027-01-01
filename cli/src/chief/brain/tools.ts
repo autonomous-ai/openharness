@@ -26,7 +26,7 @@ import { withoutTags } from './offerMark.js'
 import { findAgent, handles, madeBy } from './names.js'
 import { foundWithoutKept, veiled, veiledFound, VEILED_BY, withoutKept } from './notAloud.js'
 import type { Notes } from './notes.js'
-import { isLong, LINE_CHARS, linesOf, nameIn, noMoreIn, SECTION_LINES, sectionsOf, stamp, standsIn, type Wait, withLine, withoutLong, writeSection, type Section } from './page.js'
+import { isLong, LINE_CHARS, linesOf, nameIn, noMoreIn, partsNoMoreIn, SECTION_LINES, sectionsOf, stamp, standsIn, type Wait, withLine, withoutLong, writeSection, type Section } from './page.js'
 import { readRule } from './rules.js'
 import { untraced } from './steps.js'
 import type { Mind } from './session.js'
@@ -243,13 +243,13 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         notes.give(sectionsOf(notes.page(), now()).filter(its))
         // It keeps nothing of the rounds before but the page: what it leaves out by writing of other news is known to nobody any more. Once a round, or it would
         // give now these and now those.
-        const gone = said.length && !it ? noMoreIn(stood, said).filter((line) => !named.has(line) && !isOver(line)) : []
+        const gone = said.length && !it ? [...noMoreIn(stood, said), ...partsNoMoreIn(stood.filter((line) => !isOver(line)), said)].filter((line) => !named.has(line) && !isOver(line)) : []
         for (const line of gone) named.add(line)
         // Numbered as it was given, with the lines that were left out of it.
         if (!it) next.waits = next.waits.map((one) => ({ ...one, at: all.indexOf(one.text) + 1 }))
         waits.by.set(key, next.waits)
         const done = isCut ? `Written, but for ${all.length - said.length} of its lines. ${cut}` : 'Written.', left = gone.map((line) => `\n- ${line}`).join('')
-        if (!next.waits.length) return gone.length ? `${done} This stood there and is given no more:${left}\nWhere it still holds, write the project again with it beside the others, at most ${SECTION_LINES} in all.` : done
+        if (!next.waits.length) return gone.length ? `${done} This stood there and is given no more:${left}\nWhere it still holds, write the project again with it beside the others or in the line it was of, at most ${SECTION_LINES} in all.` : done
         const long = `${done} Only what is longer than ${LINE_CHARS} letters is not: ${next.waits.map(({ at, text: line }) => `line ${at} of ${line.length} letters, "${line.slice(0, 60)}…"`).join(', ')}.${next.waits.some(({ was }) => was) ? ' What stood in its place stands there still.' : ''}`
         // One thing to do, not two.
         if (gone.length) return `${long} This stood there too and is given no more:${left}\nWrite the project again: the others as they are, what was too long in fewer words, and that where it still holds, at most ${SECTION_LINES} in all.`

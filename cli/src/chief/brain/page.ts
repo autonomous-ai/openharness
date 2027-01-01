@@ -210,6 +210,16 @@ export function writeSection(page: string, project: string, said: string | strin
 /** Those of the points that stood there ([had]) of which none of [now] tells, where there is room for one more. A point tells of one that stood there: of the one
  *  most like it, with at least half of its words. */
 export const noMoreIn = (had: readonly string[], now: readonly string[]): string[] => (now.length >= SECTION_LINES ? [] : stoodFor(had, now).gone)
+/** Of a point of [had] of which [now] tells one part, the others that it tells no more: of three words at least, each with the time of its point. One is told by
+ *  a line with half of its words. */
+export function partsNoMoreIn(had: readonly string[], now: readonly string[]): string[] {
+  const told = now.map((line) => new Set(content(bare(line))))
+  return had.flatMap((line) => {
+    const said = bare(line), parts = said.split(/[;.!?]\s+|\s+[—–]\s+|,\s+(?=(?:and|but|while|nhưng|còn) )/).map((part) => ({ part, its: content(part) })).filter(({ its }) => its.length >= 3)
+    const gone = parts.filter(({ its }) => !told.some((words) => its.filter((word) => words.has(word)).length >= its.length / 2))
+    return gone.length < parts.length ? gone.map(({ part }) => `${part}${line.slice(line.indexOf(said) + said.length)}`) : []
+  })
+}
 /** In place of which point of [had] each of [now] stands ([was]), and the points for which none does. */
 export function stoodFor(had: readonly string[], now: readonly string[]): { gone: string[]; was: Map<string, string> } {
   const was = new Map<string, string>(), gone = new Map(had.map((line) => [bare(line), line])), free = now.filter((line) => !gone.delete(bare(line))).map((line) => ({ line, words: new Set(content(bare(line))) }))

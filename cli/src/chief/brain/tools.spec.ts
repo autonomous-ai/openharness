@@ -402,7 +402,7 @@ describe('Think', () => {
     const at = (text: string): string => `${text} (${stamp(Date.now())})`
     await use('think', 'write_page', { project: 'Gamma', text: [at('Berths are paid by card'), at('The calendar of free berths is being built'), at('The sign-in is broken for two skippers')].join('\n') })
     const { text } = await use('think', 'write_page', { project: 'gamma', text: [at('The calendar of free berths is done'), at('The sign-in works again for both skippers')].join('\n') })
-    expect(text).toBe(`Written. This stood there and is given no more:\n- ${at('Berths are paid by card')}\nWhere it still holds, write the project again with it beside the others, at most 6 in all.`)
+    expect(text).toBe(`Written. This stood there and is given no more:\n- ${at('Berths are paid by card')}\nWhere it still holds, write the project again with it beside the others or in the line it was of, at most 6 in all.`)
     expect((await use('think', 'write_page', { project: 'Gamma', text: [at('The calendar of free berths is done'), at('The sign-in works again for both skippers')].join('\n') })).text).toBe('Written.')
     expect((await use('think', 'write_page', { project: 'Gamma', text: '' })).text).toBe('Written.')
   })
@@ -499,6 +499,13 @@ describe('Think', () => {
       expect(body.result.tools.find(({ name }: { name: string }) => name === 'write_page').inputSchema.properties.text.description).toMatch(/at most 200 letters/)
     })
   })
+  it('what a line said beside its news is named once a round where no line tells it any more', async () => {
+    const at = (text: string, ago = 0): string => `${text} (${stamp(Date.now() - ago * 60_000)})`, write = async (...lines: string[]) => (await use('think', 'write_page', { project: 'Gamma', text: lines.join('\n') })).text
+    const now = at('The three changes are made: the small rooms, the stop button and the long pause')
+    await write(at('All twelve guides go out charged each morning; three changes are being made: the small rooms, the stop button and the long pause', 9))
+    expect(await write(now)).toBe(`Written. This stood there and is given no more:\n- ${at('All twelve guides go out charged each morning', 9)}\nWhere it still holds, write the project again with it beside the others or in the line it was of, at most 6 in all.`)
+    expect(await write(now, at('All twelve guides go out charged each morning', 9))).toBe('Written.')
+  })
   it('takes the lines as a list too, or as one written out', async () => {
     const lines = ['Berths are paid by card', 'A new boat came'].map((one) => `${one} (${stamp(Date.now())})`)
     for (const text of [lines, JSON.stringify(lines), lines.join('\n')]) {
@@ -511,7 +518,7 @@ describe('Think', () => {
     const [card, calendar, boat, lamp] = ['Berths are paid by card', 'The calendar shows free places', 'A new boat came', 'The lamp on the pier is broken']
     await write(card, calendar, lamp)
     round = { over: [{ project: 'Gamma', line: `- ${at(lamp)}` }], named: new Set() }
-    expect(await write(boat)).toBe(`Written. This stood there and is given no more:\n- ${at(card)}\n- ${at(calendar)}\nWhere it still holds, write the project again with it beside the others, at most 6 in all.`)
+    expect(await write(boat)).toBe(`Written. This stood there and is given no more:\n- ${at(card)}\n- ${at(calendar)}\nWhere it still holds, write the project again with it beside the others or in the line it was of, at most 6 in all.`)
     // It gives those alone: the other is named, once too, and then it is as Think has it.
     expect(await write(card, calendar)).toContain(`no more:\n- ${at(boat)}\nWhere`)
     expect([await write(boat), await write(card, calendar)]).toEqual(['Written.', 'Written.'])
