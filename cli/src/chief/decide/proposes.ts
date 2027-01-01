@@ -1,6 +1,6 @@
 /**
  * Which of the options the agent itself proposes. It is the strongest single fact there is of what the person will choose: who goes by it alone has
- * 62 of 106 calls of one person right, and recalling 63 (2027-01-01). So it is read by itself, by the model's one word. Where that
+ * 132 of 230 calls of one person right, and the best there is 149 (2027-01-01). So it is read by itself, by the model's one word. Where that
  * is not sure, or the writer of the options had marked another (291 of 2,634 such marks were wrong), it is thought about twice, with the options in opposite
  * orders, and what most of all these say is it.
  */

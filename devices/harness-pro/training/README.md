@@ -154,9 +154,18 @@ themselves. In 106 they took an option, in 32 they went a way of their own. Lear
 | The same, with what they decided before in front, as Chief asks it | 69 | 67 | 1.24 |
 | Opus 5.6, all that they decided before and the whole talk beside it | 69 | 72 | |
 
-69 against 62 is 11 to 4 (p 0.12), against recalling 9 to 4 (p 0.27): so many calls do not prove a difference of six in 100. More do: one that had learned from the oldest 202 alone, asked for the 165 after
-them as well, had 143 of 230 right and the agent's own proposal 132 (17 to 6, p 0.03). Nearly all of it is in what Chief brings them, 33 of 40 where the agent's own
-proposal has 27, and in work that it has learned from: of 71 calls in projects it had never seen it had 47, and the proposal 46. Of what they write to an agent themselves it has 36 of 66 and the proposal 35, as most of that is that something is to be otherwise, and Opus foresees it no better (38).
+So many calls do not prove a difference of six in 100: 69 against 62 is 11 to 4 (p 0.12), against recalling 9 to 4 (p 0.27). More do. One that had learned from the oldest 202 alone was asked for all that
+came after, 230 with an option, which had no part in choosing how it is taught:
+
+| | right of the 230 | how far off among the options (log-loss) |
+|---|---|---|
+| What the agent proposes | 132 | |
+| Taught the letter | 141 (13 to 4 against the proposal, p 0.05) | 1.13 |
+| Taught the letter and the sentence | 143 (17 to 6, p 0.03) | 1.03 (0.05 to 0.15 less) |
+| **The same, with what they decided before in front, as Chief asks it** | **149** (28 to 11, p 0.01) | **0.94** (0.03 to 0.15 less again) |
+
+Most of what it gains is in what Chief brings them, 33 of 40 where the agent's own proposal has 27. Of what they write to an agent themselves it has 36 of 66 and the proposal 35, as most of that is that something
+is to be otherwise, and Opus foresees it no better (38).
 
 None of this gained or lost more than two of them: rules written from their past calls in front, what they had written to that agent before, the end of what the agent wrote.
 
@@ -173,8 +182,8 @@ they settled in front of the letter, as reading has it. The same 271 calls taugh
 | The letter, twice as often: as many steps as with the sentence | 96 | 2.02 |
 | **The letter and the sentence** | **118** (29 to 15) | **1.17** (0.06 to 0.19 less than the letter) |
 
-It is asked for the letter alone: made to say the sentence first, the one that had learned from 152 calls had 64 of the 138 right in place of 70. This way was chosen on these same calls, so it is each
-night's own count that says how good it is.
+That is how it was chosen. On the 230 above it had two more right, and was far less off. It is asked for the letter alone: made to say the sentence first, the one that had learned from 152 calls had 64 of the
+138 right in place of 70.
 
 ### What Auto takes
 
