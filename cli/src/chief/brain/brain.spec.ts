@@ -10,7 +10,7 @@ import { untilFree } from './reason.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 /** Each session that is open, by its name. */
-const { sessions, opened } = vi.hoisted(() => ({ sessions: [] as string[], opened: [] as string[] }))
+const { sessions, opened, holds } = vi.hoisted(() => ({ sessions: [] as string[], opened: [] as string[], holds: {} as Record<string, number | undefined> }))
 const engine = vi.hoisted(() => ({ start: vi.fn(), close: vi.fn(), file: () => 'own', status: () => 'ready', ready: Promise.resolve() }))
 vi.mock('../engine.js', () => ({ openEngine: () => engine }))
 // This computer's own microphone tells nothing here.
@@ -23,7 +23,8 @@ vi.mock('./think.js', async (original) => {
 })
 vi.mock('./session.js', async (original) => ({
   ...await original<typeof import('./session.js')>(),
-  openSession: ({ name }: { name: string }) => {
+  openSession: ({ name, holds: most }: { name: string; holds?: number }) => {
+    holds[name] = most
     sessions.push(name)
     opened.push(name)
     return { ask: async () => ({ text: 'ok', tokens: 1 }), close: async () => { sessions.splice(sessions.indexOf(name), 1) } }
@@ -144,6 +145,8 @@ describe('who thinks', () => {
     brain.line({ thinks: true })
     await pass(0)
     expect(sessions).toEqual(['talk', 'think'])
+    // Each round of Think is a conversation of its own: what is held from one to the next is paid for at each.
+    expect(holds.think).toBe(0)
     brain.line({ thinks: false })
     await pass(0)
     expect(sessions).toEqual(['talk'])

@@ -58,7 +58,7 @@ import { through } from './through.js'
 import { whose } from './line/whose.js'
 import { isCalled, toWhom } from './toWhom.js'
 import { lastsBy } from './effect.js'
-import { openThink, THINKS, type Think } from './think.js'
+import { openThink, THINK_HOLDS, THINKS, type Think } from './think.js'
 import { openToldChief } from './toldChief.js'
 import { openTools } from './tools.js'
 import { accessOf, openMindDoor, openTalkDoor } from './door.js'
@@ -166,7 +166,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         await Promise.all([was?.think.close(), was?.session.close(), was?.past.close(), was?.trainer?.close(), was?.ideas.close()])
         return
       }
-      const own = openSession({ name: 'think', engine, system: prompt('think'), tools: tools.access('think'), model: thinkDoor.model, folder, log, onFresh: () => think?.think.fresh(), thinks: THINKS, waits: () => engine.file() ? untilFree() : engine.ready, trace, took: (is) => { if (!isTheirs('think')) took(is) } })
+      const own = openSession({ name: 'think', engine, system: prompt('think'), tools: tools.access('think'), model: thinkDoor.model, folder, log, holds: THINK_HOLDS, thinks: THINKS, waits: () => engine.file() ? untilFree() : engine.ready, trace, took: (is) => { if (!isTheirs('think')) took(is) } })
       const trained = model.decide && openOwn(model.decide)
       const past = openPast({ book, reader, decisions, access: accessFor('think'), checks: model, log, trace, pace: write.pace, told: () => think?.trainer?.look() })
       think = {

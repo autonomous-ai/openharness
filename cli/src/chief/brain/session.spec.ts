@@ -410,6 +410,16 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     expect((await session.ask('count')).text).toBe('1')
   })
 
+  it('begins each turn anew where it is to hold none', async () => {
+    open({ holds: 0 })
+    for (const _ of [1, 2, 3]) expect((await session.ask('count')).text).toBe('1')
+    // Nor does one that was stopped or failed leave its question to the next.
+    expect((await failure(session.ask('hang', { timeoutMs: 100 }))).kind).toBe('timeout')
+    expect((await session.ask('count')).text).toBe('1')
+    expect((await failure(session.ask('fail'))).kind).toBe('model')
+    expect((await session.ask('count')).text).toBe('1')
+  })
+
   // Part 6: a new conversation has no cache, and its first word is slow: never in the middle of a talk, but as it is over.
   it('begins anew once a long conversation is out of a talk, and never in the middle of one', async () => {
     let midway = true
@@ -498,6 +508,22 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     await session.close()
     expect(await last).toMatchObject({ kind: 'closed' })
     expect(await failure(session.ask('say hi'))).toMatchObject({ kind: 'closed' })
+  })
+
+  // Think begins a conversation every half minute, and a week of what those leave is thousands of files to look at.
+  it('looks for what is old once a day, not at each conversation', async () => {
+    const past = join(dir, 'claude', 'talk', 'projects', 'p'), old = join(past, 'old.jsonl')
+    open({ holds: 0 })
+    await session.ask('say hi')
+    mkdirSync(past, { recursive: true, mode: 0o700 })
+    writeFileSync(old, 'x')
+    utimesSync(old, new Date(0), new Date(0))
+    await session.ask('say hi')
+    expect(existsSync(old)).toBe(true)
+    const now = Date.now(), clock = vi.spyOn(Date, 'now').mockImplementation(() => now + 25 * 3_600_000)
+    await session.ask('say hi')
+    clock.mockRestore()
+    expect(existsSync(old)).toBe(false)
   })
 
   it('keeps cache hits, misses and output separate on each turn without logging words', async () => {

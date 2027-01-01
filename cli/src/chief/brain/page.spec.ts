@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { bare, freshPage, leftBehind, lineTime, PAGE_BYTES, PAGE_MOST, projects, sectionsOf, stamp, writeSection } from './page.js'
+import { bare, freshPage, leftBehind, lineTime, PAGE_BYTES, PAGE_MOST, sectionsOf, stamp, writeSection } from './page.js'
 
 const now = new Date(2026, 11, 29, 14, 30).getTime()
 const HOUR = 60 * 60_000
+const projects = (text: string): string[] => [...text.matchAll(/^## (.*)$/gm)].map(([, name]) => name!)
 const page = (at: number, ...lines: string[]) => lines.map((l) => `${l} (${stamp(at)})`).join('\n')
 const written = (...args: Parameters<typeof writeSection>) => {
   const done = writeSection(...args)

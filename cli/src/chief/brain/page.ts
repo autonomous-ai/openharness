@@ -62,8 +62,6 @@ const aloud = (passing: Passing): string[] => (['en', 'vi'] as const).flatMap((t
 const textOf = ({ project, lines, passing }: Section, isWhole: boolean): string => [`## ${project}`, ...(isWhole ? aloud(passing) : []), ...lines].join('\n')
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
-/** The projects on the page, as they are called there. */
-export const projects = (page: string): string[] => parse(page).map((s) => s.project)
 /** What the page says of the work of whoever goes by [names]: the projects that share a word with them. */
 export function sectionsOn(page: string, names: string): string {
   const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])

@@ -25,7 +25,7 @@ import { CHECK_PROMPT, LOOK_PROMPT, LOOKS, NUMBERS, STILL_PROMPT, UNLIKE_PROMPT,
 import { openLookBook, type KeptLook } from './lookBook.js'
 import { handles, yourComputer } from './names.js'
 import type { Notes } from './notes.js'
-import { freshPage, projects, sectionsOf, sectionsOn, stamp, type Section } from './page.js'
+import { freshPage, sectionsOf, sectionsOn, stamp, type Section } from './page.js'
 import { openPassing } from './passing.js'
 import { failureOf, untilFree, whenHeld } from './reason.js'
 import { SessionFailed, type Session } from './session.js'
@@ -60,6 +60,9 @@ const LONGEST_WAIT_MS = 5 * MINUTE
 const ASK_MS = 15 * MINUTE
 /** Tokens the session may think in before it answers. */
 export const THINKS = 4_000
+/** What its conversation holds from one round to the next: nothing. The model's server keeps what it has read for 10 to 30 s, and news is told every 30: of 685 rounds of a day each read up to 150,000 tokens
+ *  anew for some 2,900 of news, 75 million in all, and the day of the key was over by three (2027-01-01). So each round is told the page, the rules and what is new. */
+export const THINK_HOLDS = 0
 export const BATCH_TOKENS = 60_000
 /** Past this many at once the model starts to skip some. The rest are told next time. */
 const BATCH_AGENTS = 12
@@ -67,6 +70,8 @@ const BATCH_AGENTS = 12
 const KEEP = 80
 /** Of a message that ends a line of the page. */
 const OVER_CHARS = 2_000
+/** Of the rounds before, each agent's last word is told again for so long, of so many, in so many letters: two that undo each other seldom write in the same half minute. */
+const BEFORE_MS = 120 * MINUTE, BEFORE_AGENTS = 12, BEFORE_CHARS = 400
 /** At the start, an agent that changed this lately is read. */
 const RECENT_MS = 24 * 60 * MINUTE
 /** Of what they asked an agent for in that time so many are told again with its news. What is said in three words or less asks for nothing by itself. */
@@ -106,8 +111,6 @@ const LYING = 'It was looked at when it stopped, and left alone. Nothing is new 
   + 'Bring it only if its work is not finished and nothing will start it again: it waits for something that should have come by now, said it would go on and did not, or stopped for a go-ahead. Then the need is: stands.'
 
 export interface Think {
-  /** The session is a new one: it is told the page and the rules again. */
-  fresh(): void
   /** Another computer's lines or its page came. */
   shared(): void
   /** What Chief cannot speak for yet: "nothing needs you" is true only when nothing is behind. */
@@ -338,14 +341,13 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   const passing = timed ? openPassing({ notes, ask, tongues, trace, log, signal: stop.signal, now }) : undefined
   /** For `turn`: the looks taken since it was last called. */
   const landed: Turned['looks'] = []
-  let isFresh = true
+  /** The projects in two forms that a round was asked to write as one: no news by themselves any more. */
   const askedOf = new Set<string>()
-  let toldRules = ''
+  /** What each agent wrote last, of what a round was told. */
+  const wroteLast = new Map<string, { name: string; message: ChiefMessage }>()
   let running: Promise<unknown> | undefined
   let timer: NodeJS.Timeout | undefined
   let failures = 0
-  /** Its last turn was stopped for a talk, with what it was told in its conversation. */
-  let isCut = false
   let lastNews = -Infinity
 
   const hold = (id: string): News => {
@@ -1356,13 +1358,12 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     return { agents, waiting, nextGap, quiet: waiting.every((a) => !news.get(a.id)?.due) }
   }
 
-  const standing = (names: Map<string, string>, reading: Set<string>): string[] => {
+  /** [unsaid] gets the decisions that it asks which option it was of. */
+  const standing = (names: Map<string, string>, reading: Set<string>, unsaid: Decision[]): string[] => {
     const parts: string[] = []
     const rules = rulesText()
-    if (rules !== toldRules || (isFresh && rules)) parts.push(`How the person wants things done, in their own words:\n${rules || 'nothing now'}`)
-    toldRules = rules
-    const page = freshPage(notes.page(), now())
-    parts.push(isFresh ? `The page as it stands:\n${page || 'nothing yet'}` : `Projects on the page: ${projects(page).join(', ') || 'none'}`)
+    if (rules) parts.push(`How the person wants things done, in their own words:\n${rules}`)
+    parts.push(`The page as it stands:\n${freshPage(notes.page(), now()) || 'nothing yet'}`)
     const name = (d: Decision) => [d.agent, ...(d.also ?? []).map((a) => a.agent)].map((id) => names.get(id) ?? 'an agent that is gone').join(' and ')
     const all = decisions.all()
     parts.push(`Open now, already brought to the person:\n${all.filter(isOpen).map((d) => `- ${d.id}, ${name(d)}: ${d.question}`).join('\n') || 'none'}`)
@@ -1372,7 +1373,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     if (decided.length) {
       parts.push(`Decided by the person, for the agents below; what came of it is not written down yet:\n${decided.map((d) => {
         const which = d.how === 'typed' && d.call === undefined && !asked.has(d.id)
-        if (which) asked.add(d.id)
+        if (which) unsaid.push(d)
         return `- ${d.id}, ${name(d)}: ${d.question} ${d.how === 'auto' ? 'You answered it for them' : 'They said'}: "${flat(d.words || d.options[d.call ?? -1] || 'an answer at the keyboard', 200)}"${which ? `. Which was it, ${d.options.map((o, i) => `${i} ${o}`).join(', ')}? Tell close_decision its call, or nothing if it was none of them` : ''}`
       }).join('\n')}`)
     }
@@ -1385,11 +1386,17 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     return its.length ? [`${project}\n${lines.join('\n')}\n${its.map(({ line, agent, message }) => `Over: ${line.replace(/^- /, '')}\nEnded by what was said to or by ${nameOf(agent)}:\n${shown(message, OVER_CHARS)}`).join('\n')}`] : []
   })
 
-  /** The projects that were written on two computers apart, and that this session was not asked to write as one. */
-  const twoForms = (): Section[] => {
+  /** The projects that were written on two computers apart. [isNews]: of these only what no round was asked to write as one. */
+  const twoForms = (isNews = false): Section[] => {
     const all = notes.apart()
     for (const project of askedOf) if (!all.some((one) => one.project === project)) askedOf.delete(project)
-    return all.filter(({ project }) => isFresh || !askedOf.has(project))
+    return isNews ? all.filter(({ project }) => !askedOf.has(project)) : all
+  }
+
+  const lastWords = (names: Map<string, string>): string[] => {
+    for (const [id, { message }] of wroteLast) if (now() - Date.parse(message.at) >= BEFORE_MS) wroteLast.delete(id)
+    const its = [...wroteLast].sort(([, a], [, b]) => Date.parse(a.message.at) - Date.parse(b.message.at)).slice(-BEFORE_AGENTS)
+    return its.length ? [`FROM THE ROUNDS BEFORE, and no news: the last that each of these wrote. What is new may go on from it, or undo it.\n\n${its.map(([id, { name, message }]) => `${names.get(id) ?? name}, ${(reader.agent(id)?.answered ?? 0) > message.n ? shown(message, BEFORE_CHARS).replace(':\n', ', answered since:\n') : shown(message, BEFORE_CHARS)}`).join('\n\n')}`] : []
   }
 
   /** What the session is told now. */
@@ -1397,19 +1404,18 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     const { agents, waiting: readyNow, quiet, nextGap } = ready()
     const names = handles(agents)
     const waiting = readyNow.slice(0, BATCH_AGENTS), over = holds?.some() ?? [], said = toldChief?.since()
-    const stands = sectionsOf(notes.page(), now()), apart = twoForms(), unread = isFresh ? [] : notes.unread()
-    if (!over.length && !said && !apart.length && (!waiting.length || (quiet && now() < nextGap))) return undefined
-    const parts = [today(now()), ...(isCut ? ['The last message was cut off. This one takes its place.'] : []), ...standing(names, new Set(waiting.map((a) => a.id)))]
+    const stands = sectionsOf(notes.page(), now()), apart = twoForms()
+    if (!over.length && !said && !twoForms(true).length && (!waiting.length || (quiet && now() < nextGap))) return undefined
+    const unsaid: Decision[] = []
+    const parts = [today(now()), ...standing(names, new Set(waiting.map((a) => a.id)), unsaid)]
     if (over.length) parts.push(['OVER ON YOUR PAGE: a line there does not hold any more, as the message under it says. Write that project again: what holds now in its place, or nothing, and its other lines as they are.', ...ended(over)].join('\n\n'))
     const asItStands = (sections: Section[]): string => sections.map(({ project, lines }) => `${project}\n${lines.join('\n')}`).join('\n\n')
-    const alsoThere = unread.filter((one) => !apart.some(({ project }) => project === one.project))
     if (apart.length) parts.push(`WRITTEN ON TWO COMPUTERS, each without the other's lines, and now one after the other on your page. Write each of these projects again as one: what holds now, and of two lines on one thing the newer.\n\n${asItStands(apart)}`)
-    if (alsoThere.length) parts.push(`WRITTEN ON ANOTHER COMPUTER meanwhile, and so on your page:\n\n${asItStands(alsoThere)}`)
     if (said) parts.push(toldChief!.part(said))
-    if (waiting.length) parts.push('WHAT IS NEW, one part for each agent:')
+    if (waiting.length) parts.push(...lastWords(names), 'WHAT IS NEW, one part for each agent:')
     // What the model could not answer is told again smaller: one agent's words never hold up all the others.
     let room = Math.floor(BATCH_TOKENS / 2 ** Math.min(failures, 3)) - tokens(parts.join('\n\n'))
-    const taken: Array<{ agent: ChiefAgent; messages: ChiefMessage[]; /** It was told until there before. */ before: number; until: number; priorGap?: ChiefMessage; gap?: ChiefMessage; looks: Looked[] }> = []
+    const taken: Array<{ agent: ChiefAgent; messages: ChiefMessage[]; /** It was told until there before. */ before: number; until: number; priorGap?: ChiefMessage; gap?: ChiefMessage; looks: Looked[]; /** The newest word of its own that it was told. */ last?: ChiefMessage }> = []
     for (const agent of waiting) {
       const taken_ = looksAt(agent.id)
       const { messages: all, told: before = 0, gap, gone } = news.get(agent.id)!
@@ -1442,10 +1448,11 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       // Stop at the first omission, even if later ones fit.
       const missing = messages.findIndex((m) => !included.has(m.n))
       const until = (missing < 0 ? messages.at(-1) : messages[missing - 1])?.n ?? before
-      taken.push({ agent, messages, before, until, priorGap: gap, gap: missing < 0 ? window[KEEP] : messages[missing], looks: taken_ })
+      taken.push({ agent, messages, before, until, priorGap: gap, gap: missing < 0 ? window[KEEP] : messages[missing], looks: taken_, last: messages.findLast((m) => m.from === 'agent' && !m.update && included.has(m.n)) })
     }
     parts.push(waiting.length ? 'Now one short line for each agent: what it did or needs. Then your tools.' : 'Now your tools.')
-    return { batch: parts.join('\n\n'), taken, names, over, said, stands, apart }
+    const which = unsaid.filter((d) => taken.some(({ agent }) => agent.id === d.agent)).map(({ id }) => id)
+    return { batch: parts.join('\n\n'), taken, names, over, said, stands, apart, which }
   }
 
   /** What its tools did in a turn, a step each: the page it wrote, and the decisions it opened, closed or saw the end of. */
@@ -1496,19 +1503,14 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       else news.delete(agent.id)
       if (!due) marks.set(agent.id, mark(agent))
     }
-    const wasFresh = isFresh, takeBack = notes.give(made.stands, wasFresh)
-    isFresh = false
+    const takeBack = notes.give(made.stands, true)
     for (const { project } of made.apart) askedOf.add(project)
     const began = Date.now()
     const names = listed(made.taken.length ? made.taken.map((t) => made.names.get(t.agent.id) ?? t.agent.name) : ['its page'])
     const step = trace({ kind: 'think', title: `Thinking about ${names}`, ...from(...made.taken.flatMap((t) => (t.looks.length ? t.looks.map((l) => l.step) : [stops.get(t.agent.id)]))), in: made.batch, prompt: 'think' })
-    const code = [
-      ...(wasFresh ? ['Its session is new, so it was told the page and the rules again.'] : []),
-      ...(failures ? [`It gave no answer ${failures} times before, so it is told less at once.`] : []),
-    ]
+    const code = failures ? [`It gave no answer ${failures} times before, so it is told less at once.`] : []
     /** Put back as it was, to be told again. */
     const putBack = (): void => {
-      isFresh ||= wasFresh
       takeBack()
       for (const { project } of made.apart) askedOf.delete(project)
       for (const { agent, messages, before, priorGap, looks: told } of made.taken) {
@@ -1523,9 +1525,11 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     try {
       const { text, tokens: held, run } = await session.ask(made.batch, { timeoutMs: ASK_MS, signal: AbortSignal.any([stop.signal, talk.signal]), onWords: trace.words?.(step) })
       failures = 0
-      isCut = false
       const took = Date.now() - began
       trace({ id: step, title: `Thought about ${names}`, ms: took, runs: [run ?? { out: text, ms: took, tokens: held }], code })
+      for (const id of made.which) asked.add(id)
+      // What is read up behind a gap is older than what was told of it first.
+      for (const { agent, last } of made.taken) if (last && last.n > (wroteLast.get(agent.id)?.message.n ?? 0)) wroteLast.set(agent.id, { name: made.names.get(agent.id) ?? agent.name, message: last })
       holds?.told(made.over)
       if (made.said) toldChief!.had(made.said)
       did(run, step, made.taken)
@@ -1554,7 +1558,6 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     } catch (error) {
       putBack()
       if (talk.signal.aborted && !stop.signal.aborted) {
-        isCut = true
         trace({
           id: step, title: `Stopped thinking about ${names}`, ms: Date.now() - began, runs: [{ out: '', ms: Date.now() - began, ...(error instanceof SessionFailed && error.run), failed: 'cancelled' }],
           code: [...code, 'They talk with Chief, and the model is theirs for as long. It is told all of this again after that.'],
@@ -1583,7 +1586,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   const schedule = () => {
     if (!timed || stop.signal.aborted || running) return
     const { waiting, quiet, nextGap } = ready()
-    const extra = holds?.some().length || toldChief?.due() || twoForms().length
+    const extra = holds?.some().length || toldChief?.due() || twoForms(true).length
     if (!waiting.length && !extra) return
     const aloneWithGaps = quiet && !extra
     const wait = failures ? Math.min(NEWS_MS * 2 ** failures, LONGEST_WAIT_MS) : NEWS_MS
@@ -1622,7 +1625,6 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   }
 
   return {
-    fresh: () => { isFresh = true },
     shared() { schedule(); passing?.look() },
     behind() {
       // One that is theirs, and is being opened: "nothing needs you" would be said a moment before it is there.

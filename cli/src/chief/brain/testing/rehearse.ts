@@ -15,7 +15,7 @@ import { openPassing } from '../passing.js'
 import { prompt } from '../prompts.js'
 import { pickBeside } from '../../decide/recall.js'
 import { openSession, SessionFailed, type Session, type SessionOptions } from '../session.js'
-import { openThink, THINKS, type ThinkOptions, type Turned } from '../think.js'
+import { openThink, THINK_HOLDS, THINKS, type ThinkOptions, type Turned } from '../think.js'
 import { openToldChief } from '../toldChief.js'
 import type { Exchange } from '../brief.js'
 import { openTools } from '../tools.js'
@@ -70,7 +70,7 @@ export async function rehearse({ kept, start, times, rules = [], model, log, ses
   if (page) notes.writePage(page)
   const stop = new AbortController(), passing = aloud && openPassing({ notes, ask, tongues: () => aloud, trace: () => '', log, signal: stop.signal, now })
   const tools = await openTools({ reader, decisions, notes, log, now })
-  const session = open({ name: 'think', thinks: THINKS, system: prompt('think'), tools: tools.access('think'), model, folder, log, onFresh: () => think.fresh() })
+  const session = open({ name: 'think', thinks: THINKS, system: prompt('think'), tools: tools.access('think'), model, folder, log, holds: THINK_HOLDS })
   const toldChief = talked.length ? openToldChief({ book, folder, now }) : undefined
   const think = openThink({ folder, reader, decisions, notes, session, ask, recall: (d, all, signal) => pickBeside(d, all, model, { signal }), log, now, timed: false, toldChief })
   let spoken = 0
