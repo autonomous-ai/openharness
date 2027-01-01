@@ -26,7 +26,7 @@ import { within, asksOfAll, asksWhatFirst, asksFact, onlyWhen, asksStatus, asksT
 import { enoughUntil, putOffBefore } from '../opening.js'
 import { isOfTheYes, isToOther, takesYesBack, toldTo, whomTold } from '../other.js'
 import { narrows } from '../narrows.js'
-import { inside, limitsIt as limitsYes } from '../second.js'
+import { behindAnswer, insteadSaid, inside, isMore, limitsIt as limitsYes } from '../second.js'
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
 import { tellsWhatWent, wentTo } from '../trueWords.js'
 import { withoutWhatBefore, withoutWhatOf } from '../thatOne.js'
@@ -785,9 +785,11 @@ export function openSays(talk: Talking): Says {
       const { offer, crowd } = turn.stands, whom = turn.second?.agents ?? (offer ? [offer.agent] : crowd?.agents ?? (turn.asked ? [turn.asked.agent] : [])), who = whom.map(talk.nameOf), isShort = (offer ?? crowd) !== undefined && !turn.second
       const again = isShort ? sendItSaid(who, talk.tongue) : turn.before, isTwice = turn.stands.isAgain === true || plain(talk.feelings.words(again)) === plain(turn.before) && isShort
       if (turn.signal.aborted) return
-      turn.code.push(`nothing went, and that sounds as if it had: ${isTwice ? 'they are told so' : 'they are asked once more'}`)
-      said_ = isTwice ? nothingWentSaid(list(who, talk.tongue === 'vi' ? 'và' : 'and'), talk.tongue) : again
-      stands = isTwice ? {} : { ...(offer && { offer: { ...offer, isSaid: true as const } }), ...(crowd && { crowd }), ...(turn.second && { second: turn.second }), ...(turn.put && { put: turn.put, asks: turn.put.of }), ...(turn.second && turn.asked && { asks: turn.asked.id }), isAgain: true }
+      // "Nora still needs the bread one.", to what cannot be taken back: the old question came back without the bread, and the yes to that deleted it too (2027-01-01).
+      const all = turn.whole ?? turn.heard, isOther = turn.second !== undefined && isMore(behindAnswer(all)) && !hasAll(turn.before, all), names = list(who, talk.tongue === 'vi' ? 'và' : 'and')
+      turn.code.push(`nothing went, and that sounds as if it had: ${isOther ? 'they said more than a yes, so the old question does not come back, and they are asked what instead' : isTwice ? 'they are told so' : 'they are asked once more'}`)
+      said_ = isOther ? insteadSaid(names, talk.tongue) : isTwice ? nothingWentSaid(names, talk.tongue) : again
+      stands = isOther || isTwice ? {} : { ...(offer && { offer: { ...offer, isSaid: true as const } }), ...(crowd && { crowd }), ...(turn.second && { second: turn.second }), ...(turn.put && { put: turn.put, asks: turn.put.of }), ...(turn.second && turn.asked && { asks: turn.asked.id }), isAgain: true }
     }
     // "Yes. Enough for now.": what did not arrive, and what Chief has to ask, still comes first.
     if (turn.isLast && !said_.includes('?') && !missed(turn).length) {

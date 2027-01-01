@@ -49,6 +49,9 @@ const LATE_MS = 5_000
 /** Ours counts from here on. Of 36 requests of a talk the first had its first word within 0.8 s for half, 1.2 for three in four, 1.7 for nine in ten (2026-12-31): it answers better, so
  *  who is only a little later still does. */
 const TALK_BESIDE_MS = 1_300
+/** Nobody has had a word for so long: the first is asked beside them, once more or though it is left alone, and ours anew behind as long again. It is one call that hangs, and seldom the server: of 2,882 calls to ours
+ *  half had their first word after 0.9 s and nine in ten after 2.4, and single ones after 13 to 19, with good ones before and behind them (2027-01-01). */
+const HUNG_MS = 2_000
 
 /**
  * An answer that has begun, whole. Their service takes a request at once and then holds it open, a comment now and then, until it has its turn: the
@@ -56,10 +59,16 @@ const TALK_BESIDE_MS = 1_300
  * of its first sentence, and thrown away without one: nothing of it is said before that, so nobody waits longer. One that begins with a question is said
  * only when all of it is there (talk/byModel.ts, `mayBegin`), and is read so far. A tool that it calls, or what it thinks aloud where it should not, is
  * given on as it comes. [goesOn]: told of each piece of an answer, and [writes] of each of its words.
+ * [none]: given all of one that has no sentence.
  */
-async function begun(answer: Response, goesOn: () => void, writes?: () => void): Promise<Response> {
+async function begun(answer: Response, goesOn: () => void, writes?: () => void, none?: (all: Response) => void): Promise<Response> {
   if (!answer.body || !answer.headers.get('content-type')?.startsWith('text/event-stream')) return answer
   const reader = answer.body.getReader(), decoder = new TextDecoder(), parts: Uint8Array[] = []
+  const all = (): Response => new Response(new ReadableStream<Uint8Array>({
+    start: (all) => { for (const part of parts) all.enqueue(part) },
+    pull: async (all) => { const { done, value } = await reader.read(); if (done) all.close(); else all.enqueue(value) },
+    cancel: (why) => reader.cancel(why),
+  }), { status: answer.status, headers: answer.headers })
   for (let rest = '', said = '', hasWords = false, isThere = false; !isThere;) {
     const { done, value } = await reader.read()
     const events = done ? [] : (rest + decoder.decode(value, { stream: true })).split(/\r?\n\r?\n/)
@@ -78,13 +87,17 @@ async function begun(answer: Response, goesOn: () => void, writes?: () => void):
       const [first] = wholeSoFar(said)
       if (block?.type === 'tool_use' || (first && !first.endsWith('?')) || strays(said)) isThere = true
     }
-    if (isOver && !isThere) { void reader.cancel(); throw new Error('it was over before its first sentence') }
+    if (isOver && !isThere) { if (none) none(all()); else void reader.cancel(); throw new Error('it was over before its first sentence') }
   }
-  return new Response(new ReadableStream<Uint8Array>({
-    start: (all) => { for (const part of parts) all.enqueue(part) },
-    pull: async (all) => { const { done, value } = await reader.read(); if (done) all.close(); else all.enqueue(value) },
-    cancel: (why) => reader.cancel(why),
-  }), { status: answer.status, headers: answer.headers })
+  return all()
+}
+
+/** An answer that has begun (`begun`), or why there is none. */
+async function sentenceOf(answer: Response, goesOn: () => void, writes: () => void, none?: (all: Response) => void): Promise<Response> {
+  if (answer.ok) return await begun(answer, goesOn, writes, none)
+  if (none) none(answer)
+  else void answer.body?.cancel()
+  throw new Error(String(answer.status))
 }
 
 /** The same, over with its last event. The model's server holds the line open 0.2 to 0.3 s behind that, and Claude Code tells that an answer is over only once it is closed (measured with
@@ -164,7 +177,7 @@ function watched(server: 'first' | 'second', signal: AbortSignal, log: Log): { o
 /** [isPlain]: whether what is asked now is to be answered with no tool. [writes]: its answer is being written, though none of it is given on yet.
  *  [instead]: who answers where the model at [baseUrl] does not. [heard]: told how each call to it went (the person's own model, part 9). [usedUp]: told that nobody
  *  answers for the rest of the day. [calls]: has a line of each call (`watched`). */
-export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedUp, log, now = Date.now, calls, lateMs = LATE_MS, besideMs = TALK_BESIDE_MS }: { baseUrl: string; instead?: { baseUrl: string; model: string }; isPlain: () => boolean; heard?: (how: Heard) => void; usedUp?: (until: number) => void; writes?: () => void; log: Log; calls?: Log; now?: () => number; lateMs?: number; besideMs?: number }): Promise<Door> {
+export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedUp, log, now = Date.now, calls, lateMs = LATE_MS, besideMs = TALK_BESIDE_MS, hungMs = HUNG_MS }: { baseUrl: string; instead?: { baseUrl: string; model: string }; isPlain: () => boolean; heard?: (how: Heard) => void; usedUp?: (until: number) => void; writes?: () => void; log: Log; calls?: Log; now?: () => number; lateMs?: number; besideMs?: number; hungMs?: number }): Promise<Door> {
   const pass = randomBytes(32).toString('base64url'), right = digest(pass)
   const away = openAway({ now })
   const masked = new Map<string, string>()
@@ -209,34 +222,67 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
     response.once('close', () => free?.())
     const first = async (): Promise<Response> => {
       if (!other) return ask('first', baseUrl, body, over.signal)
+      over.signal.throwIfAborted()
+      let isOver = false, isMore = false, hung: NodeJS.Timeout | undefined, last: Response | undefined
+      const words = (): void => { if (!isOver) writes?.() }, hasWord = (): void => { if (!isMore && !isOver) hung?.refresh() }
+      const extras: Array<{ server: 'first' | 'second'; stop: AbortController; answer?: Response }> = []
+      /** One more call, which is ended where nothing comes of it in its time, ours twice as long. [isLast]: what it says without a sentence, a refusal or nothing, is kept ([last]). */
+      const extra = async (server: 'first' | 'second', isLast?: true): Promise<Response> => {
+        if (isOver || over.signal.aborted) throw new Error('nobody waits for it')
+        if (server === 'second') oursAnswers()
+        const its: (typeof extras)[number] = { server, stop: new AbortController() }, time = setTimeout(() => its.stop.abort(), server === 'first' ? lateMs : 2 * lateMs)
+        extras.push(its)
+        try {
+          const answer = await (server === 'first' ? ask('first', baseUrl, body, its.stop.signal) : other(its.stop.signal))
+          return its.answer = await sentenceOf(answer, () => { time.refresh(); hasWord() }, words, isLast && ((all) => { last = its.answer = all }))
+        } finally { clearTimeout(time) }
+      }
+      /** Once for a request: the first, and behind it ours anew, as soon as that one fails or has no word either. */
+      const askMore = async (): Promise<Response> => {
+        isMore = true
+        if (!over.signal.aborted) log('door: no word yet: the model of the talk is asked beside')
+        let soon: NodeJS.Timeout | undefined
+        const again = extra('first'), anew = new Promise<void>((go) => { soon = setTimeout(go, hungMs); again.catch(() => go()) }).then(() => extra('second', true))
+        try { return await Promise.any([again, anew]) } catch { return await anew } finally { clearTimeout(soon) }
+      }
+      /** The first sentence to come, of [asked] or of those who are asked beside them. Only where nobody has one the last of all is given on as it is, or why it failed is told: there may be no line. */
+      const soonest = async (asked: Array<Promise<Response>>): Promise<Response> => {
+        const more = new Promise<void>((go) => { hung = setTimeout(go, hungMs); Promise.any(asked).catch(() => go()) }).then(askMore)
+        try { return await Promise.any([...asked, more]) } catch { return last ?? await more } finally { clearTimeout(hung) }
+      }
+      over.signal.addEventListener('abort', () => { if (!isOver) for (const { stop } of extras) stop.abort() }, { once: true })
+      /** Somebody answers: the extra calls are ended, but for the one whose answer it is. */
+      const ends = (answer: Response): (typeof extras)[number] | undefined => {
+        isOver = true
+        for (const its of extras) if (its.answer !== answer) its.stop.abort()
+        return extras.find((its) => its.answer === answer)
+      }
       if (away.is()) {
-        oursAnswers()
-        return other(over.signal)
+        const answer = await soonest([extra('second')])
+        ends(answer)
+        return answer
       }
       const nth = away.asked()
       /** Each of the two has its own time for its first words, ours twice as long, as it is there where the other one is not, and is stopped with the turn only while nobody is answered yet: behind that it is let to them. */
       const theirsOver = new AbortController(), oursOver = new AbortController(), theirTime = setTimeout(() => theirsOver.abort(), lateMs)
-      let theirs: Response | undefined, isOver = false, isStopped = false, hasWords = false, isCounted = false, oursWrites = false
+      let theirs: Response | undefined, isStopped = false, hasWords = false, isCounted = false, oursWrites = false
       let ourTime = setTimeout(() => oursOver.abort(), 2 * lateMs)
       over.signal.addEventListener('abort', () => { if (isOver) return; isStopped = true; theirsOver.abort(); oursOver.abort() }, { once: true })
       // Ours is asked at once, though it counts only from [besideMs] on: asked only then it had the whole talk before it for the first time, 26,000 to 34,000 tokens, and its
       // first word took 2 to 3.8 s more (2026-12-31). So it has heard each turn, whoever answers it.
-      const beside = other(oursOver.signal).then(async (its) => {
-        if (its.ok) return await begun(its, () => {}, () => { oursWrites = true; if (isCounted && !isOver) writes?.() })
-        void its.body?.cancel()
-        throw new Error(String(its.status))
-      })
+      const beside = other(oursOver.signal).then((answer) => sentenceOf(answer, () => { hasWord(); if (!isOver) ourTime.refresh() }, () => { oursWrites = true; if (isCounted) words() }))
       beside.catch(() => {})
-      const counts = (): Promise<Response> => {
+      const counts = async (): Promise<Response> => {
+        if (isOver) throw new Error('nobody waits for it')
         isCounted = true
         oursAnswers()
-        clearTimeout(ourTime)
         if (oursWrites) writes?.()
-        return beside
+        const its = await beside
+        // It may have had its sentence long ago, and its time since.
+        oursOver.signal.throwIfAborted()
+        return its
       }
       let soon: NodeJS.Timeout | undefined
-      // Nothing of what fails there is told: that one may still answer.
-      const ours = new Promise<Response>((done) => { soon = setTimeout(() => { counts().then(done, () => {}) }, besideMs) })
       const asks = async (): Promise<Response> => {
         let why: string
         try {
@@ -248,9 +294,10 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
               // It was only slow: it is there, and nobody waits for it any more.
               if (isOver) { if (!hasWords) away.answered(); hasWords = true; return theirsOver.abort() }
               hasWords = true
+              hasWord()
               clearTimeout(soon)
               theirTime.refresh()
-            }, () => { if (!isOver) writes?.() })
+            }, words)
           }
           why = String(its.status)
           void its.body?.cancel()
@@ -261,11 +308,10 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
         const isSilent = isOver && theirsOver.signal.aborted
         if (!isSilent) away.failed()
         if (!isSilent || away.silent(nth)) log(`door: the model of the talk does not answer (${why}): ours does for a minute`)
-        if (isOver) throw new Error(why)
-        return oursOver.signal.aborted ? other(over.signal) : counts().catch(() => other(over.signal))
+        throw new Error(why)
       }
-      const answer = await Promise.race([asks(), ours])
-      isOver = true
+      const asked = asks(), ours = new Promise<void>((go) => { soon = setTimeout(go, besideMs); asked.catch(() => go()) }).then(counts)
+      const answer = await soonest([asked, ours]), its = ends(answer)
       clearTimeout(soon)
       if (answer === theirs) {
         free?.()
@@ -275,8 +321,10 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
         beside.then((its) => its.body?.cancel()).catch(() => {}).finally(() => clearTimeout(ourTime))
       } else {
         clearTimeout(ourTime)
-        if (hasWords) { away.answered(); theirsOver.abort() }
-        if (!away.is()) log('door: the model of the talk was slow to its first word: ours was sooner')
+        if (its) oursOver.abort()
+        if (hasWords || its?.server === 'first') away.answered()
+        if (hasWords) theirsOver.abort()
+        if (!its && !away.is()) log('door: the model of the talk was slow to its first word: ours was sooner')
       }
       return answer
     }

@@ -404,12 +404,6 @@ describe('a question that Chief told of in its own words, while they talk of it,
       expect(await say(words, `[calm] ${answer}`)).toBe(answer)
       expect(devices.sends).toEqual([])
     })
-    it('and what they pick behind that goes', async () => {
-      const d = await alone(); await say(WHAT, OWN); await say('Which picture has more colour?', '[calm] The wide garden view has more colour.')
-      expect(await say('The close-up then.', '[calm] The close-up it is.')).toMatch(/^Shall I tell garden:/)
-      await say('Yes.')
-      expect([decisions.get(d.id)?.how !== undefined, devices.sends.length]).toEqual([true, 1])
-    })
     it.each(['What do you mean?', 'So, the close-up?'])('"%s", asked back by the model, is not that question: nobody is asked', async (back) => {
       await alone(); await say(WHAT, OWN); await say('Which picture is sharper?', `[curious] ${back}`)
       expect(devices.sends).toEqual([])

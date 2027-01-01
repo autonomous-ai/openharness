@@ -221,3 +221,16 @@ describe('what they say behind their answer goes with it, and they hear that it 
     if (told.includes('“')) expect(devices.sends[0]!.text).toContain(heard)
   })
 })
+describe('a way that begins as a limit does is that way, and goes at once', () => {
+  const ROLLS: Asked = { topic: 'Rolls', spoken: 'Rolls: bake them with seeds, or bake them without seeds?', options: ['Bake them with seeds', 'Bake them without seeds'] }
+  const HALL: Asked = { topic: 'Paint', spoken: 'Paint: the whole hall, or only the kitchen?', options: ['Paint the whole hall', 'Paint only the kitchen'] }
+  const SON: Asked = { topic: 'Sơn nhà', spoken: 'Sơn nhà: cả sảnh, hay chỉ nhà bếp?', options: ['Sơn cả sảnh', 'Sơn chỉ nhà bếp'] }
+  it.each([[ROLLS, 'Without seeds.'], [ROLLS, 'Without seeds then.'], [ROLLS, 'Without seeds, please.'], [ROLLS, 'Without the seeds then.'], [ROLLS, 'Without them then.'], [HALL, 'Only the kitchen then.'], [HALL, 'Just the kitchen, please.'], [SON, 'Chỉ nhà bếp vậy.'], [SON, 'Chỉ nhà bếp đi.']] as const)('%#: "%s"', async (of, heard) => {
+    await read(add(of)); takes = 1
+    expect([(await say(heard)).includes('?'), sent()]).toEqual([false, [of.options[1]]])
+  })
+  it.each([[ROLLS, 'Without salt then.'], [ROLLS, 'Without seeds, but with more salt.'], [HALL, 'Only the kitchen door then.']] as const)('what the option does not say is a limit still, and is read back: %#, "%s"', async (of, heard) => {
+    await read(add(of)); takes = 1
+    expect([(await say(heard)).endsWith('?'), sent()]).toEqual([true, []])
+  })
+})
