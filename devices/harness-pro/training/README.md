@@ -193,7 +193,7 @@ is 22 and 16: too little to tell anybody that an agent is about to go wrong.
 The 492 calls split in two with no session in both, 264 of one session and 228 of 90 others, each half foreseen by one that had learned from the other half alone, and the 138 by the one that had learned from all
 492: 630 calls of which it had seen nothing, 502 with an option. Asked as Chief asks it has 340 of them right, 68 in 100, and what the agent proposes 305, 61 in 100 (68 to 33, p 0.001); without past calls in
 front 328. Of the 107 times that it says otherwise than the agent it was right 63 times, and 32 times they had gone along. Designs are the hardest (63 in 100, the agent's own 58), of the rest it has 70 and the
-agent's own 62.
+agent's own 62. Where an agent really waits for their word it has 131 of 185 and the agent's own 118 (27 to 14, p 0.06), so what it gains is not in the steps they take in by themselves alone.
 
 Its share for what the agent proposes means what it says, for the 592 that had a proposal, in sixths:
 
@@ -201,8 +201,8 @@ Its share for what the agent proposes means what it says, for the 592 that had a
 |---|---|---|---|---|---|---|
 | they went along | 0.19 | 0.42 | 0.47 | 0.55 | 0.61 | 0.66 |
 
-So it knows when they are likely to say no, and is never sure of a yes: at its surest they want something else in one of three. And where an agent stands still and waits for their word (144), its share says next
-to nothing (0.53, where 0.5 is chance).
+So it knows when they are likely to say no, and is never sure of a yes: at its surest they want something else in one of three. Where an agent stands still and waits
+for their word (210) its share tells the two apart worse, at 0.60, than where the agent goes on (382), at 0.69; 0.5 is chance.
 
 ### How well their answers were read
 
