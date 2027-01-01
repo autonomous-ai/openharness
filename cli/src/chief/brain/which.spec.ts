@@ -63,13 +63,13 @@ describe('in a talk', () => {
   const went = (): string[] => devices.sends.map(({ agentId, text }) => `${reader.agent(agentId)!.name}: ${text.split('\n')[0]}`)
 
   it('one that names nobody goes to nobody: they are asked which one, once, and it goes to that', async () => {
-    mind = tells(['Cleaner'])
-    expect(await say('Tell it to stop.')).toBe('Who should I tell to stop?')
+    mind = tells(['Cleaner'], 'Leave the top shelves.')
+    expect(await say('Tell it to leave the top shelves.')).toBe('Who should I tell?')
     expect(went()).toEqual([])
-    expect(picked).toEqual([{ past: [], said: 'Tell it to stop.', to: 'Cleaner', wrote: 'Sort the shelves.', told: 'Half of them are sorted.', others: ['Docs', 'Shop'] }])
-    mind = tells(['Shop'])
+    expect(picked).toEqual([{ past: [], said: 'Tell it to leave the top shelves.', to: 'Cleaner', wrote: 'Sort the shelves.', told: 'Half of them are sorted.', others: ['Docs', 'Shop'] }])
+    mind = tells(['Shop'], 'Leave the top shelves.')
     expect(await say('Shop.')).toMatch(/^Sent to Shop!|Shop/)
-    expect(went()).toEqual(['Shop: Stop.'])
+    expect(went()).toEqual(['Shop: Leave the top shelves.'])
     expect(picked).toHaveLength(1)
   })
   it.each([['Tell it to go on.', 'Go on.', 'Who should I tell?'], ['Bảo nó dừng lại đi.', 'Dừng lại đi.', 'Nhắn ai dừng lại đây?'], ['Bảo nó làm tiếp đi.', 'Làm tiếp đi.', 'Nhắn cho ai đây?']])('"%s": what they want is in the question where it is a stop', async (words, message, asks) => {
@@ -77,9 +77,24 @@ describe('in a talk', () => {
     expect([await say(words), went()]).toEqual([asks, []])
   })
   it('where something shows whom they mean it goes at once', async () => {
-    isOpen = false; mind = tells(['Cleaner'])
-    expect(await say('Tell it to stop.')).toContain('Cleaner')
-    expect(went()).toEqual(['Cleaner: Stop.'])
+    isOpen = false; mind = tells(['Cleaner'], 'Leave the top shelves.')
+    expect(await say('Tell it to leave the top shelves.')).toContain('Cleaner')
+    expect(went()).toEqual(['Cleaner: Leave the top shelves.'])
+  })
+  // "Bảo nó nghỉ tay đi.", as the first that was said, went to one that the model had picked: its judge had found something in that that showed whom (2027-01-01).
+  it.each([['Tell it to stop.', 'Stop.', 'Who should I tell to stop?'], ['Tell it to take a break.', 'Take a break.', 'Who should I tell?'], ['Ask it how far it is.', 'How far are you?', 'Who should I tell?'], ['Bảo nó nghỉ tay đi.', 'Nghỉ tay đi.', 'Nhắn cho ai đây?']])('where nothing at all shows it, no model has a say: "%s"', async (words, message, asks) => {
+    isOpen = false; mind = tells(['Cleaner'], message)
+    expect([await say(words), went(), picked]).toEqual([asks, [], []])
+    mind = tells(['Shop'], message)
+    await say('Shop.')
+    expect(went()).toEqual([`Shop: ${message}`])
+  })
+  it.each(['How is Docs?', 'Tell Docs to draw a door.'])('and with one spoken of, "%s", it is that one', async (first) => {
+    isOpen = false; mind = first.startsWith('How') ? async () => '<say>Docs is at the doors.</say>' : tells(['Docs'], 'Draw a door.')
+    await say(first); const from = went().length
+    mind = tells(['Docs'], 'Take a break.')
+    await say('Tell it to take a break.')
+    expect(went().slice(from)).toEqual(['Docs: Take a break.'])
   })
   it('"them", with nobody just spoken of, needs no model to say so; with one just spoken of it is that one', async () => {
     isOpen = false; mind = tells(['Cleaner'])
