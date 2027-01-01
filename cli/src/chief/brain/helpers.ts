@@ -44,6 +44,7 @@ export const HELPERS: readonly Helper[] = [
   { name: 'past-who', given: 'one message an agent was given before Chief was there, whether the person wrote it (one word)', where: 'ours' },
   { name: 'past-settles', given: 'an agent\'s message and what the person wrote to it, whether that decides something (one word)', where: 'ours' },
   { name: 'past-speaks', given: 'what an agent told while it worked and what the person then wrote, which of it that answers and whether it goes along', where: 'ours' },
+  { name: 'past-answers', given: 'the same talk and the question that was written from it, which of its options the person took', where: 'ours' },
   { name: 'past-own', given: 'the same two where no option was taken, what the person wants in its place and whether what the agent proposed would do', where: 'ours' },
   { name: 'past-so', given: 'the same two and the decision that was read in them, whether it is so (one word)', where: 'ours' },
   { name: 'whom', given: 'what was just said, whether it was to Chief (one word)', where: 'talk' },
