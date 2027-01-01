@@ -40,8 +40,8 @@ export const secondsOf = (ms: number): string => String(ms < 9_950 ? Math.round(
 export function openPace(folder: string, log: Log, now: () => number = Date.now): { step(id: string, step: Partial<Step>): void; is: NonNullable<Trace['pace']>; close(): void } {
   let calls: Call[] = []
   let pace: Pace | null = null
-  /** Those without an answer since the last that had one: when each began, and its step. */
-  let none: Array<{ at: number; step: string }> = []
+  /** Those without an answer since the last that had one: when each began and was given up, and its step. */
+  let none: Array<{ at: number; to: number; step: string }> = []
   let wrote = 0
   const steps = new Map<string, { kind?: string; seen: Set<string> }>()
 
@@ -80,7 +80,9 @@ export function openPace(folder: string, log: Log, now: () => number = Date.now)
   }
 
   const judge = (): void => {
-    const was = pace
+    const was = pace, count = none.length
+    // One of a while ago says nothing of now, no more than an answer does.
+    none = none.filter(({ to }) => to > now() - NOW_MS)
     // Three looks at one agent are asked at once: one moment's fault is no silence.
     const isSilent = none.length >= FEW && new Set(none.map((one) => one.step)).size > 1
     pace = isSilent ? { is: 'silent', since: was?.is === 'silent' ? was.since : new Date(Math.min(...none.map((one) => one.at))).toISOString() } : slow()
@@ -88,11 +90,11 @@ export function openPace(folder: string, log: Log, now: () => number = Date.now)
     const lasted = was ? `, after ${Math.max(1, Math.round((now() - Date.parse(was.since)) / 60_000))} min` : ''
     if (pace?.is === 'silent') log(`the model does not answer, for ${secondsOf(now() - Date.parse(pace.since))} s now`)
     else if (pace) log(`the model ${was ? 'answers again and ' : ''}is slow: ${pace.what === 'first' ? 'first words' : 'an answer'} after ${secondsOf(pace.now)} s, usually ${secondsOf(pace.usual)}${lasted}`)
-    else log(`the model ${was!.is === 'silent' ? 'answers again' : 'is as fast as usual again'}${lasted}`)
+    else log(`the model ${was!.is === 'slow' ? 'is as fast as usual again' : none.length < count ? 'was not asked for a while: nobody knows whether it answers' : 'answers again'}${lasted}`)
     write()
   }
-  // With nothing asked for a while nobody knows how it is.
-  const timer = setInterval(() => { if (pace?.is === 'slow') judge() }, WRITE_MS)
+  // With nothing asked for a while nobody knows how it is. Who waits for a silence to end would else wait until somebody else asks, which at night is nobody.
+  const timer = setInterval(() => { if (pace) judge() }, WRITE_MS)
   timer.unref()
 
   return {
@@ -108,7 +110,7 @@ export function openPace(folder: string, log: Log, now: () => number = Date.now)
         const letters = out.length + thought.length + tools.reduce((sum, tool) => sum + tool.in.length, 0), mine = `${ms} ${letters} ${first} ${failed}`
         if (known.seen.has(mine)) continue
         known.seen.add(mine)
-        if (failed && NO_ANSWER.has(failed)) none.push({ at: now() - ms, step: id })
+        if (failed && NO_ANSWER.has(failed)) none.push({ at: now() - ms, to: now(), step: id })
         // Whatever it wrote that Chief could not read, it answered.
         else if (!failed || failed === 'unreadable') {
           none = []

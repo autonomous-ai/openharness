@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { openPace, paceFile, type Pace } from './pace.js'
 
 let folder: string, clock: number, said: string[], count: number, pace: ReturnType<typeof openPace>
@@ -52,6 +52,27 @@ it('says that it does not answer, with since when, and that it does again', () =
   later(600_000); look(400)
   expect(said.at(-1)).toBe('the model answers again, after 11 min')
   expect(told()).toBeNull()
+})
+
+// The notes wait a quarter of an hour for a program that is not there, and nothing else was asked that evening: three of these, and the look back stood still from 18:22 to 20:54 (2027-01-01).
+it('takes none for silence that are each a while apart, as what was not answered then says nothing of now', () => {
+  times(6, () => { later(900_050); pace.step(`n${++count}`, { kind: 'think', runs: [{ out: '', ms: 900_000, failed: 'timeout' }] }) })
+  expect(said).toEqual([])
+  expect(pace.is()).toBeUndefined()
+})
+
+it('does not know of a silence any more once nothing was asked for a while: who waits for it to end would wait for ever', () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  try {
+    pace.close(); open()
+    times(3, () => look(0, 'timeout'))
+    later(14 * 60_000); vi.advanceTimersByTime(60_000)
+    expect(pace.is()).toBe('silent')
+    later(2 * 60_000); vi.advanceTimersByTime(60_000)
+    expect(pace.is()).toBeUndefined()
+    expect(told()).toBeNull()
+    expect(said).toEqual([expect.stringContaining('the model does not answer'), 'the model was not asked for a while: nobody knows whether it answers, after 17 min'])
+  } finally { vi.useRealTimers() }
 })
 
 it('says how it is now to who would rather wait, and nothing before it can tell or once nothing was asked for a while', () => {
