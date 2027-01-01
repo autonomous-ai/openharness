@@ -1545,6 +1545,60 @@ describe('ObservedSource codex and open sessions', () => {
     })
   })
 
+  // Windows names no terminal: only the program that started its shell tells the counts anything (#6463).
+  describe('otherApp on Windows, from the process table', () => {
+    /** A session's hook from process 10, a claude.exe under [parents], nearest first. */
+    const under = (parents: readonly string[], named = true) => {
+      const names = ['claude.exe', ...parents]
+      const rows = names.map((executable, i) => ({
+        pid: 10 + i, ppid: i === names.length - 1 ? 1 : 11 + i, executable, startMarker: `w:${1000 - i * 10}`,
+      }))
+      const apps: ObservedDeps['apps'] = (pids, _rows, others) =>
+        scannedApps(pids, { platform: 'win32', roots: [], processes: async () => rows, bundleId: async () => undefined, ...(named && { others }) })
+      const { actions } = fakeActions({}, 'win32')
+      return { actions, ...setup({ platform: 'win32', actions, apps }) }
+    }
+    const told = async (parents: readonly string[], hostHints: Record<string, string>) => {
+      const { src, ev } = under(parents)
+      src.ingest(ev('turn-start', { callerPid: 10, hostHints }))
+      const { id } = src.list()[0]
+      await src.placing(id)
+      return src.otherApp(id)
+    }
+
+    it('a Claude Code in a shell Explorer started, whose hook names nothing, is in an unnamed terminal', async () => {
+      expect(await told(['pwsh.exe', 'explorer.exe'], { CLAUDE_CODE_ENTRYPOINT: 'cli' })).toBe('terminal_unnamed')
+    })
+
+    it.each<[DialOtherApp, string[], Record<string, string>]>([
+      ['program', ['pwsh.exe', 'explorer.exe'], { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }],
+      ['windows_terminal', ['pwsh.exe', 'explorer.exe'], { __CFBundleIdentifier: 'com.microsoft.WindowsTerminal' }],
+      ['ssh', ['cmd.exe', 'sshd.exe'], { SSH_CONNECTION: '1' }],
+      ['vscode_fork', ['Windsurf.exe', 'explorer.exe'], { CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' }],
+      ['unknown', ['made-up.exe', 'explorer.exe'], {}],
+    ])('%s stays as it was', async (name, parents, hostHints) => {
+      expect(await told(parents, hostHints)).toBe(name)
+    })
+
+    it.each([['Explorer', 'explorer.exe'], ['Windows Terminal', 'WindowsTerminal.exe'], ['a JetBrains IDE', 'idea64.exe']])(
+      'its name is the counts\' alone: the page, the row and a tap are the same with and without it, under %s', async (_, parent) => {
+        const seen = async (named: boolean) => {
+          const { src, ev, actions } = under(['pwsh.exe', parent], named)
+          src.ingest(ev('turn-start', { callerPid: 10, hostHints: {} }))
+          const { id } = src.list()[0]
+          await src.placing(id)
+          const agent = src.list()[0]
+          const tapped = await src.focus(agent, latestTap)
+          return { name: src.otherApp(id), shown: { agent, pages: pagesOf(agent), caps: src.capabilities(agent), tapped, opened: actions.open.mock.calls } }
+        }
+        const [before, after] = [await seen(false), await seen(true)]
+        expect(before.name).toBe('unknown')
+        expect(after.name).not.toBe('unknown')
+        expect(after.shown).toEqual(before.shown)
+        expect(after.shown.agent.app).toBe('terminal')
+      })
+  })
+
   // A shell Claude Code runs hands its own word on to what is started there.
   it("Claude Code's word on how it was started names no other engine's agent", async () => {
     const { src, ev } = setup()

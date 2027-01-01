@@ -108,8 +108,9 @@ export interface ScannedAppDeps {
   bundleId(bundle: string): Promise<string | undefined>
   /** The home whose iTerm2 folders hold iTerm2's server; accountHome() when absent. */
   home?: string
-  /** Filled on macOS for each pid no app is named for: the nearest product of the dial's fixed list above it, for the
-   *  counts of the Other page (#6463); `unknown` when a bundle whose id was not read may be its app. */
+  /** Filled for each pid no app is named for, for the counts of the Other page (#6463): on macOS the nearest product of
+   *  the dial's fixed list above it, `unknown` when a bundle whose id was not read may be its app; on Windows what the
+   *  program that started its shell says (windowsOther). */
   others?: Map<number, DialOtherApp>
 }
 
@@ -149,8 +150,13 @@ export async function scannedApps(pids: readonly number[], deps: ScannedAppDeps)
   if (deps.platform === 'win32') {
     for (const pid of pids) {
       const maker = windowsPtyMaker(pid, rows)
-      const app = maker && windowsAppOf(table.get(maker.pid)!.executable)
+      if (!maker) continue
+      const app = windowsAppOf(table.get(maker.pid)!.executable)
       if (app) apps.set(pid, app)
+      else {
+        const other = windowsOther(pid, maker.pid, table)
+        if (other) deps.others?.set(pid, other)
+      }
     }
     return apps
   }
@@ -369,6 +375,39 @@ export function windowsPtyOwner(pid: number, rows: readonly WindowsProcess[]): s
 function windowsAppOf(executable: string): string | undefined {
   const app = frontAppId(`${windowsName(executable)}.exe`)
   return listed(app) && app !== 'claude' ? app : undefined
+}
+
+/** What the program that started a Windows agent's shell says for the counts of the Other page, by its image name
+ *  (windowsName). Explorer starts a shell from the Start menu, Win+R or a shortcut, and its parents are the same whether
+ *  Windows Terminal, as the default terminal, or the old console window then shows it; neither sets a variable the hook
+ *  could send (microsoft/terminal#13006): a terminal that names no app. Windows Terminal and Alacritty are named by the
+ *  hook but where an editor's inherited variable ends its lookup first. The JetBrains IDEs' names are from their
+ *  command-line help, RustRover's from Scoop's manifest: none seen on a Windows computer. */
+const WINDOWS_OTHERS: Readonly<Record<string, DialOtherApp>> = {
+  explorer: 'terminal_unnamed',
+  windowsterminal: 'windows_terminal',
+  alacritty: 'alacritty',
+  idea64: 'jetbrains',
+  pycharm64: 'jetbrains',
+  webstorm64: 'jetbrains',
+  phpstorm64: 'jetbrains',
+  goland64: 'jetbrains',
+  clion64: 'jetbrains',
+  rider64: 'jetbrains',
+  rubymine64: 'jetbrains',
+  datagrip64: 'jetbrains',
+  rustrover64: 'jetbrains',
+}
+
+/** The name WINDOWS_OTHERS gives [maker] (windowsPtyMaker), only where shells alone are between it and the agent: a Node
+ *  program or another agent there may run this one in no terminal. So npm's Codex and a shim of the agent's own name,
+ *  which look the same, have no name either. */
+function windowsOther(pid: number, maker: number, table: ReadonlyMap<number, WindowsProcess>): DialOtherApp | undefined {
+  const chain = parentChain(pid, table)
+  const between = chain.slice(1, chain.findIndex((p) => p.pid === maker)).map((p) => windowsName(p.executable))
+  if (!between.length || !between.every((name) => name === WINDOWS_SCRIPT_SHELL || WINDOWS_SHELLS.has(name))) return undefined
+  const name = windowsName(table.get(maker)!.executable)
+  return Object.hasOwn(WINDOWS_OTHERS, name) ? WINDOWS_OTHERS[name] : undefined
 }
 
 /** The table [list] reads, each row cut to its pid, parent, image name and start: the PTY host's rows carry the
