@@ -1306,7 +1306,7 @@ export function sharesByChance(words: string, answer: string, d: Parameters<type
 export const asksElsewhere = (words: string, d: Parameters<typeof asksOfIt>[1]): boolean => isQuestion(words) && !proposes(plain(words)) && !/^(?:did|do|have|would) you /u.test(plain(words)) && (OF_THE_DAY.test(plain(words)) || !maybeOfIt(words, d))
 const SINCE_WHEN = /^(?:since|happe)$/u
 /** They did not hear it well, or do not know yet. */
-const STAYS = /^(?:(?:hm+|well|oh|um+|uh|ờ|à) )*(?:sorry|pardon|(?:i )?(?:don t know|m not sure|am not sure)|not sure|không biết|chưa biết)(?: |$)/u
+const STAYS = /^(?:(?:hm+|well|oh|um+|uh|ờ|à) )*(?:sorry|pardon|(?:i )?(?:don t know|m not sure|am not sure)|not sure|không biết|chưa biết)(?: (?:yet|really|though|nữa))?$/u
 /** They have stayed with [d]: they ask of it, answer, think aloud, or say what has no word of its own ("What would you do?", "And since when?"). A joke, the weather
  *  and how Chief is are something else, as is whatever only may be of it: nothing comes by itself behind that. */
 export const staysWith = (words: string, d: Parameters<typeof asksOfIt>[1]): boolean => {

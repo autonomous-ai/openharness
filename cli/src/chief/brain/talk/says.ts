@@ -919,7 +919,7 @@ export function openSays(talk: Talking): Says {
     // What the Pro did not take for its silence is owed already (speak).
     const notTaken = (): void => { if (!turn.isUnheard) turn.also ??= also }
     if (on && turn.taken && !await turn.taken) {
-      if (await speak({ text: behind(text), answers: turn.id, ...more }, undefined, laid) === undefined) notTaken()
+      if (await speak({ text: behind(text), answers: turn.id, ...more }, undefined, laid, put_) === undefined) notTaken()
       return
     }
     // Another one that came with it was not put to them then: what went is told all the same, without that one or what Chief would do about it.
@@ -1095,7 +1095,7 @@ export function openSays(talk: Talking): Says {
     const behind = talk.openOf(cameFor ?? []).map(({ id }) => id).filter((id) => id !== d?.id && !talk.queue.includes(id))
     const its: Stands = standsOf(heardOf({ ...(began && { tells: true as const }), asks: d?.id, advice, ...(took && { took: took.ids, ...(!d && { tells: true as const }) }), ...(left && { left }), ...(behind.length && { cameFor: behind }), ...(talk.queue.length && { queue: talk.queue }) }))
     const one: Exchange = { t: talk.iso(talk.now()), heard, said: full, ...(d && !isUntold(d) && { table: d.id }), ...(began && { began }), ...((told?.length || took) && { told: [...told ?? [], ...took?.told ?? []] }), stands: its }
-    if (talk.after?.of === d?.id && talk.after) talk.after.at = Date.parse(one.t)
+    if (after && talk.after) talk.after.at = Date.parse(one.t)
     const was = d && talk.begun.raised.get(d.id)
     talk.keep(one, false)
     const opened = d && talk.about(d.id)

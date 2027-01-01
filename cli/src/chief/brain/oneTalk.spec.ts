@@ -1519,7 +1519,7 @@ describe('Chief begins', () => {
       expect(await say('Yes.')).toContain('phone prices')
       expect(await say('Yes.')).toContain('And Docs asks:')
     })
-    it.each(['What time is it?', 'How is Docs doing?', 'What is the weather like today?', 'Tell Docs to wait with the photos.', 'How are you?', 'Tell me a joke.', 'Did you watch the game?', "I'm so tired today.", 'Kể chuyện cười đi.'])('not once they went to something else: "%s"', async (words) => {
+    it.each(['What time is it?', 'How is Docs doing?', 'What is the weather like today?', 'Tell Docs to wait with the photos.', 'How are you?', 'Tell me a joke.', 'Did you watch the game?', "I'm so tired today.", 'Sorry, tell me a joke.', "I don't know what to cook.", 'Kể chuyện cười đi.'])('not once they went to something else: "%s"', async (words) => {
       const [first, other] = await two()
       mind = () => '<say>[calm] It is nine.</say>'
       await say(words)
@@ -1542,6 +1542,13 @@ describe('Chief begins', () => {
       let said = ''
       for (let n = 0; n < 3 && decisions.get(first.id)!.how === undefined; n++) said = await say('Yes.')
       expect(said).toContain('And Docs asks:')
+    })
+    it('nor where the first is only put to them again after that, as they tap it', async () => {
+      const [first] = await two()
+      mind = () => '<say>[calm] It is nine.</say>'
+      await say('Tell me a joke.'); talk.line({ touch: 'next', decision: first.id }); await pass(50)
+      expect(last()).toBe('Phone prices: Shall we take them?')
+      expect(await say('Yes.')).toBe('Told Site: yes, do it.')
     })
     it('nor where they answered another one than the first, which is open still', async () => {
       const [first] = await two()
