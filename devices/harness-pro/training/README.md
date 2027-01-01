@@ -177,8 +177,9 @@ None of this gained more than two of them: rules written from their past calls i
 right as it is: the sentence of what they settled in each past call, in place of their own words (150) or behind them (146), 24 past calls in place of 12 (147), or the mean
 of asking with and without them (142).
 
-Nor does it gain from all that they ever wrote to an agent: taught on 12,983 of their replies first and then on the calls it had 128 of 203 right, on the calls alone 136. Nor from several that learned the same
-calls (125 of 186 by the mean of three, each alone 125 to 130), nor from counting the last layer in 32 bits (another option in 1 of 492).
+Nor does it gain from all that they ever wrote to an agent: taught on 12,983 of their replies first and then on the calls it had 128 of 203 right, on the calls alone 136. Nor from several that learned
+the same calls (125 of 186 by the mean of three, each alone 125 to 130), nor from being told whether the agent waits for them or goes on (336 of 502, without it 340), nor from counting the last layer
+in 32 bits (another option in 1 of 492).
 
 What they want in place of the options is not guessed: options written by a model that knows their past calls held it in 39 of 168, those of one that knows nothing of them in 36 (2026-12-31).
 
