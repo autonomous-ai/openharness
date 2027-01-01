@@ -100,6 +100,12 @@ it.each(['Can you keep the last one?', "Can we keep Dana's?"])('a question of th
   await hear(asks, 1_500); expect(devices.clips.at(-1)!.text).toMatch(/last one|Dana's/); expect(sent()).toEqual([])
   await hear('Yes.', 6_000); expect(sent()).toEqual([expect.stringMatching(/^Delete them, .*(?:last one|Dana's)/)])
 })
+// On a call somebody asks that, and the yes is to them: Chief's own "I can hear you. Should I …?" counts once it was heard to its end.
+it.each([[1_500, []], [9_000, ['Delete them']]] as const)('"Can you hear me?", and a yes %d ms behind it', async (gap, goes) => {
+  await readBack(KINDS[0]); room = 5
+  await hear('Can you hear me?', gap); expect(devices.clips.at(-1)!.text).toMatch(/^I can hear you\. Should I ask Bakery to .*\?$/)
+  await hear('Yes.', 6_000); expect(sent()).toEqual(goes)
+})
 const SOON = [3, -1, -3.9].flatMap((odds) => [300, 1_300].map((gap) => [odds, gap] as const))
 it.each(KINDS.flatMap((kind) => SOON.map((one) => [kind, ...one] as const)))('%j, where the model is quick (%d), and a yes %d ms behind the question: nothing goes', async (kind, odds, gap) => {
   await readBack(kind); room = odds

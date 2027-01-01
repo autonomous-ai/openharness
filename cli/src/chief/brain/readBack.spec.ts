@@ -166,7 +166,7 @@ describe('"Can you hear me?" while something waits for their yes', () => {
     const first = await say('Yes.')
     expect([first, sent()]).toEqual([expect.stringContaining('Anyone can read it then.'), []])
     expect(await say('Can you hear me?')).toBe(`I can hear you. ${first}`)
-    await say('Yes.')
+    await named('Yes.')
     expect([sent().length, open_()]).toEqual([1, []])
   })
 })
