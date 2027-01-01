@@ -226,3 +226,45 @@ describe('"And the other one?" is of what was just told, and never of what is se
     expect(await say('And the other one?', '[calm] There is only the packet.')).toBe('There is only the packet.')
   })
 })
+
+describe('a question that Chief told of in its own words, while they talk of it, is the one they answer', () => {
+  const TOLD = '[calm] Garden wants to know which picture for the postcard: the white orchid close-up or the wide garden view.', WHAT = 'Okay, what does garden want?'
+  const alone = async (isVi = false): Promise<Decision> => {
+    const spoken = isVi ? 'Bưu thiếp dùng ảnh cận hoa lan hay ảnh toàn khu vườn?' : 'Which picture for the postcard, the white orchid close-up or the wide garden view?'
+    const d = asked(garden, spoken, isVi ? ['Ảnh cận hoa lan', 'Ảnh toàn khu vườn'] : ['White orchid close-up', 'Wide garden view'], spoken, isVi ? 'ảnh bưu thiếp' : 'postcard picture')
+    talk.changed(); await pass(500)
+    return d
+  }
+  it.each([['The close-up then.', 'The close-up it is.'], ['The close-up then.', 'Going with the close-up.'], ['The wide view, then.', 'Okay, the wide view.'], ["Let's take the close-up.", 'Great, the close-up then.']])('"%s": it is before the model, and "%s" with nothing sent is not said', async (words, claim) => {
+    const d = await alone()
+    await say(WHAT, TOLD); await say('And why does it ask?', '[calm] The printer needs one picture.')
+    const from = asks.length, said = await say(words, `[calm] ${claim}`)
+    expect(asks[from]).toContain(`They were just asked ${d.id}`)
+    expect([said.includes(claim), said.startsWith('Shall I tell garden:'), devices.sends]).toEqual([false, true, []])
+    await say('Yes.')
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('and in Vietnamese', async () => {
+    const d = await alone(true)
+    await say('Garden cần gì vậy?', '[calm] Garden hỏi bưu thiếp dùng ảnh nào: cận hoa lan hay toàn khu vườn.'); await say('Sao vậy?', '[calm] Nhà in chỉ cần một ảnh.')
+    const from = asks.length, said = await say('Vậy ảnh cận hoa lan đi.', '[calm] Vậy là ảnh cận hoa lan nhé.')
+    expect(asks[from]).toContain(`They were just asked ${d.id}`)
+    expect(said).not.toContain('Vậy là')
+  })
+  it('"Okay, I will wait." settles nothing, though to wait is one of the two', async () => {
+    asked(garden, 'Print the map now, or wait for the new one?', ['Print it now', 'Wait for the new one'], 'Print the map now, or wait for the new one?', 'harbor map'); talk.changed(); await pass(500)
+    expect(await say('I need a second to think.', '[calm] Okay, then I wait.')).toBe('Then I wait.')
+  })
+  it('what Chief would take is asked of that one, though another is before them', async () => {
+    await scene()
+    await say('What did garden write last?', '[calm] Garden wants to know which picture goes on the postcard.')
+    expect(await say('Which would you take, and why?')).toContain('white orchid close-up')
+  })
+  it('it goes as they turn to another agent, and then nothing is said as done either', async () => {
+    const d = await alone()
+    await say(WHAT, TOLD); await say('What does shop do now?', '[calm] Shop sorts the coats.')
+    const from = asks.length, said = await say('The close-up then.', '[calm] The close-up it is.')
+    expect(asks[from]).not.toContain(`They were just asked ${d.id}`)
+    expect([said.includes('it is'), devices.sends]).toEqual([false, []])
+  })
+})

@@ -9,7 +9,7 @@ import { asksIn, OTHERS_LETTERS, outward } from '../outward.js'
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LAST_WORDS, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
 import { alike, isBreach, isIdea } from '../check.js'
-import { asksNamed, clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, promisesEach, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, asksHowOneIs, asksWhether, asksNicely } from '../heard.js'
+import { asksNamed, clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, promisesEach, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, asksHowOneIs, asksWhether, asksNicely, saysTheOther } from '../heard.js'
 import { callsChief, asSaid, withJoin } from '../lead.js'
 import { hasLeftOut, saysKept, veiled, VEILED_BY } from '../notAloud.js'
 import { mentioned, NAMED } from '../names.js'
@@ -39,7 +39,8 @@ import { asksOnlyWhom, aloud, askingSaid, asksMeaning, askSaid, nothingWentSaid,
 import { speaksOfIt } from '../could.js'
 import { inTime, ORDER_WAIT_MS } from '../orders.js'
 import type { Missed } from '../saidWhom.js'
-import { givesView, hasItNow, tellsWhatWent, wentTo } from '../trueWords.js'
+import { picksOne } from '../choice.js'
+import { givesView, hasItNow, tellsWhatWent, wentTo, settlesOn } from '../trueWords.js'
 import { undoneIn, undoneSaid } from '../undone.js'
 import { loudness } from '../volume.js'
 import type { Unheard } from './early.js'
@@ -463,10 +464,15 @@ export function openByModel(talk: Talking): ByModel {
       quotes.set(one, both)
       return both
     }
+    /** It settles a question that still waits, in the words that they picked it with, and nothing went. */
+    const isUnsent = (one: string): boolean => asked?.options.some((option) => ` ${plain(one)} `.includes(` ${plain(bareOption(option))} it is `)) === true
+      || (!isQuestion(heard) && ((asked !== undefined && (isYes(heard) || saysTheOther(heard)) && settlesOn(one, asked.options)) || (shares(heard, one) && [...(asked ? [asked] : []), ...talk.decisions.open()].some((d) => settlesOn(one, d.options)))))
     /** Asked once for each. What became of something that was sent now is said by code alone. */
     const claimOf = (written: string): Read => {
       const one = written.replace(/\[\w+\]\s*/g, '').trim(), said = turn.left ?? heard, key = `${said}\n${one}`
       if (!did() && !isQuestion(heard) && promisesEach(one)) return NOT_SO
+      // "Folded it is, and did you want the gold edge too?", "Going with the dice.", and nothing had gone: the reader took the one for a question, and let the other through (2026-12-31, 2027-01-01).
+      if (!did() && isUnsent(one)) return NOT_SO
       if (!talk.claims || ONLY_ASKS.test(one) || (sentBefore && isToldSo) || (did() && !turn.left)) return IS_SO
       // What the record of what went bears out, and the pick that they ask for: true words had been thrown away as a claim.
       const went = acting || maybe ? [] : wentTo(talk.past, talk.nameOf, talk.now()), isNoneOpen = !turn.second && !turn.stands.offer && !turn.stands.crowd
@@ -475,8 +481,6 @@ export function openByModel(talk: Talking): ByModel {
       // "Docs hasn't said how many pages it has.", to who asked just that, says of nothing that it was done: it was taken out, twice, and they heard "I have no answer to that." (2026-12-31)
       if (asksFact(said) && !/[,;:–—]|\bI\b/u.test(one) && saysUntold(one, talk.reader.agents().map(({ id }) => talk.nameOf(id)))) return IS_SO
       if (isItsState(said, one)) return IS_SO
-      // "Folded it is, and did you want the gold edge too?", and nothing had gone: the reader took it for a question (2026-12-31).
-      if (asked?.options.some((option) => ` ${plain(one)} `.includes(` ${plain(bareOption(option))} it is `))) return NOT_SO
       // Nor does "Nobody has said anything about the flat one.", to who asked just of that one.
       if (typeof turn.points === 'object' && /^(?:nobody|no one|nothing|chưa (?:có )?ai) (?!.*[,;:–—])/iu.test(one)) return IS_SO
       const had = reads.get(key)
@@ -833,7 +837,8 @@ export function openByModel(talk: Talking): ByModel {
       reply.text ||= SAID.okay[talk.tongue]
     } else if (!did() && (reply.claimed || acting || maybe) && !turn.spoken) {
       // Nothing goes to an agent because the model did nothing with it: they are asked whether it is for that one.
-      if (asked && !turn.question && !isOrder(heard) && !turnsAway(heard, talk.nameOf(asked.agent)) && othersNamed(heard, asked, talk.reader.agents()).every((one) => one.agent.id === asked.agent) && !turn.isRefused && !questionsIn(reply.text) && (readsAsAnswer(heard, '') === 'plain' || saysWhen(heard)) && answersIt(heard, asked) === true && !loudness(heard, asked) && !talk.isTwice(turn, asked.agent, heard)) {
+      const isPick = asked !== undefined && picksOne(asked, heard)
+      if (asked && !turn.question && (isPick || !isOrder(heard)) && !turnsAway(heard, talk.nameOf(asked.agent)) && othersNamed(heard, asked, talk.reader.agents()).every((one) => one.agent.id === asked.agent) && !turn.isRefused && !questionsIn(reply.text) && (isPick || ((readsAsAnswer(heard, '') === 'plain' || saysWhen(heard)) && answersIt(heard, asked) === true)) && !loudness(heard, asked) && !talk.isTwice(turn, asked.agent, heard)) {
         code.push('the model did nothing with what reads as their answer: they are asked, and nothing is sent')
         return await talk.askWhether(turn, asked)
       }
