@@ -201,14 +201,15 @@ Its share for what the agent proposes means what it says, for the 592 that had a
 |---|---|---|---|---|---|---|
 | they went along | 0.19 | 0.42 | 0.47 | 0.55 | 0.61 | 0.66 |
 
-So it knows when they are likely to say no, and is never sure of a yes: at its surest they want something else in one of three. Where an agent stands still and waits
-for their word (210) its share tells the two apart worse, at 0.60, than where the agent goes on (382), at 0.69; 0.5 is chance.
+So it knows when they are likely to say no, and is never sure of a yes: at its surest they want something else in one of three. Where an agent stands still and waits for their word (210) its share
+tells the two apart worse, at 0.60, than where the agent goes on (382), at 0.69; 0.5 is chance.
 
 ### How well their answers were read
 
-A far stronger model read all 630 once more, for this check alone. Of those that had been read as going along it says the same of 89 in 100, of another option 74, of a way of their own 80. Looked at by hand, 64
-of those where the two differ: the first had it right in 15, the stronger one in 19, and 30 can be read either way ("merge it", to a question of merging and releasing). So about 1 in 20 was read plainly wrong. Where both read the same the own model has 299 of 415 right, 72 in 100, and what the agent proposes 272, 66. Which option the agent
-itself proposes it names the same in 89 of 100; asked with these in their place the own model has the same 340 right.
+A far stronger model read all 630 once more, for this check alone. Of those that had been read as going along it says the same of 89 in 100, of another option 74, of a way of their own 80. Looked at
+by hand, 64 of those where the two differ: the first had it right in 15, the stronger one in 19, and 30 can be read either way ("merge it", to a question of merging and releasing). So about 1 in 20
+was read plainly wrong. Where both read the same the own model has 299 of 415 right, 72 in 100, and what the agent proposes 272, 66. Which option the agent itself proposes it names the same in 89 of
+100; asked with these in their place the own model has the same 340 right.
 
 Chief's own model asked once more with the options the other way round says the same of 277 in 318. Of these the stronger one agrees with 87 in 100, of all with 84: too little for a second thought on each.
 
@@ -229,10 +230,10 @@ That is how it was chosen. On the 230 above it had two more right, and was far l
 
 ### What Auto takes
 
-Small things that an agent waits for, where the pick is what it proposes itself (`decide/auto.ts`). Of the 592 calls that had a proposal 58 were small and waited
-for, and they had gone along with 31. By its pick alone Auto would have taken 43 of these, 25 rightly. But it also leaves them ten minutes with an agent that they are talking with themselves, and that is what
-counts: 29 of the 43 they had answered in such a talk, half of them within 79 seconds, and there they went along 14 times. Who talks with an agent about its design wants to talk. Of the other 14, 13 of them
-of sessions whose times are not known any more, it has 11 right.
+Small things that an agent waits for, where the pick is what it proposes itself (`decide/auto.ts`). Of the 592 calls that had a proposal 58 were small and waited for, and they had gone along with 31.
+By its pick alone Auto would have taken 43 of these, 25 rightly. But it also leaves them ten minutes with an agent that they are talking with themselves, and that is what counts: 29 of the 43 they had
+answered in such a talk, half of them within 79 seconds, and there they went along 14 times. Who talks with an agent about its design wants to talk. Of the other 14, 13 of them of sessions whose times
+are not known any more, it has 11 right.
 
 Nothing else found those that were wrong: not its share for what the agent proposes (0.51 on the small ones, where 0.5 is chance), nor how often they had gone along with that kind so far (0.47).
 
