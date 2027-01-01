@@ -53,11 +53,16 @@ engine() { # the engine's name: picked on the form, whichever it shows
     "$L" click "$x" "$y"; sleep $((i + 1)); tap "$1"; sleep 1
   done; say 1 "the engine $1 could not be picked"; return 1
 }
-one() { # version, engine, words
-  local t0 t; plus; engine "$2"; tap "What would you like to work on?" 1 .5; "$L" type "$3"; sleep 1; tap "New Harness" 1 0; t0="$(now)"
-  for _ in $(seq 40); do curl -s 127.0.0.1:19564/screens | grep -q "answer 1: $3" && break; sleep .5; done; t="$(now)"
-  curl -s 127.0.0.1:19564/screens | grep -q "answer 1: $3"; say $? "$1, a new $2 agent takes \"$3\" and answers, $(perl -e 'printf "%.1f", $ARGV[0]-$ARGV[1]' "$t" "$t0") s after the button"
-  sleep 1; see "$1-$2-${3// /-}"; want "answer 1" "$1, $2: its answer is on the screen"
+one() { # version, engine, words: the same moments on both versions, the words its own
+  local t0 k; plus; snap; grep -qF "in your pocket" "$work/words" && { "$L" click 987 149; sleep 1; }; engine "$2"; tap "What would you like to work on?" 1 .5; "$L" type "$3"; sleep 1
+  tap "New Harness" 1 0; t0="$(now)"; : > "$work/all"
+  for k in 1 2 3 4 5 6 7 8; do
+    snap; grep -qF "install is incomplete" "$work/words" && echo "line  $1, $2, $3: says incomplete, $(perl -e 'printf "%.1f", $ARGV[0]-$ARGV[1]' "$(now)" "$t0") s after the button"
+    curl -s 127.0.0.1:19564/screens >> "$work/all"; [ "$k" = 1 ] && see "$1-early-${3// /-}"; sleep 1
+  done
+  grep -q "answer 1: $3" "$work/all"; say $? "$1, a new $2 agent takes \"$3\" and answers"
+  see "$1-late-${3// /-}"; "$L" type "again $3"; "$L" key 36; sleep 3; see "$1-second-${3// /-}"; want "answer 2" "$1, $2: its second answer is on the screen"
 }
-round() { local i; for i in one two three; do one "$1" Codex "codex words $i"; one "$1" "Claude Code" "claude words $i"; done; }
-begin; signed "start-$before"; round "$before"; quit; install "$address" "$version"; begin; signed "start-$version"; round "$version"
+round() { local i; for i in one two three; do one "$1" Codex "codex $2 $i"; one "$1" "Claude Code" "claude $2 $i"; done; }
+begin; signed "start-$before"; round "$before" old; quit; install "$address" "$version"; begin; signed "start-$version"; round "$version" new
+curl -s 127.0.0.1:19564/log | grep -iE "helper|incomplete|IDENTITY" | sort | uniq -c | head
