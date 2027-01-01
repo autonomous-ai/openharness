@@ -4,8 +4,8 @@ How a model of each person's own learns what they decide, and answers for them (
 each person on an open Qwen, made with Hugging Face TRL and PEFT. In no Harness build. Chief sends each person's calls by itself
 (`cli/src/chief/decide/trainer.ts`), so nobody runs a night by hand.
 
-**Up to a few hundred calls nothing was ever better than recalling. With more than a thousand a model of their own is**
-([on one person's calls](#with-many-calls)).
+**From some 150 calls on a model of their own is at least as good as recalling, and as a far larger model that is shown all they ever decided**
+([on one person's calls](#on-one-persons-calls)).
 
 ```sh
 ./setup.sh                                          # once: all it installs is in home/. As root, where it is to serve
@@ -25,7 +25,8 @@ One night alone, by hand: `home/venv/bin/python nightly.py people/kim --zone Asi
 2. The newest two fifths of the calls that they made without having heard Chief's pick judge it, a thousand at most, and all since the first of these is held out.
    What they decided after they had heard Chief's pick is learned from, and judges nobody. What they decided in a way of their own, with none of the options, is
    learned from and held out like the rest, and judges nobody either: no pick can be right about it. Under 40 that judge (100 calls) it says "not enough yet" and trains nothing.
-3. It trains an adapter on all of the rest, each shown once (up to three times where there are few), and asks
+3. It trains an adapter on all of the rest, each shown once (up to three times where there are few), and right behind each, where reading it gave a sentence of what they
+   settled (`settles`), the same once more with that sentence to be said before the letter ([why](#the-sentence-before-the-letter)). It asks
    for the held-out calls: that one, and recalling: Chief's own pick where it was made with past calls beside it, else the
    untrained model with the same. Each is asked as Chief asks it, with what they had decided before that call in front, held-out calls too: twelve minutes more for
    a thousand. Beside them stands what needs no model: what the agent proposes, always the first, the most
@@ -68,7 +69,7 @@ person answered. It answers with one letter, once for each order of the options,
 its answer: where an option stands says nothing. Behind the options stands one that is ours, `OWN_WAY`: "None of these: something of their own". It
 turns with the others, is the letter to learn where they went a way of their own, and is never the answer; how sure an answer is, is its share of all, this one
 among them. So a question has 25 options at most. `dataset.py` lists the fields that go in, so a field added to a decision
-later stays out until someone puts it in. Chief's `pick` stays out: shown it, the model would copy it. The tests change every
+later stays out until someone puts it in. What they settled, in a sentence, is learned and never asked for. Chief's `pick` stays out: shown it, the model would copy it. The tests change every
 other field and compare the prompts, and let a simple reader look for the answer in them where a coin decided it.
 
 ## Which model
@@ -126,121 +127,58 @@ from the first day, and wherever a person's own model does not answer (`cli/src/
 `recall.spec.ts` hold the two to the same words). `recall.py` measures it: Chief's own model on the relay, or with `--here`
 this computer's.
 
-These were measured with each past call told whole, over several lines. Since 31 December 2026 each is one line (`dataset.py` `told`), the 12 nearest and the last five of
-the same six hours, and the person's own model is asked with them too. On 448 calls that nothing was chosen by, 318 with an option and 130 in a way of their own, the same adapter:
+These were measured with each past call told whole, over several lines. Each is one line now (`dataset.py` `told`), the 12 nearest and the last five of
+the same six hours, and the person's own model is asked with them too, though it is not taught with them. What they share is read once by the card: 3 of 448 picks were others than with each order read
+whole. A question took 0.55 s there, three to five orders, and 0.13 s to find what is alike among 4,102 past calls.
 
-| Asked | right of 318 | saw of the 64 where they chose otherwise than the agent | log-loss of all 448 |
+### On one person's calls
+
+A model can learn no more than reading made of their words. Until 31 December 2026 single words of a model said whether an answer settled anything, and which option it was. Of 100 such calls out of old
+sessions, drawn by lot and read again with a thought, 54 settle nothing. Of the other 46 they had gone along with the agent in 38 of 100, where it had been three in four: a no was hardly ever read. A
+model that learned from 4,088 of those says what the agent proposes. So all that had been measured on them is gone from here, and old sessions are read with two thoughts
+(`cli/src/chief/decide/read.ts`), as is what they type now.
+
+What follows was asked for 138 calls of one person, of 29 December 2026 to 1 January 2027, each held against what they had written: 46 that Chief had brought them, and 92 that they wrote to an agent
+themselves. In 106 they took an option, in 32 they went a way of their own. Learned from is what is older, 24 to 29 December, out of old sessions.
+
+| | of the 106, the option they took | of all 138, where "none of these" may be it | log-loss of the 138 |
 |---|---|---|---|
-| With none | 242 | 9 | 1.150 |
-| With the 12 nearest | 246 | 18 | 1.044 |
-| With these and their last five | **248** | **20** (12 to 1, p 0.003) | **1.025** (0.126 less, 0.088 to 0.167) |
+| What the agent proposes, and its first option where it proposes none | 62 | | |
+| Qwen3.5 9B, nothing taught | 60 | 60 | 2.83 |
+| Chief's model, what they decided before beside it (recalling) | 63 | 50 | 3.27 |
+| The 9B, taught the letter of 152 calls | 66 | 66 | 1.37 |
+| The 9B, taught the letter of 271 calls | 62 | 57 | 1.43 |
+| **The 9B, taught the letter and the sentence of 152 calls** | 69 | 70 | 1.28 |
+| **The 9B, taught the letter and the sentence of 271 calls** | 68 | 69 | 1.27 |
+| The same, with what they decided before in front, as Chief asks it | 69 | 67 | 1.24 |
+| Opus 5.6, all that they decided before and the whole talk beside it | 69 | 72 | |
 
-So it was measured with each order read whole. As a GPU server reads it, what they share once, 3 of the 448 picks are others: 247 right, and 19 of the 64. A question
-took 0.55 s there, three to five orders, and 0.13 s to find what is alike among 4,102 past calls.
+69 against 62 is 11 to 4 (p 0.12), against recalling 9 to 4 (p 0.27): so many calls do not prove a difference of six in 100. More do: one that had learned from the oldest 202 alone, asked for the 165 after
+them as well, had 143 of 230 right and the agent's own proposal 132 (17 to 6, p 0.03). Nearly all of it is in what Chief brings them, 33 of 40 where the agent's own
+proposal has 27, and in work that it has learned from: of 71 calls in projects it had never seen it had 47, and the proposal 46. Of what they write to an agent themselves it has 36 of 66 and the proposal 35, as most of that is that something is to be otherwise, and Opus foresees it no better (38).
 
-It is not taught with them: taught so it is no better (112 of 144 to 111, 12 of 30 to 13), and a step takes four times as long. Chief's own model has as many right with
-the short lines as with the 16 told whole (243 to 245 of 318, 10 to 12, p 0.83), and sees more of the others (12 to 9 of 64).
+None of this gained or lost more than two of them: rules written from their past calls in front, what they had written to that agent before, the end of what the agent wrote.
 
-What they type to their agents each day has to be among them soon (`cli/src/chief/decide/past.ts`). On the same 448, with the last three days left out but for one in four, which is
-what Chief itself had opened:
+What they want in place of the options is not guessed: options written by a model that knows their past calls held it in 39 of 168, those of one that knows nothing of them in 36 (2026-12-31).
 
-| Read | Chief's model: right of 318, and of the 64 | their own model |
+### The sentence before the letter
+
+The letter alone is learned by heart: taught more calls, or each more often, the 9B gets surer and has no more right. So each call is learned twice, once as it is asked, and once with one sentence of what
+they settled in front of the letter, as reading has it. The same 271 calls taught both ways, asked for these 138 and for 80 that an agent's own forms had asked (October and November):
+
+| | right of 218 | log-loss |
 |---|---|---|
-| at once | 240, 12 | 247, 19 |
-| five minutes later | 237, 8 | 248, 18 |
-| twenty minutes later | 240, 11 | |
-| an hour later | 233, 7 | |
-| not for three days | 234, 6 | 244, 15 (log-loss 0.025 more, 0.005 to 0.043) |
-| not for thirty | | 246, 18 (0.039 more, 0.020 to 0.056) |
+| The letter | 104 | 1.30 |
+| The letter, twice as often: as many steps as with the sentence | 96 | 2.02 |
+| **The letter and the sentence** | **118** (29 to 15) | **1.17** (0.06 to 0.19 less than the letter) |
 
-What they wrote last to any of their agents, whether it settled something or not, does nothing for their own model: with the last ten messages of six hours in front as well it had 248
-right in place of 246 (5 to 3) and tells no better where they go along (0.702 to 0.705). Chief's model is surer with them (log-loss 0.170 less, 0.077 to 0.253) and has 243 in place of 240;
-which ten, and how much of each, is the same. With the end of what the agent wrote it is worse (243, and 14 of the 64 in place of 18). So neither is shown (2027-01-01).
-
-### With many calls
-
-One person's calls from May to December 2026, read out of what they had typed to their agents (2026-12-30). The training was
-chosen by 507 of them. Then it was asked, once, for calls that had chosen nothing: the 500 before those, by one that learned
-from the 1,295 before them, and the newest 178, by one that learned from the 2,261 before.
-
-| | The 507 | The 500 | The newest 178 | Both of these, 678 | There only trained had right, to only it |
-|---|---|---|---|---|---|
-| Trained, Qwen3.5 9B | 395 | 412 | 131 | **543** | |
-| Chief's model, with the 16 nearest | 389 | 399 | 124 | 523 | 35 to 15, p 0.007 |
-| Chief's pick as it was until then | | 396 | 125 | 521 | 44 to 22, p 0.009 |
-| Qwen3.5 9B, with the 16 nearest | 384 | 395 | 118 | 513 | 47 to 17, p 0.0002 |
-| What the agent proposes, always | 379 | 396 | 117 | 513 | 45 to 15, p 0.0001 |
-| The first option, always | 296 | 301 | 95 | 396 | 173 to 26 |
-
-They go along with what the agent proposes three times in four, so that is what a pick has to beat. Of the 154 times they did
-not, the trained one saw 39 coming.
-
-How many calls it takes: the 507 and the 500 again, 1,007 together, each time learned from only the newest so many before them.
-
-| Learned from | 150 | 300 | 600 | All there were, 1,295 and 1,795 |
-|---|---|---|---|---|
-| Trained | 789 | 793 | 805 | 807 |
-| Qwen3.5 9B, with the 16 nearest of the same | 781 | 780 | 783 | 779 |
-| Only trained had right, to only the other | 38 to 30 | 51 to 38 | 55 to 33 | 56 to 28 |
-| p | 0.40 | 0.20 | 0.02 | 0.003 |
-
-The night that made the one in use now (`nightly.py`, all 2,439): recalled 742, trained 769 of the same 975 calls, 64 to 37, p 0.01.
-
-On the 507 two runs of the same training differ by up to 4. By that measure none of this changed anything:
-
-- each call shown three times (395) in place of once (399), or at half the rate (398);
-- a reward for their letter in place of the letter itself (394);
-- the size: a 4B, the 9B and a 27B in 4 bits had 299, 303 and 302 of the same 353 right;
-- what they had said to their agents just before, beside the question (389);
-- each call learned twice, once with the end of what the agent wrote beside it (405, and 404 of the 500: 809 in place of 807);
-- and with those two thousand more of their answers, to whatever an agent wrote, as "goes along" or "wants it otherwise" (403).
-
-### What they answered in a way of their own
-
-Of the 6,493 answers of theirs that settle something 2,439 took an option. The others were left out of all that is above, and a model that never sees them believes
-that people always take one of the options. Learned from and asked with `OWN_WAY` behind the options (2026-12-31), two models, 1,607 calls that neither had seen:
-
-| | 780 calls | 827 calls |
-|---|---|---|
-| Which option, where they took one | 397 of 507 | 411 of 500 |
-| What the agent had proposed, and they went along with in their own words | 89 of 93 | 108 of 115 |
-
-Learned twice, once with the end of what the agent wrote beside it, it is the same: 397 and 403.
-
-What it is taught with does not change which option it picks. Of 144 calls that nothing was chosen by the agent's own proposal was right in 96, and the model in 104 to 112 in each of 14
-ways: their calls alone, with their past beside each, with the talk beside each, the older ones read anew until three readings agreed, alone or on top, the words of 12,983 answers
-first, and a second lesson in whether they let a question go by. That lesson tells little: taught with what became of some 2,000 questions, it told those where going along with the
-agent was fine from the others 62 to 66 times in 100, and 67 with all else that is known of them (50 is a coin) (2027-01-01).
-
-How sure it is decides nothing: Auto has no bar, as one does not find the calls they mind and only makes everything fewer ([What Auto takes](#what-auto-takes)). Where it finds it likelier
-that they want none of the options, it is theirs.
-
-What they want in place of the options is not guessed: their own words were right in 11 of 136, and options written by a model that knows their past calls held what
-they wanted in 39 of 168, those of one that knows nothing of them in 36. Nor does it help to learn how they write: a 9B taught with 12,983 of their
-answers sounds like them, and said what they then did in 1 of 47, in 8 with the best of eight tries. Taught with the words of 532 answers of their own way it said it in 2 or 3,
-and Qwen4 with their past calls in 6, with all that they had told their other agents that day in 7, with 76 habits written from those 532 in 7. Two in three of the 47 were a
-new thought, or something that only they knew (2027-01-01).
-
-`made_up.py --elsewhere` writes the decisions of somebody who never takes an option with one kind of thing.
+It is asked for the letter alone: made to say the sentence first, the one that had learned from 152 calls had 64 of the 138 right in place of 70. This way was chosen on these same calls, so it is each
+night's own count that says how good it is.
 
 ### What Auto takes
 
-898 of the 1,607 are left to the person by their kind or a plain word (`decide/final.ts`), and 254 of the other 709 as the model says "ask". 455 small ones are left,
-28 in 100 of all. Where the pick was not what they said, Qwen4 read, with thought, what they wrote: whether they would have minded that the agent went ahead (turned
-it down, wanted another thing, or had it stopped), only wanted to see or change a part first, or would have been content with it.
-
-| Auto says yes to a small thing where the pick is the agent's own and | of all calls | just what they said | not what they said, and fine to them | they would have minded | see or change a part first |
-|---|---|---|---|---|---|
-| nine in ten hold | 1 in 100 (19 of 780, none of 827) | 0.84 | 0.00 | 0.05 | 0.11 |
-| eight in ten hold | 2 in 100 (32, none) | 0.72 | 0.04 | 0.12 | 0.12 |
-| three in four hold | 12 in 100 (71, 117) | 0.75 | 0.02 | 0.18 | 0.05 |
-| nothing else, as it is built | 26 in 100 (172, 238) | 0.63 | 0.06 | 0.19 | 0.12 |
-
-Which small thing they would have minded can hardly be told beforehand: how sure their own model is tells two of them apart 61 and 57 times in 100 (50 is a coin),
-Qwen4 with thought, the agent's whole message and the 16 nearest past answers 49 and 52, a score learned from eleven things known of the call 57 and 56. It is no
-matter of a larger model. Nor does it help to leave to them all that is laid before them to judge (a design, a plan, a text): on 1,431 questions of one person Auto then took 269 and not
-476, and 86 in 100 of those were fine with them where 85 had been; with all that is a matter of taste left out as well it took 53. How long ago they had written to the agent,
-how many questions its message had and how long it was looked good on one half of the questions, and did nothing on the other (2027-01-01).
+Small things that an agent waits for, where the pick is what it proposes itself (`decide/auto.ts`). Of 16 of these they had gone along with 12: too few to say how often Auto is right, or from
+how sure on. What had been measured of it on calls that single words had read is gone with them.
 
 ## What they ask for with it
 

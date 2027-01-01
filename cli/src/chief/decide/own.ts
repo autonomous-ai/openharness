@@ -1,11 +1,9 @@
 /**
- * Chief's pick by a model of the person's own, that learned from their past calls (devices/harness-pro/training). On 678 calls of one person that
- * nothing had been chosen by it was right 543 times, recalling (recall.ts) 521 (44 to 22, p 0.009), and what the agent proposes 513; and it saw 39 of
- * their 154 no's coming (2026-12-30).
+ * Chief's pick by a model of the person's own, that learned from their past calls (devices/harness-pro/training). Of 106 calls of one person that it had not
+ * seen it had 69 right, recalling (recall.ts) 63, and what the agent proposes 62 (2027-01-01; training/README.md, "On one person's calls").
  *
- * It is asked in the words it was trained on, with what they had decided before in front, as recalling has it (recall.ts `beside`), though it was not taught with that: of 448
- * other calls it had 248 of the 318 with an option right so, and 242 without, and saw 20 of the 64 where they chose otherwise than the agent, and 9 without (p 0.003,
- * 2026-12-31). One letter comes back. A letter may be likely for its place, so
+ * It is asked in the words it was trained on, with what they had decided before in front, as recalling has it (recall.ts `beside`), though it was not taught with that. One letter
+ * comes back. A letter may be likely for its place, so
  * every order of the options, and of the one that is ours behind them (`OWN_WAY`), goes in the one request, and what counts is the mean of the logs. Nobody waits for it: where it is not there, is slow or
  * makes no sense, recalling's pick stands.
  */

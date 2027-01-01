@@ -29,8 +29,7 @@ from dataset import is_option, is_own_way, read, split
 from score import ENOUGH, RECALLED, beside
 
 HERE = Path(__file__).parent
-# So long a night has, and a minute more for every so many calls: it learns from them twice, and asks. 2,439 took a card of 24 GB 28 minutes (2026-12-30), with the letter alone.
-# With what they settled before it, 152 took 3.7 minutes to learn from, and 1.7 without (2027-01-01): so an hour for the 2,439.
+# So long a night has, and a minute more for every so many calls: it learns from them twice, and asks. 497 took a card of 24 GB 18 minutes (2027-01-01), and 2,439 come to about an hour.
 # Eight hours at most, which 14,400 calls come to: no person we know has as many, and 100,000 tiny made-up ones had a card for nineteen (2026-12-31).
 MINUTES, CALLS_A_MINUTE, MOST_MINUTES = 120, 40, 480
 # How many of their calls judge what learned from the older ones. Better by 3 in 100, as one person's own model was, it has

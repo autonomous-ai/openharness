@@ -1,7 +1,6 @@
 /**
  * Chief's pick with the person's own past calls beside the question: the 12 most like it and the last five of the same six hours, each a line with what its agent
- * proposed, what they took and what they said. Of 318 calls that nothing was chosen by it had 243 right this way, and 245 with the 16 nearest told whole (10 to 12, p 0.83), and it
- * saw 12 of the 64 where they chose otherwise than the agent, and 9 with those (2026-12-31). The person's own model is asked with the same (own.ts).
+ * proposed, what they took and what they said. The person's own model is asked with the same (own.ts).
  *
  * What was measured is devices/harness-pro/training/recall.py, and this is the same word for word: testing/recall.json holds
  * the two to each other.
@@ -22,8 +21,7 @@ const NEAREST = 12
 const LETTERS = 3_600
 /** And so many of the last, no older than this. */
 const LAST = 5, LAST_MS = 6 * 3_600_000
-/** Three thoughts had said it before, in 20 to 60 seconds: of 678 calls of one person they had 521 right, and one word over every order of the options 523
- *  (2026-12-30). So it is written down before more of their answers. */
+/** One word over every order of the options. Three thoughts had no more right, and took 20 to 60 seconds (2026-12-30): so it is written down before more of their answers. */
 const PICK_MS = 15_000
 /** A letter that is not among the likeliest. */
 const LEAST = 1e-6

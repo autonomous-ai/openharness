@@ -49,17 +49,8 @@ All of these, else it is brought as in Advice. Code holds them, right before the
    as is one of which nobody can say that in time.
 5. Not more than three in a row to one agent with no word of the person's own to it in between: then it is brought to them.
 
-How sure the pick is counts for nothing. Of 1,607 calls of one person that their model had not seen
-([training/README.md](../training/README.md#what-auto-takes)):
-
-| Auto takes | of all | just what they said | first wanted to see or change a part | they minded |
-|---|---|---|---|---|
-| what it is as sure of as nine in ten | 1 in 100 | 0.84 | 0.11 | 0.05 |
-| what it is as sure of as three in four | 12 in 100 | 0.75 | 0.05 | 0.18 |
-| every small one that its agent proposes, unless the pick is something else | 26 in 100 | 0.63 | 0.12 | 0.19 |
-
-A bar does not find the ones they mind, it only makes everything fewer: with one of nine in ten nobody would notice that Auto is on. So it goes on with what is small,
-which can be made the other way tomorrow, and stops at what is not.
+How sure the pick is counts for nothing so far. Of 16 such small things they had gone along with 12 ([training/README.md](../training/README.md#what-auto-takes)): too few to say from how
+sure on they always would. So it goes on with what is small, which can be made the other way tomorrow, and stops at what is not.
 
 Never while they talk with Chief, and only by the computer that thinks (`decide/auto.ts`). And what the agent asks that they are talking with themselves (the one they
 wrote to last, while they have been here since) is theirs for ten minutes: half of their own answers there come within 22 s, 99 in 100 by then. Once they turn to another
@@ -119,10 +110,10 @@ what they type each day    ->   read minutes later, the same way ->  decisions.j
 4. **Train** (`decide/trainer.ts` says when, `training/` does it). From every decision there is: none is too old, or one too many. First with 150, or with
    100 where there are no more to be had; again by day each time there are half as many more than Chief knew then, however many that is; and every night, at
    three, with 20 new ones or more: made since then, or read since then, as where all were read anew. The newest two fifths of those that they made without having heard Chief's pick judge it, a thousand at most, and all
-   that is older teaches it. What they decided in a way of their own is learned from and held out like the rest, but which way is used is judged by those with an
+   that is older teaches it, each call twice: with the letter, and with the sentence of what they settled before the letter
+   ([why](../training/README.md#the-sentence-before-the-letter)). What they decided in a way of their own is learned from and held out like the rest, but which way is used is judged by those with an
    option alone, as no pick can be right about the others: used where it had more of them right than
-   recalling. The one that is used is then trained on all of them, as what it knows goes stale: of one person's clearest
-   calls it had 90 in 100 right in the week after it learned, 86 in the next, 83 after that.
+   recalling. The one that is used is then trained on all of them: the newest say most of what they are like now.
 5. **What they decided after they heard Chief's pick** (`afterView`) is learned from, and judges nobody. In Advice, where everybody begins,
    that is nearly every decision, so without these their model would stop learning the day they get it, and who heard the pick and chose otherwise says most of
    all. But they mostly go along with it, and a model that was judged by these would be right by its own word. Each night says how it did with them as well,
@@ -137,16 +128,16 @@ it goes on while they talk with Chief: what the agent proposes, both picks and t
 
 Behind the options stands one more in all that a model is shown, always the last, and it turns through the orders with the others: "None of these: something of their
 own". It is in no decision, is never picked and never shown to the person. How sure the pick is, is its share of all of them: where they will most likely go a way of
-their own, Auto brings it to them (`other`). What is picked among the options is right in 397 of 507 and 403 of 500. A question has 25 options at most.
+their own, Auto brings it to them (`other`). A question has 25 options at most.
 
 - **Their own model** (`decide/own.ts`) is asked in the words it was trained on, for one letter, once for each order of the options and all at once; the
-  likeliest option by the mean of the logs is the pick. In front of the question stands what they decided before, as in recalling, though it was not taught with that:
-  of 318 calls it had 248 right so and 242 without, and it saw 20 of the 64 where they chose otherwise than the agent, and 9 without. It has five seconds, and nobody waits
-  for it. On 678 calls of one person that nothing had been chosen by it had 543 right, asked without them, and recalling 521 (44 to 22, p 0.009).
+  likeliest option by the mean of the logs is the pick. In front of the question stands what they decided before, as in recalling, though it was not taught with that.
+  It has five seconds, and nobody waits for it. Of 106 calls of one person that it had not seen it had 69 right, recalling 63
+  ([training/README.md](../training/README.md#on-one-persons-calls)).
 - **Recalling** (`decide/recall.ts`), from the first day, and wherever their own model is not there, not trained yet or slow: Chief's own model, asked the
   same with the 12 past calls most like it beside the question, of the same kind first and then by the words they share, and the last five of the same six hours: each a line
   with what its agent proposed, what they took and what they said (`beside`). Its pick is kept beside the other's (`recalled`), which tells every day which of the two is right more often.
-- **What the agent itself proposes** is the first fact in both, before all others, as it says more than any other: who goes by it alone has 513 of the 678
+- **What the agent itself proposes** is the first fact in both, before all others, as it says more than any other: who goes by it alone has 62 of the 106
   right. It is asked by itself (`decide/proposes.ts`): one word, and where that is not sure two thoughts with the options in opposite orders.
 - Its why is a call of its own after that, which is shown no past call. A pick of their own model has none: asked why, Chief says that it goes by what
   they chose before.
@@ -238,7 +229,7 @@ What passes the Harness server, the calls and the questions, is in its memory an
 3. **Read cost.** A pick is one request: some 5 KB up packed, 1 KB down, 0.7 s. The state is under 1 KB, asked at a start, each night, and every ten minutes while it
    learns. The calls go once a night, and by day each time there are half as many more: 110 KB packed for 1.8 MB of one person's file, 906 KB for 5 MB. Each person's
    night begins at a minute of its own between three and four.
-4. **Scale.** 2,439 calls take one card 28 minutes, so it learns some 40 such nights in its twenty hours, and most people have fewer. A night has two hours and a minute more for every 40 calls, eight hours at most. At ten times the people there are
+4. **Scale.** 497 calls took one card 18 minutes, and 2,439 come to about an hour: some 20 such nights in its twenty hours, and most people have fewer. A night has two hours and a minute more for every 40 calls, eight hours at most. At ten times the people there are
    ten times the cards: no two servers share anything, and none knows of another. `chief_decide_room` warns first, then `chief_decide_seconds{outcome="late"}`.
 5. **Compatibility.** No release has any of it. A computer that is older asks nothing. A backend that is older answers 404, and the pick by past calls stands.
    The new field is optional, and `UserService.toPublic` leaves it out.
