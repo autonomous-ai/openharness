@@ -131,6 +131,8 @@ const BARE_YES = /^(?:(?:oh|ah|well|ok|okay|yes|yeah|yep|yup|sure|right|fine|goo
 const ONLY_URGES = /^(?:why not|what the (?:heck|hell)|what are you waiting for|(?:can|could|will|would) you(?: (?:please|just))*(?: (?:do|send|start|get|go)(?: |$).*)?)$/u
 /** Words that say nothing new behind what was asked. */
 const FILLS = new Set('thing yes ok okay right please now then will you can đi nhé nha được không hả à ạ luôn'.split(' '))
+/** "Make them round.", "draw them round": "them" is what is asked about, and what stands behind it is the answer, whatever the verb. "Photograph them." has nothing behind it. */
+const MAKES_IT = /^\p{L}+ (?:it|them|this|that|these|those|nó|chúng|tụi nó|mấy cái đó|cái đó) (?=\S)/u
 /** "Tell Shop to go with the cloth one." */
 const PICKS_ONE = /^(?:take|use|pick|choose|keep|go (?:with|for)|make it|do the|lấy|dùng|chọn|xài|giữ|làm cái) /u
 /** "Who asks that?": its name is what they want. */
@@ -1104,7 +1106,7 @@ export function openByCode(talk: Talking): ByCode {
     if (!isIdea(d) && typeof is === 'number' && order !== all_ && takesOne(d.options, all_, name) === undefined) {
       if (lastingOf(order) !== undefined && !within(order, d.options[is]!)) return did('an order to the one that asks, which does more than choose: it is read back as they said it', () => talk.askSecond(turn, { key: keyOf([d.agent], order), agents: [d.agent], words: order }))
       // "Tell Shop to draw the cloth pouch." chooses nothing either: no option goes for it, and the order does.
-      if (startsDoing(plain(order), talk.tongue) && !PICKS_ONE.test(plain(order)) && !within(order, `${d.question} ${d.spoken} ${d.options.join(' ')}`)) { turn.read = undefined; turn.code.push('an order to the one that asks, to do another thing than it asks: that is no answer'); return undefined }
+      if (startsDoing(plain(order), talk.tongue) && !PICKS_ONE.test(plain(order)) && !within(plain(order).replace(MAKES_IT, ''), `${d.question} ${d.spoken} ${d.options.join(' ')}`)) { turn.read = undefined; turn.code.push('an order to the one that asks, to do another thing than it asks: that is no answer'); return undefined }
     }
     if (asks) {
       if (is === 'own') return did('nobody is sure of it: what they said is said back once', () => talk.askWhether(turn, d, false))
@@ -1471,7 +1473,7 @@ export function openByCode(talk: Talking): ByCode {
         return did('they ask what Chief had just asked: it is said again whole, and stands', () => talk.speak({ ...talk.before, text: turn.before, answers: turn.id, from: [turn.step] }))
       }
       // Before any reader: one that took "What did it ask?" for an answer, or a model that handed it on, had it sent to the agent, and the yes behind it was to nothing (2027-01-01).
-      if (asked && !isIdea(asked) && !turn.question && !turn.second && !turn.put && !turn.forRoom && asksTheQuestion(heard, talk.nameOf(asked.agent))) return did('they ask for the question itself: it is read to them, and nothing goes', () => (ASKS_WHO.test(plain(heard)) ? talk.finish(turn, asksSaid(talk.nameOf(asked.agent), questionsIn(asked.spoken) || asked.spoken, talk.tongue), { asks: asked.id }) : talk.askWhether(turn, asked, true)))
+      if (asked && !isIdea(asked) && !turn.question && !turn.second && !turn.put && !turn.forRoom && !asksAgain(heard) && asksTheQuestion(heard, talk.nameOf(asked.agent))) return did('they ask for the question itself: it is read to them, and nothing goes', () => (ASKS_WHO.test(plain(heard)) ? talk.finish(turn, asksSaid(talk.nameOf(asked.agent), questionsIn(asked.spoken) || asked.spoken, talk.tongue), { asks: asked.id }) : talk.askWhether(turn, asked, true)))
       const is = behindYes && !putsOff && !thenElse(heard, asked!) ? undefined : await answered(turn, did, isOver)
       if (is !== undefined) return is
       // A yes or a no that was read is heard as one.

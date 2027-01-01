@@ -723,7 +723,7 @@ describe('"it" behind the question of one, once others came up', () => {
     expect(devices.sends.slice(from).filter(({ agentId }) => agentId === docs.id)).toEqual([])
     expect(decisions.get(d.id)!.how).toBeUndefined()
   })
-  it.each(['It should be round.', 'Round.', 'Tell Docs to make them round.'])('and an answer is one still: "%s"', async (words) => {
+  it.each(['It should be round.', 'Round.', 'Tell Docs to make them round.', 'Tell Docs to draw them round.', 'Docs, make them round.'])('and an answer is one still: "%s"', async (words) => {
     const d = await ask('The lamps are drawn. Should they be round?', 'Round', 'Square')
     reply = 'Both are at their work.'; await say('How are the other two?'); reads = 0
     await say(words)
