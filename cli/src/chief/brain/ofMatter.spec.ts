@@ -243,6 +243,25 @@ describe('"And the other one?" is of what was just told, and never of what is se
     await two('What goes with the blue pot?', '[calm] Sweet peas or marigolds.')
     expect(await say('The marigolds.', '[calm] They flower longer.')).toBe('The marigolds: who should I tell?'); expect(devices.sends).toEqual([])
   })
+  it.each(['Garden.', 'Tell garden.', 'Ask garden, please.', "It's for garden."])('and "%s" to that has it go there', async (words) => {
+    await two('What goes with the blue pot?', '[calm] Sweet peas or marigolds.'); await say('The marigolds.')
+    await say(words)
+    expect(devices.sends.map(({ agentId, text }) => [agentId, text.split('\n')[0]])).toEqual([[garden.id, 'The marigolds']])
+  })
+  it('so in Vietnamese', async () => {
+    await two('Chậu xanh hợp với gì?', '[calm] Đậu thơm hay cúc vạn thọ.', 'Còn cái kia thì sao?')
+    expect(await say('Cúc vạn thọ đi.')).toBe('Cúc vạn thọ: nhắn cho ai đây?'); await say('Nhắn garden đi.')
+    expect(devices.sends.map(({ agentId, text }) => [agentId, text.split('\n')[0]])).toEqual([[garden.id, 'Cúc vạn thọ']])
+  })
+  it('but what has more in it is no such answer', async () => {
+    await two('What goes with the blue pot?', '[calm] Sweet peas or marigolds.'); await say('The marigolds.')
+    await say('What is garden doing?', '[calm] It is at the packet.'); expect(devices.sends).toEqual([])
+  })
+  it.each(['No, the sweet peas.', 'The sweet peas.', 'Actually, the sweet peas.'])('and "%s" to the one offered has the other one offered', async (words) => {
+    await two('So what are the two choices for garden?', '[calm] Sweet peas or marigolds for the seed packet.'); await say('The marigolds.')
+    expect(await say(words)).toBe('The sweet peas: should I tell garden?'); expect(devices.sends).toEqual([])
+    yesTo = 0; await say('Yes.'); expect(devices.sends.map(({ text }) => text.split('\n')[0])).toEqual(['The sweet peas'])
+  })
   it('what tells of no two is the model\'s to answer', async () => {
     await say('What is garden doing?', '[calm] Garden is at the seed packet, and whether it rains or not it goes on.')
     expect(await say('And the other one?', '[calm] There is only the packet.')).toBe('There is only the packet.')

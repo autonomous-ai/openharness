@@ -156,7 +156,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    that was said since (`askedBy`), and what they answered already is told as answered: of two things it had asked its last word was of the first, and they heard that it had asked nothing.
    Words that only point ("Why that one?", "And the other one?", "Why?") are of what Chief said last (`brain/thatOne.ts`), never of another question that waits or of
    an older choice. With others still to come behind it, "the other one?" is still the other of the two just told, and no list. Asked how an agent's question stands, Chief tells it with all there is to choose: from then on that one is before them. Of two
-   that were just named it asks which is meant, by their names ("Do you mean the cloth pouch, or the wooden case?"), and the one they name then is their pick: "The cloth pouch, then.", "OK, the cloth pouch." or its name alone goes (`picksOf` in `brain/thatOne.ts`).
+   that were just named it asks which is meant, by their names ("Do you mean the cloth pouch, or the wooden case?"), and the one they name then is their pick: "The cloth pouch, then.", "OK, the cloth pouch." or its name alone goes (`picksOf` in `brain/thatOne.ts`): the option's own words, with only what leads up to them and ends them. "Wait." alone is not "Wait until Friday": that is asked once.
    "I mean the cloth pouch." may only say which, and is asked once: "Cloth pouch for the kite kit, to Shop?" What cannot be taken back is read back whole instead, once. "The cloth pouch?" still asks of it, and chooses nothing. "Why?" behind an order that
    went is why that went, and no reason is said twice.
    Behind an answer that compares the two, the other one is the other of that at which they pointed last.
@@ -173,7 +173,9 @@ that is whole: until then the door gives on none of it, and tells the talk only 
   An order that turns round the one before it is what they want now: "Tell it to go on." behind "Stop Site." goes. Where the reader of the wording finds it against what they want, and that agent had got an order before, it is asked about once more by itself (`brain/fits.ts`).
    "And the flat one?" asks what there is to that one: what is known of it is told, or that nobody has said anything of it, and never whether they choose it. "Ask them." asks the agent what they had just asked.
    "And the other one?" is of the two that were just told, also where no question of them is open, and never of what is settled. Where none is open and they then pick one,
-   nothing can go by itself, and Chief asks whom it is for, once: "The marigolds: should I tell Garden?", or "who should I tell?" where nobody was named (`pickedSaid` in `brain/thatOne.ts`).
+   nothing can go by itself, and Chief asks whom it is for, once: "The marigolds: should I tell Garden?", or "who should I tell?" where nobody was named (`pickedSaid` in `brain/thatOne.ts`), and "Garden." has it go there. "No, the sweet peas." has that one offered instead.
+   Right behind a pick "the other one" is the other way of that question, though it is closed: "Which animal was the other one?" gets "Fox. You picked hare." by code (`leftOf`, `otherSaid`),
+   and for all else the model is told what they just picked, so "it" and "that" are of this question before any older one. Once something else is asked, it is of that.
    An option in their own words ("Okay, folded then.") answers the open question it belongs to, also where Chief has offered something else since: the offer falls away, and is no yes.
    Where Chief has just said itself which it would take ("I'd say the close-up"), that one is the one.
    To a question that has not said what there is to choose ("Which tea should it have?") they hear of each option. Only behind one question after

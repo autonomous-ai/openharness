@@ -270,7 +270,7 @@ export function openByCode(talk: Talking): ByCode {
   /** The option they pointed at in the last exchange: behind an answer that compares the two, "and the other one?" is still the other of that one (2026-12-31). */
   let pointed: { heard: string; talking: unknown; of: string; option: number } | undefined
   /** Asked which of these two they mean, which no open question of an agent's has, and the one they were talking of. */
-  let ofTwo: { said: string; talking: unknown; two: string[]; agent?: string } | undefined
+  let ofTwo: { said: string; talking: unknown; two: string[]; agent?: string; /** Picked, and asked about since. */ option?: number } | undefined
   /** What became of the last words that went to an agent, or to [of]. */
   const arrived = (of?: string, isWhat = false, isAsk = false, isJust = false): string => {
     const last = talk.past.findLast((one) => one.sent?.some((to) => !of || to.agent === of) && talk.now() - Date.parse(one.t) < LATELY_MS)
@@ -1128,6 +1128,12 @@ export function openByCode(talk: Talking): ByCode {
     const isShort = tongueOf(option) === talk.tongue && bareOption(option).length <= BACK_LETTERS
     return talk.finish(turn, isShort ? (isIdea(d) ? backSaid(option, talk.tongue) : talk.backOf(d, option)) : questionsIn(d.spoken) || d.spoken, { asks: d.id, put: { of: d.id, option: at, how: 'back', ...(turn.put?.to !== undefined && { to: turn.put.to }) } })
   }
+  /** "Garden.", "Tell Garden.", "It's for Garden.", to "Who should I tell?": whom they name, with nothing beside it. */
+  const onlyFor = ({ heard }: Answering): string | undefined => {
+    const named = mentioned(talk.reader.agents(), heard).filter(({ score }) => score >= NAMED), [its] = named
+    if (!its || named.length !== 1 || isQuestion(heard)) return undefined
+    return /^(?:(?:please|tell|ask|for|it|that|this|is|s|to|give|send|the|nhắn|bảo|nói|hỏi|gửi|cho|với|đi|nhé|nha|ạ|em)(?: |$))*$/u.test(plain(heard).replace(plain(its.heard), '').replace(/\s+/gu, ' ').trim()) ? its.agent.id : undefined
+  }
   /** False: the model answers, and is told what they point at. */
   const pointsBack = async (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean | undefined> => {
     const points = pointsOf(turn), { asked } = turn
@@ -1288,8 +1294,18 @@ export function openByCode(talk: Talking): ByCode {
       // What they name to "do you mean this one, or that one?" is their pick, and never passed over: what nobody can send is asked about.
       const bare = (text: string): string => plain(text.replace(/\[\w+\] ?/gu, '')), ofThese = ofTwo && ofTwo.talking === talk.talking && bare(ofTwo.said) === bare(turn.before) && !turn.forRoom && !turn.isWhose ? ofTwo : undefined
       const pickedOf = ofThese && picksOf({ options: ofThese.two }, { heard: turn.heard, all: asSaid(turn) }, '')
-      if (ofThese && pickedOf) {
+      const forIts = ofThese?.option !== undefined && ofThese.agent === undefined ? onlyFor(turn) : undefined
+      if (ofThese && forIts) {
+        const { words } = pickedSaid(ofThese.two[ofThese.option!]!, undefined, talk.tongue)
+        ofTwo = undefined; turn.earlier = words; turn.isOffered = true
+        const given = await talk.delivery.tell(turn, { agents: [forIts], isById: true, message: words, words: turn.heard })
+        if (turn.asking) { await turn.asking; return true }
+        if (given.ok) return sentThen(turn, 'they say whom the one they picked is for: it goes there', undefined, did)
+        turn.isOffered = undefined
+      }
+      if (ofThese && pickedOf && pickedOf.option !== ofThese.option) {
         const { agent } = ofThese, { text, words } = pickedSaid(ofThese.two[pickedOf.option]!, agent && talk.nameOf(agent), talk.tongue)
+        ofTwo = { ...ofThese, said: text, option: pickedOf.option }
         return did('they pick one of the two, and no open question has it: they are asked whom it is for, and nothing is sent', () => talk.finish(turn, text, agent ? { offer: { agent, words } } : {}))
       }
       const picks = turn.stands.means && asked && !turn.forRoom && !turn.isWhose ? picksOf(asked, { heard: turn.heard, all: asSaid(turn) }, talk.nameOf(asked.agent)) : undefined

@@ -66,10 +66,10 @@ const ofTwo = (d: Pick<Decision, 'options'>, points: 'that' | 'other', one: numb
 /** They name one of them, and nothing beside it. */
 export function meantOf(d: Pick<Decision, 'options'>, heard: string, name: string): number | undefined {
   const told = toldIn(d.options, heard, name)
-  return told.length === 1 && within(heard, `${d.options[told[0]!]} one mean meant please sorry cái ý mình là`) ? told[0] : undefined
+  return told.length === 1 && within(heard, `${d.options[told[0]!]} one mean meant please sorry actually cái ý mình là`) ? told[0] : undefined
 }
 /** What leads up to the name of the one they pick, and what ends it. All else stays beside the name: "Let the cloth pouch go." and "Just one cloth pouch." are not plainly that one. */
-const TO_PICK = /^(?:(?:um|oh|well|so|then|and|ok|okay|oke|alright|all right|right|fine|sure|great|good|perfect|yes|yeah|yep|chief|sorry|please|just|ừm?|vâng|dạ|rồi|vậy|thế|thì|cứ) )*(?:(?:i ll|i will|we ll|we will|i d|i would|let s|lets|let us|i|we|em|mình) )?(?:just )?(?:(?:go (?:with|for)|take|pick|choose|use|do|want|chọn|lấy|dùng|chốt|theo) )?(?:(?:cái|con|tấm) )?/u
+const TO_PICK = /^(?:(?:um|oh|well|actually|so|then|and|ok|okay|oke|alright|all right|right|fine|sure|great|good|perfect|yes|yeah|yep|chief|sorry|please|just|ừm?|vâng|dạ|rồi|vậy|thế|thì|cứ) )*(?:(?:i ll|i will|we ll|we will|i d|i would|let s|lets|let us|i|we|em|mình) )?(?:just )?(?:(?:go (?:with|for)|take|pick|choose|use|do|want|chọn|lấy|dùng|chốt|theo) )?(?:(?:cái|con|tấm) )?/u
 const PICKED = /(?: (?:ones?|it is|then|please|sorry|chief|ok|okay|thanks|thank you|đi|nhé|nha|ạ|em|vậy|thôi|luôn))+$/u
 /** They want none of it, hear more of it first, ask, or tell how it is. */
 const NO_PICK = /(?:^| )(?:no|not|never|don|nor|wait|hold|see|hear|look|talk|tell|show|about|explain|know|more|understand|is|are|was|were|không|chưa|đừng|khoan|chờ|đợi|xem|nghe|kể|về|biết|hiểu)(?= |$)|^(?:will|would|can|could|should) /u
