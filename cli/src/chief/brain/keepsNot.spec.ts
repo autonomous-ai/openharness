@@ -381,3 +381,26 @@ describe('what Chief asked last is asked for: it is said again, whatever the rea
     expect([await say('Nói lại đi?'), went()]).toEqual([expect.stringContaining('Xóa 12 công thức cũ'), []])
   })
 })
+
+/** An order to one agent, with a limit in it, while another waits for an answer: "keep it small" had been taken for what is to stay of the folders, and two yeses deleted them (2027-01-01). */
+describe('an order to another is no answer to what one of them asks', () => {
+  const ORDERS: Array<[string, string]> = [
+    ['Ask Garden to draw the map, but keep it small.', 'Draw the map, but keep it small.'], ['Ask Garden to draw the map, but leave the lake out.', 'Draw the map, but leave the lake out.'], ['Can you ask Garden to draw the map, but keep the old colors?', 'Draw the map, but keep the old colors.'],
+    ['Tell Garden the red chairs should stay.', 'The red chairs should stay.'], ['Could you have Garden print the map, but keep the margins?', 'Print the map, but keep the margins.'], ['Garden should draw the map, but keep it small.', 'Draw the map, but keep it small.'], ['Oh, and get Garden to keep the lights on.', 'Keep the lights on.'],
+    ['Bảo Garden vẽ bản đồ, nhưng giữ cái hồ.', 'Vẽ bản đồ, nhưng giữ cái hồ.'], ['Nhờ Garden in bản đồ, giữ nguyên màu nhé.', 'In bản đồ, giữ nguyên màu.'],
+  ]
+  it.each(ORDERS.flatMap(([heard, message]) => ([undefined, { own: 0.01, else: 0.97 }] as const).map((read) => [heard, read, message] as const)))('"%s", read as %j', async (heard, read, message) => {
+    await reads(asks(shop, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], { yes: 0, no: 1 }))
+    ways = read; model = acts(async (turn) => { await delivery.tell(turn, { agents: ['Garden'], message, words: turn.heard }) })
+    await say(heard)
+    expect(went()).toEqual([expect.stringMatching(/^Garden: /)])
+    model = undefined; ways = undefined; takes = 0; sure = 0.95; isWeighty = true
+    for (const _ of [1, 2]) if (!devices.clips.at(-1)?.text.includes('?') || !/folders/.test(devices.clips.at(-1)!.text)) break; else await say('Yes.')
+    expect(went().filter((one) => one.startsWith('Shop') && /map|chairs|lights|margins|bản đồ/.test(one))).toEqual([])
+  })
+  it('and what is to stay of it is its answer still', async () => {
+    await reads(asks(shop, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], { yes: 0, no: 1 }))
+    isWeighty = true; ways = { own: 0.01, else: 0.97 }
+    expect([await say('Tell Shop the beach folder should stay.'), went().filter((one) => !/beach/.test(one))]).toEqual([expect.stringMatching(/beach/), []])
+  })
+})
