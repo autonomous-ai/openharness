@@ -101,7 +101,7 @@ it.each(['is Otter done yet', 'what is Otter doing', 'did Otter finish the crate
   says = ['Nobody has said whether Otter is done.']
   expect(await say(heard)).toContain('Four of the six crates are painted')
 })
-it('of two that Chief came for the second still comes where the first had to wait', async () => {
+it('of two that Chief came for the second waits for their asking where they had been at something else, and is not lost', async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 29, 12, 0) })
   try {
     await talk.close()
@@ -124,7 +124,8 @@ it('of two that Chief came for the second still comes where the first had to wai
     expect(await heard('how did the market go')).not.toContain('?')
     says = ['Good.']
     expect(await heard('good, thanks')).toContain('Tie the ribbon on the small box, or the tall one?')
-    expect(await heard('the small one')).toContain('Buy the brass lamp, or the glass one?')
+    expect(await heard('the small one')).not.toContain('lamp')
+    expect(await heard('What else?')).toContain('uy the brass lamp, or the glass one?')
   } finally { vi.useRealTimers() }
 })
 it.each([

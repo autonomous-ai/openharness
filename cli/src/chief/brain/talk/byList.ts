@@ -70,8 +70,11 @@ export function openByList(talk: Talking): ByList {
     }
     /** What Chief had come for, and they said yes: all of it where they say so, else what the agent asks that it named. */
     const isForAll = (opens?.length ?? 0) > 1 && WANTS_ALL.test(plain(heard)), cameWith = (ids: string[]): string[] => (isForAll ? ids : talk.ofOne(ids))
+    /** What else Chief named with that, of other agents: each comes once the one before it is through, and only then (the product owner, 2027-01-01). */
+    const othersThan = (id: string): string[] => { const named = isForAll ? [] : talk.openOf(opens ?? []).map((d) => d.id), its = talk.ofOne([id, ...named]); return named.filter((one) => !its.includes(one)) }
+    const takesAll = (line: string, isRead = false): [string[], string, boolean, string[]] => { const ids = talk.openOf(opens ?? []).map(({ id }) => id); return [cameWith(ids), line, isRead, ids[0] === undefined ? [] : othersThan(ids[0])] }
     /** The first of these now, and the others after it by themselves. */
-    const go = (ids: string[], line: string, isRead = false): Promise<true> => did(line, async () => {
+    const go = (ids: string[], line: string, isRead = false, after: string[] = []): Promise<true> => did(line, async () => {
       // What they bring up themselves comes before what they had picked. A pick from the list is all they want of it.
       talk.queue = [...ids.slice(1), ...(picks ? [] : talk.queue.filter((id) => !ids.includes(id)))]
       talk.some = (isForAll || (turn.stands.tells && !opens)) && ids.length > 1 && ids.length < all.length ? ids.length : undefined
@@ -80,7 +83,7 @@ export function openByList(talk: Talking): ByList {
       const [first] = talk.openOf(ids), isOfTheirs = first !== undefined && placeChosen(heard, first.options.length) !== undefined && mentioned(talk.reader.agents(), heard).some(({ agent }) => agent.id === first.agent)
       // What Chief had come for, and they did not take up, waits behind it: "The guest pass." lost the other one.
       const cameFor = picks ? [] : talk.openOf(opens ?? turn.stands.cameFor ?? []).map(({ id }) => id).filter((id) => !ids.includes(id))
-      await talk.bring(talk.openOf(ids), SAID.settled[talk.tongue], { answers: turn.id, from: turn.step, ...((opens || isRead || isOfTheirs) && { heard }), ...(isRead && { isRead }), cameFor })
+      await talk.bring(talk.openOf(ids), SAID.settled[talk.tongue], { answers: turn.id, from: turn.step, ...((opens || isRead || isOfTheirs) && { heard }), ...(isRead && { isRead }), cameFor, after })
     })
     // "Yes, read me Shop's question.": code has the words of it, and no model is asked. A yes to "Got a minute?" has what else the same agent asks come after that one, and "Okay," only opens.
     // With no yes they want this one alone: another agent's question had come right behind "sent to Shop." (2026-12-31).
@@ -102,18 +105,18 @@ export function openByList(talk: Talking): ByList {
       const last = one || read.of === undefined ? undefined : talk.decisions.all().filter((d) => isOf(d) && d.how === 'said' && d.called !== undefined && talk.now() - Date.parse(d.called) < ANSWERED_MS).at(-1), chosen = last && (typeof last.call === 'number' ? last.options[last.call] : last.words)
       if (last && chosen) return did('they want to hear a question that they have answered: they are told so', () => talk.finish(turn, hasAnswerSaid(talk.nameOf(last.agent), chosen, talk.tongue), { heardBySession: true }))
       const led = heard.slice(0, heard.length - afterYes(heard).length), isAll = read.of === undefined || (isYes(led) && !/^\s*(?:ok|được)/iu.test(led))
-      if (one) return go([one.id, ...(isAll ? cameWith([one.id, ...came.map(({ id }) => id)]).filter((id) => id !== one.id) : [])], 'they want to hear the question: it is read out', true)
+      if (one) return go([one.id, ...(isAll ? cameWith([one.id, ...came.map(({ id }) => id)]).filter((id) => id !== one.id) : [])], 'they want to hear the question: it is read out', true, isAll ? othersThan(one.id) : [])
     }
     // They ask for just what Chief has offered: the model had offered it once more.
     const [offered] = opens ? talk.openOf(opens).filter((d) => !isIdea(d)) : []
-    if (offered && wantsOffered(heard, talk.reader.agents(), { of: offered.agent, topic: offered.topic })) return go(cameWith(talk.openOf(opens!).map(({ id }) => id)), 'they ask for just what Chief had offered to tell: it is read out', true)
+    if (offered && wantsOffered(heard, talk.reader.agents(), { of: offered.agent, topic: offered.topic })) return go(...takesAll('they ask for just what Chief had offered to tell: it is read out', true))
     // "Not now, later" to the opening is about the talk: what waits stays. With a time of theirs it is about that.
     const hush = opens && (isBusy(heard) || letsItBe(heard)) && !turn.acting && !turn.maybe
     // "What else is waiting?" leaves out what they know of already, and is answered further down.
     if (!got || ('all' in got && asksElse(heard)) || (hush && (busyUntil(heard, talk.now()) ?? 0) - talk.now() <= BUSY_MS)) {
       // Whom or what they name with it, they speak of.
       const isToIt = opens && (isForAll || wantsIt(heard) || (opensIt(heard) && whenIn(heard, talk.now()) === undefined && talk.namesIn(heard).length === 0 && !all.some((one) => shares(heard, `${one.topic} ${one.question}`))))
-      if (opens && !hush && isToIt) return talk.openOf(opens).length ? go(cameWith(talk.openOf(opens).map(({ id }) => id)), 'they have a minute') : opens.length && all.length ? go([all[0].id], 'they have a minute, and what Chief came for is settled: what waits first is brought') : did('they want to hear what was answered', () => talk.finish(turn, tellAnswers()))
+      if (opens && !hush && isToIt) return talk.openOf(opens).length ? go(...takesAll('they have a minute')) : opens.length && all.length ? go([all[0].id], 'they have a minute, and what Chief came for is settled: what waits first is brought') : did('they want to hear what was answered', () => talk.finish(turn, tellAnswers()))
       // "Tell Docs to wait until tomorrow" is an order of their own, and no "tomorrow" to that.
       if (hush) {
         if (talk.talking) talk.talking.isLater = true

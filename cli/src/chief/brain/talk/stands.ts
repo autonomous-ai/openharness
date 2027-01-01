@@ -3,11 +3,12 @@ import { errorKind } from '../../../lib/log.js'
 import { asHeard, heedful, type Advised } from '../../decide/advice.js'
 import { redact } from '../../listen/redact.js'
 import type { Decision } from '../../types.js'
-import type { Exchange } from '../brief.js'
+import type { Exchange, Stands } from '../brief.js'
 import { isIdea, isOpen } from '../check.js'
-import { content, isHum, isQuestion, isYesOrNo, lastTongues, type Tongue } from '../heard.js'
+import { asksElse, asksElsewhere, asksPicture, content, isHum, isQuestion, isYesOrNo, lastTongues, staysWith, type Tongue } from '../heard.js'
 import { againMs, type Raised, restMs } from '../opening.js'
-import type { Waits } from '../picking.js'
+import { mentioned, NAMED } from '../names.js'
+import { wantsTopic, type Waits } from '../picking.js'
 import { hasAll } from '../second.js'
 import { bareOption, isUntold } from '../speech.js'
 import { namedOf, saidTo, whichAgentSaid, whichOf, whichOpenSaid } from '../whichOpen.js'
@@ -40,6 +41,15 @@ export interface StandsOn {
   ofOne(ids: string[], of?: string): string[]
   /** Those of what Chief had come for that may still come by themselves in this talk: of the agent that it named as it began, what they picked, and a warning. */
   comesNow(cameFor: string[]): Decision[]
+  /** What Chief asked with this was whether to tell others than the one that asks [d]. */
+  isOfOthers(stands: Stands, d: Decision): boolean
+  /** With [one] they went to something else than [d]. */
+  isElse(one: Exchange, d: Decision): boolean
+  /** [d] is through with [heard]. The next of what they said yes to as Chief began, if that was the one before it and they stayed with it all the while; else none comes by itself any
+   *  more in this talk. */
+  nextAfter(d: Decision, heard: string): Promise<Decision | undefined>
+  /** The same where [next], of the same agent, comes in between: what they said yes to goes on behind that. */
+  staysAfter(d: Decision, heard: string, next: Decision): void
   /** They have heard this one: a "yes" is about it. */
   lay(d: Decision): void
   keep(exchange: Exchange, heardBySession: boolean): void
@@ -167,7 +177,7 @@ export function openStandsOn(talk: Talking): StandsOn {
   const forget = (last: { id: string; at: number } | undefined): void => {
     talk.askedLast = last && { would: wouldDo(talk.before), ...last }
     if (talk.before) lapse()
-    talk.before = talk.table = talk.some = undefined
+    talk.before = talk.table = talk.some = talk.after = undefined
     talk.queue = []
   }
 
@@ -236,6 +246,29 @@ export function openStandsOn(talk: Talking): StandsOn {
     }
     return undefined
   }
+  const isOfOthers = ({ offer, crowd, whose }: Stands, d: Decision): boolean => crowd !== undefined || whose !== undefined || (offer !== undefined && offer.agent !== d.agent)
+  const isElse = (one: Exchange, d: Decision): boolean => {
+    const topic = wantsTopic(waits(), one.heard)
+    return isOfOthers(one.stands ?? {}, d) || one.sent?.some((to) => to.decision !== d.id) || (topic !== undefined && topic !== d.id) || asksPicture(one.heard) || asksElse(one.heard) || mentioned(talk.reader.agents(), one.heard).some(({ score, agent }) => score >= NAMED && agent.id !== d.agent)
+  }
+  const hasStayed = (d: Decision, heard: string): boolean => {
+    const { of, at } = talk.after ?? {}
+    // What they say now answers it, in whatever words: only a question of something else beside that is none.
+    if (of !== d.id || isElse({ t: '', heard, said: '' }, d) || (asksElsewhere(heard, d) && !staysWith(heard, d))) return false
+    return talk.past.every((one) => one.heard === '' || Date.parse(one.t) <= at! || (!isElse(one, d) && (one.stands?.put?.of === d.id || one.stands?.second?.key.startsWith(`${d.id}|`) === true || staysWith(one.heard, d))))
+  }
+  const nextAfter = async (d: Decision, heard: string): Promise<Decision | undefined> => {
+    const ids = hasStayed(d, heard) ? talk.after!.ids : []
+    talk.after = undefined
+    for (const next of openOf(ids)) {
+      if (isOpen(next) && !isIdea(next) && await talk.still(next.id, STILL_MS)) {
+        talk.after = { ids: ids.slice(ids.indexOf(next.id) + 1), of: next.id, at: talk.now() }
+        return next
+      }
+    }
+    return undefined
+  }
+  const staysAfter = (d: Decision, heard: string, next: Decision): void => { talk.after = hasStayed(d, heard) ? { ...talk.after!, of: next.id, at: talk.now() } : undefined }
   const ofOne = (ids: string[], of = ids[0]): string[] => {
     const whose = (id: string | undefined): string[] => { const d = id === undefined ? undefined : talk.decisions.get(id); return d ? [d, ...d.also ?? []].map(({ agent }) => agent) : [] }
     const its = new Set(whose(of))
@@ -286,5 +319,5 @@ export function openStandsOn(talk: Talking): StandsOn {
     await talk.finish(turn, whichOpenSaid(its.map((d) => ({ spoken: d.spoken, ...(d.topic !== undefined && { topic: talk.topics.of(talk.asWritten(d), talk.tongue) ?? d.topic }) })), talk.tongue), { place: { ids: its.map(({ id }) => id), words: turn.heard, rest } })
   }
 
-  return { whichFor, askWhichOpen, readOn, lastTongue, onTable, forget, breaks, lapse, openOf, typedFirst, nextUp, ofOne, comesNow, lay, keep, heed, row, waits, ideaRows, nextIdea, toldOf, recent, letGoBy }
+  return { whichFor, askWhichOpen, readOn, lastTongue, onTable, forget, breaks, lapse, openOf, typedFirst, nextUp, ofOne, comesNow, isOfOthers, isElse, nextAfter, staysAfter, lay, keep, heed, row, waits, ideaRows, nextIdea, toldOf, recent, letGoBy }
 }

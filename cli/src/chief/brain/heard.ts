@@ -1304,6 +1304,16 @@ export function sharesByChance(words: string, answer: string, d: Parameters<type
 /** They only ask something, of the day or of another matter, and nothing of [d]: "What if we skip it?" and "That is too expensive." may be of it. Nor
  *  do they chat with Chief of itself: a "No." behind "Did you watch the game?" goes on with that. */
 export const asksElsewhere = (words: string, d: Parameters<typeof asksOfIt>[1]): boolean => isQuestion(words) && !proposes(plain(words)) && !/^(?:did|do|have|would) you /u.test(plain(words)) && (OF_THE_DAY.test(plain(words)) || !maybeOfIt(words, d))
+const SINCE_WHEN = /^(?:since|happe)$/u
+/** They did not hear it well, or do not know yet. */
+const STAYS = /^(?:(?:hm+|well|oh|um+|uh|ờ|à) )*(?:sorry|pardon|(?:i )?(?:don t know|m not sure|am not sure)|not sure|không biết|chưa biết)(?: (?:yet|really|though|nữa))?$/u
+/** They have stayed with [d]: they ask of it, answer, think aloud, or say what has no word of its own ("What would you do?", "And since when?"). A joke, the weather
+ *  and how Chief is are something else, as is whatever only may be of it: nothing comes by itself behind that. */
+export const staysWith = (words: string, d: Parameters<typeof asksOfIt>[1]): boolean => {
+  const said = plain(words), isBare = content(words).every((word) => SINCE_WHEN.test(word)) && !/(?:^| )(?:you|chief|em)(?= |$)/u.test(said)
+  if (OF_THE_DAY.test(said)) return false
+  return isYesOrNo(words) || isHum(words) || thinksAloud(words) || STAYS.test(said) || asksAgain(words) || asksMore(words) || asksView(words) || isBare || (isQuestion(words) ? maybeOfIt(words, d) : shares(words, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`))
+}
 /** They speak of [d], or of what may be it: "can we take them back?" */
 export const maybeOfIt = (words: string, d: Parameters<typeof asksOfIt>[1]): boolean => asksOfIt(words, d) || OF_IT.test(plain(words)) || shares(words, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`)
 const PUTS_FORWARD = /^(?:how about|what about|what if|why (?:not|don t|can t|shouldn t)|sao không)(?= |$)/u
