@@ -71,6 +71,12 @@ describe('an order for several, with one call for each of them', () => {
   }
   const goes = (): string[] => devices.sends.map(({ agentId, text }) => `${reader.agent(agentId)!.name}: ${text.split('\n')[0]}`)
 
+  it('a few odd words that somebody has to say are not read by the one that talks, also where it asks for the last message alone', async () => {
+    const site = reader.agents().find(({ name }) => name === 'Site')!
+    reader.write(site, 'person', 'Which word gets a child from the school?'); reader.write(site, 'agent', 'Copper heron')
+    expect((await use('talk', 'read_agent', { agent: 'Site', limit: 1 })).text).not.toContain('heron')
+    expect((await use('think', 'read_agent', { agent: 'Site', limit: 1 })).text).toContain('heron')
+  })
   it('is one for all of them, and goes to each once', async () => {
     const words = 'tell Site and Docs to stop', [first, second] = calling(words, [call('Site', 'Stop.', words), call('Docs', 'Stop.', words)])
     expect((await first!).refused).toBe(false)

@@ -253,13 +253,16 @@ export interface Ended { who: string; heard: string; given: string; since: strin
 const KEPT = 'a password, a key or a code may be in it: only that it is there is said'
 /** With no model to say how it went: the agent has answered, and not that it could not. */
 const keptNews = (words: string): News | undefined => (words.trim() && !HEARD.test(words.trim()) && !LEFT.test(words) ? { how: 'says', what: '', isKept: true } : undefined)
-/** Whether [words] to a question for words ([asked], notAloud.ts) have to stay on the screen: only the model can tell, and in doubt they do. */
-const mayOpen = async ({ asked, words }: { asked: string | undefined; words: string }, opensNothing: OpensNothing | undefined, signal: AbortSignal): Promise<boolean> => asked !== undefined && isOdd(words) && !await opensNothing?.({ asked, words }, signal).catch(() => false)
+/** Whether any of [words] to a question for words ([asked], notAloud.ts) has to stay on the screen: only the model can tell, and in doubt it does. */
+const mayOpen = async (asked: string | undefined, words: readonly string[], opensNothing: OpensNothing | undefined, signal: AbortSignal): Promise<boolean> => {
+  const odd = asked === undefined ? [] : [...new Set(words)].filter(isOdd)
+  return (await Promise.all(odd.map((one) => opensNothing?.({ asked: asked!, words: one }, signal).catch(() => false) ?? false))).includes(false)
+}
 /** What came of it, by the model or in the agent's own words. [isLater]: neither has any, and the model may have some later. */
 export async function writeReport({ who, heard, given, since, wrote, isOfKey = false, asksWords, tongue, others = [] }: Ended, { reason, opensNothing, signal, log, agent, trace = untraced, isAsked }: { reason?: Reason; /** Whether a few odd words may be said aloud. Left out, they stay on the screen. */ opensNothing?: OpensNothing; signal: AbortSignal; log: Log; agent?: string; trace?: Trace; /** They ask for it now, and what it wrote may be of something else (askedFor.ts). */ isAsked?: true }): Promise<{ news?: News; step?: string; isLater?: boolean; /** What it said where there is no sentence that can be said. */ not?: 'not done' | 'nothing' | News['how'] }> {
   const last = since.at(-1) ?? '', about: Parameters<typeof readReport>[1] = { order: /^I said yes to this idea of Chief's: "(.*)"$/u.exec(given.split('\n')[0]!)?.[1] ?? given.split('\n')[0], ...(wrote ?? { words: last }), ...(isAsked && { all: since.join('\n') }), tongue }, name = isAsked ? 'asked-for' : 'report'
   const text = [`They said to ${who}, through you: "${heard}"`, `It was given:\n${quoted(given.slice(0, 1_200))}`, ...(others.length ? [`It went to ${others.join(', ')} too, which ${others.length > 1 ? 'do their' : 'does its'} own part. Only what ${who} was given is judged here.`] : []), `It wrote since:\n\n${since.map((one) => quoted(one.slice(one === last ? -WORDS_LETTERS : -WORDS_LETTERS / MESSAGES))).join('\n\n')}`, `Write "said" in ${tongue === 'vi' ? 'Vietnamese' : 'English'}.`].join('\n\n')
-  const isKept = [given.split('\n')[0]!, heard].some((order) => givesKey(order, isOfKey || ordersKey(heard), ...since, about.words, about.after ?? '')) || await mayOpen({ asked: asksWords, words: about.words }, opensNothing, signal)
+  const isKept = [given.split('\n')[0]!, heard].some((order) => givesKey(order, isOfKey || ordersKey(heard), ...since, about.words, about.after ?? '')) || await mayOpen(asksWords, [...since, about.words], opensNothing, signal)
   if (!about.only && (isOfKey || ordersKey(heard) || ordersKey(given.split('\n')[0]!)) && isJustDone(about.words)) return { news: { how: 'done', what: '', isKept: 'done' } }
   const ownOf = (): News | undefined => (about.only ? undefined : isKept ? keptNews(about.words) : ownReport(about))
   if (!reason) return { news: ownOf() }
@@ -363,7 +366,7 @@ export function openReports({ reader, waits, reason, opensNothing, log, now = Da
     if (!last || last.n === mine.n || (next < 0 && !over(agent))) return
     mine.n = last.n
     const wrote = answerIn(its, (text) => unquoted(withoutOrders(text), all[at]!.text))
-    const isOfKey = wantsKey(all.slice(0, at + 1)), asksWords = wordsAsked(all.slice(0, at + 1)), isKept = givesKey(order.asks!, isOfKey || ordersKey(order.heard), wrote.words) || await mayOpen({ asked: asksWords, words: wrote.words }, opensNothing, signal), own = wrote.only ? undefined : isKept ? keptNews(wrote.words) : ownAnswer({ order: order.asks!, words: wrote.words, tongue: order.tongue })
+    const isOfKey = wantsKey(all.slice(0, at + 1)), asksWords = wordsAsked(all.slice(0, at + 1)), isKept = givesKey(order.asks!, isOfKey || ordersKey(order.heard), wrote.words), opens = !isKept && await mayOpen(asksWords, [...since.map(({ text }) => withoutOrders(text)), wrote.words], opensNothing, signal), own: News | undefined = opens ? { how: 'says', what: '', isKept: true } : wrote.only ? undefined : isKept ? keptNews(wrote.words) : ownAnswer({ order: order.asks!, words: wrote.words, tongue: order.tongue })
     const { news, step, isLater } = own ? { news: own, step: undefined, isLater: false } : await writeReport({ who: handles(reader.agents()).get(agent) ?? 'It', heard: order.heard, given: all[at]!.text, since: since.map(({ text }) => withoutOrders(text)), wrote, isOfKey, tongue: order.tongue }, { reason, signal, log, agent, trace })
     if (signal.aborted) return
     if (!news) {

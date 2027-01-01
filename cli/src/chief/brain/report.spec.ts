@@ -742,8 +742,18 @@ describe('what opens something', () => {
       expect(await ask('Gặp bác bảo vệ thì nói gì?', 'Sen hồng', 'hỏi')).toBe('Nó ở trên màn hình của Lamp.')
       expect(asked).toEqual([])
     })
+    it.each(['Sure, copper heron.', 'Copper heron. Anything else?', 'Right, copper heron.'])('whatever stands beside them: "%s"', async (words) => {
+      lets = async () => false
+      expect(await ask('Which word gets a child from the school?', words)).toBe(KEPT)
+    })
+    it('and where more was written behind them', async () => {
+      const lamp = reader.add('Lamp'), question = 'Which word gets a child from the school?', heard = `ask Lamp ${question}`; lets = async () => false; mind = () => done('the word is copper heron, the same for both')
+      reader.write(lamp, 'person', question, { state: 'working' }); tell({ t: iso(), heard, sent: [{ agent: lamp.id, ok: true, went: question }] })
+      reader.write(lamp, 'agent', 'Copper heron'); ends(lamp, 'I found it on the list of the school. It is the same for both children.\nNobody has changed it since the spring.'); await pass(10_000)
+      expect(said()).toEqual([KEPT])
+    })
     it('and no everyday answer waits for it', async () => {
-      for (const [question, words] of [['Which bird is on the cover?', 'Grey heron'], ['What does the function return?', '404'], ['Is the cover ready?', 'Yes, since nine.'], ['What do I tell the neighbours?', 'The noise is over on Friday.']] as const) expect(await ask(question, words)).toBe(`Lamp says: ${words.replace(/\.$/, '')}.`)
+      for (const [question, words] of [['Which bird is on the cover?', 'Grey heron'], ['What does the function return?', '404'], ['Is the cover ready?', 'Yes, since nine.'], ['What do I tell the neighbours?', 'The noise is over on Friday.'], ['What did the build say?', 'All green']] as const) expect(await ask(question, words)).toBe(`Lamp says: ${words.replace(/\.$/, '')}.`)
       expect(judged).toEqual([])
     })
     it('also as an order, and as it is made longer', async () => {

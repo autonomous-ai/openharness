@@ -23,7 +23,7 @@ import { around } from './outward.js'
 import { withoutOrders } from './describe.js'
 import { withoutTags } from './offerMark.js'
 import { findAgent, handles, madeBy } from './names.js'
-import { veiled, veiledFound } from './notAloud.js'
+import { veiled, veiledFound, VEILED_BY } from './notAloud.js'
 import type { Notes } from './notes.js'
 import { sectionsOf, stamp, writeSection, type Section } from './page.js'
 import { readRule } from './rules.js'
@@ -129,7 +129,8 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const agent = agentOf(input.agent)
         const limit = count(input.limit, 1, 60, session === 'talk' ? 12 : 20)
         const before = count(input.before, 1, Number.MAX_SAFE_INTEGER, 0)
-        const read = await reader.read(agent.id, { limit, ...(before && { before }) }), lines = (session === 'think' ? read : veiled(read)).map((message) => messageLine(message, nameOf(agent), session !== 'think'))
+        // With what stood before them: that tells what of its words is never said aloud.
+        const read = await reader.read(agent.id, { limit: session === 'think' ? limit : limit + VEILED_BY, ...(before && { before }) }), lines = (session === 'think' ? read : veiled(read).slice(-limit)).map((message) => messageLine(message, nameOf(agent), session !== 'think'))
         let letters = 0
         let from = lines.length
         while (from > 0 && letters + lines[from - 1].length <= LETTERS[session]) letters += lines[--from].length
