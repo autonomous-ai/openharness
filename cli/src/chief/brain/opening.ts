@@ -165,7 +165,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
   around: () => Around
   begun: () => Begun
   /** Says it, and tells for which of these. Undefined: it was not taken, and nothing was said. [things]: since when each of them waits. */
-  begin: (ids: string[], back: Back | undefined, things: Waiting[]) => Promise<string[] | undefined>
+  begin: (ids: string[], back: Back | undefined, things: Waiting[], /** The computer's microphone is known to be free. */ isMicFree: boolean) => Promise<string[] | undefined>
   /** A decision waits and no talk was begun with it, for this reason. */
   held: (id: string, why: string) => void
   /** Whether another app has the computer's microphone: someone is in a call, or dictating. A look that fails is no. */
@@ -384,7 +384,8 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
     }
     isBeginning = true
     // Looked at once, as it would begin, and not while anything else holds it back.
-    if (await isMicHeld().catch(() => false)) {
+    const isHeld = await isMicHeld().catch(() => undefined)
+    if (isHeld) {
       isBeginning = false
       for (const id of ids) held(id, "another app has the computer's microphone")
       wasMicHeld = true
@@ -400,7 +401,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
       isBeginning = false
       return attempt()
     }
-    const told = await begin(ids, returned, waitings(ids, at)).catch(() => undefined)
+    const told = await begin(ids, returned, waitings(ids, at), isHeld === false).catch(() => undefined)
     isBeginning = false
     if (!told) {
       for (const id of ids) held(id, 'the Pro did not take it')
@@ -489,7 +490,7 @@ const STILL: Ways = {
 }
 /** An agent's question comes back. [isHeard]: they have heard the question itself, and not only that there is one. [before]: what it began with the last time, as nothing is said twice running. */
 const stillAsks = (who: string, isHeard: boolean, tongue: Tongue, before = ''): string => {
-  const vi = tongue === 'vi', waits = vi ? `${who} vẫn đang chờ trả lời.` : `${who}${/s$/iu.test(who) ? ' is' : "'s"} still waiting for an answer.`, isSame = before.includes(waits)
+  const vi = tongue === 'vi', waits = vi ? `${who} vẫn đang chờ trả lời.` : `${who}${/s$/iu.test(who) ? ' is' : "'s"} still waiting.`, isSame = before.includes(waits)
   if (vi) return `${isSame ? `${who} vẫn đang chờ.` : waits} Nghe ${isHeard ? 'lại ' : ''}câu hỏi nhé?`
   return isSame ? `${who} still needs your answer. Want to hear ${isHeard ? 'it again' : 'the question'}?` : `${waits} Want to hear the question${isHeard ? ' again' : ''}?`
 }

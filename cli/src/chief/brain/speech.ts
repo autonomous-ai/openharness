@@ -735,7 +735,8 @@ export function offerSaid(who: string, words: string, tongue: Tongue, asks = wor
   if (tongue === 'vi') return `[curious] Bảo ${who} ${isOne ? what : `‘${what}’`} nhé?`
   return isOne && ORDERS.test(plain(words)) ? `[curious] Should I tell ${who} to ${what}?` : `[curious] Should I tell ${who}, ‘${what}’?`
 }
-const TOLD = /^[^?]*?(?<!\p{L})(?:asks|asked|said|says|wrote|writes|hỏi|nói|viết)\s*:\s*/iu
+/** "Shop asks: …": whose it is, before what it asks. */
+export const TOLD = /^[^?]*?(?<!\p{L})(?:asks|asked|said|says|wrote|writes|hỏi|nói|viết)\s*:\s*/iu
 /** What an agent asks, told with its name. The mark stands last: by it all that hears a question knows one. */
 export const asksSaid = (who: string, question: string, tongue: Tongue): string => `[curious] ${who} ${tongue === 'vi' ? 'hỏi' : 'asks,'} ‘${question.replace(TOLD, '').replace(INSIDE, (first) => first.toLowerCase()).replace(/\?+$/u, '')}’?`
 /** The model would tell [who] something, and handed over nothing that a yes could be to. */

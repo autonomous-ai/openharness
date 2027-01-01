@@ -2445,7 +2445,7 @@ describe('Chief begins', () => {
     for (let i = 0; i < 60 * 12; i++) { reader.is = { ...reader.is, lastWord: new Date().toISOString() }; reader.works(5); await pass(5_000) }
     expect(devices.clips).toHaveLength(2)
     await pass(10 * 60_000)
-    expect(last()).toBe("Site's still waiting for an answer. Want to hear the question?")
+    expect(last()).toBe("Site's still waiting. Want to hear the question?")
     expect([...steps.values()].filter((one) => one.kind === 'conversation').at(-1)).toMatchObject({ code: ['a decision still waited', expect.stringMatching(/refused/)] })
     expect(await say('yes')).toBe(phone.spoken)
     expect(await say('yes')).toMatch(WENT)
@@ -5760,7 +5760,7 @@ describe('Chief comes back with what waits, and is no nag', () => {
   it.each([['Yes.', true], ['Yes, please.', true], ['No.', false], ['Later.', false]] as const)('one that they put off comes back with who waits, and "%s" to that tells it: %s', async (words, isTold) => {
     const phone = waits('Phone prices')
     await pass(20_100); await say('not now'); talk.line({ over: 'end' }); await pass(21 * 60_000)
-    expect(last()).toBe("Site's still waiting for an answer. Want to hear the question?")
+    expect(last()).toBe("Site's still waiting. Want to hear the question?")
     const said = await say(words)
     expect([said === phone.spoken, devices.sends]).toEqual([isTold, []])
   })
@@ -5770,7 +5770,7 @@ describe('Chief comes back with what waits, and is no nag', () => {
     await say('later'); talk.line({ over: 'end' }); await pass(121 * 60_000); expect(last()).toBe(phone.spoken)
     talk.line({ over: 'silence' })
     for (const { length } = devices.clips; devices.clips.length === length;) await pass(60_000)
-    expect(last()).toBe("Site's still waiting for an answer. Want to hear the question again?")
+    expect(last()).toBe("Site's still waiting. Want to hear the question again?")
     expect(await say('yes')).toBe(phone.spoken)
   })
 })

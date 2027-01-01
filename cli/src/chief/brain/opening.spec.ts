@@ -1179,15 +1179,15 @@ describe('the words it begins with', () => {
     expect(openingSaid(rows, { times: 0, tongue: 'vi', isAgain: true })).toBe('Nhãn vẫn đang chờ trả lời. Nghe câu hỏi nhé?')
   })
   it.each([
-    ['Site', 'en', true, "Site's still waiting for an answer. Want to hear the question again?"], ['Docs', 'en', true, 'Docs is still waiting for an answer. Want to hear the question again?'], ['Site', 'vi', true, 'Site vẫn đang chờ trả lời. Nghe lại câu hỏi nhé?'],
-    ['Site', 'en', false, "Site's still waiting for an answer. Want to hear the question?"], ['Site', 'vi', false, 'Site vẫn đang chờ trả lời. Nghe câu hỏi nhé?'],
+    ['Site', 'en', true, "Site's still waiting. Want to hear the question again?"], ['Docs', 'en', true, 'Docs is still waiting. Want to hear the question again?'], ['Site', 'vi', true, 'Site vẫn đang chờ trả lời. Nghe lại câu hỏi nhé?'],
+    ['Site', 'en', false, "Site's still waiting. Want to hear the question?"], ['Site', 'vi', false, 'Site vẫn đang chờ trả lời. Nghe câu hỏi nhé?'],
   ] as const)('one question that comes back says who waits, and "again" where they have heard it (%s, %s, %s)', (agent, tongue, isHeard, words) => {
     for (const times of [0, 1]) expect(openingSaid([{ id: 'a', topic: 'the beta', agent }], { times, tongue, isAgain: true, isHeard })).toBe(words)
   })
   // The same line came each time (2026-12-31).
   it('and is not said twice running: every other time in other words', () => {
     for (const [tongue, isHeard, first, other] of [
-      ['en', true, "Site's still waiting for an answer. Want to hear the question again?", 'Site still needs your answer. Want to hear it again?'], ['en', false, "Site's still waiting for an answer. Want to hear the question?", 'Site still needs your answer. Want to hear the question?'],
+      ['en', true, "Site's still waiting. Want to hear the question again?", 'Site still needs your answer. Want to hear it again?'], ['en', false, "Site's still waiting. Want to hear the question?", 'Site still needs your answer. Want to hear the question?'],
       ['vi', true, 'Site vẫn đang chờ trả lời. Nghe lại câu hỏi nhé?', 'Site vẫn đang chờ. Nghe lại câu hỏi nhé?'], ['vi', false, 'Site vẫn đang chờ trả lời. Nghe câu hỏi nhé?', 'Site vẫn đang chờ. Nghe câu hỏi nhé?'],
     ] as const) {
       const said: string[] = []

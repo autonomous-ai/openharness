@@ -42,6 +42,8 @@ const SENT_LATE_MS = 3_000
 /** The chance that something new needs, and after how long it needs none any more: twice as long for each time that it was brought and not taken up, so that nobody is asked of one thing all day. */
 const NEEDS = 0.65, MOST_MS = 120 * MINUTE
 /** Not within this of the last key, click, scroll or drag, however long it has waited, nor within this of a prompt or a touch of a Pro. */
+/** Without a voice for so long there is nobody else near. */
+export const ALONE_MS = 5 * MINUTE
 const STILL_MS = 5_000, DID_MS = 2_000
 /** Where nobody can tell the keyboard and the mouse, as on Windows and Linux, a pause is no more than this. Something new waits two minutes for a sign of them then, and goes without one. */
 const NOT_KNOWN = 0.31
@@ -82,6 +84,8 @@ export interface Moment {
   voices(talk: boolean): void
   /** People talk near the Pro now. */
   isVoices(): boolean
+  /** As far as anything tells, nobody else is near and they are not at the keyboard: no voices for some minutes, and hands that are known to rest. */
+  isAlone(): boolean
   /** They sent an agent a prompt. */
   sent(at: number): void
   /** They came back, or what kept Chief still is over: quiet, or a call. */
@@ -136,6 +140,7 @@ export function openMoment(now: () => number = Date.now): Moment {
       isVoices = talk
     },
     isVoices: () => isVoices,
+    isAlone: () => !isVoices && now() - voicesTo >= ALONE_MS && touched > 0 && now() - lastWork() >= STILL_MS,
     sent(at) { sentAt = Math.max(sentAt, at) },
     back() { backAt = now() },
     spoke(at, numbers) {
