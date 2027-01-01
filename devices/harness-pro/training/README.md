@@ -163,6 +163,7 @@ came after, 230 with an option, which had no part in choosing how it is taught:
 | Taught the letter | 141 (13 to 4 against the proposal, p 0.05) | 1.13 |
 | Taught the letter and the sentence | 143 (17 to 6, p 0.03) | 1.03 (0.05 to 0.15 less) |
 | **The same, with what they decided before in front, as Chief asks it** | **149** (28 to 11, p 0.01) | **0.94** (0.03 to 0.15 less again) |
+| And taught with that in front as well, which takes four times as long | 147 | 0.94 |
 
 Most of what it gains is in what Chief brings them, 33 of 40 where the agent's own proposal has 27. Of what they write to an agent themselves it has 36 of 66 and the proposal 35, as most of that is that something
 is to be otherwise, and Opus foresees it no better (38).
