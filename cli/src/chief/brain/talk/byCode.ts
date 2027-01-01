@@ -2,7 +2,7 @@
  * What needs no model: a choice, their own words for it, an order, whether it was done, why, and what they decided. In the time speech
  * takes.
  */
-import { splitFor } from '../eachOwn.js'
+import { limitEach, splitFor } from '../eachOwn.js'
 import { orderAskedWhy, theirReasonSaid, type TheirOrder } from '../whyTheirs.js'
 import { answerAskedWhy, choosesIt } from '../thatOne.js'
 import { asksOfOne, askedForSaid, isAllTold, isOfLast, meantOf, pointedAt, pointsAt, whichOneSaid, twoIn } from '../thatOne.js'
@@ -1146,8 +1146,16 @@ export function openByCode(talk: Talking): ByCode {
     // "Yes, but not before six.", "Only the map.", to what two are asked for, each its own: which of the two it changes the model tells, and that is read back anew. It had been put to the last of them.
     const { crowd: own_ } = turn.stands
     if (own_ && !isYesOrNo(turn.heard) && !agrees_(turn.heard) && !turn.only && !isQuestion(turn.heard) && splitFor(talk.reader.agents(), own_.message, own_.agents)) {
-      turn.code.push('each has an order of its own there, and this is more than a yes or a no: nothing goes by code')
+      const { agents, message } = own_, limit = isShaky(turn.heard, turn.unsure) || afterYes(turn.heard) === turn.heard ? undefined : limitOf(turn.heard), words = limit === undefined ? undefined : limitEach(talk.reader.agents(), message, agents, limit, talk.nameOf)
       Object.assign(turn, { second: undefined, stands: { ...turn.stands, crowd: undefined } })
+      if (words !== undefined) {
+        turn.early?.drop()
+        turn.code.push('what limits their yes: each that it is for has it in its order, and all of it is read back')
+        await talk.askSecond(turn, { key: keyOf(agents, words), agents, words })
+        return true
+      }
+      turn.code.push('each has an order of its own there, and this is more than a yes or a no: nothing goes by code')
+      turn.mustHave = limit
     }
     if (turn.second) turn.heard = yesWithMore(turn.heard, turn.before) ?? turn.heard
     if (turn.second && sendsIt(turn.heard) && !isShaky(turn.heard, turn.unsure)) Object.assign(turn, { whole: undefined, heard: talk.tongue === 'vi' ? 'Ừ.' : 'Yes.' })

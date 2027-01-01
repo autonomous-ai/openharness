@@ -156,6 +156,8 @@ export interface Answering extends Turn {
   /** They are being asked what a second reader was not sure of. */
   asking?: Promise<void>
   /** What waits of all that the model ordered in one message: the first is asked about. */
+  /** How they want otherwise what was read back for several, each its own: what the model makes of it has that in it. */
+  mustHave?: string
   seconds?: { of: Turn['calls']; all: Array<Pick<Second, 'agents' | 'words'>> }
   /** These words are for Chief, as far as code can tell: an answer, an order, or about what it follows. */
   isOurs: boolean

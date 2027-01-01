@@ -93,6 +93,19 @@ describe('what cannot be taken back, for two at once', () => {
     writes = [EACH]; await say(TWO); await say(heard); await say('Yes.'); await say('Yes.')
     expect(went().filter((one) => (one.startsWith('Garden') && /menu/.test(one)) || (one.startsWith('Bakery') && /map/.test(one)))).toEqual([])
   })
+  it.each<[string, string, string[]]>([
+    ['Yes, but not before six.', 'Should I ask Garden to publish the trail map, but not before six, and Bakery to publish the muffin menu, but not before six?', ['Bakery: Publish the muffin menu, but not before six.', 'Garden: Publish the trail map, but not before six.']],
+    ['Yes, but the menu in blue.', 'Should I ask Garden to publish the trail map, and Bakery to publish the muffin menu, but the menu in blue?', ['Bakery: Publish the muffin menu, but the menu in blue.', 'Garden: Publish the trail map.']],
+  ])('"%s": it is read back with that, for whom it is', async (heard, asked, goes) => {
+    writes = [EACH, EACH]; await say(TWO)
+    expect([await say(heard), went()]).toEqual([asked, []])
+    await say('Yes.')
+    expect(went()).toEqual(goes)
+  })
+  it('a limit that the model leaves out is asked for, and nothing goes', async () => {
+    writes = [EACH, EACH]; await say(TWO); const back = await say('Yes, but Bakery in blue.'); await say('Yes.')
+    expect([back.includes('Should I ask Garden to publish the trail map, and Bakery'), went()]).toEqual([false, []])
+  })
   it('of three', async () => {
     writes = [[...EACH, ['Harbor', 'Publish the boat list.']]]
     expect(await say('Ask Garden to publish the trail map, Bakery to publish the muffin menu and Harbor to publish the boat list.')).toBe('Should I ask Garden to publish the trail map, Bakery to publish the muffin menu, and Harbor to publish the boat list?')

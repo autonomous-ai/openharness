@@ -112,12 +112,12 @@ describe('and what stays as it was', () => {
     }
     expect(sent()).toEqual(['Shop: Sort the list by town.', 'Shop: Sort the list by town.'])
   })
-  it('of two that need their yes one is asked about, and they hear that the other did not go', async () => {
+  it('two that need their yes are read back together, and one yes sends each its own', async () => {
     isMessage = true
     calls({ tell: 'Delete the old drafts.' }, { tell: 'Delete the old photos.', to: 'Shop' })
-    expect(await say('Tell Docs to delete the old drafts, and tell Shop to delete the old photos.')).toMatch(/Nothing went to Shop yet.*Docs.*drafts\?$/)
+    expect(await say('Tell Docs to delete the old drafts, and tell Shop to delete the old photos.')).toBe('Should I ask Docs to delete the old drafts, and Shop to delete the old photos?')
     calls(); await say('Yes.')
-    expect(sent()).toEqual(['Docs: Delete the old drafts.'])
+    expect(sent()).toEqual(['Docs: Delete the old drafts.', 'Shop: Delete the old photos.'])
   })
   it.each([
     ['Tell Docs to delete the old drafts, and tell Shop to do the same.', 'Do the same.'],

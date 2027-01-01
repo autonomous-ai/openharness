@@ -5,6 +5,7 @@
 import type { ChiefAgent } from '../types.js'
 import { content, plain, tongueOf, type Tongue } from './heard.js'
 import { mentioned, NAMED } from './names.js'
+import { withLimit } from './second.js'
 import { namesSaid, startsDoing } from './speech.js'
 
 /** What one of them is to do, or several together, as it was said. [said]: with their names before it. */
@@ -118,11 +119,14 @@ export function eachIn(agents: ChiefAgent[], heard: string): Each | 'unsure' | u
 
 /** What is for every one of [to], and what is for others. */
 const partsOf = ({ each }: Each, to: readonly string[]): { own: Own[]; others: Own[] } => ({ own: each.filter(({ agents }) => to.every((id) => agents.includes(id))), others: each.filter(({ agents }) => !to.every((id) => agents.includes(id))) })
-/** The part of [words] that [to] may read. Null: whose a part is cannot be told. Undefined: it is one for all of them. */
-export function partOfEach(agents: ChiefAgent[], words: string, to: readonly string[]): string | null | undefined {
+const isWhole = (words: string): boolean => startsDoing(words.replace(/^not (?:to )?/iu, ''), tongueOf(words))
+/** The part of [words] that [to] may read. Null: whose a part is cannot be told. Undefined: it is one for all of them. [isJudged]: what they are to do is looked for in it, and "delete the drafts,
+ *  and tell Shop the old photos" has that in the part of the other: undefined as well. */
+export function partOfEach(agents: ChiefAgent[], words: string, to: readonly string[], isJudged = false): string | null | undefined {
   const is = eachIn(agents, words)
   if (is === undefined) return undefined
   const own = is === 'unsure' || !to.length ? [] : partsOf(is, to).own
+  if (isJudged && is !== 'unsure' && !is.lead && !own.every((one) => isWhole(one.words))) return undefined
   return is === 'unsure' || !own.length ? null : `${is.lead}${is.lead ? ' ' : ''}${[...own.map(({ said }) => said), ...(is.all ? [is.all] : [])].join(', ')}.`
 }
 /** [message], for [to], has what stands with the name of another in [heard], or in what Chief had [asked] them. 'unsure': nobody can tell whose it is. */
@@ -149,12 +153,23 @@ export function splitFor(agents: ChiefAgent[], message: string, to: readonly str
   if (is === undefined) return undefined
   if (is === 'unsure') return null
   const all = is.each.flatMap(({ agents: of, words }) => {
-    const its = of.filter((id) => to.includes(id)), isWhole = is.lead !== '' || startsDoing(words.replace(/^not (?:to )?/iu, ''), tongueOf(words))
-    return its.length ? [{ agents: its, message: isWhole ? order(`${is.lead}${is.lead ? ' ' : ''}${[words, ...(is.all ? [is.all] : [])].join(', ')}`) : undefined }] : []
+    const its = of.filter((id) => to.includes(id)), isOne = is.lead !== '' || isWhole(words)
+    return its.length ? [{ agents: its, message: isOne ? order(`${is.lead}${is.lead ? ' ' : ''}${[words, ...(is.all ? [is.all] : [])].join(', ')}`) : undefined }] : []
   })
   const isAll = to.every((id) => all.some((one) => one.agents.includes(id)))
   return isAll && all.every((one): one is { agents: string[]; message: string } => one.message !== undefined) ? all : null
 }
+/** "Yes, but not before six.", to [message], which has something of its own for each: that with the limit in it. It is for the one whose matter it names, and for each of them where it names none.
+ *  Undefined: the model has to tell. */
+export function limitEach(agents: ChiefAgent[], message: string, to: readonly string[], limit: string, nameOf: (id: string) => string): string | undefined {
+  const each = splitFor(agents, message, to), its = content(limit)
+  if (!each || each.length < 2 || NARROWS.test(plain(limit)) || namedIn(agents, limit).length) return undefined
+  const matters = each.map((one) => new Set(content(one.message.replace(/^\S+/u, '')))), of = each.filter((_, n) => its.some((word) => matters[n]!.has(word)))
+  if (of.length > 1 && of.length < each.length) return undefined
+  return joined(agents, each.map((one) => ({ agents: one.agents, words: !of.length || of.includes(one) ? withLimit(one.message, limit) : one.message })), nameOf)
+}
+/** Only a part of it is wanted, and which of them goes at all is open. */
+const NARROWS = /(?:^| )(?:only|just|except|chỉ|trừ|mỗi)(?= |$)/u
 /** Said so that each part stands with its name, "Garden to publish the map, and Bakery to publish the menu", and can be told apart again. Undefined: it cannot. */
 export function joined(agents: ChiefAgent[], all: ReadonlyArray<{ agents: string[]; words: string }>, nameOf: (id: string) => string): string | undefined {
   const isVi = all.some(({ words }) => tongueOf(words) === 'vi'), inner = (words: string): string => words.trim().replace(/[.!…]+$/u, '').replace(/^\p{Lu}(?!\p{Lu})/u, (first) => first.toLowerCase())
