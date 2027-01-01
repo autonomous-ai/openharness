@@ -2,8 +2,9 @@
 import { errorKind } from '../../../lib/log.js'
 import { finishOf } from '../../listen/presence.js'
 import { isOpen } from '../check.js'
-import { tellable } from '../names.js'
-import { ownReport, reportSaid, type Report } from '../report.js'
+import { content } from '../heard.js'
+import { mentioned, NAMED, namedIn, tellable } from '../names.js'
+import { isCame, NOT, ownReport, reportSaid, type Report } from '../report.js'
 import type { Exchange } from '../brief.js'
 import type { Clip } from '../voice.js'
 import { standsOf, type Talking } from './talking.js'
@@ -13,6 +14,11 @@ export interface OwedAnswers {
   owedNow(isAll?: boolean): Report[]
   /** They are back anew: what was done the time before and is still news, which comes behind what waits, or is in the welcome where that is through by now. */
   stillDone(): Talking['finished']
+  /** Which of those [text] told them, said to [heard] of [at]. */
+  toldIn(said: { heard: string; text: string; at: number }): Report[]
+  /** What an agent wrote is known: told where they had heard it by then. They had asked while it was still being read, heard its very words, and six seconds later they came as news
+   *  (2027-01-01). */
+  heardAlready(): void
   /** How it is said. */
   owedSaid(rows: Report[]): string
   /** It was done hours ago, or by an agent that is closed by now: behind what waits it is told only as they ask. */
@@ -22,7 +28,8 @@ export interface OwedAnswers {
   tellsOwed(): void
   /** Whether [clip], which is over, told one and no sound of it was made: they answer what they had heard before it. It is said at the next pause, unless they spoke over it. */
   dropped(clip: Clip): boolean
-  /** Words of theirs came. One that was dropped for them is not begun again: five times in a row it had met their next question (2027-01-01). It is owed still as they ask. */
+  /** Words of theirs came. One that was dropped for them is begun once more behind them, as one "Mm." had lost them the answer, and not a third time: five in a row had met their next question
+   *  (both 2027-01-01). It is owed still as they ask. */
   spokenOver(): void
   /** It was the voice that went under clip [id]. */
   voiceless(id: number): void
@@ -65,12 +72,43 @@ export function openOwed(talk: Talking): OwedAnswers {
     if (isThrough(talk.then.ids)) talk.then = undefined
     return talk.finished.filter(({ agent, said }) => talk.reader.agent(agent.id)?.person === agent.person && !talk.begun.raised.has(finishOf(agent.id, said.at)) && !isOldNews({ agent: agent.id, since: said.at }))
   }
+  const toldIn: OwedAnswers['toldIn'] = ({ heard, text, at }) => {
+    const owes = owedNow(true), said = new Set(content(text)), named = mentioned(talk.reader.agents(), heard).filter(({ score }) => score >= NAMED)
+    const ofWhom = new Set([...namedIn(talk.reader.agents(), text).map(({ id }) => id), ...named.map(({ agent }) => agent.id)])
+    // "What did Docs come up with?": what they hear to that is what it was, in whatever words, where it had told one thing. To any other question it is told where it is said. What came behind their words nobody had seen.
+    const isIts = ({ agent, since }: Report): boolean => !text.includes('?') && Date.parse(since) <= at && owes.filter((one) => one.agent === agent).length === 1 && named.some((one) => one.agent.id === agent && isCame(heard, one.heard, text))
+    return owes.filter((one) => {
+      const own = content(one.news.what), its = own.filter((word) => said.has(word)).length
+      // Where nobody is named, all of its words are, and nothing else is asked or denied with them: some of them may be of anything.
+      return isIts(one) || (ofWhom.size ? ofWhom.has(one.agent) && its * 2 > own.length : its > 1 && its === own.length && !text.includes('?') && NOT.test(text) === NOT.test(one.news.what))
+    })
+  }
+  /** Each is held once against what they had heard, as it comes: of two of one agent the other had been taken for what was told of the first. */
+  const held = new Set<string>()
+  const heardAlready = (): void => {
+    const fresh = owedNow(true).filter(({ id, since }) => !held.has(`${id} ${since}`)), first = Math.min(...fresh.map(({ since }) => Date.parse(since)))
+    for (const { id, since } of fresh) held.add(`${id} ${since}`)
+    for (const one of talk.past) {
+      const at = Date.parse(one.t), over = at + (one.ms ?? 0)
+      // An order says its agent's work itself, and that it is under way.
+      if (over < first || !one.heard || !one.said || one.sent?.length || talk.halfHeard.has(one.t)) continue
+      for (const { id, agent, since } of toldIn({ heard: one.heard, text: one.said, at })) {
+        if (Date.parse(since) > over || talk.begun.raised.has(id) || !fresh.some((row) => row.id === id)) continue
+        // Cut off before a sound of it was made, it is owed again with the rest that it told.
+        one.told = [...one.told ?? [], id, finishOf(agent, since)]
+        for (const its of [id, finishOf(agent, since)]) talk.raise(its, talk.now())
+      }
+    }
+  }
   const owedSaid = (rows: Report[]): string => reportSaid(rows, tellable(talk.reader.agents()), talk.tongue)
   let isAtIt = false, later: NodeJS.Timeout | undefined
   /** The clip that told one last, what was kept of it, and what they had heard before. */
   let last: { id: number; one: Exchange; was: Talking['before']; rows: string[] } | undefined
   /** What the one that was dropped last told, and the microphone that was open then. */
   let over: { id: number; rows: string[]; speaking: Talking['speaking'] } | undefined
+  /** What they spoke over once, and when that last was: they may say more, and it had begun anew on top of that. */
+  const spoken = new Set<string>()
+  let overAt = 0
   /** What was so as one was dropped: until something of it is new they are at their words, or there is no voice. */
   let since: Pick<Talking, 'speaking' | 'newest'> | undefined
   const tells = async (rows: Report[]): Promise<void> => {
@@ -90,7 +128,7 @@ export function openOwed(talk: Talking): OwedAnswers {
     const rows = owedNow().filter(({ id }) => !talk.begun.raised.has(id))
     if (!rows.length) return
     // The microphone opens a moment behind the clip.
-    const left = (talk.saidAt ?? 0) + PAUSE_MS - talk.now()
+    const left = Math.max(talk.saidAt ?? 0, overAt) + PAUSE_MS - talk.now()
     clearTimeout(later)
     if (left > 0) { later = setTimeout(tellsOwed, left); later.unref(); return }
     isAtIt = true
@@ -108,9 +146,10 @@ export function openOwed(talk: Talking): OwedAnswers {
   }
   const spokenOver = (): void => {
     // A microphone that opened since is another silence.
-    if (over && over.speaking === talk.speaking) for (const id of over.rows) if (!talk.begun.raised.has(id)) talk.raise(id, talk.now(), true)
+    if (over && over.speaking === talk.speaking) for (const id of over.rows) { if (!spoken.has(id)) spoken.add(id); else if (!talk.begun.raised.has(id)) talk.raise(id, talk.now(), true) }
+    if (over) overAt = talk.now()
     over = undefined
   }
   const voiceless = (id: number): void => { if (over?.id === id) over = undefined }
-  return { owedNow, stillDone, owedSaid, isOldNews, tellsOwed, dropped, spokenOver, voiceless }
+  return { owedNow, toldIn, heardAlready, stillDone, owedSaid, isOldNews, tellsOwed, dropped, spokenOver, voiceless }
 }

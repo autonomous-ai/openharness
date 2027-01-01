@@ -2,7 +2,6 @@
  * What Chief says in a talk: an answer once, in one clip however many pieces it comes in, a decision in its own words, and the clock that
  * keeps a slow model from being a silence.
  */
-import { isCame, type Report } from '../report.js'
 import type { Raised } from '../opening.js'
 import { errorKind } from '../../../lib/log.js'
 import { adviceSaid, asHeard, heedful, pickOf, takes, tookSaid } from '../../decide/advice.js'
@@ -971,11 +970,7 @@ export function openSays(talk: Talking): Says {
     const told = text.includes('?') ? gone : [...gone, ...took?.told ?? [], ...namedIn(talk.reader.agents(), text).flatMap((agent) => talk.reports.ended(agent.id) ?? []).filter(talk.isNews)]
     if (!text.includes('?')) told.push(...forget(turn, text))
     // What an agent answered is told where it is said, and not where its name is.
-    // "What did Docs come up with?": what they hear to that is what it was, in whatever words, where it had told one thing. To any other question it is told where it is said. What came behind their words nobody had seen.
-    const itsWords = turn.whole ?? turn.heard, namedHere = mentioned(talk.reader.agents(), itsWords).filter(({ score }) => score >= NAMED), owes = talk.owedNow(true)
-    const isIts = ({ agent, since }: Report): boolean => !text.includes('?') && Date.parse(since) <= turn.since && owes.filter((one) => one.agent === agent).length === 1 && namedHere.some((one) => one.agent.id === agent && isCame(itsWords, one.heard, text))
-    const ofWhom = new Set([...namedIn(talk.reader.agents(), text).map(({ id }) => id), ...namedHere.map(({ agent }) => agent.id)])
-    told.push(...owes.filter((one) => { const own = content(one.news.what), said = new Set(content(text)); return isIts(one) || (ofWhom.has(one.agent) && own.length > 0 && own.filter((word) => said.has(word)).length * 2 > own.length) }).map(({ id }) => id))
+    told.push(...talk.toldIn({ heard: turn.whole ?? turn.heard, text, at: turn.since }).map(({ id }) => id))
     told.push(...talk.reports.rows().filter(({ id }) => told.includes(id)).map(({ agent, since }) => finishOf(agent, since)))
     talk.keep({ ...exchange(turn, behind(text)), ms: talk.now() - turn.since, ...(view && { view: true }), ...(busy ? { busy: talk.iso(busy) } : notNow && { notNow }), ...(after !== undefined && { hush: true }), ...(told.length && { told }), stands: its }, heardBySession)
     // It was for Chief, and there is nothing to say to it: they are listened to anew.

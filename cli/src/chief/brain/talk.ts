@@ -1827,7 +1827,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   talk.reports = openReports({
     reader: talk.reader, waits: () => talk.decisions.open().filter((d) => !isIdea(d)),
     ...(talk.report && { reason: talk.report }), ...(talk.opensNothing && { opensNothing: talk.opensNothing }), log: talk.log, now: talk.now, trace: talk.trace,
-    changed: () => { talk.opening.changed(); talk.tellsOwed() },
+    changed: () => { talk.heardAlready(); talk.opening.changed(); talk.tellsOwed() },
   })
   talk.begun = { raised: new Map(), at: 0, times: 0, until: 0, noAt: 0, hush: 0, shutAt: 0 }
   talk.voice = openVoice({ devices: talk.devices, trace: talk.trace, feelings: talk.feelings })

@@ -13,7 +13,7 @@ const asks = (heard: string, told = TOLD): string => asksDone(heard, TEAM, told)
 
 describe('whether it was done', () => {
   it.each([
-    ['did site stop', 'Site'], ['Did Site stop?', 'Site'], ['does it have it', 'Site'], ['has mail answered', 'Mail'], ['did docs get it', 'Docs'], ['did it stop', 'Site'], ['has site stopped yet', 'Site'], ['is site done', 'Site'], ['did it answer', 'Site'], ['any answer from site', 'Site'], ['any word from docs', 'Docs'],
+    ['did site stop', 'Site'], ['Sorry, what did it say?', 'Site'], ['Oh, wait, did it answer?', 'Site'], ['Excuse me, is Site done?', 'Site'], ['Did Site stop?', 'Site'], ['does it have it', 'Site'], ['has mail answered', 'Mail'], ['did docs get it', 'Docs'], ['did it stop', 'Site'], ['has site stopped yet', 'Site'], ['is site done', 'Site'], ['did it answer', 'Site'], ['any answer from site', 'Site'], ['any word from docs', 'Docs'],
     ['did you tell site to stop', 'Site'], ['have you told docs', 'Docs'], ['did docs use the blue picture', 'Docs'], ['did site do it', 'Site'], ['did it work', 'Site'], ['has it stopped', 'Site'], ['did site reply', 'Site'], ['what did site say', 'Site'], ['did site say anything', 'Site'], ['is it done', 'Site'], ['has it finished', 'Site'], ['and did site stop', 'Site'],
     ['ok did sight get my message', 'Site'], ['did site hear me', 'Site'], ['is it stopped now', 'Site'], ['site has it right', 'Site'], ['does site know', 'Site'], ['did they stop', 'Site'], ['has docs written back', 'Docs'], ['did it get through to docs', 'Docs'], ['did the cleaner stop', 'Cleaner'], ['was site told', 'Site'],
     ['did site actually get it', 'Site'], ['is it still running', 'Site'], ['did the desk plants one stop', 'Desk plants'], ['have you heard back from site', 'Site'], ['did you get an answer from docs', 'Docs'], ['nothing from site yet', 'Site'], ["didn't site stop", 'Site'], ['site done yet', 'Site'], ['did site stop already', 'Site'],
@@ -38,6 +38,9 @@ describe('whether it was done', () => {
     'site dừng rồi', 'bảo site dừng', 'hỏi site dừng chưa', 'dừng', 'ừ', 'mẹ gọi chưa', 'ăn cơm chưa', 'trời mưa chưa', 'em biết không', 'anh khoá cửa chưa', 'thư nói gì', 'tất cả dừng chưa', 'cơm xong chưa', 'đèn tắt chưa', 'mấy giờ rồi', 'còn gì nữa không', 'site bao nhiêu tiền', 'nó là gì',
   ])('"%s" is none', (heard) => { expect(asks(heard)).toBe('-') })
 
+  it.each(['', 'Wait, ', 'Now ', 'Good, ', 'Right, ', 'Okay, '])('"%shave Site use the small picture." is an order, whatever it had been told', (first) => {
+    for (const words of ['have Site use the small picture.', 'have it use the small picture.', 'have them use the small picture.', 'have him use the small picture.']) expect(asks(`${first}${words}`, [sent('Site', 'Do not use the small picture.')])).toBe('-')
+  })
   it('is of all that the last words went to, and of nobody where nothing was sent and none is named', () => {
     expect(asks('did they hold the letters', BOTH)).toBe('Mail, Docs')
     expect(asks('does it have it', BOTH)).toBe('Mail, Docs')
