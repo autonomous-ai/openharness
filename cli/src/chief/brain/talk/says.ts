@@ -23,7 +23,7 @@ import { foundNothing, isOfIt, isOfNone, isTheirDoubt } from '../anew.js'
 import { missingTime } from '../back.js'
 import { within, asksOfAll, asksWhatFirst, asksFact, onlyWhen, asksStatus, asksTaste, asksHowMuch, asksPicture, asksToHear, clauses, content, isAllDoubted, isOrder, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice, saysThanks, asksView, isForChief, isNo, beginsNo, leavesIt, doubts } from '../heard.js'
 import { enoughUntil, putOffBefore } from '../opening.js'
-import { isOfThem, takesItBack, toldTo, whomTold } from '../other.js'
+import { isOfTheYes, isToOther, takesYesBack, toldTo, whomTold } from '../other.js'
 import { narrows } from '../narrows.js'
 import { inside, limitsIt as limitsYes } from '../second.js'
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
@@ -669,7 +669,8 @@ export function openSays(talk: Talking): Says {
     // "Yes, are they backed up?", and nobody has told it: the agent that wants to delete them is asked that alone, and what it asked stays open until they have heard it.
     // So is the one that an order of theirs is for: "Yes, isn't that already paid?" had the payment asked for once more, and a yes paid. The order waits until they come back to it.
     const readBack = turn.also?.stands?.second, itsAgent = turn.asked?.agent ?? (readBack?.agents.length === 1 ? readBack.agents[0] : undefined)
-    if (isModels && turn.also?.stands && itsAgent !== undefined && whoKnows(turn, said_, true, itsAgent)?.id === itsAgent) {
+    // "Yes, and could you ask Garden how far it is?" is for that one, and no question to this.
+    if (isModels && turn.also?.stands && itsAgent !== undefined && !namedIn(talk.reader.agents(), turn.heard).some(({ id }) => id !== itsAgent) && whoKnows(turn, said_, true, itsAgent)?.id === itsAgent) {
       const agent = itsAgent, { ok } = await talk.delivery.ask(turn, { agents: [agent], words: `${turn.heard.replace(/[\s.!?…]+$/u, '')}?` })
       if (turn.signal.aborted) return
       if (ok) {
@@ -685,13 +686,10 @@ export function openSays(talk: Talking): Says {
     let also = after !== undefined ? undefined : turn.also?.stands ? (mark || toOther || turn.sent.some(({ ok, agent }) => ok && agent === itsAgent) ? undefined : turn.also) : !questionsIn(said_) || (isModels && tells.length > 0) ? turn.also : undefined
     const beside = turn.also?.besides, isUnsent = beside !== undefined && !turn.sent.some(({ ok, agent }) => ok && agent === itsAgent)
     if (also && beside) {
-      // Behind "tell Garden to stop" nothing more is Garden's, though it had that as well: it is of what they said yes to. Behind any other order it is of this one where it did not go with that.
       const went = new Set(turn.sent.flatMap(({ ok, text }) => (ok ? content((text ?? '').split('\n\n')[0]!) : [])))
-      // "Once Docs is through with them." names another, and is no order to it.
-      const isOfOthers = (one: string): boolean => { if (/^(?:provided|once|when|if|after|until|unless|as (?:long|soon) as|only|chờ|đợi|khi|nếu|sau khi) /u.test(plain(one))) return false; const all = namedIn(talk.reader.agents(), one); return all.length > 0 && all.every(({ id }) => id !== itsAgent) }
-      const left = beside.said.filter((one) => !isOfOthers(one) && (takesItBack(one, beside.before) || (!isOfThem(one, beside.before) && (beside.isOver || /^(?:but |nhưng )?(?:keep|leave|spare|skip|nothing|none|(?:every|any)thing (?:but|except)|all (?:but|except)|giữ|chừa|để lại)(?= )| thì (?:giữ|chừa|để)(?= |$)/u.test(plain(one)) || content(one).length === 0 || !content(one).every((word) => went.has(word))))))
-      // "But not Shop."
-      if (left.some((one) => takesItBack(one, beside.before) || plain(one).replace(/^(?:but|nhưng) /u, '') === `not ${plain(beside.to)}` || new RegExp(`^${plain(beside.to)} (?:should|can|must|has to|needs to) (?:stop|wait|hold)(?= |$)`, 'u').test(plain(one)))) { also = undefined; said_ = [...tells, nothingWentSaid(beside.to, talk.tongue)].join(' '); stands = {} }
+      const isOthers = (one: string): boolean => isToOther(one, talk.reader.agents(), itsAgent === undefined ? [] : [itsAgent]), isBack = (one: string): boolean => !isOthers(one) && takesYesBack(one, beside.before, beside.to)
+      const left = beside.said.filter((one) => isBack(one) || isOfTheYes(one, { ...beside, isOthers, isLeft: (it) => content(it).length === 0 || !content(it).every((word) => went.has(word)) }))
+      if (left.some(isBack)) { also = undefined; said_ = [...tells, nothingWentSaid(beside.to, talk.tongue)].join(' '); stands = {} }
       else if (left.length) also = { ...also, ...beside.with(left.map(inside).join(', ')) }
     } else if (toOther && isUnsent) said_ = `${nothingWentSaid(beside.to, talk.tongue)} ${said_}`
     if (also) {

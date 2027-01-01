@@ -8,7 +8,7 @@ import { asksMore, breaksOff, isQuestion, isShaky, isYes, isYesOrNo, optionOf, p
 import { yesToDrop } from '../gone.js'
 import { isUntold, questionsIn, sentences } from '../speech.js'
 import { mentioned, NAMED } from '../names.js'
-import { theirPart, whomTold, yesAnd } from '../other.js'
+import { isOfThem, isOfTheYes, isToOther, theirPart, whomTold, yesAnd } from '../other.js'
 import { isSame, mostly, type Heard, type Way } from '../reads.js'
 import type { Answering, Talking } from './talking.js'
 
@@ -57,7 +57,14 @@ export function openAnswers(talk: Talking): Answers {
     return first < 0 ? [] : here.slice(first + 1).map(({ heard, said }) => ({ heard, said }))
   }
   const parted: Answers['parted'] = (turn, { q, own }) => {
-    const agents = talk.reader.agents(), its = own?.agents ?? [turn.asked!.agent, ...turn.asked!.also?.map(({ agent }) => agent) ?? []], isBack = takenBack(turn.heard, turn.asked, turn.before), both = isBack ? undefined : yesAnd(turn.heard, agents, its, own ? questionsIn(turn.before) || turn.before : `${q.question} ${q.options.join(' ')}`), two = both?.isMixed ? undefined : both, [first, ...more] = two ? [two.first, two.then] : sentences(turn.heard)
+    const agents = talk.reader.agents(), its = own?.agents ?? [turn.asked!.agent, ...turn.asked!.also?.map(({ agent }) => agent) ?? []], isBack = takenBack(turn.heard, turn.asked, turn.before), both = isBack ? undefined : yesAnd(turn.heard, agents, its, own ? questionsIn(turn.before) || turn.before : `${q.question} ${q.options.join(' ')}`), two = both?.isMixed ? undefined : both
+    // "Yes, and tell Garden to write it up. Keep it short.", to an everyday question: the yes goes, with what is of it, and the rest is the order's. Only the order went, and nobody heard of the yes (2027-01-01).
+    if (both?.isMixed && !both.isDoubted && turn.rest === undefined) {
+      const before = `${q.question} ${q.options.join(' ')}`, isOthers = (one: string): boolean => isToOther(one, agents, its)
+      const ofIt = both.besides.filter((one) => both.ahead.includes(one) || isOfTheYes(one, { before, isOver: both.isOver, isOthers }))
+      return { first: [both.first, ...ofIt].map((one) => one.replace(/[\s.!,;…]*$/u, '.')).join(' '), then: [...both.orders, ...both.besides.filter((one) => !both.ahead.includes(one) && !isOfThem(one, before) && !(both.isOver && ofIt.includes(one)) && !both.orders.some((order) => order.includes(one)))].join(' ') }
+    }
+    const [first, ...more] = two ? [two.first, two.then] : sentences(turn.heard)
     // "Yes. Tell Garden to stop, scratch that.": the first of it is no yes by itself.
     if (!first || turn.rest !== undefined || (isBack && isYes(first))) return undefined
     const at = two ? 0 : more.findIndex((one) => isQuestion(one) || whomTold(one, agents).some((id) => !its.includes(id)))
