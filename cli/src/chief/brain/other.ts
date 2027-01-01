@@ -6,6 +6,7 @@
 import type { ChiefAgent, Decision } from '../types.js'
 import { afterYes, clauses, content, isNo, isQuestion, isYes, passesOn, plain, saysNot, saysThanks, tellsWhat } from './heard.js'
 import { type Mention, mentioned, NAMED, SURE } from './names.js'
+import { sentences } from './speech.js'
 
 /** Whom [words] names, where they want something told: "tell Docs to wait", "have Docs wait". "Hold the beta launch" may name no agent called "beta". */
 export function whomTold(words: string, agents: ChiefAgent[]): string[] {
@@ -77,13 +78,21 @@ export function othersNamed(heard: string, asked: Pick<Decision, 'spoken' | 'que
   return mentioned(agents, heard).filter((one) => one.score >= SURE || !content(one.heard).length || !content(one.heard).every((word) => its.has(word)))
 }
 const GIVEN = /^(?:(?:please|just|cứ|thì|thôi) )*(?:tell|ask|let|have|get|give|hand|send|pass|leave|bảo|hỏi|để|nhờ|cho|kêu|gọi|đưa|giao|nhắn|nói)(?= )|(?:^| )(?:do|does|did|handle|làm|lo) (?:it|that|this|them)$| (?:đi|nhé|nha|làm)$/u
-const TELLS_OF = /^(?:i|we|they|it|that|this|those|these|he|she|my|our|the \p{L}+|anh|chị|em|mình|tôi|nó|họ|cái) .*@|^@(?: (?:and|or|và|với) @)* (?!is (?:to|fine|ok|okay|good|better|enough|right|free|next)(?: |$))(?:is|are|was|were|has|have|had|\p{L}+n t|still|already|always|never|just|said|told|paid|sent|need|use|want|like|love|\p{L}{2,}(?:s|ed)|đang|cần|còn|dùng|xài|nói|bảo|chưa|đã|vẫn|muốn|thích|trả|giữ|mới|cũng)(?= |$)/u
+const TELLS_OF = /^(?:i|we|they|it|that|this|those|these|he|she|my|our|the \p{L}+|anh|chị|em|mình|tôi|nó|họ|cái) .*@|^@(?: (?:and|or|và|với) @)* (?!is (?:to|fine|ok|okay|good|better|enough|right|free|next)(?: |$))(?:is|are|was|were|has|have|had|\p{L}+n t|still|already|always|never|just|said|told|paid|sent|need|use|want|like|love|\p{L}{2,}(?:s|ed)|đang|cần|còn|dùng|xài|nói|bảo|chưa|đã|vẫn|muốn|thích|trả|giữ|mới|cũng|found|made|took|did|got|gave|broke|wrote|lost|saw|set|built|left|kept|made|hasn|isn)(?= |$)|^của @(?= |$)/u
 /** "No, Harbor is using them.", "Không, Sóng đang dùng.": another agent stands in the reason of their no, and is given nothing. "No, Harbor.", "No, ask Harbor." and "No, Harbor should do it." are of that one. */
 export function tellsOfAnother(heard: string, agents: ChiefAgent[]): boolean {
   const [, rest] = /^\s*(?:no|nope|nah|không|khoan|đừng)\s*[,.!–-]\s*(\S[^]*)$/iu.exec(heard) ?? []
   if (!rest || isQuestion(heard)) return false
   const said = mentioned(agents, rest).reduce((all, one) => ` ${all} `.replaceAll(` ${plain(one.heard)} `, ' @ ').trim(), plain(rest))
   return said.includes('@') && !GIVEN.test(said) && TELLS_OF.test(said)
+}
+const GIVES_IT = /^(?:(?:just|please|cứ|thì|thôi) )*(?:(?:send|give|hand|pass|forward|show) (?:it|them|that|those|this|the \p{L}+)(?: over)? to|(?:gửi|đưa|giao|chuyển)(?: (?:nó|cái đó|cái này|hết))? (?:cho|qua|sang)) @(?: (?:instead|only|please|thôi|đi|nhé|nha|ấy))*$/u
+/** "No, send it to Harbor.": what was asked about is to go to that one instead. Only the no of it had gone, and nobody heard of the rest (2027-01-01). */
+export function givesItAway(heard: string, agents: ChiefAgent[], own: string): boolean {
+  const [, rest] = /^\s*(?:no|nope|nah|không|khoan|đừng)\s*[,.!–-]?\s+(\S[^]*)$/iu.exec(heard) ?? []
+  if (!rest || isQuestion(heard)) return false
+  const all = mentioned(agents, rest)
+  return all.length === 1 && all[0]!.agent.id !== own && GIVES_IT.test(` ${plain(rest)} `.replace(` ${plain(all[0]!.heard)} `, ' @ ').trim())
 }
 /** They name another agent than [asked] is of, or another of what waits. */
 export function namesOther(heard: string, asked: Decision, open: Decision[], agents: ChiefAgent[]): boolean {
@@ -122,4 +131,63 @@ export function yesForOther(heard: string, agents: ChiefAgent[], to: readonly st
   const as = plain(rest).replace(/(?<=(?:^| )(?:làm|lo|thay)) luôn(?= |$)/gu, ''), agents_ = AS_WELL.test(as) && !(named.length > 1 && !/(?:^| )(?:also|too|as well|cũng|nữa|luôn)(?= |$)/u.test(as)) ? [...new Set([...to, ...named])] : named
   const only = all.map((one) => plain(one.heard)).sort((a, b) => b.length - a.length).reduce((left, name) => left.replaceAll(` ${name} `, ' @ '), ` ${plain(rest).replaceAll(' ', '  ')} `).replace(/ +/gu, ' ').trim()
   return { agents: agents_, isPlain: TO_THEM.test(only) }
+}
+
+const YES_FIRST = /^\s*((?:yes|yeah|yep|yup|okay|ok|sure|ừ|có|vâng|dạ)(?:[\s,]+(?:yes|yeah|ừ|please|do (?:it|that|so)|go ahead|sounds good|that(?:['’]?s| is) (?:fine|right|good|okay|ok)|làm đi|được|nhé|nha))*)(?:([.!;,]*)\s+(?:and then|and also|and|but|then also|then|also|và rồi|nhưng mà|nhưng|mà|và|rồi|xong rồi|xong|với lại)(?=[\s,])[\s,]*|([.!;,]+)\s+|\s+)(\S[^]*)$/iu
+/** What holds back the yes beside it, or turns it: nobody but the model can take that apart. */
+const HANGS_ON = /(?:^| )(?:but|unless|don t|do not|no(?= (?:wait|no|don|do|not|never|leave|keep|actually)(?= |$))|not yet|never mind|or wait|wait no|hold on|hang on|actually|nhưng|mà|khoan|đừng|thôi|khỏi)(?= |$)|(?: |^)no$/u
+/** An order that is over with these words. Behind any other, "make a backup", "stop one sec", "stop, keep the drafts", more may be said, of what was asked as well, and nobody can list how. */
+const IS_OVER = /^(?:know )?(?:to )?(?:(?:please|just) )*(?:(?:stop|pause|wait|go on|go ahead|continue|carry on|keep going|start|begin|hurry(?: up)?)(?: (?:now|too|as well|please|working|again|at once|right away))*|(?:cứ )?(?:dừng|ngừng|nghỉ|chờ|đợi|tiếp tục|làm tiếp|chạy tiếp|bắt đầu)(?: (?:lại|đi|nha|nhé|luôn|ngay|tay|nữa))*)$/u
+/** Nothing of its own to do: the other is to have what was asked, and that is no order beside it. */
+const DOES_IT = /^(?:to |should |can )?(?:do|handle|take care of|take|see to|look after|deal with|on|làm|lo)(?: (?:it|that|this|them|those|these|đi|nó|việc đó|cái đó|luôn|nha|nhé))*(?: instead(?: of .+)?)?$/u
+/** Of nothing that was asked or ordered: "Thanks.", "I'm off to lunch.", "That's all for now." What is not plainly that is kept: a limit that is lost is worse. */
+const REMARK = /^(?:(?:and|so|ok|okay|well|oh|sorry) )*(?:(?:i m|i am|we re) (?:off|going (?:out|home|to (?:lunch|bed|work))|heading|leaving|on my way|on the (?:phone|road|train))|i ll be (?:back|right back|there|late|out)|(?:be )?(?:right )?back (?:in|soon|later)|see you|talk (?:to you )?(?:soon|later)|that s (?:all|it)(?: for (?:now|today))?$|that will be all|good (?:work|job|night|morning)|nice (?:work|job)|well done|great(?: work| job)?$|it s (?:getting )?(?:late|hot|cold|dark)|i was on the phone|bye|(?:tôi|anh|em|chị|mình) (?:đi|ra|về) (?:ăn|ngủ|họp|ngoài|nhà|làm)|xong rồi|vậy thôi|thế thôi|giỏi lắm|tốt lắm)(?= |$)(?!.* (?:draft|only|but|except|before|until|unless|nếu|trừ|chỉ)(?: |$))/u
+const isRemark = (one: string): boolean => saysThanks(one) || REMARK.test(plain(one))
+/**
+ * "Yes and tell Garden to stop." is a yes and an order for another, as "Yes. Tell Garden to stop." is: the recognizer sets full stops as it likes. Without one the order was lost in silence, or
+ * went to the first of them with the yes (2027-01-01). [isLoose]: that yes is not enough for what cannot be taken back, as only a comma stands behind it, or more than the order. [isDoubted]: "okay, tell Garden to stop", "yes, but tell Garden to stop first"
+ * and "yes tell Garden to stop" are hardly a yes at all. [isOver]: nothing more is to come of the order. [besides]: what they said around the order, or behind a comma in it. [isMixed]: other sentences stand beside the order, and [then] is all of them. [before]: what was asked.
+ */
+export function yesAnd(heard: string, agents: ChiefAgent[], its: readonly string[], before: string): { first: string; then: string; isLoose: boolean; isDoubted: boolean; isMixed: boolean; besides: string[]; isOver: boolean } | undefined {
+  const [, first, , mark, rest = ''] = YES_FIRST.exec(heard) ?? [], isJoined = first !== undefined && new RegExp(`^[\\s.!;,]+(?:and|then|also|và|rồi|xong|với)(?=[\\s,])`, 'iu').test(heard.trimStart().slice(first.length))
+  // "Yes, but only the ones from May, and tell Garden to stop.": the limit stands by itself, as behind the order.
+  const names = agents.map(({ name }) => name.replace(/[^\p{L}\p{N} ]/gu, '.')).join('|'), whole = names ? rest.replace(new RegExp(`,?\\s+(?:and|và|rồi) (?=(?:tell|ask|have|get|remind|bảo|nhờ|kêu|nhắn|nói) (?:the |cho |với )?(?:${names})\\s)`, 'giu'), '. ') : rest
+  // "Yes, delete them, and tell Garden to stop." says the yes twice.
+  const known = new Set(plain(before).split(' ')), isSaidAgain = (one: string): boolean => { const [, act] = /^(\S+)(?: (?:it|them|that|this|those|these|all|now|nó|hết|đi|luôn|nha|nhé))+$/u.exec(plain(one)) ?? []; return act !== undefined && known.has(act) && !HOLDS.test(act) }
+  const all = sentences(whole).filter((one) => !isRemark(one) && !isSaidAgain(one)), isHung = HANGS_ON.test(plain(all.join(' ')))
+  if (!first || !all.length || (isHung && all.length === 1)) return undefined
+  const was = new Set(content(before))
+  let isMore = all.length > 1
+  const over = new Set<string>()
+  const orders = all.filter((one) => {
+    const said = plain(one).replace(/^(?:(?:and|also|then|please|và|rồi) )+/u, '')
+    return !isQuestion(one) && mentioned(agents, one).some((it) => {
+      const name = plain(it.heard), at = it.score >= NAMED && !its.includes(it.agent.id) ? new RegExp(`^(?:(?:tell|ask|have|get|let|remind|bảo|hỏi|nhờ|kêu|nói|nhắn|nhắc|dặn|để)(?: (?:the|cho|với))? ${name}|${name}(?= please ))(?= )`, 'u').exec(said) : null
+      const does = at ? said.slice(at[0].length).trim() : '', words = content(does)
+      if (at && IS_OVER.test(plain(does))) over.add(one)
+      else if (at) isMore = true
+      // "Yes, ask Shop about it as well." gives that one nothing of its own to do.
+      return does.replace(FILLS, ' ').replace(/(?:^| )(?:as well|too|also|about|với|cũng)(?= |$)/gu, ' ').trim() !== '' && !DOES_IT.test(does) && !(words.length > 0 && words.every((word) => was.has(word)))
+    })
+  })
+  if (!orders.length) return undefined
+  // "Yes. Tell Garden to stop. Keep the drafts." By itself the first was a yes, and the drafts were gone. What stands around the order goes with it to who hears it: "Not the drinks." may be of either.
+  const isMixed = isHung || orders.length < all.length, then = (isMixed ? all : orders).join(' ').trim()
+  const isDoubted = !isMixed && !isJoined && (mark === undefined || (/^,+$/u.test(mark) && /^(?:okay|ok|sure|có)$/u.test(plain(first))))
+  return { first: first.trim(), then: `${then.charAt(0).toUpperCase()}${then.slice(1)}`, isLoose: isDoubted || (!isJoined && /^,+$/u.test(mark ?? '')) || isMore || isMixed, isDoubted, isMixed, besides: [...all.filter((one) => !orders.some((order) => order.includes(one.replace(/[\s.!…]+$/u, '')))), ...orders.flatMap((one) => one.split(/[,;]\s*/u).slice(1))].filter((one) => one.trim() !== '' && !/\?\s*$/u.test(one) && !isRemark(one)), isOver: orders.every((one) => over.has(one)) }
+}
+/** A sentence of its own of them or of the day: "I need a coffee.", "What a day." Not surely small talk, so a delete is asked for again; but it is no part of it. */
+const OF_THEM = /^(?:(?:and|so|ok|okay|well|oh) )*(?:i|i m|i ve|we|we re|you|you re|my|our|what an?|the \p{L}+ (?:is|are|was|were)|it s|have an?|hôm nay|tôi|anh|em|chị|mình|trời)(?= )/u
+const LIMITS = /(?:^| )(?:draft|drafts|them|those|these|ones?|only (?!have|got|need|wanted)|but|except|before|after|until|unless|if|when|first|nothing|none|not|never|\p{L}+n t|copy|nếu|trừ|chỉ (?!có một phút)|nháp|cái|xo[áa]|xóa|sao lưu|đừng|không|chưa|trước|sau)(?= |$)/u
+export const isOfThem = (one: string, before: string): boolean => { const said = plain(one), was = new Set(content(before)); return OF_THEM.test(said) && !LIMITS.test(` ${said} `) && !/\d/u.test(said) && !content(one).some((word) => was.has(word)) }
+const HOLDS = /^(?:keep|leave|stay|chang|mind|never|wait|hold|forget|scratch|cancel|skip|think|yet|later|not|don|no|on|let|can|should|need|still|want|alone|giữ|khoan|đợi|chờ|thôi|đừng|lại|đã|sau|để)/u
+/** "Keep the drafts.", "I changed my mind.", behind a yes to deleting them: it takes that back, and names nothing that [before] did not. "Keep the May ones." limits it. */
+const TAKES_BACK = /(?:^| )(?:chang(?:e|ed) my mind|(?:on )?second thought|scratch that|take (?:it|that|the yes) back|take back (?:the|my) yes|forget (?:it|that|the first)|never mind|rather not|not after all|(?:i )?meant no|(?:was|is|made) (?:a|my) mistake|not (?:so )?sure(?: anymore| any more)?(?: about (?:it|that|them))?|(?:do|does|did) no harm|ask me again|(?:look at|check|go through) (?:them|it|those|these) (?:again|my\p{L}*sel\p{L}+)|still need (?:them|it|those|these)|(?:should|must) (?:leave|not)|shouldn t|don t (?:do|let)|not to|not (?:do|yet)|đổi ý|mà thôi|nghĩ (?:thêm|lại|đã)|chưa làm|đừng làm|khoan|khỏi|à nhầm|cứ để (?:đấy|đó|yên)|vẫn cần (?:mấy cái đó|nó|chúng))(?= |$)|(?:^| )leave (?:the \p{L}+|them|it) (?:where|as) (?:they|it)(?= |$)|^(?:actually )?no(?= |$)/u, NAMES_SOME = /(?:^| )(?:the \p{L}+ ones?|ones?|from|before|until|first|last|only|except|half|chỉ|trừ|cái|tháng|trước|cuối|của)(?= |$)/u
+export const takesItBack = (one: string, before: string): boolean => {
+  // "Into the trash, don't wipe them." says how, and "copy them, and then delete them" what comes before.
+  if (/(?:^| )(?:trash|thùng rác|hẳn|rồi (?:hẵng|hãy|mới))(?= |$)/u.test(plain(one))) return false
+  if (TAKES_BACK.test(plain(one)) && !NAMES_SOME.test(plain(one).replace(/(?:^| )(?:the first (?:thing|one)|my\p{L}*sel\p{L}+ first|mấy cái đó)(?= |$)/u, ''))) return true
+  const was = new Set(content(before)), said = plain(one).split(' ').filter((word) => HOLDS.test(word))
+  // "May" and "Dana's" are names of some of them.
+  return !/\s\p{Lu}\p{Ll}/u.test(one.trim()) && said.some((word) => !/^(?:on|can|should|let|still|want|need|sau|đã|lại|để)/u.test(word)) && content(one).every((word) => HOLDS.test(word) || was.has(word))
 }

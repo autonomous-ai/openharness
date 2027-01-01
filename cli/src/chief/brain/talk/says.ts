@@ -21,9 +21,11 @@ import { dropsForNow, IDEA_SAID, ideaBack, ideaLead } from '../initiative.js'
 import type { Again, Sent, ToGo } from '../deliver.js'
 import { foundNothing, isOfIt, isOfNone, isTheirDoubt } from '../anew.js'
 import { missingTime } from '../back.js'
-import { within, asksOfAll, asksWhatFirst, asksFact, asksStatus, asksTaste, asksHowMuch, asksPicture, asksToHear, clauses, content, isAllDoubted, isOrder, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice, saysThanks, asksView, isForChief, isNo, beginsNo, leavesIt, doubts } from '../heard.js'
+import { within, asksOfAll, asksWhatFirst, asksFact, onlyWhen, asksStatus, asksTaste, asksHowMuch, asksPicture, asksToHear, clauses, content, isAllDoubted, isOrder, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice, saysThanks, asksView, isForChief, isNo, beginsNo, leavesIt, doubts } from '../heard.js'
 import { enoughUntil, putOffBefore } from '../opening.js'
-import { toldTo, whomTold } from '../other.js'
+import { isOfThem, takesItBack, toldTo, whomTold } from '../other.js'
+import { narrows } from '../narrows.js'
+import { inside, limitsIt as limitsYes } from '../second.js'
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
 import { withoutWhatBefore, withoutWhatOf } from '../thatOne.js'
 import { asksWhatWaits, leftSaid, thoseSaid } from '../picking.js'
@@ -677,7 +679,19 @@ export function openSays(talk: Talking): Says {
       }
     }
     // Not into the quiet that they want, nor over a question of code's own, which is of another order, or one that is all the answer: then it is asked later (talk.ts).
-    const tells = sentences(said_).filter((one) => !one.endsWith('?')), toOther = !tells.length && namedIn(talk.reader.agents(), said_).some(({ id }) => !(turn.also?.stands?.second?.agents ?? []).includes(id)), also = after !== undefined ? undefined : turn.also?.stands ? (mark || toOther || turn.sent.some(({ ok, agent }) => ok && agent === itsAgent) ? undefined : turn.also) : !questionsIn(said_) || (isModels && tells.length > 0) ? turn.also : undefined
+    const tells = sentences(said_).filter((one) => !one.endsWith('?')), isOwnAsk = stands.second !== undefined && stands !== turn.also?.stands && !(turn.also?.stands?.second?.agents ?? []).some((id) => stands.second!.agents.includes(id)), toOther = (isOwnAsk || !tells.length) && namedIn(talk.reader.agents(), said_).some(({ id }) => !(turn.also?.stands?.second?.agents ?? []).includes(id))
+    let also = after !== undefined ? undefined : turn.also?.stands ? (mark || toOther || turn.sent.some(({ ok, agent }) => ok && agent === itsAgent) ? undefined : turn.also) : !questionsIn(said_) || (isModels && tells.length > 0) ? turn.also : undefined
+    const beside = turn.also?.besides, isUnsent = beside !== undefined && !turn.sent.some(({ ok, agent }) => ok && agent === itsAgent)
+    if (also && beside) {
+      // Behind "tell Garden to stop" nothing more is Garden's, though it had that as well: it is of what they said yes to. Behind any other order it is of this one where it did not go with that.
+      const went = new Set(turn.sent.flatMap(({ ok, text }) => (ok ? content((text ?? '').split('\n\n')[0]!) : [])))
+      // "Once Docs is through with them." names another, and is no order to it.
+      const isOfOthers = (one: string): boolean => { if (/^(?:provided|once|when|if|after|until|unless|as (?:long|soon) as|only|chờ|đợi|khi|nếu|sau khi) /u.test(plain(one))) return false; const all = namedIn(talk.reader.agents(), one); return all.length > 0 && all.every(({ id }) => id !== itsAgent) }
+      const left = beside.said.filter((one) => !isOfOthers(one) && (takesItBack(one, beside.before) || (!isOfThem(one, beside.before) && (beside.isOver || /^(?:but |nhưng )?(?:keep|leave|spare|skip|nothing|none|(?:every|any)thing (?:but|except)|all (?:but|except)|giữ|chừa|để lại)(?= )| thì (?:giữ|chừa|để)(?= |$)/u.test(plain(one)) || content(one).length === 0 || !content(one).every((word) => went.has(word))))))
+      // "But not Shop."
+      if (left.some((one) => takesItBack(one, beside.before) || plain(one).replace(/^(?:but|nhưng) /u, '') === `not ${plain(beside.to)}` || new RegExp(`^${plain(beside.to)} (?:should|can|must|has to|needs to) (?:stop|wait|hold)(?= |$)`, 'u').test(plain(one)))) { also = undefined; said_ = [...tells, nothingWentSaid(beside.to, talk.tongue)].join(' '); stands = {} }
+      else if (left.length) also = { ...also, ...beside.with(left.map(inside).join(', ')) }
+    } else if (toOther && isUnsent) said_ = `${nothingWentSaid(beside.to, talk.tongue)} ${said_}`
     if (also) {
       // That is the one question then: nothing else is asked, offered or brought, and they are listened to.
       said_ = [...(also.stands && !tells.length && said_ ? [SAID.noAnswer[talk.tongue]] : tells), also.text].join(' ')

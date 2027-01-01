@@ -102,7 +102,7 @@ it.each(each([
   expect(said).not.toMatch(/\?/)
   expect(went()).toEqual([expect.stringMatching(/^(?:No|Không|Khoan|Đừng)/)])
 })
-it.each(each([[TRẢ_, ['Không, chia hai lần.', 'Không, đầu tháng ba.', 'Không, trả một nửa trước.']], [XÓA, ['Không, ảnh ở Huế.', 'Không, mấy tấm trùng.']], [GỬI, ['Không, thực đơn mùa đông.', 'Không, bản ngắn.', 'Không, dán lên cửa.']], [PAY_, ['No, next payday.', 'No, use the other card.', 'No, use my Visa.']]]))('"%s" to "%s" is another thing, and is read back', async (heard, spoken, options, _, takes) => {
+it.each(each([[TRẢ_, ['Không, chia hai lần.', 'Không, đầu tháng ba.', 'Không, trả một nửa trước.', '60 thôi.', 'Sáu mươi thôi.']], [XÓA, ['Không, ảnh ở Huế.', 'Không, mấy tấm trùng.']], [GỬI, ['Không, thực đơn mùa đông.', 'Không, bản ngắn.', 'Không, dán lên cửa.']], [PAY_, ['No, next payday.', 'No, use the other card.', 'No, use my Visa.', '60.', 'Sixty euros.', 'Just 60.', 'Sixty, please.']]]))('"%s" to "%s" is another thing, and is read back', async (heard, spoken, options, _, takes) => {
   const id = await reads(spoken, options); does = (turn) => takes(turn, id, options[1]!)
   expect(await say(heard)).toMatch(/\?$/)
   expect(went()).toEqual([])
@@ -119,7 +119,7 @@ it.each(each([[PAY_, ['No, I want you to pay it.', 'No, just pay it.', 'No, wait
   expect(went().filter((one) => one !== options[1])).toEqual([])
 })
 // A name in the reason had made it words for that one: the no was lost, and the same question was put again.
-it.each(each([[DELETE, ['No, Harbor is using them.', 'No, Harbor still needs them.', 'No, Clover needs it first.', "No, they are Harbor's.", 'No, I promised them to Harbor.', 'No, Harbor and Clover use them every day.', "No, Harbor hasn't seen them yet."]], [PAY_, ['No, Harbor already paid it.', 'No, Clover said it is wrong.']], [XÓA, ['Không, Sóng đang dùng.', 'Không, Sóng còn cần.', 'Không, Harbor chưa xem.']], [TRẢ_, ['Không, Sóng trả rồi.']]]))('a no with another agent in its reason is a no: "%s" to "%s" goes at once', async (heard, spoken, options, _, takes) => {
+it.each(each([[DELETE, ['No, Harbor is using them.', 'No, Harbor still needs them.', 'No, Clover needs it first.', "No, they are Harbor's.", 'No, I promised them to Harbor.', 'No, Harbor and Clover use them every day.', "No, Harbor hasn't seen them yet.", 'No, Harbor found a mistake in it.', 'No, Harbor made them.', 'No, Harbor is not done with it.']], [PAY_, ['No, Harbor already paid it.', 'No, Clover said it is wrong.']], [XÓA, ['Không, Sóng đang dùng.', 'Không, Sóng còn cần.', 'Không, Harbor chưa xem.', 'Không, của Harbor mà.']], [TRẢ_, ['Không, Sóng trả rồi.']]]))('a no with another agent in its reason is a no: "%s" to "%s" goes at once', async (heard, spoken, options, _, takes) => {
   isStrict = true
   for (const one of ['Harbor', 'Clover', 'Sóng']) reader.add(one)
   const id = await reads(spoken, options); does = (turn) => takes(turn, id, options[1]!)
@@ -133,7 +133,7 @@ it.each(each([[DELETE, ['No, Harbor.', 'No, ask Harbor.', 'No, Harbor should do 
   expect(went().filter((one) => one === heard.replace(/\.$/, '') || one === heard)).toEqual([])
 })
 const LEAVE: [string, string[]] = ['The printer bill of 80 euros is due. Pay it?', ['Yes, pay it', 'No, leave the bill']]
-it.each(each([[LEAVE, ['No, wait.', 'Wait.', 'No, wait a minute.', 'No, please wait.', 'No, hold on.']], [DELETE, ['No, wait.']], [TRẢ, ['Không, khoan.', 'Không, khoan đã.', 'Không, đợi chút.']]]))('"%s" to "%s" is to wait: nothing goes, nothing is asked, and it stays open', async (heard, spoken, options, _, takes) => {
+it.each(each([[LEAVE, ['No, wait.', 'Wait.', 'No, wait a minute.', 'No, please wait.', 'No, hold on.']], [DELETE, ['No, wait.']], [TRẢ, ['Không, khoan.', 'Không, từ từ.', 'Không, khoan đã.', 'Không, đợi chút.']]]))('"%s" to "%s" is to wait: nothing goes, nothing is asked, and it stays open', async (heard, spoken, options, _, takes) => {
   isStrict = true
   const id = await reads(spoken, options); does = (turn) => takes(turn, id, options[1]!)
   expect(await say(heard)).not.toMatch(/(?:Pay|Delete|Trả)[^?]*\?/)
@@ -144,4 +144,10 @@ it.each(['No, wait.', 'No, wait a minute.', 'No, let me think.'])('nor where the
   const id = await reads(...LEAVE); picks = 1
   expect(await say(heard)).not.toMatch(/Pay[^?]*\?/)
   expect([went(), decisions.get(id)!.how]).toEqual([[], undefined])
+})
+it.each(each([[PAY_, ['No, send it to Harbor.', 'No, give it to Harbor.']], [GỬI, ['Không, gửi cho Harbor thôi.', 'Không, đưa cho Harbor.']]]))('"%s" to "%s": the other half is not dropped, they are asked about that one', async (heard, spoken, options, _, takes) => {
+  reader.add('Harbor')
+  const id = await reads(spoken, options); does = (turn) => takes(turn, id, options[1]!)
+  expect(await say(heard)).toMatch(/Harbor[^?]*\?$/)
+  expect(devices.sends.filter(({ agentId }) => reader.agents().find((one) => one.id === agentId)?.name === 'Harbor')).toEqual([])
 })

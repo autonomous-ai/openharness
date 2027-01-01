@@ -341,15 +341,15 @@ it.each(['Yes, and tell Shop to wait.', 'Tell Shop to wait, and yes.', 'Yes. Tel
 
 describe('what they say to what was read back', () => {
   it.each([
-    ['Tell Docs to send the report to the customers.', 'Yes, but ask Site to approve it first.', 'Yes.', /Site.*approve it first\?$/i, /approve it first/i],
-    ['Nhắn Docs gửi báo cáo cho khách hàng.', 'Ừ, nhưng nhờ Site duyệt trước.', 'Ừ.', /Site.*duyệt trước.*\?$/i, /duyệt trước/i],
-  ])('asks about the prerequisite before doing anything in "%s"', async (order, change, yes, question, action) => {
+    ['Tell Docs to send the report to the customers.', 'Yes, but ask Site to approve it first.', 'Yes.', /approve it first/i],
+    ['Nhắn Docs gửi báo cáo cho khách hàng.', 'Ừ, nhưng bảo Site duyệt trước.', 'Ừ.', /duyệt trước/i],
+  ])('has the prerequisite told alone, and asks once more, in "%s"', async (order, change, yes, action) => {
     expect(await say(order)).toMatch(/Docs.*\?$/)
-    expect(await say(change)).toMatch(question)
-    expect(sent()).toEqual([])
-    await say(yes)
-    expect(devices.sends.map(one => one.agentId)).toEqual([site.id])
+    expect(await say(change)).toMatch(/Site.*Docs.*\?$/)
+    expect(devices.sends.map((one) => one.agentId)).toEqual([site.id])
     expect(sent()[0]).toMatch(action)
+    await say(yes)
+    expect(devices.sends.map((one) => one.agentId)).toEqual([site.id, docs.id])
   })
   const VIDEOS: Partial<Decision> = { kind: 'idea', message: 0, options: ['Yes, do it', 'No, leave it'], order: 'Delete the old videos.' }
   const GUIDE = 'Should I ask Docs to publish the guide'

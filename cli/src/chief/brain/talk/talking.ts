@@ -111,7 +111,8 @@ export interface Answering extends Turn {
   /** Code has all of the answer to it. */
   codes?: { text: string; stands?: Stands }
   /** Asked right behind the answer, of orders that did not go: until it is said, nobody was asked. [stands]: what a yes to it is to, where it had been read back before. */
-  also?: { text: string; again: Again[]; stands?: Stands }
+  /** [besides]: what they had said beside it and an order for another, and what is asked with that in it: it goes with what went to neither. */
+  also?: { text: string; again: Again[]; stands?: Stands; besides?: { said: string[]; isOver: boolean; before: string; to: string; with: (limit: string) => { text: string; stands: Stands } } }
   /** What was before them, and is once they are through (`lapsed`). */
   lapses?: State['lapsed']
   id: string

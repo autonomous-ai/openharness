@@ -187,7 +187,7 @@ describe('a yes is to what Chief said last', () => {
     await offers(); silent = true; await say(heard); silent = false; await say('Yes.')
     expect(went()).toEqual([expect.stringMatching(/^Oven: Bake two trays of rolls/)])
   })
-  it.each(['Tell Mill to cut the paper.', 'Yes, but tell Mill.', 'Yes, and tell Mill to cut the paper.', 'Ừ, nhờ Mill làm.', 'Mill, cut the paper.'])('"%s", and the tool of the model names Oven: nothing goes to it', async (heard) => {
+  it.each(['Tell Mill to cut the paper.', 'Yes, but tell Mill.', 'Ừ, nhờ Mill làm.', 'Mill, cut the paper.'])('"%s", and the tool of the model names Oven: nothing goes to it', async (heard) => {
     model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: 'Cut the paper.', words: talk.turn()!.heard }); await say(heard)
     expect(went().filter((one) => one.startsWith('Oven'))).toEqual([])
     await offers(); model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: 'Bake two trays of rolls.', words: talk.turn()!.heard }); await say(heard)
