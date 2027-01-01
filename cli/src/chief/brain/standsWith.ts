@@ -4,7 +4,7 @@
  */
 import type { Decision } from '../types.js'
 import { content, doubts, isOrder, isQuestion, isYesOrNo, plain, shares, within, type Tongue } from './heard.js'
-import { ofTheRest, wantsAll } from './narrows.js'
+import { ofTheRest, waitsForLook, wantsAll, whoLooked } from './narrows.js'
 import { figures } from './when.js'
 import { asksThemAgain, saysStillOpen, sentences } from './speech.js'
 import { namesNoPart } from './someStay.js'
@@ -120,6 +120,9 @@ const behindAct = (one: string, of: string): string => { const act = /^(.+?),? (
 export function standsWith(d: Asked, since: ReadonlyArray<{ heard: string; said: string; isAside?: boolean; /** What Chief said to it that stays (keptBy). */ kept?: string; /** Another one is to look first: the question is as open as before. */ isOpen?: boolean }>, tongue: Tongue, isAll = false, limits: (words: string) => boolean = () => false): string | undefined {
   const of = ofIt(d), words: string[] = []
   for (const { heard, said, isAside, isOpen, kept } of since) {
+    // Who was to look at it first has: nothing of that stays. "Garden has seen them all." left it in what Attic got (2027-01-01).
+    const looked = whoLooked(heard)
+    if (looked !== undefined && words.some((had) => waitsForLook(had, looked))) { words.splice(0, words.length, ...words.filter((had) => !waitsForLook(had, looked))); continue }
     const one = behindAct(behindAnswer(heard).trim().replace(/[\s.!?…]+$/u, ''), of), stays = staysOf(heard, of), isBare = sentences(one).every((it) => isBareNot(it, of)), isMany = isOnNumber(plain(one), `${d.question} ${d.spoken}`), isWanted = isAll && !isAside && !namesNone(one) && !isBare && !isMany
     // "Not all of them." and "Just the ski trip." name a part too.
     const isUnmet = isOpen === true || saysStillOpen(said), isBack = takesBack(heard, words), isPart = !isBack && !isAside && (limits(one) || (REMOVES.test(plain(of)) && (namesNoPart(one, of) || notThose(one, of) || limitsIt(one.replace(/^just (?=(?:the|those|these|my|our) )/iu, 'only ')))))

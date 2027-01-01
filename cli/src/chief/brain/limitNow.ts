@@ -2,8 +2,8 @@
  * What was read back to them with a limit of theirs, and the one they have now: "No, June." to "delete them, but only the ones from May?" takes the place of May. It had been
  * put behind it ("only the ones from May, only the ones from June"), or the whole was read back as if they had never said any of it (2027-01-01). It is always read back again.
  */
-import { isQuestion, plain, saysWhen } from './heard.js'
-import { behindIts, isPart, narrows, PARTS, wantsAll } from './narrows.js'
+import { content, isQuestion, plain, saysWhen } from './heard.js'
+import { behindIts, isPart, narrows, PARTS, waitsForLook, wantsAll, whoLooked } from './narrows.js'
 
 const L = '(?<![\\p{L}\\p{N}])', R = '(?![\\p{L}\\p{N}])'
 const MONTH = new RegExp(`${L}(?:january|february|march|april|may|june|july|august|september|october|november|december|tháng (?:giêng|chạp|mười một|mười hai|\\p{L}+|\\d+))${R}`, 'giu')
@@ -81,6 +81,11 @@ function swapped(part: string, own: string, isMore = false): string | undefined 
 export function limitNow(was: string, heard: string, of: string, isBack = false): string | undefined {
   const all_ = behindIts(heard, of).trim().replace(/[\s.!…,;]+$/u, '').replace(/,? please$/iu, ''), isAsked = POLITE.test(all_), all = isAsked ? all_.replace(POLITE, '').replace(/[\s?]+$/u, '') : all_, stays = STAYS.exec(all.replace(LEAD, ''))?.[1], isMore = !stays && ADDS.test(plain(all)) && !/^(?:and|và) (?:only|just|chỉ) /iu.test(all), own = stays ? `keep ${stays}` : (isMore ? all.replace(ADDED, '') : all).replace(LEAD, '').replace(KEEPS, '').replace(NOT_WANTED, "don't ").replace(/^(?:maybe |perhaps |(?:please )?(?:tell|ask) (?:it|them|him|her|\p{Lu}\p{L}+) (?:to )?)+(?=\S)/iu, '').replace(/^(?:Only|Just|The|No|Keep|Leave|Skip|Spare|Save|Apart|Besides|Anything|Not|Except|Without|Don['’]?t|Do not|All|Everything|On|In|From|To|For|Tomorrow|Chỉ|Giữ|Chừa|Trừ|Đừng|Tất cả|Hết|Mấy|Những|Các|Riêng)(?!\p{L})/u, (one) => one.toLowerCase()), isVi = /^(?:có|ừ)(?!\p{L})/iu.test(was) || /(?:^| )(?:chỉ|nhưng)(?= )/iu.test(was)
   const old = was.replace(/[\s.!…]+$/u, ''), at = old.search(/[.!…]?, /u), head = at < 0 ? old : old.slice(0, at), rest = at < 0 ? '' : old.slice(at).replace(/^[.!…]?, /u, '')
+  // "Garden has seen them all.", to "and say: Garden has to see them first?": that is over, and the rest stands.
+  const looked = isBack ? whoLooked(heard) : undefined, its_ = looked === undefined || !rest ? [] : rest.split(/, /u), has = its_.filter((part) => !waitsForLook(part, looked!))
+  if (has.length < its_.length) return [head, ...has].join(', ')
+  // "Delete all of them.", to "delete them, and say: Garden has to see them first?": nothing of what stood beside it is left.
+  if (isBack && rest && !/^(?:yes|có|ừ)$/iu.test(head) && !/^(?:keep|leave|save|hold|giữ|để) /iu.test(own) && wantsAll(heard) && content(own).every((word) => content(`${of} all`).includes(word))) return head
   // "On Friday, after lunch" is all one, and theirs: nothing of it is a limit to the rest.
   if (rest && saysWhen(head)) return undefined
   // "Mấy tấm mờ thôi." asks nothing: "mấy" is also how many.

@@ -53,12 +53,52 @@ describe('another one is to look first', () => {
     for (const one of all.filter((one) => one !== undefined)) back = await say(one)
     expect(back).toMatch(/Attic.*delete the 9 old photo folders.*Garden has to see them first/); expect(got().filter(([to]) => to === attic.id)).toEqual([])
   })
+  // Garden had looked, and its word still went along with the delete (2027-01-01).
+  it.each(['Garden has seen them all.', 'Garden is done with them.', 'Garden has checked them.', 'Garden looked at them already.', 'Delete all of them.'])('and it is over with "%s"', async (over) => {
+    await asks(ASKS, ['Delete them', 'Leave them']); for (const one of ['Garden has to see all of them first.', ...(over === 'Garden has checked them.' ? ['Yes.'] : []), ...(over.startsWith('Garden has') ? [] : ['Delete them.']), over]) await say(one)
+    const back = /^Delete|done|already/u.test(over) ? devices.clips.at(-1)!.text : await say('Delete them.')
+    expect(back).toMatch(/Attic.*delete (?:the 9 old photo folders|them|all of them)\?$/); expect(got().filter(([to]) => to === attic.id)).toEqual([])
+  })
+  it.each([['Garden needs to see them first.', 'Garden has seen them all.'], ['Garden must see them first.', 'Garden has seen them all, so delete them.'], ['Let Garden see them first.', 'Garden checked them, go ahead.'], ['Garden should look at them first.', 'Garden has been through them.'], ['I have to look at them first.', 'I looked at all of them.']])('however they had said it: "%s", "%s"', async (first, over) => {
+    await asks(ASKS, ['Delete them', 'Leave them']); for (const one of [first, 'Delete them.', over]) await say(one)
+    const back = devices.clips.at(-1)!.text
+    if (!/\?$/u.test(back)) await say('Delete them.')
+    expect(devices.clips.at(-1)!.text).toMatch(/Attic.*delete (?:the 9 old photo folders|them)\?$/); await say('Yes.')
+    expect(got().filter(([to]) => to === attic.id)).toEqual([[attic.id, 'Delete them']])
+  })
+  // Who had looked had taken all with them that they need (2027-01-02).
+  it.each([['I need two of those.', 'I looked at them already.', /two of those/], ['Mom needs the wedding ones.', 'Mom looked at them already.', /wedding/], ['I have to keep two of those.', 'I have checked them all.', /keep two/], ['Garden still needs two of them.', 'Garden is done with them.', /needs two/]])('but what one needs stays, whoever has looked: "%s", "%s"', async (needs, over, is) => {
+    await asks(ASKS, ['Delete them', 'Leave them']); for (const one of [needs, 'Delete them.', over]) await say(one)
+    expect(await say('Delete them.')).toMatch(is); await say('Yes.')
+    expect(got().filter(([to]) => to === attic.id)).toEqual([[attic.id, expect.stringMatching(is)]])
+  })
+  it.each([['Mẹ cần ảnh cưới.', 'Mẹ xem hết rồi.', /ảnh cưới/], ['Anh cần hai cái.', 'Anh xem rồi.', /hai cái/]])('and so in Vietnamese: "%s", "%s"', async (needs, over, is) => {
+    await asks(XOA, ['Xoá đi', 'Giữ lại']); for (const one of [needs, 'Xoá đi.', over]) await say(one)
+    expect(await say('Xoá đi.')).toMatch(is)
+  })
+  it('and what else they need of them stays', async () => {
+    await asks(ASKS, ['Delete them', 'Leave them']); for (const one of ['Garden has to see all of them first.', 'I need two of those.', 'Delete them.', 'Garden has seen them all.']) await say(one)
+    const back = await say('Delete them.'); expect(back).toMatch(/two of those/); expect(back).not.toMatch(/Garden/); expect(got().filter(([to]) => to === attic.id)).toEqual([])
+  })
+  it.each([[['Delete only the ones from May.'], /only the ones from May/], [['Delete only the ones from May.', 'No, June.'], /June/i], [['I need two of those.', 'Delete them.', 'No, only the ones from June.'], /two of those.*June/]] as Array<[string[], RegExp]>)('"Delete them." right behind what was read back is no word for all nine: %s', async (all, is) => {
+    await asks(ASKS, ['Delete them', 'Leave them']); for (const one of all) await say(one)
+    expect(await say('Delete them.')).toMatch(is); expect(devices.sends).toEqual([]); await say('Yes.')
+    expect(got()).toEqual([[attic.id, expect.stringMatching(is)]])
+  })
   // The others are not all of them: all nine had been read back, and the yes was to that (2027-01-01).
   it.each(['Anh cần hai cái cho cuốn lịch.', 'Mẹ còn cần ảnh cưới.'].flatMap((needs) => ['Xóa cả mấy cái còn lại.', 'Xóa hết mấy cái còn lại.', 'Xóa hết mấy cái kia đi.', 'Còn lại xóa hết.', 'Xoá hết đống còn lại.'].map((order) => [needs, order])))('"%s", and then "%s": what they need is in the read-back', async (needs, order) => {
     await asks(XOA, ['Xoá đi', 'Giữ lại']); await say(needs); const back = await say(order)
     expect(back).toMatch(/hai cái|cuốn lịch|ảnh cưới|còn lại|kia/u); expect(got()).toEqual([])
     for (const one of ['Ừ.', 'Ừ.']) await say(one)
     for (const [, text] of got()) expect(text).toMatch(/hai cái|cuốn lịch|ảnh cưới|còn lại|kia/u)
+  })
+  it.each(['Garden xem hết rồi.', 'Garden kiểm tra xong rồi.'])('in Vietnamese too: "%s"', async (over) => {
+    await asks(XOA, ['Xoá đi', 'Giữ lại']); for (const one of ['Garden phải xem trước đã.', 'Xoá đi.', over]) await say(one)
+    const back = devices.clips.at(-1)!.text; expect(back).toMatch(/Attic.*9/u); expect(back).not.toMatch(/Garden/)
+  })
+  it.each(["Garden hasn't seen them all.", 'Garden has gone.', 'Has Garden seen them all?', 'Garden has seen two of them.', 'Site has seen them all.'])('but not with "%s"', async (more) => {
+    await asks(ASKS, ['Delete them', 'Leave them']); for (const one of ['Garden has to see all of them first.', 'Yes.', more]) await say(one)
+    expect(await say('Delete them.')).toMatch(/Garden has to see all of them first/)
   })
   // With the folders named as all of them, or behind a no, it was in neither the read-back nor what Attic got (2027-01-01).
   it.each([
@@ -107,6 +147,18 @@ describe('another one is to look first', () => {
   })
   it('"Yes, but Garden has to see them first." has Garden look too', async () => {
     await asks(ASKS, ['Delete them', 'Leave them']); expect(await say('Yes, but Garden has to see them first.')).toBe('Should I ask Garden to look at the 9 old photo folders first?'); expect(devices.sends).toEqual([])
+  })
+  it.each(['When I have checked them all.', 'I have checked them all, so delete them.', 'I am done with them, delete them.', 'Mom is done with them, delete them.'])('"%s" loses nothing of what they need', async (words) => {
+    await asks(ASKS, ['Delete them', 'Leave them']); await say('I need two of those.'); await say('Delete them.'); await say(words); await say('Yes.'); await say('Yes.')
+    expect(got().filter(([to]) => to === attic.id).map(([, text]) => text).join('|')).toMatch(/^(?:[^|]*I need two of those[^|]*)?$/)
+  })
+  it('nor "Anh xem hết rồi, xoá đi."', async () => {
+    await asks(XOA, ['Xoá đi', 'Giữ lại']); await say('Anh cần hai cái.'); await say('Xoá đi.'); await say('Anh xem hết rồi, xoá đi.'); await say('Ừ.'); await say('Ừ.')
+    expect(got().filter(([to]) => to === attic.id).map(([, text]) => text).join('|')).toMatch(/^(?:[^|]*anh cần hai cái[^|]*)?$/i)
+  })
+  it('nor "Mẹ xem hết rồi, xoá đi."', async () => {
+    await asks(XOA, ['Xoá đi', 'Giữ lại']); await say('Mẹ cần ảnh cưới.'); await say('Xoá đi.'); await say('Mẹ xem hết rồi, xoá đi.'); await say('Ừ.'); await say('Ừ.')
+    expect(got().filter(([to]) => to === attic.id).map(([, text]) => text).join('|')).toMatch(/^(?:[^|]*mẹ cần ảnh cưới[^|]*)?$/i)
   })
   it('nor in Vietnamese', async () => {
     await asks(XOA, ['Xoá đi', 'Giữ lại']); await say('Garden phải xem trước đã.'); await say('Xoá đi.'); await say('Ừ.'); expect(got().filter(([to]) => to === garden.id)).toEqual([])

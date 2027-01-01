@@ -87,10 +87,24 @@ export function narrows(words: string, of: string, isBack_ = false): boolean {
   if (FOR.test(said) && /(?: only| thôi)$/u.test(said)) return true
   return isBack && isNo(head) && instead !== '' && instead.split(' ').length < 5 && !NO_MORE.test(instead)
 }
+/** "Garden has seen them all.", "Garden is done with them, so delete them.", "Garden xem hết rồi.": who looked, and that it is over. "Garden has seen two of them.", "Garden has gone." and "Garden hasn't seen them." are not. */
+const OF_ALL = '(?:(?:at|over|through|it|them|those|these|that|all|of|the|everything|now|already|folders?|photos?|old|nine|\\d+|with) ?)*'
+const WHO = '((?!(?:when|if|once|after|until|till|unless|before|as|while|whether|maybe|perhaps|khi|nếu|sau|đợi|chờ|lúc|bao) )\\p{L}+(?: \\p{L}+)??)', SO_GO = '(?:(?:(?:so|and|then|now|please|just|you can|we can|go ahead and) )*(?:go ahead|do it|(?:delete|remove|clear|erase|trash|pay|publish|send|post) (?:it|them|those|these)(?: all)?)(?: (?:now|please|then))*)?'
+const HAS_LOOKED = new RegExp(`^(?:(?:yes|no|ok|okay|oh|well|and|but|so) )*${WHO} (?:(?:(?:has|have|s|ve) )?(?:(?:now|already|just|finally) )*(?:seen|saw|checked|reviewed|approved|looked|finished|(?:been|gone|went) (?:over|through))|(?:is|am|are|s|m|re) (?:(?:now|already|all) )*(?:done|finished|through))(?= |$) ?${OF_ALL}${SO_GO}$`
+  + `|^(?:(?:ừ|ờ|vâng|à|thì) )*${WHO} (?:đã )?(?:xem|coi|kiểm tra|duyệt|đọc) (?:(?:hết|xong|qua|tất|cả|nó|chúng|cái|các|mấy|những|đó|này|thư|mục|ảnh|chín|\\d+) )*rồi(?: (?:nên |thì )?(?:xóa|xoá|gỡ|dọn|trả|đăng|gửi) (?:đi|hết|luôn))?$`, 'u')
+/** Who has looked, as they said it. */
+export const whoLooked = (heard: string): string | undefined => { const at = heard.includes('?') ? null : HAS_LOOKED.exec(plain(heard)); return at?.[1] ?? at?.[2] }
+/** Nothing but that [who] is to look first: "Garden needs to see them first.", "Let Garden look at all of them." What [who] needs of them, or has to do with them, stays: "I need two of those." had gone with "I looked at them already." */
+export const waitsForLook = (part: string, who: string): boolean => {
+  const said = plain(part).replace(/^(?:(?:but|and|nhưng|mà|let|để) )+/u, '')
+  return said.startsWith(`${who} `) && /^(?:(?:still|first|has|have|had better|must|needs?|should|ought|wants?|is|will|to|phải|cần|nên|muốn|còn|sẽ) )*(?:see|look|check|review|approve|read|go (?:over|through)|xem|coi|kiểm tra|duyệt|đọc)(?: (?:at|over|through|it|them|those|these|that|all|of|the|everything|folders?|photos?|old|nine|\d+|first|before that|hết|qua|lại|trước|đã|nó|chúng|cái|các|mấy|những|đó|này|thư|mục|ảnh|cũ|chín))*$/u.test(said.slice(who.length + 1))
+}
+/** "Site has seen them all.", "Garden hasn't seen them all.": told of somebody, and no word that all of it goes. */
+const TELLS_OF_ONE = /^(?!(?:i|we|you|it|that|this|they|these|those) )(?:\p{L}+ ){1,2}(?:has|hasn t|have|haven t|had|hadn t|is|isn t|did|didn t|saw|s) /u
 /** "Xóa hết mấy cái còn lại.", "Delete all the others.": that is what is left beside what they need, and no word for the whole. It had taken that back, and all nine were gone (2027-01-01). */
 export const ofTheRest = (heard: string): boolean => /(?:^| )(?:còn lại|kia|the rest|(?:the|those|these) other(?:s| ones| \p{L}+)?|remaining)(?= |$)/u.test(plain(heard))
 /** "Delete all of them.": whatever they had said of some of them before is over. */
 export const wantsAll = (heard: string): boolean => {
   const said = plain(heard)
-  return !isQuestion(heard) && !ofTheRest(heard) && !SPARES.test(said) && !CHAT.test(said) && !/(?:^| )(?:not|don t|never|forget|đừng|không)(?= )/u.test(said) && (/(?:^| )(?:all of (?:them|it|those|these)|them all|it all|all (?:the )?\d+|(?:tất cả|hết)(?= (?:đi|luôn|nha|nhé)|$))(?= |$)/u.test(said) || /^(?:(?:yes|no|just|please|delete|remove|clear|pay|publish|send|take|do|xo[áa]|xóa) )*(?:all|everything)(?: (?:please|then|now))?$/u.test(said))
+  return !isQuestion(heard) && !TELLS_OF_ONE.test(said) && !(whoLooked(heard) !== undefined && !/(?:them|it|those|these) all$| (?:hết|tất cả)(?: đi| luôn)?$/u.test(said)) && !ofTheRest(heard) && !SPARES.test(said) && !CHAT.test(said) && !/(?:^| )(?:not|don t|never|forget|đừng|không)(?= )/u.test(said) && (/(?:^| )(?:all of (?:them|it|those|these)|them all|it all|all (?:the )?\d+|(?:tất cả|hết)(?= (?:đi|luôn|nha|nhé)|$))(?= |$)/u.test(said) || /^(?:(?:yes|no|just|please|delete|remove|clear|pay|publish|send|take|do|xo[áa]|xóa) )*(?:all|everything)(?: (?:please|then|now))?$/u.test(said))
 }
