@@ -262,6 +262,9 @@ export function insteadOf(d: Pick<Decision, 'question' | 'spoken' | 'options' | 
   // "Sửa lỗi chữ nhé?", "Sửa đi": the question begins with that very act.
   const asks = inside(its.at(-1) ?? '').replace(ENDS_VI, ''), isIts = plain(asks).split(' ')[0] === plain(does).split(' ')[0]
   if (!told && !isAll && (IT.test(does) || onlyDoes(does))) return order(actOf(d) ?? (isIts ? asks : does))
+  // "Put a frame around the cover photo?", "Put a frame": where the question says more of that very act, it is the question that says it. Nobody else could tell which photo (2027-01-01).
+  const act = actOf(d) ?? (isIts && !/ (?:or|hay|hoặc) /iu.test(asks) ? asks : undefined)
+  if (!pays && act !== undefined && plain(act).startsWith(`${plain(does)} `)) return order(act)
   if (!told) return order(goes)
   // To the other one "I" is the person.
   return `${/(?<!\p{L})(?:I|my|mine|we|our|em|mình|tôi|tụi em)(?!\p{L})/iu.test(told) ? `${who} ${tongue === 'vi' ? 'nói' : 'says'}: ` : ''}${told} ${order(goes)}`

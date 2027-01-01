@@ -5,7 +5,7 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
-import { afterYes, isLedByAnswer } from './heard.js'
+import { afterYes, isLedByAnswer, tongueOf } from './heard.js'
 import { openNotes } from './notes.js'
 import { behindAnswer } from './second.js'
 import type { Calls } from './session.js'
@@ -634,13 +634,35 @@ describe('a no and an order for another in one breath: the no is the answer, and
   // What can be taken back goes to that one at once, with the thing in it: to ask first is for what cannot.
   it.each([
     ...['Let Docs take care of it.', 'Let Docs handle it.', 'Yes, let Docs do it.', 'Docs should fix it.', 'I want Docs to do it.'].map((words) => [words, 'Fix the typo in the intro?', ['Fix it', 'Leave it'], 'Fix the typo in the intro.'] as const),
+    ...['Let Docs do it.'].map((words) => [words, 'Put a frame around the cover photo?', ['Put a frame', 'Leave it'], 'Put a frame around the cover photo.'] as const),
+    ...['Để Docs lo.'].map((words) => [words, 'Lồng khung quanh ảnh bìa nhé?', ['Lồng khung', 'Để nguyên'], 'Lồng khung quanh ảnh bìa.'] as const),
     ...['Let Docs do it.'].map((words) => [words, 'Shall I make the header darker?', ['Make the header darker', 'Leave it'], 'Make the header darker.'] as const),
     ...['Để Docs lo.', 'Ừ, để Docs làm đi.', 'Nhờ Docs làm nhé.'].map((words) => [words, 'Sửa lỗi chữ ở phần mở đầu nhé?', ['Sửa đi', 'Để nguyên'], 'Sửa lỗi chữ ở phần mở đầu.'] as const),
   ].flatMap((row) => ['no', 'else', 'nobody'].map((how) => [...row, how] as const)))('an everyday act by another goes at once: "%s" %s %s %s, read as %s', async (words, question, options, act, how) => {
     const id = decisions.open().length; await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); const d = decisions.open()[id]!
     takes = how === 'no' ? 1 : undefined; sure = 0.95; ways = how === 'else' ? { own: 0, else: 0.95 } : undefined
     const heard = [await say(words)]
-    expect([heard, went(), decisions.get(d.id)!.how]).toEqual([heard, [`Docs: ${act}`], 'moved_on']); expect(heard[0]).toMatch(/Docs/)
+    // The one that asked had been told nothing, and may have waited for ever (2027-01-01).
+    expect([heard, went(), decisions.open().includes(d)]).toEqual([heard, [`Docs: ${act}`, tongueOf(question) === 'vi' ? 'Shop: Docs lo việc này.' : 'Shop: Docs takes care of it.'], false])
+    expect(devices.sends[1]!.text).not.toMatch(/aloud/); expect(heard[0]).toMatch(/Docs[^.]*Shop[^.]*\.$/)
+  })
+  it('"tell them to hurry", said next, is for the one that does it', async () => {
+    await reads(asks(shop, 'Fix the typo in the intro?', ['Fix it', 'Leave it'], { yes: 0, no: 1 })); takes = undefined; sure = 0.95; await say('Let Docs do it.'); devices.sends.length = 0
+    model = acts(async (turn) => { await delivery.tell(turn, { agents: ['Docs'], message: 'Hurry up.', words: turn.heard }) })
+    const heard = [await say('Tell them to hurry.')]; expect([heard, went()]).toEqual([heard, ['Docs: Hurry up.']])
+  })
+  it('where the one that asked cannot be told, its question is over, and nobody says that it knows', async () => {
+    await reads(asks(shop, 'Fix the typo in the intro?', ['Fix it', 'Leave it'], { yes: 0, no: 1 })); const d = decisions.open()[0]!; takes = undefined; sure = 0.95
+    devices.taking = async ({ agentId }) => (agentId === shop.id ? { ok: false, why: 'it is gone' } as never : { ok: true })
+    const heard = [await say('Let Docs do it.')]; expect([heard, went().filter((one) => one.startsWith('Docs')), decisions.open().includes(d)]).toEqual([heard, ['Docs: Fix the typo in the intro.'], false]); expect(heard[0]).toMatch(/Docs/); expect(heard[0]).not.toMatch(/Shop/)
+  })
+  // What cannot be taken back is another's only with the yes, and not before is the one that asked told so.
+  it.each([['Let Docs delete them.', 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Yes.', 'No.', 'Docs takes care of it.'], ['Để Docs xóa đi.', 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại'], 'Ừ.', 'Không.', 'Docs lo việc này.']] as const)('a grave one: "%s" %s %s %s', async (words, question, options, yes, no, line) => {
+    isWeighty = true; await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); takes = undefined; sure = 0.95
+    const heard = [await say(words)]; expect([heard, went()]).toEqual([heard, []])
+    takes = 0; heard.push(await say(yes)); expect([heard, went().map((one) => one.slice(0, 5)), went()[1]]).toEqual([heard, ['Docs:', 'Shop:'], `Shop: ${line}`]); expect(heard[1]).toMatch(/Docs[^.]*Shop[^.]*\.$/)
+    devices.sends.length = 0; await reads(asks(shop, question.replace('9', '7'), [...options], { yes: 0, no: 1 })); takes = undefined
+    heard.push(await say(words)); takes = 1; heard.push(await say(no)); expect([heard, went().filter((one) => /Docs lo|Docs takes/.test(one) || one.startsWith('Docs'))]).toEqual([heard, []])
   })
   // A name with a yes or a no alone may be heard wrong, and behind a no nothing is sure: "no Docs" had sent it to Docs (2027-01-01). To open a thing to others is no everyday act.
   it.each([
@@ -667,7 +689,7 @@ describe('a no and an order for another in one breath: the no is the answer, and
     const heard = [await say(words)]
     expect([heard, went()]).toEqual([heard, []]); expect(heard[0]!.toLowerCase()).toContain(`docs ${/ó/.test(question) ? '' : 'to '}${lower}`)
     isWeighty = true; model = undefined; takes = 0; ways = undefined; heard.push(await say(yes)); heard.push(await say(yes))
-    expect([heard, went()]).toEqual([heard, [`Docs: ${act}`]])
+    expect([heard, went()]).toEqual([heard, [`Docs: ${act}`, /ó/.test(question) ? 'Shop: Docs lo việc này.' : 'Shop: Docs takes care of it.']])
   })
   // Behind the read-back as well: "Not now. Docs, draw the map." got "Nothing sent.", and nobody heard of the order.
   it.each([

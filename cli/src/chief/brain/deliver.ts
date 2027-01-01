@@ -358,6 +358,8 @@ export interface Delivery {
   change(turn: Turn, decision: string, more: { option?: number; words?: string }): Promise<Delivered>
   /** They let go of what they were asked: its agent has one line that it is not needed. */
   letGo(turn: Turn, decision: string): Promise<Delivered>
+  /** [agent] does what was asked of them: the one that asked has one plain line of that, and waits no more. */
+  handedTo(turn: Turn, decision: string, agent: string): Promise<Delivered>
   /** What the model says they chose, held to what they said. */
   decide(turn: Turn | undefined, input: { decision: string; option?: string | number; words: string; reason?: string; /** The model's own doubt that it heard them right. */ clear?: boolean }): Promise<Delivered>
   /** Asks now what [tell] asks of an order before it goes: whether it can be taken back, and what the agent has to know of the rest. They may still be speaking, so nothing goes by it. It
@@ -1176,6 +1178,13 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       }
       return give(turn, d, off ?? null, { first: off !== undefined && await onScreen(d) !== undefined ? d.options[off]! : saysDone(turn.heard) ? (isVi ? 'Việc này giải quyết xong rồi.' : 'This is settled already.') : isVi ? 'Việc này không cần nữa.' : 'This is not needed any more.', heard: turn.heard, words: turn.heard, isOver: true })
     },
+    async handedTo(turn, decision, agent) {
+      const d = decisions.get(decision), name = reader.agent(agent)?.name ?? ''
+      if (turn.signal.aborted || !d || !isOpen(d) || !name) return no('It is not open any more. Nothing was sent.')
+      const line = tongueOf(d.spoken) === 'vi' ? `${name} lo việc này.` : `${name} takes care of it.`
+      // Their words were weighed as the other one got its order: nobody is asked whether this one needs it still.
+      return give(turn, d, null, { first: line, heard: line, words: line, isOver: true, same: [] })
+    },
     async decide(turn, input) {
       const all_ = theirs(turn, input.words)
       if (!all_.ok) return all_
@@ -1791,5 +1800,5 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     if (!given.ok && turn) { turn.isRefused = true; turn.refusals = (turn.refusals ?? 0) + 1 }
     return given
   }
-  return { lasts, again, takeBack, remind, ask, settled: delivery.settled, speaksOfTelling: delivery.speaksOfTelling, ahead: delivery.ahead, aheadOf: delivery.aheadOf, whole: delivery.whole, choose: delivery.choose, handOver: delivery.handOver, entrust: delivery.entrust, letGo: delivery.letGo, change: delivery.change, decide: (turn, input) => marked(turn, () => delivery.decide(turn && heeding(turn), input)), tell: (turn, input) => marked(turn, () => delivery.tell(turn && heeding(turn), input)) }
+  return { lasts, again, takeBack, remind, ask, settled: delivery.settled, speaksOfTelling: delivery.speaksOfTelling, ahead: delivery.ahead, aheadOf: delivery.aheadOf, whole: delivery.whole, choose: delivery.choose, handOver: delivery.handOver, entrust: delivery.entrust, letGo: delivery.letGo, handedTo: delivery.handedTo, change: delivery.change, decide: (turn, input) => marked(turn, () => delivery.decide(turn && heeding(turn), input)), tell: (turn, input) => marked(turn, () => delivery.tell(turn && heeding(turn), input)) }
 }

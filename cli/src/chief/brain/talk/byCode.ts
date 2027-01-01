@@ -1277,9 +1277,15 @@ export function openByCode(talk: Talking): ByCode {
     turn.code.push(points === 'last' ? 'they point at what Chief said last: the model is told that, and of no other question' : `they point at ${points.map((one) => `"${asked!.options[one]}"`).join(' and ')}, of which Chief has just spoken: they hear of that, and nothing is chosen`)
     return false
   }
-  /** What another agent has got instead of the one that asked: that question is over. */
-  const closeInstead = (turn: Answering, offer: Stands['offer']): void => {
-    if (offer?.instead && !talk.decisions.get(offer.instead)?.also?.length && turn.sent.some(({ agent, ok, unknown }) => agent === offer.agent && ok && !unknown)) talk.decisions.close(offer.instead, 'moved_on', {}, 'they had another agent do it')
+  /** What another agent has got instead of the one that asked: that question is over, and the one that asked is told who does it. What more than one had asked stays for the others. */
+  const closeInstead = async (turn: Answering, offer: Stands['offer']): Promise<void> => {
+    const d = offer?.instead ? talk.decisions.get(offer.instead) : undefined
+    if (!offer || !d || !isOpen(d) || d.also?.length || !turn.sent.some(({ agent, ok, unknown }) => agent === offer.agent && ok && !unknown)) return
+    const had = new Set(turn.sent), told = await talk.delivery.handedTo(turn, d.id, offer.agent), its = turn.sent.filter((one) => !had.has(one))
+    // It is no order of theirs: "that one", said next, is the one that does it.
+    turn.sent = turn.sent.filter((one) => had.has(one))
+    if (told.ok && its.some(({ ok, unknown }) => ok && !unknown)) turn.knows = d.agent
+    else talk.decisions.close(d.id, 'moved_on', {}, 'they had another agent do it')
   }
   /** Only the name of another, to what was offered for [isFor]. Where it was to settle what another had asked, that one is meant or nobody: its question would stay open beside a new order. */
   const thatOne = ({ heard, whole, stands: { offer } }: Answering, isFor: readonly string[]): ReturnType<typeof onlyOther> => {
@@ -1502,7 +1508,7 @@ export function openByCode(talk: Talking): ByCode {
         if (givesPlainly(turn.whole ?? heard, talk.reader.agents()) && !isGraveVerb(order) && lastingOf(words) === undefined && lastingIn(asked!, asked!.yes, talk.namesIn(heard)) === undefined && await talk.delivery.whole(turn, { agents: [other], words }) === undefined) {
           const given = turn.signal.aborted ? undefined : await talk.delivery.tell(turn, { agents: [other], isById: true, message: words, words: heard, isSure: true })
           if (turn.asking) { await turn.asking; return true }
-          if (given?.ok) { closeInstead(turn, { agent: other, words, instead: asked!.id }); return sentThen(turn, 'they want it done by another one than the one that asks: it goes to that one', turn.rest || undefined, did) }
+          if (given?.ok) { await closeInstead(turn, { agent: other, words, instead: asked!.id }); return sentThen(turn, 'they want it done by another one than the one that asks: it goes to that one', turn.rest || undefined, did) }
         }
         return did('they want it done by another one than the one that asks: that is read back for the one they named', () => talk.askSecond(turn, { key: keyOf([other], words), agents: [other], words, instead: asked!.id }))
       }
@@ -2359,7 +2365,7 @@ export function openByCode(talk: Talking): ByCode {
     if ((shaky || rises) && (isYesOrNo(answer_) || (again && isRetry(heard))) && (again || turn.stands.rest || turn.stands.crowd || turn.stands.offer || turn.stands.later) && questionsIn(turn.before)) return did('that yes or no may have been heard wrong: they are asked again', () => talk.finish(turn, questionsIn(turn.before), turn.stands))
     if (again && (isYes(heard) || isRetry(heard))) {
       const sent = await talk.delivery.again(turn, again)
-      closeInstead(turn, talk.past.findLast(({ stands }) => stands?.offer?.instead !== undefined && again.some(({ agent, text }) => agent === stands.offer!.agent && text.startsWith(stands.offer!.words)))?.stands?.offer)
+      await closeInstead(turn, talk.past.findLast(({ stands }) => stands?.offer?.instead !== undefined && again.some(({ agent, text }) => agent === stands.offer!.agent && text.startsWith(stands.offer!.words)))?.stands?.offer)
       return did('they want it sent again: the very same words go', () => talk.finish(turn, sent.ok ? '' : SAID.settled[talk.tongue]))
     }
     if (again && isNoRetry(heard)) return did('they do not want it sent again', () => aside(SAID.unsaid[talk.tongue]))
@@ -2492,7 +2498,7 @@ export function openByCode(talk: Talking): ByCode {
       const given = offer.decision ? await talk.delivery.decide(turn, { decision: offer.decision, words: offer.words }) : await talk.delivery.tell(turn, { agents: [offer.agent], isById: true, message: offer.words, words: heard, warning: offer.warning })
       if (given.ok && offer.warning) talk.decisions.close(offer.warning, 'typed', { words: offer.words })
       // Left open, it came back, and a yes had both do it. What more than one had asked stays for the others.
-      closeInstead(turn, offer)
+      await closeInstead(turn, offer)
       if (given.ok && asked && offer.goesOn) {
         talk.queue = [asked.id, ...talk.queue.filter((id) => id !== asked.id)]
         return did('they want it told: it goes to that agent, and what they were asked comes again', () => talk.finish(turn, '', { goesOn: true }))

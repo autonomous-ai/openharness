@@ -505,7 +505,8 @@ describe('a yes, and in the same breath an order for another', () => {
     model = acts(async (turn) => { if (/Garden/.test(turn.heard)) await delivery.tell(turn, { agents: ['Garden'], message: `${does}.`, words: turn.heard }) })
     isWeighty = true; await reads(asks(shop, 'Shop found forty doubles. Delete them?', ['Yes, delete them', 'No, keep them'])); takes = 0; sure = 0.9
     await say(words); await say('Yes.')
-    expect(new Set(went().map((one) => one.split(':')[0])).size).toBeLessThan(2)
+    // The one that asked hears who does it, and gets no order.
+    expect(new Set(went().filter((one) => one !== 'Shop: Garden takes care of it.').map((one) => one.split(':')[0])).size).toBeLessThan(2)
   })
   it.each(KINDS.slice(0, 2).flatMap(([name, puts, goes]) => ['Yes, and tell Garden to stop. Thanks.', 'Yes that is fine and tell Garden to stop.', 'Yes, do it, and tell Garden to stop.'].map((words): [string, string, () => Promise<unknown>, string] => [name, words, puts, goes])))('%s: "%s" is both as well', async (_, words, puts, goes) => {
     await puts(); takes = 0; sure = 0.9; await say(words)

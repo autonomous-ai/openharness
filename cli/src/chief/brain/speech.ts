@@ -493,6 +493,8 @@ export function countSaid(topics: string[], b: Behind, tongue: Tongue): string {
   return `${waits}${n <= 3 ? `: ${which}` : `, ${topics[0]} first`}.${more ? ` ${more}` : ''}`
 }
 /** Its agent was told that it is settled already. */
+/** "Fix the typo, sent to Lamp, and Shop knows." */
+export const andKnowsSaid = (line: string, name: string, tongue: Tongue): string => `${line.trim().replace(/[.!…]+$/u, '')}, ${tongue === 'vi' ? `và ${name} biết rồi` : `and ${name} knows`}.`
 export const knowsSaid = (name: string, tongue: Tongue): string => (tongue === 'vi' ? `[cheerful] ${name} biết rồi nhé.` : `[cheerful] ${name} knows.`)
 /** They take it for one like it that they settled: what this one is, and its question, without what that one was. Undefined where its words
  *  tell of no other. */
