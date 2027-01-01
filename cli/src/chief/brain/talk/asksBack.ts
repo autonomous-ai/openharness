@@ -11,6 +11,7 @@ import { afterYes, beginsNo, breaksOff, content, doubts, forbidden, isAllDoubted
 import { isUnsure, toldOf } from '../deliver.js'
 import { giveSaid, ideaBack } from '../initiative.js'
 import { agrees_, leaving } from '../letgo.js'
+import { isMisheard } from '../misheard.js'
 import { mentioned, NAMED, namedIn } from '../names.js'
 import { bareWords } from '../lead.js'
 import { CHANGE_MS, onlyNames, othersNamed, yesOrNoIn } from '../other.js'
@@ -346,7 +347,13 @@ export function openAsksBack(talk: Talking): AsksBack {
   }
 
   /** What cannot be taken back, read back whole with whom it goes to. Their yes to that sends it. */
-  const secondOf: AsksBack['secondOf'] = (turn, { key: key__, agents, words: words__, decision, option: option_, to, blind, instead }) => {
+  /** "The brass bell for seven, the small bell": read back with the option before their words, and "The small bell" alone had gone (2027-01-02). */
+  const shownBeside = (back: string, option: string, words: string): string | undefined => {
+    const said = words.trim().replace(/[\s.!…]+$/u, ''), both = `${bareOption(option)}, ${said.replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase())}`
+    return !isYesOrNo(option) && !hasAll(said, bareOption(option)) && back.toLowerCase().includes(both.toLowerCase()) ? both : undefined
+  }
+  const secondOf: AsksBack['secondOf'] = (turn, { key: key__, agents, words: theirs, decision, option: option_, to, blind, instead }) => {
+    const picked = decision === undefined || option_ === undefined ? undefined : talk.decisions.get(decision)?.options[option_], words__ = picked !== undefined && isMisheard(picked, theirs) ? bareOption(picked) : theirs
     // Their "Yes." was English, and what goes is not: one question is in one language, and that is the one of what goes.
     if (decision === undefined && wrongTongue(words__, 'en')) talk.tongue = 'vi'
     const d = decision === undefined ? undefined : talk.decisions.get(decision), who = namesSaid(agents.map(talk.nameOf), talk.tongue)
@@ -369,7 +376,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     const isMore = option_ !== undefined && !idea && act === undefined && read(isVi ? 'Có' : 'Yes', option_) !== back, option = isMore ? undefined : idea ? option_ ?? idea.yes ?? 0 : option_
     const text = blind ? blindSaid(namesSaid(blind.who.map(talk.nameOf), talk.tongue), who, !blind.isAll ? undefined : option === undefined ? words_ : bareOption(d!.options[option]!), back, talk.tongue) : back
     // "No, then let it wait" is read back as "wait with it, then let it wait": that goes, without its no.
-    const words = isMore && !isYes(yesOrNoIn(words_) ?? '') && !hasAll(text, words_) && hasAll(text, behindAnswer(words_)) ? behindAnswer(words_) : words_, key = isMore ? keyOf(agents, words, decision) : key_
+    const words = isMore && !isYes(yesOrNoIn(words_) ?? '') && !hasAll(text, words_) && hasAll(text, behindAnswer(words_)) ? behindAnswer(words_) : shownBeside(back, isMore ? d!.options[option_!]! : '', words_) ?? words_, key = isMore ? keyOf(agents, words, decision) : key_
     // What Chief took for them stays as it is until then (talk/tooks.ts).
     const isTook = d?.how === 'auto', asks = isTook ? turn.asked : d ?? turn.asked
     const stands: Stands = isTook ? { took: [d.id], redo: { id: d.id, ...(option !== undefined ? { option } : { words }) } } : d && option !== undefined ? { put: { of: d.id, option, how: 'back', ...(to !== undefined && { to }) } } : agents.length === 1 || d ? { offer: { agent: (d && !isIdea(d) ? d.agent : undefined) ?? agents[0]!, words, ...(d && { decision: d.id }), ...(instead !== undefined && { instead }), ...(turn.isChiefs && { isChiefs: true as const }) } } : { crowd: { agents, message: words, words } }

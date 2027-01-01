@@ -212,7 +212,7 @@ const sound = kept((word) => letters(word).normalize('NFD').replace(/\p{M}/gu, '
   .replace(/^kn/, 'n').replace(/^wr/, 'r').replace(/ph/g, 'f').replace(/gh/g, '').replace(/tch|ch|sh|j|dge/g, 'x').replace(/ck|qu|q/g, 'k').replace(/c(?=[eiy])/g, 's').replace(/[cg]/g, 'k').replace(/z/g, 's').replace(/v/g, 'f').replace(/d/g, 't').replace(/b/g, 'p')
   .replace(/(?!^)[wyh]/g, '').replace(/[aeiou]+/g, '').replace(/(.)\1+/g, '$1'))
 /** Two words a transcriber may take for each other. A short one has to sound the same from its first letter on. */
-function sameWord(a: string, b: string): boolean {
+export function sameWord(a: string, b: string): boolean {
   if (a === b || a === `${b}s` || b === `${a}s`) return true
   if (Math.min(a.length, b.length) < 4) return false
   return (atMost(a, b) >= 0.8 && like(a, b) >= 0.8) || (sound(a) === sound(b) && sound(a).length >= 2 && Math.abs(a.length - b.length) <= 2)
