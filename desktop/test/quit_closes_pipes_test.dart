@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' show AppExitResponse;
@@ -23,7 +22,13 @@ class _QuietDaemon implements PipeIo {
   File _file(String name) => File('$root/$name');
 
   @override
-  ({int handle, int error}) create(String path) => (handle: 7, error: 0);
+  ({int handle, int error}) create(String path) {
+    _file('opening').writeAsStringSync('yes');
+    while (_file('slow-open').existsSync()) {
+      sleep(const Duration(milliseconds: 5));
+    }
+    return (handle: 7, error: 0);
+  }
 
   @override
   bool waitFree(String path, int timeoutMs) => false;
@@ -39,12 +44,18 @@ class _QuietDaemon implements PipeIo {
 
   @override
   ({int count, int error}) write(int handle, Uint8List bytes, int offset) {
+    _file('writing').writeAsStringSync('yes');
+    while (_file('stuck').existsSync() && !_file('cancel').existsSync()) {
+      sleep(const Duration(milliseconds: 5));
+    }
     _file('written').writeAsBytesSync(bytes, mode: FileMode.append);
     return (count: bytes.length - offset, error: 0);
   }
 
   @override
-  void cancel(int handle) => _file('cancel').writeAsStringSync('yes');
+  void cancel(int handle) {
+    if (!_file('deaf').existsSync()) _file('cancel').writeAsStringSync('yes');
+  }
 
   @override
   void close(int handle) => _file('closed').writeAsStringSync('yes');
@@ -68,8 +79,19 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  String daemon(String name) =>
-      (Directory('${dir.path}/$name')..createSync()).path;
+  String daemon(String name, {String? being}) {
+    final root = (Directory('${dir.path}/$name')..createSync()).path;
+    if (being != null) File('$root/$being').writeAsStringSync('yes');
+    return root;
+  }
+
+  Future<void> seen(String path) async {
+    final waited = Stopwatch()..start();
+    while (!File(path).existsSync()) {
+      if (waited.elapsed > const Duration(seconds: 15)) fail('no $path');
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+  }
 
   // Windows: a reader that still waits for the daemon kept the process 11 to 14 seconds after
   // its window had closed (#6506). The app's own connections end here, so this is the one test of
@@ -106,4 +128,56 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     app.dispose();
   });
+
+  test(
+    'a daemon that takes nothing in does not keep the read waiting',
+    () async {
+      final pipes = OpenPipes(), root = daemon('stuck', being: 'stuck');
+      final connection = await WindowsPipeConnection.open(
+        _path,
+        io: _quiet(root),
+        pipes: pipes,
+      );
+      connection.add([1]);
+      await seen('$root/writing');
+      expect(await pipes.closeAll(limit: const Duration(seconds: 15)), isTrue);
+      expect(File('$root/closed').existsSync(), isTrue);
+    },
+  );
+
+  test(
+    'a connection that is still opening is closed once it is open',
+    () async {
+      final pipes = OpenPipes(), root = daemon('slow', being: 'slow-open');
+      final opened = WindowsPipeConnection.open(
+        _path,
+        io: _quiet(root),
+        pipes: pipes,
+      );
+      await seen('$root/opening');
+      final closed = pipes.closeAll(limit: const Duration(seconds: 15));
+      File('$root/slow-open').deleteSync();
+      await opened;
+      expect(await closed, isTrue);
+      expect(File('$root/closed').existsSync(), isTrue);
+    },
+  );
+
+  test('a read that will not be cancelled holds the quit for its limit, and is '
+      'told', () async {
+    final pipes = OpenPipes(), root = daemon('deaf', being: 'deaf');
+    await WindowsPipeConnection.open(_path, io: _quiet(root), pipes: pipes);
+    final waited = Stopwatch()..start();
+    expect(await pipes.closeAll(), isFalse);
+    expect(waited.elapsed, lessThan(const Duration(seconds: 3)));
+    File('$root/cancel').writeAsStringSync('yes');
+    await seen('$root/closed');
+  });
+
+  test(
+    'with nothing open, as on macOS and Linux, a quit waits for nothing',
+    () {
+      expect(OpenPipes().closeAll(), completion(isTrue));
+    },
+  );
 }

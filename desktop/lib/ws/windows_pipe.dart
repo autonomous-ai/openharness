@@ -213,6 +213,33 @@ void writeAllToPipe(PipeIo io, int handle, Uint8List bytes) {
   }
 }
 
+/// The pipe connections that are open, so that the app can end them all as it
+/// quits. Each has an isolate that waits in the kernel for the daemon's next
+/// bytes, and the engine's shutdown waits for that isolate: one left open kept
+/// the process 11 to 14 seconds after its window had closed (#6506).
+class OpenPipes {
+  final _open = <WindowsPipeConnection>{};
+  var _ended = false;
+
+  /// Closes every connection, what was added to it sent first, and lets no
+  /// new one open: a connection that is lost dials again. Within [limit]
+  /// whatever the daemon does; false when one was still open by then.
+  Future<bool> closeAll({Duration limit = const Duration(seconds: 1)}) async {
+    _ended = true;
+    try {
+      await Future.wait([
+        for (final connection in [..._open]) connection._closeOnceOpen(),
+      ]).timeout(limit);
+    } catch (_) {
+      // Too late, or a cancel that failed: [_open] says what is left.
+    }
+    return _open.isEmpty;
+  }
+}
+
+/// The app's own.
+final openPipes = OpenPipes();
+
 /// The daemon's Windows pipe as a [PipeStream] (spec §1.6), through kernel32
 /// on two background isolates: their calls block, and the UI isolate never
 /// may. One reads, blocked until bytes come; the other writes what [add] sends
@@ -220,7 +247,7 @@ void writeAllToPipe(PipeIo io, int handle, Uint8List bytes) {
 /// serialises a read and a write on it: a WebSocket waiting for the daemon
 /// would hold up every keystroke.
 class WindowsPipeConnection implements PipeStream {
-  WindowsPipeConnection._(this.pipePath, this._factory) {
+  WindowsPipeConnection._(this.pipePath, this._factory, this._pipes) {
     // Awaited later, maybe after they failed: handled from the start.
     _opened.future.ignore();
     _writerReady.future.ignore();
@@ -228,6 +255,8 @@ class WindowsPipeConnection implements PipeStream {
 
   final String pipePath;
   final PipeIo Function() _factory;
+  final OpenPipes _pipes;
+  late final Future<void> _started;
   final _input = StreamController<Uint8List>();
   final _fromReader = ReceivePort('harness pipe reader');
   final _fromWriter = ReceivePort('harness pipe writer');
@@ -256,14 +285,23 @@ class WindowsPipeConnection implements PipeStream {
   /// Opens the pipe at [pipePath]: [PipeAbsent] when nothing listens there,
   /// [PipeBusy] after [busyWait] of busy instances. [io] makes each isolate's
   /// kernel32 calls; it is sent to them, so it must be sendable between isolates.
+  /// Once [pipes] were closed for good, there is no pipe: [PipeAbsent].
   static Future<WindowsPipeConnection> open(
     String pipePath, {
     PipeIo Function()? io,
     Duration busyWait = defaultPipeBusyWait,
+    OpenPipes? pipes,
   }) async {
-    final connection = WindowsPipeConnection._(pipePath, io ?? kernel32PipeIo);
+    final among = pipes ?? openPipes;
+    if (among._ended) throw PipeAbsent(pipePath);
+    final connection = WindowsPipeConnection._(
+      pipePath,
+      io ?? kernel32PipeIo,
+      among,
+    );
+    among._open.add(connection);
     try {
-      await connection._start(busyWait);
+      await (connection._started = connection._start(busyWait));
     } catch (_) {
       await connection.close();
       rethrow;
@@ -402,6 +440,10 @@ class WindowsPipeConnection implements PipeStream {
   @override
   Future<void> close() => _closing ??= _shutdown();
 
+  /// [close] needs the writer's port to stop it, which an open has at its end.
+  Future<void> _closeOnceOpen() =>
+      _started.then((_) => close(), onError: (_) => close());
+
   Future<void> _shutdown() async {
     final port = _toWriter;
     if (port != null) {
@@ -410,7 +452,10 @@ class WindowsPipeConnection implements PipeStream {
         final id = _nextDrain++;
         final drained = _drains[id] = Completer<void>();
         port.send(('drain', id));
-        await drained.future.timeout(_settle, onTimeout: () {});
+        await drained.future.timeout(
+          _pipes._ended ? _settleAtQuit : _settle,
+          onTimeout: () {},
+        );
       }
       port.send(('stop',));
     }
@@ -447,6 +492,7 @@ class WindowsPipeConnection implements PipeStream {
     if (_readerSpawned && !_readerDone.isCompleted) return;
     if (_writerSpawned && !_writerDone.isCompleted) return;
     _cleaned = true;
+    _pipes._open.remove(this);
     _cancelTimer?.cancel();
     // Neither isolate can ever use this numeric handle again. Windows may
     // recycle it immediately after CloseHandle.
@@ -460,6 +506,9 @@ class WindowsPipeConnection implements PipeStream {
   }
 
   static const _settle = Duration(seconds: 2);
+
+  /// Leaves time to cancel the read within [OpenPipes.closeAll]'s limit.
+  static const _settleAtQuit = Duration(milliseconds: 500);
 }
 
 /// The reader isolate: opens the pipe, says so, then reads until the end.
