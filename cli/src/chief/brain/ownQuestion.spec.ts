@@ -450,6 +450,40 @@ describe('an order that only points goes with what Chief had just told them', ()
   ])('"%s", behind "%s" "%s", goes alone: %s', (order, heard, said) => { expect(justBefore(order, { heard, said })).toBeUndefined() })
   it.each([['Make them blue.', 'What colour are the doors?', 'Dark green.'], ['Move it to Friday.', 'When is the meeting with Anna?', 'On Thursday.'], ['Make it six.', 'Tell me what a ticket for a child costs.', 'Five euros.'], ['Make it six euros.', 'How much is a ticket for a child?', 'Five.']])(
     '"%s", behind "%s" "%s", does not go alone', (order, heard, said) => { expect(justBefore(order, { heard, said })).toContain(heard) })
+  it('"the same green" in one breath with another agent: it reads whose green, and nobody tells it to paint doors', async () => {
+    const was = delivery.tell; order = 'x'; delivery.tell = async (turn) => { const words = turn!.heard; await was(turn, { agents: ['Harbor'], message: 'Paint the doors green.', words }); return await was(turn, { agents: ['Falcon'], message: 'Use the same green.', words }) }
+    try { await say('Tell Harbor to paint the doors green, and Falcon to use the same green.') } finally { delivery.tell = was }
+    expect(devices.sends.find(({ agentId }) => agentId === falcon.id)!.text).toContain('Use the same green.\n\nThe same as I told Harbor: "paint the doors green."')
+    expect(devices.sends.find(({ agentId }) => agentId !== falcon.id)!.text).not.toContain('The same as')
+  })
+  it('and where the model says itself whose green it is, that goes', async () => {
+    const was = delivery.tell; order = 'x'; delivery.tell = async (turn) => await was(turn, { agents: ['Falcon'], message: 'Use the same green as the doors.', words: turn!.heard })
+    try { await say('Tell Harbor to paint the doors green, and Falcon to use the same green.') } finally { delivery.tell = was }
+    expect(sent()).toEqual(['Falcon: Use the same green as the doors.'])
+  })
+  it.each([['The health check fails on port 80.', 'Fix it.'], ['The insurance page has two typos.', 'Fix them.'], ['Harbor found two broken links on the menu page.', 'Fix them.']])('"%s" is of the work, and goes along with "%s"', async (told, message) => {
+    says = told; await say('What is new?'); says = 'Okay.'; order = message; await say(`Tell Falcon to ${message.toLowerCase()}`)
+    expect(devices.sends.at(-1)!.text).toContain(told.replace(/\.$/, ''))
+  })
+  it.each([
+    ['Tell Harbor to paint the doors green, and Falcon to use the same font.', 'Paint the doors green.', 'Use the same font.'], ['Tell Harbor to write Anna about my blood test, and Falcon to run the same test again.', 'Write Anna about my blood test.', 'Run the same test again.'],
+  ])('"%s": nothing of the other part stands below', async (words, first, second) => {
+    const was = delivery.tell; order = 'x'; delivery.tell = async (turn) => { const { heard } = turn!; await was(turn, { agents: ['Harbor'], message: first, words: heard }); return await was(turn, { agents: ['Falcon'], message: second, words: heard }) }
+    try { await say(words) } finally { delivery.tell = was }
+    expect(devices.sends.find(({ agentId }) => agentId === falcon.id)?.text ?? '').not.toMatch(/The same as|doors|blood/)
+  })
+  it('what that agent itself was asked about is its own, whatever it is of', async () => {
+    says = 'Falcon made the loan page blue.'; await say('What colour is the loan page of Falcon?'); says = 'Okay.'; order = 'Make it green.'; await say('Tell Falcon to make it green.')
+    expect(devices.sends.at(-1)!.text).toMatch(/blue/)
+  })
+  // "Your blood test is fine.", "Tell Falcon to fix it.": Falcon read of the blood test (2027-01-01).
+  it.each([
+    ['What did the clinic say?', 'Your blood test is fine.', 'Fix it.'], ['What does the bank want?', 'The bank wants the loan back by May.', 'Put that on the page.'], ['Bác sĩ nói gì?', 'Kết quả xét nghiệm của anh ổn.', 'Thêm cái đó vào.'],
+    ['What is on my account?', 'Your bank account has two thousand euros.', 'Put that on the page.'],
+  ])('"%s" "%s": nothing of it goes with "%s"', async (asks, told, message) => {
+    says = told; await say(asks); says = 'Okay.'; order = message; await say(/[ạ-ỹ]/u.test(message) ? `Bảo Falcon ${message.toLowerCase()}` : `Tell Falcon to ${message.toLowerCase()}`)
+    const { text } = devices.sends.at(-1)!; expect(text.split('\n')[0]).toBe(message); expect(text).not.toMatch(/About|Về|Just before/)
+  })
   it('nor does what another agent was asked about, nor what was said a while ago', async () => {
     says = 'Harbor sells them for five euros.'; await say('How much does Harbor want for a ticket?')
     says = 'Okay.'; order = 'Make it six.'; await say('Have Falcon make it six.'); expect(devices.sends.at(-1)!.text).not.toContain('Just before')
@@ -465,7 +499,7 @@ describe('an order that only points goes with what Chief had just told them', ()
     await tells('Falcon', 'Tell Falcon to use the same green.', 'Use the same green.')
     await tells('Falcon', 'Tell Falcon to make it darker.', 'Make it darker.')
     const [, second, third] = devices.sends.map(({ text }) => text)
-    expect(second).toContain('I said to Chief: "Tell Harbor to paint the doors dark green." It said: "'); expect(third).not.toContain('Just before')
+    expect(second).toBe('Use the same green.\n\nThe same as I told Harbor: "Paint the doors dark green."\n\nWhat I said aloud to Chief: "Tell Falcon to use the same green."'); expect(third).not.toMatch(/Just before|The same as/)
   })
   it('behind an order that went nothing is quoted: that was no telling', async () => {
     order = 'Use the old font again.'; await say('Tell Falcon to use the old font again.')

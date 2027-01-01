@@ -10,6 +10,17 @@ import { bareOption, INSIDE, isUntold, sentences, TOLD } from './speech.js'
 
 /** So many words at most. Vietnamese writes a word in two. */
 const WORDS: Record<Tongue, number> = { en: 15, vi: 25 }
+/** Their own money, their health and those near to them: no agent is told of it with an order that only points. */
+const OF_THEMSELVES = [
+  'salar(?:y|ies)|wages?|payroll|debts?|loans?|mortgages?|overdraft|lương|lương hưu|nợ|vay|thế chấp',
+  'medicines?|medication|doctors?|dentists?|clinics?|hospitals?|therap(?:y|ist|ists)|diagnos(?:is|es)|sickness|illness|surgery|pregnan(?:t|cy)|symptoms?|blood|cancer|hiv|surgeons?|depress(?:ion|ed)|anxiety|diabetes',
+  'trầm cảm|lo âu|xét nghiệm|thuốc|bác sĩ|nha sĩ|phòng khám|bệnh|bệnh viện|ốm|phẫu thuật|mang thai|có thai',
+  'wife|husband|girlfriend|boyfriend|divorce|lawyers?|lawsuits?|laid off|lay ?offs?|affair|confidential|vợ|chồng|chia tay|ly hôn|luật sư|sa thải|đuổi việc|riêng tư|bí mật',
+].join('|')
+/** These are as often of the work, "the health check", "the insurance page": of themselves only where "my" or "your" stands right before. */
+const OWN_ONLY = 'health|medical|insurance|savings|pensions?|allerg(?:y|ies)|bank|accounts?|balances?|rent|tax(?:es)?|income|weight|tests? results?'
+const OWN = new RegExp(`(?:^| )(?:${OF_THEMSELVES}|(?:my|your) (?:\\p{L}+ )?(?:${OWN_ONLY}))(?= |$)`, 'u')
+export const isOfThemselves = (text: string): boolean => OWN.test(plain(text))
 /** Money of their own, their health, and what is between them and others: nobody near is to hear of it. In doubt it is private, as they are only asked for a minute then. */
 const PRIVATE = new RegExp(`(?:^| )(?:${[
   'salar(?:y|ies)|wages?|payroll|bonus(?:es)?|raises? for|debts?|loans?|mortgages?|rent|tax(?:es)?|bank|accounts?|balances?|savings|invest(?:ment|ments|ors?)|insurance|credit cards?|income|invoices?|budgets?',
