@@ -53,6 +53,15 @@ describe('another one is to look first', () => {
     for (const one of all.filter((one) => one !== undefined)) back = await say(one)
     expect(back).toMatch(/Attic.*delete the 9 old photo folders.*Garden has to see them first/); expect(got().filter(([to]) => to === attic.id)).toEqual([])
   })
+  // With the folders named as all of them, or behind a no, it was in neither the read-back nor what Attic got (2027-01-01).
+  it.each([
+    ['Garden has to see all of them first.', ASKS, 'Delete them.', 'Yes.'], ['No, Garden needs to check the folders first.', ASKS, 'Delete them.', 'Yes.'],
+    ['Garden phải xem hết tất cả trước đã.', XOA, 'Xoá đi.', 'Ừ.'], ['Không, Garden phải xem các thư mục trước đã.', XOA, 'Xoá đi.', 'Ừ.'],
+  ])('"%s" is in the read-back, and in what goes', async (words, asked, order, yes) => {
+    await asks(asked, asked === ASKS ? ['Delete them', 'Leave them'] : ['Xoá đi', 'Giữ lại']); await say(words); const back = await say(order)
+    expect(back).toMatch(/Attic.*9 .*Garden.*(?:first|trước)/u); expect(got().filter(([to]) => to === attic.id)).toEqual([])
+    await say(yes); expect(devices.sends.filter(({ agentId }) => agentId === attic.id).map(({ text }) => text).join()).toMatch(/Garden.*(?:first|trước)/u)
+  })
   it('a no to that sends nothing, and the question is open', async () => {
     await asks(ASKS, ['Delete them', 'Leave them']); await say('Garden has to see them first.'); await say('No.')
     expect(devices.sends).toEqual([]); expect(decisions.open()).toHaveLength(1)

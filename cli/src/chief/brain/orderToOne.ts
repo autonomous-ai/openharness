@@ -76,7 +76,7 @@ export function looksFirst(words: string, others: ChiefAgent[], spoken: string):
     // As an order it is said of these things only with its "first".
     ?? new RegExp(`^${BEHIND}(?:(?:let|have) ${name}|i (?:want|need) ${name} to|(?:để|cho) ${name}|${name}(?: should| ought to| nên)?) ${LOOKS}(?= |$)(.* (?:first|trước)(?: (?:đã|nhé|nha|đi))*)$`, 'u').exec(all)?.[1]
   // "The photo" is another thing than "the 9 old photo folders".
-  const its = plain(thingOf(spoken) ?? '').split(' '), said = rest?.trim().split(' ').filter((word) => word !== '' && !/^(?:it|them|those|these|that|this|the|all|of|first|before|though|too|lại|qua|trước|đã|nó|chúng|cái|mấy|đó|này|hết|nhé|nha|đi)$/u.test(word))
+  const its = plain(thingOf(spoken) ?? '').split(' '), said = rest?.trim().split(' ').filter((word) => word !== '' && !/^(?:it|them|those|these|that|this|the|all|of|first|before|though|too|lại|qua|trước|đã|nó|chúng|cái|các|những|mấy|đó|này|hết|tất|cả|nhé|nha|đi)$/u.test(word))
   return said && (said.length === 0 || (said.every((word) => its.includes(word)) && (tongueOf(words) === 'vi' || said.at(-1) === its.at(-1)))) ? at[0]!.agent.id : undefined
 }
 /** Their words are to "Should I ask Garden to look at it first?", and not to what [d] asks: a yes, a no, "Ask Garden.", or a yes with more that is of neither the other question nor another agent. 'alone': there is nothing more in them. */

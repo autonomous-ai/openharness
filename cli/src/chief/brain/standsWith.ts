@@ -80,7 +80,8 @@ export function standsWith(d: Asked, since: ReadonlyArray<{ heard: string; said:
     const one = behindAnswer(heard).trim().replace(/[\s.!…]+$/u, ''), stays = staysOf(heard, of)
     // "Not all of them." and "Just the ski trip." name a part too.
     const isUnmet = isOpen === true || saysStillOpen(said), isBack = takesBack(heard, words), isPart = !isBack && REMOVES.test(plain(of)) && (namesNoPart(one, of) || notThose(one, of) || limitsIt(one.replace(/^just (?=(?:the|those|these|my|our) )/iu, 'only ')))
-    if (!isPart && ((stays === 'all' && !(isUnmet && !isBack && NEEDS_IT.test(plain(heard)) && !isYesOrNo(heard))) || wantsAll(heard) || TAKES_ALL.test(plain(heard)) || isAllNine(one, of) || isBack)) { words.length = 0; continue }
+    // Who is to look at all of them first has said yes to none.
+    if (!isPart && !isOpen && ((stays === 'all' && !(isUnmet && !isBack && NEEDS_IT.test(plain(heard)) && !isYesOrNo(heard))) || wantsAll(heard) || TAKES_ALL.test(plain(heard)) || isAllNine(one, of) || isBack)) { words.length = 0; continue }
     // "I still need some of them." has no word that the question has not, and says all of it.
     const isNeeded = isUnmet && NEEDS_IT.test(plain(one)) && !NEEDS_GONE.test(plain(one)) && mayBePart(one, `${d.question} ${d.spoken}`)
     if (!isPart && (!isMore(one) || isYesOrNo(heard) || isQuestion(heard) || (within(one, of) && !isNeeded) || (stays === undefined && isOrder(one)))) continue

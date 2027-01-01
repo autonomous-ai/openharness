@@ -108,7 +108,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.says(shop, BUTTON.words)
     await it.plug()
     const first = await it.pro.says(0, 110_000)
-    expect(first.text).toBe("Hi, I'm Chief. I read your conversations with agents in Harness. Two things need you.")
+    expect(first.text).toBe("Hi, I'm Chief. I read your conversations with agents in Harness and in other apps. Two things need you.")
     expect(await goesOn(it, 'What can you do?')).toMatch(/^I'm Chief\. I read along with your agents/)
     expect(await goesOn(it, 'And what is waiting?')).toMatch(/phone prices|button edge/i)
     it.pro.hangUp()
@@ -122,7 +122,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.agent('site')
     await it.plug()
     it.pro.touch()
-    expect(await goesOn(it, 'Hello?')).toMatch(/^Hi, I'm Chief\. I read your conversations with agents in Harness\. (?:Nothing needs you right now|I'm still reading)\.$/)
+    expect(await goesOn(it, 'Hello?')).toMatch(/^Hi, I'm Chief\. I read your conversations with agents in Harness and in other apps\. (?:Nothing needs you right now|I'm still reading)\.$/)
     expect(await goesOn(it, 'Who are you?')).toMatch(/^I'm Chief\. I read along with your agents/)
   }, { isNew: true })
 

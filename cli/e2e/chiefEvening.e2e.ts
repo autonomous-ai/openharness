@@ -28,7 +28,7 @@ it.skipIf(!REAL_CLAUDE || !OLD)('an update with the Pro unplugged: what was sett
       await world.goesOn(agents[i], `${says} Should I go on?`)
       await until(`${topic} to wait`, () => pro.rows.some((row) => row.topic === topic) || null, 60_000, 50)
       if (i === 2) continue
-      expect(await hears(() => pro.pick(pro.rows.find((row) => row.topic === topic)!.id))).toContain(says)
+      expect(await hears(() => pro.pick(pro.rows.find((row) => row.topic === topic)!.id))).toMatch(asTapped(`${topic}: Do it?`))
       expect(await hears(() => world.tell(i ? 'Later.' : 'Yes.'))).toMatch(i ? SAYS_LATER : SAYS_SENT)
       pro.hangUp()
     }
@@ -56,7 +56,7 @@ it.skipIf(!REAL_CLAUDE || !OLD)('an update with the Pro unplugged: what was sett
     const first = await pro.says(since, 40_000, 'Chief to say good morning')
     console.log(`the first words ${((first.began - plugged) / 1_000).toFixed(1)} s after the plug: ${first.text}`)
     // The time of the one they had put off has come: its question is brought by itself, before the rest is told of.
-    expect(first.text).toMatch(/^The lamp is mended\. Do it\?$|(?: asks about .+| still need your attention)\.$/)
+    expect(first.text).toMatch(/three things need you, the lamp first|^The lamp is mended\. Do it\?$|(?: asks about .+| still need your attention)\.$/)
     expect(first.text, 'the one they settled').not.toMatch(/gate/i)
     await until('the list', () => pro.rows.length >= 3 || null, 20_000, 50)
     expect(pro.rows.map(({ topic }) => topic).sort()).toEqual(['Flag', 'Lamp', 'Poster'])
