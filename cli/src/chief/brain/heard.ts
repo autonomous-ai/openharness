@@ -600,7 +600,7 @@ export const asksWhy = (words: string): boolean => WHY.test(plain(words))
 const WHY_NOT = /^(?:(?:but|and|so|then|ok|okay|hm+|well|oh|chief|mà|nhưng|vậy|thế|ủa|ơ) )*(?:why not|why (?:don t|do not|shouldn t|can t|won t|not) (?:we|i|you|they|it)|(?:(?:tại|vì) )?sao (?:(?:lại|mình|anh|em|ta|chúng ta) )*(?:không|chưa)) (?!(?:then|chief|please|really|indeed|em|anh|chị|nhỉ|ta|chứ|ha|nhé|nha) ?$)/u
 export const asksWhyNot = (words: string): boolean => { const all = words.split(/[,.;!?…]+\s+/u), last = plain(all.at(-1)!); return WHY_NOT.test(`${last} `) && !/^(?:.* )?(?:why not|sao không|sao chưa)$/u.test(last) && !all.slice(0, -1).some(isYes) }
 /** They ask for Chief's own view, and of nothing but [about], which is before them. "I don't know" before it says why they ask. */
-export const asksViewOf = (words: string, about: string): boolean => asksView(words) && within(words, `${about} don know clue think recommend suggest prefer advise pick choose choice opinion view advice take yourself idea better best gut`)
+export const asksViewOf = (words: string, about: string): boolean => asksView(words) && within(words, `${about} don know clue think recommend suggest prefer advise pick choose choice opinion view advice take yourself idea better best gut theo`)
 /** So they do of [d], which is before them, whose agent is [name]: code has that. "Which one did you recommend earlier?" asks of more. */
 export const asksViewOn = (words: string, d: Pick<Decision, 'question' | 'spoken' | 'options' | 'topic'>, name: string): boolean => asksViewOf(words, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${name}`)
 const RETRY = has('again|retry|resend|once more|gửi lại|thử lại|lần nữa')

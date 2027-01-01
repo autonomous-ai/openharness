@@ -208,3 +208,22 @@ describe('somebody wants a part of it kept', () => {
     expect((await say(words)).toLowerCase()).toContain(all); expect(went()).toEqual([])
   })
 })
+
+it.each([
+  ['Ten', 'Fine, ten. But let people ask for more.', 'Ten, sent to Cards, with “let people ask for more”.'],
+  ['Ten', 'Ten is fine, but only on Fridays.', 'Ten, sent to Cards, with “only on Fridays”.'],
+  ['Oat cookies', 'The oat cookies. Put them in the small boxes.', 'Oat cookies, sent to Cards, with “Put them in the small boxes”.'],
+  ['Ten', `Ten, but ${Array.from({ length: 14 }, (_, i) => `box${i}`).join(' ')}.`, 'Ten, sent to Cards, with all that you said behind it.'],
+  ['Ten', 'The second one, but only on Fridays.', 'Ten, sent to Cards, with “only on Fridays”.'],
+  ['Ten', 'Cards. Go with the second option.', 'Ten, sent to Cards.'], ['Ten', 'Cards, the first one.', 'Ten, sent to Cards.'],
+  ['Ten', 'Cards, the second one. The daily one.', 'Ten, sent to Cards.'], ['Ten', 'Ten. But not on the day of the fair.', 'Ten, sent to Cards, with “not on the day of the fair”.'],
+  ['Ten', 'Fine, ten.', 'Ten, sent to Cards.'], ['Ten', 'Okay, make it ten then, please.', 'Ten, sent to Cards.'], ['Ten', 'Ten. How many are left?', 'Ten, sent to Cards.'],
+])('what stands behind an answer went with it, and is told: "%s", "%s"', (went, said, told) => {
+  expect(besideSaid(`${went}, sent to Cards.`, `${went}\n\nThat is my answer to "How many for the daily fair?" What I said aloud to Chief: "${said}"`, went, 'en', true)).toBe(told)
+})
+it('behind an order of theirs the small talk is not', () => {
+  expect(besideSaid('Told Cards: pack ten boxes.', 'Pack ten boxes.\n\nWhat I said aloud to Chief: "Let Cards pack ten boxes. Right, off to lunch."', 'Pack ten boxes.', 'en')).toBe('Told Cards: pack ten boxes.')
+})
+it('so it is in Vietnamese', () => {
+  expect(besideSaid('Mười hộp, gửi cho Cards rồi.', 'Mười hộp\n\nThat is my answer to "Bao nhiêu hộp?" What I said aloud to Chief: "Mười hộp. Nhưng cho khách xin thêm."', 'Mười hộp', 'vi', true)).toBe('Mười hộp, gửi cho Cards rồi, kèm “cho khách xin thêm”.')
+})

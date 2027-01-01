@@ -1,7 +1,7 @@
 /** What Chief answered for them by itself (decide/auto.ts), in a talk: that they hear of it, that they can ask, and that one of them goes another way. */
 import { asksTook, BY_NAME, changesTook, NOTHING_TOOK, tookAll, tookBefore, whyTook } from '../../decide/took.js'
 import type { Decision } from '../../types.js'
-import { asksElse, asksWhy, isNo, isShaky, isYes, shares, shortOf, wantsMore } from '../heard.js'
+import { asksElse, asksWhy, isNo, isShaky, isYes, shares, shortOf, wantsMore, asksViewOn, plain } from '../heard.js'
 import { mentioned, NAMED } from '../names.js'
 import { bareOption, backSaid, MOST_LETTERS, optionsSaid, SAID, whichSaid } from '../speech.js'
 import type { Answering, Talking } from './talking.js'
@@ -54,7 +54,9 @@ export function openTooks(talk: Talking): Tooks {
     async ofTooks(turn, did) {
       const { asked, heard, stands } = turn, told = (stands.took ?? []).flatMap((id) => { const d = talk.decisions.get(id); return d?.how === 'auto' ? [d] : [] }), left = stands.tookLeft ?? []
       const isAfter = told.length > 0, keeps = { ...(asked && { asks: asked.id }) }
-      if (asksTook(heard, isAfter && !asked)) {
+      // "Em chọn cái nào?", with a question before them, is which one Chief would take. "Em đã chọn cái nào rồi?" is not.
+      const asksPick = asked !== undefined && !isAfter && asksViewOn(heard, asked, talk.nameOf(asked.agent)) && !/(?:^| )(?:đã|tự|rồi|xong|được)(?= |$)/u.test(plain(heard))
+      if (!asksPick && asksTook(heard, isAfter && !asked)) {
         const some = isAfter && told.length > BY_NAME ? told : all(), first = some.slice(0, BY_NAME), rest = some.slice(BY_NAME)
         if (talk.talking) talk.talking.hasTook = true
         if (!some.length) return did('they ask what Chief took for them: nothing', () => talk.finish(turn, NOTHING_TOOK[talk.tongue], keeps))
