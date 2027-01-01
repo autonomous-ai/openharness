@@ -22,7 +22,7 @@ const ASKING = new Set('what exactly else did do does was were have has had just
 /** These are nothing of their own, and differ as it is told: "make it" for "make the booklet", "your bill" for "my bill". */
 const SMALL = new Set('a an the to that it its them they their my your our you i we me us please'.split(' '))
 const TIME = String.raw`(?:at \d{1,2}:\d{2}(?: ?[ap]\.?m\.?)?|just now|earlier|a (?:minute|moment) ago|a few minutes ago)`
-const FRAME = new RegExp(String.raw`^(?:(?:yes|yeah|no)[,.]? )?(?:${TIME},? )?(?:(?:(?:i|you|we) (?:just |already )?(?:told|asked)|you (?:had me|(?:told|asked) me to) (?:tell|ask)) (?<to>(?!me )[^,.:;]+?)|(?<of>[^,.:;]+?) (?:was|were) (?:told|asked))(?: ${TIME})?(?::|,)? (?:to |that )?(?=\S)`, 'iu')
+const FRAME = new RegExp(String.raw`^(?:(?:yes|yeah|no)[,.]? )?(?:${TIME},? )?(?:(?:(?:(?:i|you|we) )?(?:just |already )?(?:told|asked)|you (?:had me|(?:told|asked) me to) (?:tell|ask)) (?<to>(?!me )[^,.:;]+?)|(?<of>[^,.:;]+?) (?:was|were) (?:told|asked))(?: ${TIME})?(?::|,)? (?:to |that )?(?=\S)`, 'iu')
 const ONLY_IT = /^(?:to|that) /iu, TAIL = new RegExp(String.raw`,? (?:in your (?:own )?words|${TIME})$`, 'iu')
 
 /** What turns it round, or holds it to a part, is never left out. */
