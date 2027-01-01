@@ -76,6 +76,8 @@ describe('orders for two in one breath', () => {
     calls = [['Docs', 'Shorten the title.', 'Tell Docs to shorten the title']]
     // The model let Shop's lie: it is everyday, and goes as they said it. They had been asked what it was once more.
     const said = await say(`Tell Docs to shorten the title. ${second}`)
+    // "Then" may be "when that is done": it is read back whole, and nothing goes before their yes.
+    if (/^(?:Then|Next|Rồi|Xong)/u.test(second)) return expect([said, /(?:ask Shop to shorten theirs too|Bảo Shop rút ngắn luôn)/u.test(said), sent()]).toEqual([said, true, ['Docs: Shorten the title.']])
     expect([said, /^(?:Sent to|Told) Docs and Shop|Docs và Shop/u.test(said), said.includes('?')]).toEqual([said, true, false])
     expect(sent().map((one) => one.toLowerCase())).toEqual(['docs: shorten the title.', expect.stringMatching(/^shop: (?:shorten theirs too|rút ngắn luôn)\.?$/)])
   })

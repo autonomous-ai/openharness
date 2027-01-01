@@ -146,3 +146,39 @@ describe('what else may be lost', () => {
     expect([three, went().map((its) => its.split(':')[0]).sort()]).toEqual([three, [...had, isGarden ? 'bakery' : 'garden'].sort()])
   })
 })
+
+/** The model rightly tells the first alone. What stands for the second is no order, one with a time or a condition, or a plain one that the model forgot. */
+describe('what code may send by itself', () => {
+  const PRINT_IT: Tell = ['garden', 'Print the map.'], IN: Tell = ['garden', 'In bản đồ.']
+  const first = (heard: string): Tell[] => [/[ạ-ỹ]/u.test(heard) ? IN : PRINT_IT]
+  it.each([
+    "Tell garden to print the map, and I'll tell bakery to bake the muffins myself.", 'Tell garden to print the map, and I will tell bakery to bake the muffins.', 'Tell garden to print the map, and let me tell bakery to bake the muffins.',
+    'Tell garden to print the map so bakery can fold it.', 'Tell garden to print the map, and bakery will fold it.', 'Tell garden to print the map, bakery should be fine.', 'Tell garden to print the map, and bakery should be fine.',
+    'Tell garden to print the map, and bakery knows already.', 'Tell garden to print the map, and bakery is done.', 'Tell garden to print the map, and bakery has it already.', 'Tell garden to print the map, and bakery would love that.', 'Tell garden to print the map, and we can tell bakery later.',
+    'Tell garden to print the map. My brother will tell bakery to bake the muffins.', 'Tell garden to print the map, and bakery might fold it.',
+    'Bảo garden in bản đồ, và bakery biết rồi.', 'Bảo garden in bản đồ, còn bakery để mai.', 'Bảo garden in bản đồ, còn bakery để anh bảo.', 'Bảo garden in bản đồ, để anh bảo bakery.', 'Bảo garden in bản đồ, bakery sẽ gấp lại.', 'Bảo garden in bản đồ, còn bakery thì ổn rồi.', 'Bảo garden in bản đồ để bakery gấp lại.', 'Bảo garden in bản đồ, bakery đang nướng bánh.',
+  ])('nothing of "%s", where no order for bakery stands in it, and nobody is asked', async (heard) => {
+    tells = first(heard)
+    const said = await say(heard)
+    expect([said, went().map((one) => one.split(':')[0]), said.includes('?')]).toEqual([said, ['garden'], false])
+  })
+  it.each([
+    'Tell garden to print the map, and when that is done tell bakery to fold it.', "Tell garden to print the map, and once it's done, tell bakery to fold it.", 'Tell garden to print the map, and when I say so tell bakery to fold it.', 'Tell garden to print the map, and if it is late tell bakery to fold it.',
+    'Tell garden to print the map, and tell bakery to fold it tomorrow.', 'Tell garden to print the map, and tomorrow tell bakery to fold it.', 'Tell garden to print the map, and maybe bakery to fold it.', 'Tell garden to print the map, and after that tell bakery to fold it.', 'Tell garden to print the map, and bakery to fold it if there is time.',
+    'Bảo garden in bản đồ, khi nào xong thì bảo bakery gấp lại.', 'Bảo garden in bản đồ, mai bảo bakery gấp lại.', 'Bảo garden in bản đồ, nếu trễ thì bảo bakery gấp lại.', 'Bảo garden in bản đồ, lát nữa bảo bakery gấp lại.',
+    // "Then" may be "when that is done".
+    'Tell garden to print the map, then ask bakery to fold it, please.', 'Bảo garden in bản đồ, rồi bảo bakery nướng bánh.',
+  ])('"%s" has a time or a condition: bakery gets nothing before their yes', async (heard) => {
+    tells = first(heard)
+    const said = await say(heard)
+    expect([said, /bakery.*\?$/u.test(said), went().map((one) => one.split(':')[0])]).toEqual([said, true, ['garden']])
+  })
+  it.each([
+    'Tell garden to print the map and bakery to fold it.', 'Tell garden to print the map, and tell bakery to fold it.', 'Tell garden to print the map. Tell bakery to fold it.', 'Please ask garden to print the map and also ask bakery to fold it.',
+    'Bảo garden in bản đồ và bakery nướng bánh.', 'Bảo garden in bản đồ. Bảo bakery nướng bánh.', 'Bảo garden in bản đồ, còn bakery thì nướng bánh.',
+  ])('"%s" is plain: what the model forgot goes', async (heard) => {
+    tells = first(heard)
+    const said = await say(heard)
+    expect([said, went().map((one) => one.split(':')[0]), said.includes('?')]).toEqual([said, ['bakery', 'garden'], false])
+  })
+})

@@ -99,9 +99,11 @@ describe('and what stays as it was', () => {
     ['Bảo Docs xoá các bản nháp cũ, rồi nhờ Shop xếp danh sách theo thành phố.', 'Xoá các bản nháp cũ.', 'Xếp danh sách theo thành phố.'],
   ])('whichever comes first, and what is grave is asked by its own words: %s', async (words, grave, plain) => {
     calls({ tell: grave }, { tell: plain, to: 'Shop' })
-    expect(await say(words)).toMatch(/\?/)
-    // In the model's words, or in theirs where its call comes after the question: once.
-    expect(sent().map((one) => one.replace(', please', ''))).toEqual([`Shop: ${plain}`])
+    const said = await say(words)
+    expect(said).toMatch(/\?$/)
+    // "Then" may be "when that is done": where the model's call for it comes after the question, it is in there with the other.
+    if (/Then|rồi/u.test(words)) return expect([said, /Docs.*Shop/u.test(said), sent()]).toEqual([said, true, []])
+    expect(sent()).toEqual([`Shop: ${plain}`])
   })
   it('and they hear that it went, before they are asked about the other', async () => {
     isMessage = true

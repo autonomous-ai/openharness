@@ -1388,7 +1388,7 @@ export function openByCode(talk: Talking): ByCode {
     const isYesToUnknown = isYes(turn.heard) && SAYS_YES.test(plain(turn.heard)) && !endsAsking(turn.heard) && !isShaky(turn.heard, turn.unsure) && saysUnknown(turn.before)
     if (turn.stands.again && !questionsIn(turn.before) && !isYesToUnknown && !isRetry(turn.heard) && !isNoRetry(turn.heard)) turn.stands = { ...turn.stands, again: undefined }
     // The next order of that breath comes right behind what they say to the first, a yes or a no.
-    const [nextOne, ...afterIt] = turn.second?.next ?? []
+    const wentLate = talk.past.at(-1)?.sent ?? [], [nextOne, ...afterIt] = (turn.second?.next ?? []).filter((one) => lastingOf(one.words) !== undefined || !wentLate.some(({ agent }) => one.agents.includes(agent)))
     if (nextOne && !turn.also && (isYesOrNo(turn.heard) || agrees_(turn.heard))) {
       const { text, stands } = talk.secondOf({ ...turn, second: undefined, put: undefined, asked: undefined, stands: {} }, { key: keyOf(nextOne.agents, nextOne.words), ...nextOne })
       if (stands.second && afterIt.length) stands.second.next = afterIt

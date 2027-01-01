@@ -1,5 +1,5 @@
 /** What only the model can answer, held to what was done: nothing of it is said that code did not see happen. */
-import { eachAsked, eachIn, joined, owedOf, partsLeft } from '../eachOwn.js'
+import { eachAsked, eachIn, joined, orderedOf, owedOf, partsLeft } from '../eachOwn.js'
 import { isUntold, heardOpenSaid } from '../speech.js'
 import { callsSomebody } from '../room.js'
 import { standsWith } from '../standsWith.js'
@@ -883,7 +883,7 @@ export function openByModel(talk: Talking): ByModel {
     const asksOwed = async (isNone = false): Promise<boolean> => {
       if (turn.spoken || turn.mayBeCall || !(isNone || did() || turn.isRefused || questionsIn(reply.text))) return false
       // An everyday one that the model let lie needs no yes: it goes by the same door, as they said it.
-      const light = did() && !turn.isRefused ? owes().filter((one) => lastingOf(one.words) === undefined) : []
+      const light = did() && !turn.isRefused ? owes().filter((one) => lastingOf(one.words) === undefined && one.agents.every((id) => orderedOf(talk.reader.agents(), heard, id) === 'plain')) : []
       if (light.length) {
         code.push('one of several has not got what is for it, and that needs no yes: it goes as they said it')
         await Promise.all(light.map((one) => talk.delivery.tell(turn, { agents: one.agents, message: one.words, words: heard })))

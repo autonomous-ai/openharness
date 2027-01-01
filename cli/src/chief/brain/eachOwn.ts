@@ -222,14 +222,42 @@ export function eachAsked(agents: ChiefAgent[], heard: string, nameOf: (id: stri
   return words === undefined ? undefined : { agents: all.flatMap((one) => one.agents), words, each: all }
 }
 
+/** A time or a condition, and what may be one: "when that is done tell Bakery", "then ask Bakery", "mai bảo Bakery". Code sends nothing with that by itself. */
+const MAY_WAIT = /(?<![\p{L}\p{M}])(?:when|whenever|once|if|unless|after|afterwards|before|until|till|as soon as|as long as|in case|then|next|later|soon|today|tonight|tomorrow|maybe|perhaps|possibly|might|khi|nếu|hễ|sau (?:khi|đó|này)|để sau|trước (?:khi|đó)|rồi|xong|mai|lát|lúc|chừng nào|hôm nay|tối|chiều|sáng|trưa|có lẽ|chắc|có thể|hay là|khoan)(?![\p{L}\p{M}])/iu
+const TOLD = /(?:^|[\s,])(ask|tell|have|let|get|bảo|nhờ|nhắn|kêu|hỏi|nói với)(?:\s+(?:the|both|con|bên|cả))?\s+$/iu, WITHOUT_TO = /^(?:have|let)$/iu
+/** Somebody else tells them, or the person does: "I'll tell Bakery", "my brother will tell Bakery", "để anh bảo Bakery". */
+const TELLS_SELF = /(?:(?<!(?<![\p{L}])you\s)(?<![\p{L}])(?:will|can|should|could|would|might|must|may|shall|i|we|they|he|she|let me|let us|let['’]s|sẽ|tự|anh|chị|tôi|mình|để(?:\s+\p{L}+)?)|['’](?:ll|d|m|ve))(?:\s+(?:just|also|then))?\s*$/iu
+/** What stands behind a name that is told nothing: "Bakery will fold it", "Bakery should be fine", "Bakery để mai". "Bakery should fold it" may be an order. */
+const IS_SO = /^\s*,?\s*(?:(?:already|just|also|still|then|thì)\s+)*(?:will|can|could|(?:should|must|ought to|has to|needs to) (?:be|have|know)|would|may|might|shall|is|are|was|were|be|has(?! to)|had|does|did|knows|needs(?! to)|wants|gets|got|seems|sẽ|đã|đang|để|biết|là|có|cũng|được|tốt|khỏi|thôi|ổn|xong|rồi|chưa|không|vẫn)(?![\p{L}\p{M}])|^\s*['’](?:s|ll|d)(?![\p{L}])|^\s*(?:[.!?;]|$)/iu
+const GOES_ON = /(?:^|,|(?<![\p{L}\p{M}])(?:and|but|so|also|và|còn))\s*(?:(?:and|but|so|also|please|the|both|con|bên|cả|và|còn|nhớ|remember to|don['’]?t forget to|(?:can|could|would|will) you|you can|em)\s+)*$/iu
+/** Whether what [heard] has for the one of [id] is an order to it, and may go as it is. 'plain': "tell Garden to … and (tell) Bakery to …", and no time or condition in it. 'open': it may be one, and only they can
+ *  tell, so that they are asked. Undefined: it tells how things are, or who does it. Where the model had rightly told Garden alone, "and Bakery will fold it" sent Bakery "Will fold it." (2027-01-01). */
+export function orderedOf(agents: ChiefAgent[], heard: string, id: string): 'plain' | 'open' | undefined {
+  const named = namedIn(agents, heard), pattern = (names: string[]): string => names.map((one) => one.split(' ').map((word) => word.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`)).sort((a, b) => b.length - a.length).join('|')
+  const own = named.filter((one) => one.id === id).map((one) => one.heard)
+  if (!own.length) return 'open'
+  const its = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])(?:${pattern(own)})(?![\p{L}\p{M}\p{N}])`, 'giu'), more = new RegExp(String.raw`^(?:\s*(?:,|and|và|với)?\s*(?:${pattern(named.map((one) => one.heard))})(?![\p{L}\p{M}\p{N}]))+`, 'iu')
+  let is: 'open' | undefined
+  for (const sentence of heard.split(/(?<=[.!?;])\s+/u)) for (const { index, 0: name } of sentence.matchAll(its)) {
+    const before = sentence.slice(0, index), behind = sentence.slice(index + name.length).replace(more, ''), told = TOLD.exec(before), lead = told ? before.slice(0, told.index + (/^[\s,]/u.test(told[0]) ? 1 : 0)) : before
+    if (told ? TELLS_SELF.test(lead) : IS_SO.test(behind) || /(?<![\p{L}\p{M}])(?:để|so that|so)\s+$/iu.test(before)) continue
+    is = 'open'
+    const isVi = told ? /^(?:bảo|nhờ|nhắn|kêu|hỏi|nói với)$/iu.test(told[1]!) : /(?<![\p{L}\p{M}])(?:bảo|nhờ|nhắn|kêu|hỏi|nói với)(?![\p{L}\p{M}])/iu.test(before)
+    const does = isVi || (told && WITHOUT_TO.test(told[1]!)) ? /^\s+\p{L}/u : /^\s+to\s+(?!be(?![\p{L}]))\p{L}/iu
+    // "… and Bakery to fold it": an order goes on that began with a name before it.
+    if (!MAY_WAIT.test(heard) && GOES_ON.test(lead) && does.test(behind) && (told || /(?:^|[\s,])(?:ask|tell|have|let|get|bảo|nhờ|nhắn|kêu|hỏi|nói với)\s/iu.test(before))) return 'plain'
+  }
+  return is
+}
+const noneFor = (agents: ChiefAgent[], heard: string): string[] => [...new Set(namedIn(agents, heard).map(({ id }) => id))].filter((id) => orderedOf(agents, heard, id) === undefined)
 /** What [heard] has for some that got nothing, and that nobody has asked about: no order of several is lost in silence (2027-01-01). [done]: who was sent its own, or is asked about it. */
 export function owedOf(agents: ChiefAgent[], heard: string, nameOf: (id: string) => string, done: ReadonlyArray<string>): Array<{ agents: string[]; words: string }> {
-  const out = [...done, ...notFor(agents, heard)]
+  const out = [...done, ...notFor(agents, heard), ...noneFor(agents, heard)]
   return (eachAsked(agents, heard, nameOf)?.each ?? []).flatMap((one) => { const left = one.agents.filter((id) => !out.includes(id)); return left.length ? [{ agents: left, words: one.words }] : [] })
 }
 /** The same, of a breath that cannot be read back as one: "Tell Garden the map is wrong, and Bakery to …". Each part in the words for that one. */
 export function partsLeft(agents: ChiefAgent[], heard: string, done: ReadonlyArray<string>): Array<{ agents: string[]; words: string }> {
-  const is = eachIn(agents, heard), out = [...done, ...notFor(agents, heard)]
+  const is = eachIn(agents, heard), out = [...done, ...notFor(agents, heard), ...noneFor(agents, heard)]
   return is === undefined || is === 'unsure' || is.lead || is.all ? [] : is.each.flatMap((one) => { const left = one.agents.filter((id) => !out.includes(id)); return left.length ? [{ agents: left, words: order(one.words) }] : [] })
 }
 
