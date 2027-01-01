@@ -1037,6 +1037,11 @@ export const SAID = {
 export const needlessSaid = (topic: string | undefined, tongue: Tongue): string => (topic === undefined ? SAID.needless[tongue] : tongue === 'vi' ? `[curious] ${topic}: không cần nữa, đúng không?` : `[curious] ${topic}: not needed any more?`)
 /** Chief asks for their words again, and nothing else: whatever was asked before is not what a yes to this is to. "Which one is that?" "Say that
  *  once more?" "Okay." deleted a banner (2026-12-29). Half of what they said is asked for in the same words, and is still to what was asked before. */
+/** That it was heard, and the question once more: no more than that it is open where they know it ([isKnown]), or where it says nothing by itself ("Okay?"). */
+export function stillOpenSaid(spoken: string, isKnown: boolean, tongue: Tongue): string {
+  const question = sentences(spoken).findLast((one) => one.endsWith('?')) ?? ''
+  return isKnown || content(question).length < 2 || tongueOf(question, tongue) !== tongue ? SAID.openStill[tongue] : SAID.open[tongue].replace('{question}', () => question)
+}
 /** They were told that it was heard, and that the question is open still: what they said stands with that question (standsWith.ts). */
 export const saysStillOpen = (said: string): boolean => [SAID.open, SAID.openStill].some((one) => Object.values(one).some((way) => said.includes(way.replace(' {question}', ''))))
 export const asksThemAgain = (said: string): boolean => !asksHalf(said) && [SAID.sorry, SAID.unsent, SAID.whole, SAID.instead, SAID.tooLong, SAID.notDone].some((one) => Object.values(one).some((way) => said.endsWith(questionsIn(way.replace(/^\[\w+\] /, '')))))

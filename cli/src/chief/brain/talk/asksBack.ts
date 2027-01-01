@@ -1,7 +1,7 @@
 /**
  * What Chief asks back where their words could be to something else: one of the options, which of them, or whether it is to this.
  */
-import { isNoWithAnother, keepsIts, orderToOne, othersThan, withoutOrders } from '../orderToOne.js'
+import { isNoWithAnother, keepsIts, orderToOne, othersThan, saysOfOne, withoutOrders } from '../orderToOne.js'
 import { isAgainst } from '../oneOrder.js'
 import type { ChiefAgent, Decision } from '../../types.js'
 import { isIdea } from '../check.js'
@@ -18,11 +18,12 @@ import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import type { Marked } from '../offerMark.js'
 import { asksRest, startsDoing, askWhatSaid, asksWhichOf, itTold, whichSaid } from '../speech.js'
-import { leavesAll, standsWith } from '../standsWith.js'
+import { needsNone, leavesAll, standsWith } from '../standsWith.js'
 import { setsLoudness } from '../volume.js'
 import { passesOn as isPassedOn, saysStop } from '../heard.js'
 import { limitNow } from '../limitNow.js'
 import { STANDS } from '../refused.js'
+import { saysStillOpen } from '../speech.js'
 import { narrows, wantsAll } from '../narrows.js'
 import { askedIn, asksNow, asTold, isRemark, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingIn, lastingOf } from '../lasting.js'
@@ -457,9 +458,10 @@ export function openAsksBack(talk: Talking): AsksBack {
     if (at < 0) return undefined
     const others = othersThan(talk.reader.agents(), d), ofIt_ = `${d.question} ${d.spoken} ${d.options.join(' ')}`
     // "Docs still needs the boat folder" has another's name, and is of what is asked: only an order to that one is not.
-    const isOfIts = (heard: string): boolean => keepsIts(heard, others, ofIt_) || (orderToOne(heard, others, ofIt_) === undefined && !isNoWithAnother(heard, others, ofIt_) && (!isToAnother(heard, d) || (mentioned(others, heard).length > 0 && saysWhatStays(heard, ofIt_) && !whomTold(heard, others).length)))
+    // And "Garden has to see them first.", where they were told that it was heard: only an order to that one is not (2027-01-01).
+    const isOfIts = (heard: string, said: string): boolean => keepsIts(heard, others, ofIt_) || (orderToOne(heard, others, ofIt_) === undefined && !isNoWithAnother(heard, others, ofIt_) && (!isToAnother(heard, d) || (saysStillOpen(said) && saysOfOne(heard, others, ofIt_)) || (mentioned(others, heard).length > 0 && saysWhatStays(heard, ofIt_) && !whomTold(heard, others).length)))
     // "Louder", "Lamp, use only the first two." and "The rest tomorrow." are of something else, and half a limit is none. So is "sorry, white", put to them for the one who got the last answer.
-    const partsOf = (all: Exchange[]): string | undefined => standsWith(d, all.filter((one) => (one.stands === undefined || isToIts(one.stands, d)) && one.stands?.later === undefined && one.stands?.rest === undefined && !setsLoudness(one.heard) && !asksRest(one.said) && isOfIts(one.heard) && !isHalfLimit(behindAnswer(one.heard), talk.reader.agents().map(({ name }) => name))).map((one) => ({ ...one, heard: withoutOrders(one.heard, talk.reader.agents(), d) })), talk.tongue)
+    const partsOf = (all: Exchange[]): string | undefined => standsWith(d, all.filter((one) => (one.stands === undefined || isToIts(one.stands, d)) && one.stands?.later === undefined && one.stands?.rest === undefined && !setsLoudness(one.heard) && !asksRest(one.said) && isOfIts(one.heard, one.said) && (needsNone(one.heard) || !isHalfLimit(behindAnswer(one.heard), talk.reader.agents().map(({ name }) => name)))).map((one) => ({ ...one, heard: withoutOrders(one.heard, talk.reader.agents(), d) })), talk.tongue)
     // What Chief gave no answer to is there too: "Ben needs Christmas." was taken for half a sentence, and two yeses deleted all nine (2027-01-01). Behind the read-back, which has the rest, only what was said since brings it up once more.
     const since = [...talk.past.slice(at + 1), ...talk.unanswered.filter(({ t }) => t > talk.past[at]!.t)].sort((a, b) => (a.t < b.t ? -1 : 1)), back = since.findLastIndex((one) => isReadBack(one, d))
     return back >= 0 && partsOf(since.slice(back + 1)) === undefined ? undefined : partsOf(since)

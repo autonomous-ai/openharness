@@ -407,6 +407,15 @@ it.each([['Can you sing me something?', false], ['Tell me a joke.', false], ['Si
   await say(heard)
   expect([put !== '', put.includes('They were just asked')]).toEqual([true, isPut])
 })
+// What they want to laugh at is of nothing that waits, also with "for me" behind it.
+it.each([['Tell me a joke.', true], ['Do you have a joke for me?', true], ['Got a joke for me?', true], ['Give me another joke for me and the kids.', false], ['A joke on the page would be nice.', false]] as const)('"%s" behind a question: they want a moment off from it: %s', async (heard, isOff) => {
+  const id = waits('Otter', 'The pin is drawn. Crane or lynx?', PIN)
+  talk.line({ touch: 'next', decision: typeof id === 'string' ? id : decisions.open()[0]!.id })
+  await new Promise((done) => setTimeout(done, 50))
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  says = ['La, la, la.']; put = ''; await say(heard)
+  expect([put !== '', put.includes('a moment off from work')]).toEqual([true, isOff])
+})
 const BETA = { options: ['Yes, open it', 'No, keep it closed'], topic: 'Beta', yes: 0, no: 1, facts: ['All 31 checks pass.', 'Prices in euros were not tested.', 'The invite mail is written but not scheduled.', 'It can be closed again within a minute.'] }
 // The agent Prices was heard in "prices": the yes met silence, or the question once more.
 it.each([

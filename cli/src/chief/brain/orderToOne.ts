@@ -48,6 +48,12 @@ export function orderToOne(words: string, agents: ChiefAgent[], matter: string):
   }
   return undefined
 }
+/** "Garden has to see them first.", "Garden wants two of them.": what one has to do with what is asked of another, and no order to it. "Garden needs to stop." is of Garden alone. */
+const OF_THOSE = /(?:^| )(?:ones?|them|those|these|rest|others?|(?:see|check|read|use|have|need|needs|want|wants|keep) it|xem|dùng|mấy cái|chúng|còn lại)(?= |$)/u
+export const saysOfOne = (words: string, others: ChiefAgent[], matter: string): boolean => orderToOne(words, others, matter) === undefined && !isQuestion(words) && mentioned(others, words).some(({ heard, score }) => {
+  const act = score < NAMED ? undefined : new RegExp(`^(?:(?:but|and|nhưng|mà) )?${plain(heard)} (?:(?:still|also|vẫn|còn) )?(?:has to|have to|needs?|must|should|wants?|uses?|works|had better|phải|cần|đang|muốn|dùng) (.+)$`, 'u').exec(plain(words))?.[1]
+  return act !== undefined && (OF_THOSE.test(act) || shares(act, matter))
+})
 /** "prints the map, but keeps the colors", as it is told to do it. */
 const verbOf = (act: string | undefined): string | undefined => act?.replace(/(^|[,;] (?:but |and )?|(?: and | but ))(\p{L}{2,}[^s\W])s(?= )/giu, '$1$2')
 

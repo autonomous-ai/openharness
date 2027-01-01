@@ -1,6 +1,6 @@
 /** What only the model can answer, held to what was done: nothing of it is said that code did not see happen. */
 import { eachAsked, eachIn, joined } from '../eachOwn.js'
-import { isUntold } from '../speech.js'
+import { isUntold, stillOpenSaid } from '../speech.js'
 import { callsSomebody } from '../room.js'
 import { standsWith } from '../standsWith.js'
 import { lastingOf } from '../lasting.js'
@@ -82,7 +82,7 @@ const STILL = /^(?:(?:so|and|well|but|okay|ok)[ ,]+)*(?:the|my) (?:open )?questi
 /** Words of small talk: Chief itself, a joke, the day. It is known by these and never by what is missing: "tell me about it" speaks of
  *  what they were asked, and so does whatever says "it" with a question before them. */
 const OF_THE_DAY = /(?:^| )(?:you|yourself|jokes?|songs?|sing|dance|story|weather|weekend|holiday|birthday|coffee|beer|lunch|dinner|tired|exhausted|bored|hungry|(?:what a|long|rough|bad|good|great|busy|hell of a) (?:day|night|week|evening)|i am (?:so )?done|i m (?:so )?done|em|chief|hát|bài hát|chuyện cười|thời tiết|cà phê|mệt|đói|chán|cuối tuần)(?= |$)/u
-const ASKS_FUN = /^(?:(?:hey|ok|okay|so|and|chief|please|now|can|could|will|would|do|you|i|want|need|let s|just|quick|come on) )*(?:(?:sing|dance|play)(?: (?:me|us|something|a|the|little|short|song|for|another|one))*|(?:tell|give|know|hear|have|got) (?:me |us |to hear )?(?:an?|any|another|one more|some|your best)? ?(?:(?:good|short|funny|quick|little|bad|silly) )*(?:jokes?|songs?))(?: (?:please|now|then|chief|for us|again))*$/u
+const ASKS_FUN = /^(?:(?:hey|ok|okay|so|and|chief|please|now|can|could|will|would|do|you|i|want|need|let s|just|quick|come on) )*(?:(?:sing|dance|play)(?: (?:me|us|something|a|the|little|short|song|for|another|one))*|(?:tell|give|know|hear|have|got) (?:me |us |to hear )?(?:an?|any|another|one more|some|your best)? ?(?:(?:good|short|funny|quick|little|bad|silly) )*(?:jokes?|songs?))(?: (?:please|now|then|chief|for me|for us|again))*$/u
 const OF_IT = /(?:^| )(?:it|its|that|this|they|them|these|those|more|nó|cái đó|cái này|vụ này|vụ đó|thêm)(?= |$)/u
 /** "Did you update the page?" is said to Chief, and may be of their work all the same. */
 /** They may ask what became of something that went out: then "I told Site at ten" is news. To "is it raining there?" it is none. */
@@ -450,11 +450,10 @@ export function openByModel(talk: Talking): ByModel {
     const saysOpen = async (d: Decision): Promise<void> => {
       // "Got it." is no answer to a question, nor to an order.
       if (isToDo || isIdea(d) || !await talk.still(d.id, STILL_MS)) return await talk.finish(turn, await lastWord(turn, isChat, unseen), { heardBySession: true })
-      // "Still open: Okay?" says nothing of what is.
-      const question = questionOf(d.spoken), isAgain = talk.put.has(d.id) || content(question).length < 2 || tongueOf(question, talk.tongue) !== talk.tongue
+      const isKnown_ = talk.put.has(d.id)
       code.push('they said that to the question that is open: they hear that it was heard, and that the question still is')
       talk.put.add(d.id)
-      await talk.finish(turn, isAgain ? SAID.openStill[talk.tongue] : SAID.open[talk.tongue].replace('{question}', question), { heardBySession: true, asks: d.id })
+      await talk.finish(turn, stillOpenSaid(d.spoken, isKnown_, talk.tongue), { heardBySession: true, asks: d.id })
     }
     /** They have heard the question that is before them, know what it is about, and do not ask to hear it. */
     const isKnown = asked !== undefined && !background && !talk.table?.broke && !asksToHear(heard) && !ASKS_IT.test(plain(heard)) && !asksTheQuestion(heard, talk.nameOf(asked.agent)) && talk.hasHeard(asked.id)

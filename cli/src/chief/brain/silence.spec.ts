@@ -294,6 +294,51 @@ describe('what they say right behind an open question, as the only voice', () =>
     await inEnglish(); expect(await say(words)).toContain('Got it.'); odds = 4
     expect(await say('Delete them.')).toContain(words.split(' ').at(-1)!.replace('.', '')); expect(devices.sends).toEqual([])
   })
+  // Garden is an agent here: what it is to do with them is of the question, and no order for it (2027-01-01).
+  it.each(['Garden must see them first.', 'Garden wants two of them.', 'Garden still works with those.', 'Site had better check them.'].flatMap((words) => ['Delete them.', 'Yes.'].map((then) => [words, then])))('and what another agent has to do with it stands there too: "%s", "%s"', async (words, then) => {
+    await inEnglish(); expect(await say(words)).toContain('Got it.'); odds = 4
+    const part = words.slice(0, -1); expect(await say(then)).toContain(part); expect(devices.sends).toEqual([])
+    await say('Yes.'); expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual([expect.stringContaining(part)])
+  })
+  it('and so where they surely speak to Chief: "Garden has to see them first."', async () => {
+    await inEnglish(); odds = 4; expect(await say('Garden has to see them first.')).toContain('Got it.')
+    expect(await say('Delete them.')).toContain('Garden has to see them first'); expect(devices.sends).toEqual([])
+    await say('Yes.'); expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual([expect.stringContaining('Garden has to see them first')])
+  })
+  it('and so in Vietnamese: "Garden phải xem trước đã."', async () => {
+    await inVietnamese(); expect(await say('Garden phải xem trước đã.')).toContain('Nghe rồi.'); odds = 4
+    expect(await say('Ừ.')).toContain('Garden phải xem trước'); expect(devices.sends).toEqual([])
+  })
+  it.each(["That's a lot of folders.", 'That is a lot of them.', 'So many folders.', 'Wow, so many.', "That's quite a lot of old photos."].flatMap((words) => ['Delete them.', 'Yes.'].map((then) => [words, then])))('a remark on how many there are names no part: "%s", "%s"', async (words, then) => {
+    await inEnglish(); await say(words); odds = 4
+    expect(await say(then)).toMatch(/delete the 9 old photo folders\?$/); await say('Yes.')
+    expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual(['Delete them'])
+  })
+  it.each(['Nhiều thế.', 'Nhiều thư mục thế.', 'Sao nhiều quá.'])('and none in Vietnamese: "%s"', async (words) => {
+    await inVietnamese(); await say(words); odds = 4; await say('Ừ.'); await say('Ừ.')
+    expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual(['Xoá đi'])
+  })
+  it.each([['Lots to leave.', 'Lots to leave'], ['There are plenty of good ones.', 'good ones'], ['There are many I still need.', 'I still need'], ['I still need some of them.', 'I still need some of them'], ['I still need them.', 'I still need them']])('and with a word more it is one: "%s"', async (words, part) => {
+    await inEnglish(); await say(words); odds = 4; expect(await say('Delete them.')).toContain(part); expect(devices.sends).toEqual([])
+  })
+  it.each([['Nhiều cái giữ lại quá.', 'giữ lại'], ['Nhiều cái của mình quá.', 'của mình']])('and so in Vietnamese: "%s"', async (words, part) => {
+    await inVietnamese(); await say(words); odds = 4; expect((await say('Ừ.')).toLowerCase()).toContain(part); expect(devices.sends).toEqual([])
+  })
+  it.each(['No, I do not.', "Oh wait, I don't.", 'All nine.'])('and what they need no more does not stand there: "%s"', async (words) => {
+    await inEnglish(); await say('I still need them.'); odds = 4; await say(words); devices.sends.length = 0
+    expect(await say('Delete them.')).not.toContain('need')
+  })
+  it.each(['They need to go.', 'The old folders need to go.', 'They need to be deleted.', 'I need to do it.'])('nor does what only agrees: "%s"', async (words) => {
+    await inEnglish(); await say(words); odds = 4; expect(await say('Delete them.')).not.toContain('need')
+  })
+  // What is of Garden alone had gone to the one that asked (2027-01-01).
+  it.each(['Garden needs to stop.', 'Garden has to wait.', 'Garden, stop.', 'Garden needs to know that.', 'Garden, yes.', 'Garden did well today.', 'Garden can have the big table.'])('what is said of another agent alone goes to nobody else: "%s"', async (words) => {
+    await inEnglish(); await say(words); odds = 4; for (const one of ['Delete them.', 'Yes.']) expect(await say(one)).not.toContain('Garden')
+    expect(devices.sends.filter((one) => one.agentId === shop.id).map((one) => one.text.split('\n')[0])).toEqual(['Delete them'])
+  })
+  it('but how many of whose is one: "A lot of them are Ben\'s."', async () => {
+    await inEnglish(); await say("A lot of them are Ben's."); odds = 4; expect(await say('Delete them.')).toContain('Ben'); expect(devices.sends).toEqual([])
+  })
   it('"Keep two for the calendar." is kept', async () => {
     await inEnglish(); expect(await say('Keep two for the calendar.')).toContain('Got it.'); odds = 4
     expect(await say('Yes.')).toContain('two for the calendar'); expect(devices.sends).toEqual([])

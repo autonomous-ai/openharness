@@ -10,7 +10,8 @@ import { againMs, type Raised, restMs } from '../opening.js'
 import { mentioned, NAMED } from '../names.js'
 import { wantsTopic, type Waits } from '../picking.js'
 import { hasAll } from '../second.js'
-import { bareOption, isUntold, tellSaid } from '../speech.js'
+import { matterOf, othersThan, saysOfOne } from '../orderToOne.js'
+import { bareOption, isUntold, saysStillOpen, stillOpenSaid, tellSaid } from '../speech.js'
 import { namedOf, saidTo, whichAgentSaid, whichOf, whichOpenSaid } from '../whichOpen.js'
 import { isAskedBy, putsOwn, wouldDo, STILL_MS, TABLE_MS, type Answering, type Talking, type Before } from './talking.js'
 
@@ -310,6 +311,10 @@ export function openStandsOn(talk: Talking): StandsOn {
       if (to?.length === 1 && !talk.isTwice(turn, to[0]!, turn.heard)) {
         turn.code.push('the model took for an answer what may change the order that has just gone: nothing is sent, and they are asked whether it is for that one')
         return await talk.finish(turn, tellSaid(talk.nameOf(to[0]!), turn.heard, talk.tongue), { offer: { agent: to[0]!, words: turn.heard, goesOn: true }, asks: its[0]!.id })
+      }
+      if (saysOfOne(turn.heard, othersThan(talk.reader.agents(), its[0]!), matterOf(its[0]!))) {
+        turn.code.push('they say what another agent has to do with it: they hear that it was heard, and that the question is open')
+        return await talk.finish(turn, stillOpenSaid(its[0]!.spoken, saysStillOpen(turn.before), talk.tongue), { asks: its[0]!.id })
       }
       turn.code.push('they name one agent, and what is before them is of another: nothing is sent, and it is put to them again')
       return await talk.finish(turn, its[0]!.spoken, { asks: its[0]!.id })
