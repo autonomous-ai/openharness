@@ -7,18 +7,19 @@
 import { errorKind } from '../../../lib/log.js'
 import type { Decision } from '../../types.js'
 import { couldDo, wantsOf } from '../could.js'
-import { asksElse, asksOptions, asksSent, asksViewOn, asksWhy, hadEnough, isHum, isNoise, isQuestion, isYesOrNo, optionOf, plain, saysBye, saysThanks, shortOf, stopsShort, understood, wantsAnswer } from '../heard.js'
+import { asksAgain, asksElse, asksMore, asksOptions, asksSent, asksToHear, asksViewOn, asksWhy, hadEnough, isHum, isNoise, isQuestion, isYesOrNo, optionOf, plain, saysBye, saysThanks, shortOf, stopsShort, understood, wantsAnswer } from '../heard.js'
 import { isIdea } from '../check.js'
 import { asksForIdea, asksWhose, wantsIdea } from '../initiative.js'
 import { asSaid, callsChief } from '../lead.js'
 import { asksLimits } from '../limits.js'
 import { mentioned, NAMED } from '../names.js'
-import { asksOfItself, asksWhatsNew, isGreeting, wantsIt } from '../opening.js'
+import { asksOfItself, asksWhatsNew, isGreeting, isWait, wantsIt } from '../opening.js'
 import { pick } from '../picking.js'
 import { asksOfWork } from '../askedFor.js'
 import { mostly } from '../reads.js'
 import { asksDone, asksReady } from '../plain.js'
 import { saysAllDo } from '../saidWhom.js'
+import { wantsTime } from '../time.js'
 import { SessionFailed } from '../session.js'
 import { calledOf, isForPerson } from '../toWhom.js'
 import { loudness } from '../volume.js'
@@ -79,9 +80,11 @@ export function openEarly(talk: Talking): Early {
     if (shortOf(heard) || saysBye(heard) || hadEnough(heard) || saysThanks(heard) || talk.whatDecided(heard) || asksElse(heard) || asksLimits(heard) || asksDone(heard, names, []) || asksReady(heard) || asksOfWork(heard, names) !== undefined) return false
     if (asksSent(heard, named.map((one) => one.heard)) || loudness(heard, asked, named.length > 0) || pick(heard, talk.waits(), { asked, queue: talk.queue }, talk.now())) return false
     if (isGreeting(heard) || asksOfItself(heard) || asksWhatsNew(heard, asked !== undefined, talk.past.at(-1)?.said ?? '')) return false
-    // "Tell him no" is the answer, which code has (byCode.ts). "Tell Site to draft a slogan", while Site asks, is an order as any other: taken for an answer
-    // too, it was thought about only once the microphone was shut, one to two seconds later (2027-01-01).
-    const passed = passedOn(plain(heard)), isPassed = passed !== undefined && (isYesOrNo(passed) || holdsBack(passed))
+    // "Tell him no" is the answer, which code has (byCode.ts), as it has "Tell me more" and "Give me a minute": the microphone would stay open for a model that
+    // nobody needs. "Tell Site to draft a slogan", while Site asks, is an order as any other: taken for one of these too, it was thought about only once the
+    // microphone was shut, one to two seconds later (2027-01-01).
+    const passed = passedOn(plain(heard)), isPassed = passed !== undefined && (isYesOrNo(passed) || holdsBack(passed) || passed.startsWith('lại ')
+      || asksMore(heard) || asksAgain(heard) || asksToHear(heard) || isWait(heard) || (asked !== undefined && wantsTime(heard, asked)))
     // What has its answer from code alone, whatever stands before the model.
     const [came] = talk.recent()?.opens?.length === 1 ? talk.openOf(talk.recent()!.opens!).filter(isIdea) : []
     if (asksForIdea(heard) || (came && wantsIdea(heard, came.topic)) || (asked && isIdea(asked) && asksWhose(heard))) return false

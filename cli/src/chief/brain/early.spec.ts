@@ -76,6 +76,13 @@ it.each(['Tell Site to suggest a name for a pear turnover.', 'Tell it to fix the
   // The same one, neither stopped nor asked again, and nothing is said of it yet.
   expect([asked.length, stopped, devices.clips.length]).toEqual([1, 0, sent])
 })
+it.each(['Tell me more.', 'Give me a minute.', 'Give me time to think.', 'Tell me the question again.', 'Nói lại câu hỏi đi.'])('nor does the microphone wait for the model where code has what they want: "%s"', async (words) => {
+  await tap(beta())
+  talk.line({ speaking: true })
+  talk.line({ perhaps: { id: 'v1', text: words } })
+  await settle()
+  expect([asked, devices.readies.map(([id]) => id)]).toEqual([[], ['v1']])
+})
 it.each(['Tell him no.', 'Tell it not yet.'])('"%s" is the answer to what stands there: code has it, and no model is asked', async (words) => {
   await tap(beta())
   talk.line({ speaking: true })
