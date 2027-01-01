@@ -46,6 +46,7 @@ import type { Ending } from '../done.js'
 import type { Ends, MaybeGone } from '../gone.js'
 import type { OnQuiet } from '../quietOver.js'
 import type { MaybeOrder } from '../orders.js'
+import type { TwoInOne } from '../oneOrder.js'
 import type { Ideas } from '../initiative.js'
 import type { HeardThere } from '../line/whose.js'
 import type { Paused, Chances } from '../pause.js'
@@ -338,6 +339,8 @@ export interface TalkOptions {
   orders?: (asked: MaybeOrder, signal: AbortSignal) => Promise<boolean | undefined>
   /** Whether what stands where a name does is an agent's, misheard, or a word of its own (nearName.ts). Left out, nobody could say. */
   isMisheard?: (asked: MaybeName, signal: AbortSignal) => Promise<boolean | undefined>
+  /** An order that was read back and what they leave out of it, as the one order that is left (oneOrder.ts). Undefined: nobody could write it. */
+  oneOrder?: (asked: TwoInOne, signal: AbortSignal) => Promise<string | undefined>
   /** A decision as its agent wrote it, where [decisions] has it in the language they talk in (inTheirs.ts). */
   asWritten?: (d: Decision) => Decision
   /** What a question is called in the language they talk in, where its own is another (topics.ts). Left out, nobody could say. */

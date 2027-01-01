@@ -14,14 +14,16 @@ import { openTalk, type Talk } from './talk.js'
 import type { Answering } from './talk/talking.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 let model: (() => Promise<unknown>) | undefined, reply: string, isWritten: boolean, takes: number | undefined, ways: { own: number; else?: number } | undefined, reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, shop: ChiefAgent, voices: number, isWeighty = false, clock: number, sure = 0.4
+let rewritten: string | undefined, wrote: Array<{ order: string; said: string }> = []
 beforeEach(async () => {
+  rewritten = undefined; wrote = []
   clock = Date.now(); voices = 0; isWeighty = false; model = undefined; reply = 'I see.'; isWritten = false; takes = undefined; ways = undefined; sure = 0.4
   const now = (): number => clock, book = new Book(folder(), now); reader = new FakeReader(now); devices = new FakeDevices()
   ;[shop] = ['Shop', 'Docs', 'Garden'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
   delivery = openDelivery({ reader, decisions, devices, lasts: async (...of: unknown[]) => isWeighty && !/\b(?:stop|wait|handle|take care|on it|do (?:it|that))\b|nghỉ/i.test(JSON.stringify(of.slice(0, 1))), picks: async () => undefined })
   const modes = openMode(book); modes.set('advice')
-  talk = openTalk({ book, modes, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, reads: async ({ d }) => (takes === undefined && !ways ? undefined : { options: d.options.map((_, at) => (at === takes ? sure : 0)), ways: { own: ways?.own ?? 0, later: 0, over: 0, else: ways?.else ?? 0 } }), session: { ask: async (_: string, how: { signal?: AbortSignal; onCalls?: (calls: Calls) => void; onText?: (soFar: string, besideTool: boolean) => void } = {}) => { await asked(how); if (isWritten) for (let at = 9; at < reply.length + 20; at += 9) { how.onText?.(`<say>${reply}</say>`.slice(0, at), false); for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) } return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now })
+  talk = openTalk({ book, modes, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, oneOrder: async (of) => { wrote.push(of); return rewritten }, reads: async ({ d }) => (takes === undefined && !ways ? undefined : { options: d.options.map((_, at) => (at === takes ? sure : 0)), ways: { own: ways?.own ?? 0, later: 0, over: 0, else: ways?.else ?? 0 } }), session: { ask: async (_: string, how: { signal?: AbortSignal; onCalls?: (calls: Calls) => void; onText?: (soFar: string, besideTool: boolean) => void } = {}) => { await asked(how); if (isWritten) for (let at = 9; at < reply.length + 20; at += 9) { how.onText?.(`<say>${reply}</say>`.slice(0, at), false); for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) } return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now })
   talk.line({ touch: 'talk' })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
@@ -130,4 +132,23 @@ it('"Yes, to Mina, not Maya." puts one in the place of the other, and is no limi
   isWeighty = true; model = acts(async (turn) => { if (/^Tell Shop/.test(turn.heard)) await delivery.tell(turn, { agents: ['Shop'], message: 'Send the old drafts to Maya.', words: turn.heard }) })
   await say('Tell Shop to send the old drafts to Maya.'); takes = 0; sure = 0.99
   const back = await say('Yes, to Mina, not Maya.'); expect(went()).toEqual([]); expect(back).toMatch(/drafts to Mina/)
+})
+
+/** "Should I ask Docs to publish the story with the videos, no videos?" was called off, each time (2027-01-01). */
+describe('what they leave out of an order that was read back', () => {
+  const ALL = [['publish the aquarium photo story with the videos', 'Yes, no videos.', 'Publish the aquarium photo story without the videos.'], ['delete the harbor and garden drafts', 'Yes. Garden stays.', 'Delete only the harbor draft, and keep Garden.']] as const
+  const orders = async (order: string): Promise<string> => { isWeighty = true; model = acts(async (turn) => { await delivery.tell(turn, { agents: ['Docs'], message: `${order[0]!.toUpperCase()}${order.slice(1)}.`, words: turn.heard }) }); const said = await say(`Tell Docs to ${order}.`); model = undefined; return said }
+  it.each(ALL)('"%s", "%s": one order is read back, and that very one goes', async (order, limit, one) => {
+    expect(await orders(order)).toContain('Docs'); expect(went()).toEqual([])
+    rewritten = one; const back = await say(limit)
+    expect(wrote).toEqual([{ order: expect.stringMatching(new RegExp(order, 'i')) as string, said: limit }]); expect(back.toLowerCase()).toContain(one.toLowerCase().replace(/[.]$/u, '')); expect(back.toLowerCase()).not.toContain(order); expect(went()).toEqual([])
+    await say('Yes.'); expect(went()).toEqual([`Docs: ${one}`]); expect(wrote).toHaveLength(1)
+  })
+  it.each(ALL)('"%s", "%s": where nobody could write it they are asked, and a yes to that sends nothing', async (order, limit) => {
+    await orders(order); const back = await say(limit)
+    expect(back).toMatch(/[?]/u); expect(back.toLowerCase()).not.toContain(order); await say('Yes.'); expect(went()).toEqual([])
+  })
+  it('a limit that speaks against nothing is read back beside it, as ever, and nobody is asked to write', async () => {
+    await orders('delete the harbor and garden drafts'); const back = await say('Yes, but not today.'); expect(back.toLowerCase()).toContain('not today'); expect(wrote).toEqual([]); expect(went()).toEqual([])
+  })
 })

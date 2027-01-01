@@ -1,6 +1,7 @@
 /**
  * What Chief asks back where their words could be to something else: one of the options, which of them, or whether it is to this.
  */
+import { isAgainst } from '../oneOrder.js'
 import type { ChiefAgent, Decision } from '../../types.js'
 import { isIdea } from '../check.js'
 import type { Exchange, Stands } from '../brief.js'
@@ -460,7 +461,18 @@ export function openAsksBack(talk: Talking): AsksBack {
       return talk.finish(turn, held.said, { ...held.stands, heardBySession: true })
     })
   }
-  const askSecond: AsksBack['askSecond'] = (turn, second_) => {
+  /** [second], where they leave out what stands in the order that was read back to them: the one order that is left. 'unsure': nobody could write it. */
+  const inOne = async (turn: Answering, second: Second): Promise<Second | 'unsure'> => {
+    const { offer, crowd } = turn.stands, d = second.decision === undefined ? undefined : talk.decisions.get(second.decision), option = d && (turn.put?.option ?? second.option)
+    const order = offer?.words ?? crowd?.message ?? (d && !isIdea(d) && option !== undefined && !isYesOrNo(bareOption(d.options[option]!)) ? d.options[option] : undefined), asked = { order: order ?? '', said: turn.whole ?? turn.heard }
+    if (!talk.oneOrder || order === undefined || !isAgainst(asked)) return second
+    const words = await talk.oneOrder(asked, turn.signal).catch(() => undefined)
+    return words === undefined ? 'unsure' : { key: keyOf(second.agents, words, second.decision), agents: second.agents, words, ...(second.decision !== undefined && { decision: second.decision }), ...(second.instead !== undefined && { instead: second.instead }) }
+  }
+  const askSecond: AsksBack['askSecond'] = async (turn, whole_) => {
+    const second_ = await inOne(turn, whole_)
+    if (turn.signal.aborted) return
+    if (second_ === 'unsure') return sayNotIn(turn, whole_.decision === undefined ? undefined : talk.decisions.get(whole_.decision))
     // "Yes, but only 40.": it is still done instead of the one that asked.
     const { offer } = turn.stands, second = second_.decision === undefined && offer?.instead && second_.agents.length === 1 && second_.agents[0] === offer.agent ? { instead: offer.instead, ...second_ } : second_
     const act = second.agents.reduce((left, id) => partOf(left, talk.nameOf(id)), second.words)
