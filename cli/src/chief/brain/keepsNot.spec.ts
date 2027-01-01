@@ -797,6 +797,13 @@ describe('a no and an order for another in one breath: the no is the answer, and
     const heard = [await say('Not all of them.'), await say(words)]; plainYes(); for (let i = 0; i < 3; i++) heard.push(await say('Yes.'))
     expect([heard, shops()]).toEqual([heard, []]); expect(heard[1]).not.toMatch(/keep|stay but/)
   })
+  it.each(['Ben wanted a copy of the ski trip.', 'Sam is still using the boat pictures.'])('"%s" "Keep them?" "Yes.": that keeps them, and is not asked for ever', async (words) => {
+    await reads(asks(shop, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true; readAs('else'); reply = 'Keep them?'
+    const heard = [await say(words)]; reply = 'Keeping the old photo folders, then.'
+    model = acts(async (turn) => { const d = decisions.open()[0]; if (d) await delivery.decide(turn, { decision: d.id, option: 1, words: turn.heard, clear: true }) })
+    for (let i = 0; i < 3 && !went().length; i++) heard.push(await say('Yes.'))
+    expect([heard, went()]).toEqual([heard, ['Shop: Keep them']]); expect(heard.length).toBeLessThan(4)
+  })
   it('half of a bill is how much, and is read back', async () => {
     await reads(asks(shop, 'Pay the printer bill of 80 euros?', ['Pay it', 'Not yet'], { yes: 0, no: 1 })); isWeighty = true; readAs('own')
     const heard = [await say('Yes, but only half.')]; expect([heard, went()]).toEqual([[expect.stringMatching(/only half\?$/)], []])
