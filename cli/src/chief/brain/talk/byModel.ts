@@ -12,7 +12,7 @@ import { leaving } from '../letgo.js'
 import { asksIn, OTHERS_LETTERS, outward } from '../outward.js'
 import type { Decision } from '../../types.js'
 import { stamp } from '../page.js'
-import { EVERYDAY, EXCHANGES, LAST_WORDS, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
+import { EVERYDAY, EXCHANGES, LAST_WORDS, LATELY_MS, oneLine, took, type Exchange, type Since, type Stands, type Talked } from '../brief.js'
 import { alike, isBreach, isIdea } from '../check.js'
 import { asksOfSending, mayClaim } from '../claims.js'
 import { orderToOne } from '../orderToOne.js'
@@ -20,7 +20,7 @@ import { isToAskOf, asksTheQuestion, asksNamed, clauses, asksFact, asksOfAll, as
 import { asksJustSo } from '../heard.js'
 import { callsChief, asSaid, withJoin } from '../lead.js'
 import { hasLeftOut, saysKept, veiled, VEILED_BY } from '../notAloud.js'
-import { mentioned, NAMED } from '../names.js'
+import { handles, mentioned, NAMED } from '../names.js'
 import { proposes } from '../words.js'
 import { nearAsked } from '../nearName.js'
 import { asksPast, dated, followsPast, missingTime, tellsOfNone, namesPast } from '../back.js'
@@ -50,7 +50,7 @@ import { speaksOfIt } from '../could.js'
 import { inTime, ORDER_WAIT_MS } from '../orders.js'
 import type { Missed } from '../saidWhom.js'
 import { picksOne } from '../choice.js'
-import { everTold, fellOf, leftToJudge, givesView, hasItNow, isBack, tellsNotWent, tellsWhatWent, wentTo, settlesOn } from '../trueWords.js'
+import { type Fell, type Went, everTold, fellOf, leftToJudge, givesView, hasItNow, isBack, mayBeUntold, tellsNotWent, tellsWhatWent, wentTo, settlesOn } from '../trueWords.js'
 import { undoneIn, undoneSaid } from '../undone.js'
 import { loudness } from '../volume.js'
 import type { Unheard } from './early.js'
@@ -556,10 +556,17 @@ export function openByModel(talk: Talking): ByModel {
       const said = plain(sentence.replace(/\[\w+\]\s*/g, '')), lead = names_().map((name) => new RegExp(`^${plain(name)} (?:wrote|said|says|viết|nói) `, 'u').exec(said)?.[0]).find(Boolean) ?? '', one = said.slice(lead.length)
       return one.split(' ').length >= 2 && [...written, ...wrote, ...turn.found ?? [], ...talk.past.slice(-3).map(({ said }) => said)].some((its) => ` ${plain(its.replace(/\[\w+\]\s*/g, ''))} `.includes(` ${one} `))
     }
-    const typedAt = (who: string): string | undefined => talk.reader.agents().find(({ id }) => talk.nameOf(id) === who)?.personAt
+    /** What went to whom before this turn, and what did not: worked out once for all the pieces that an answer comes in, as long as nothing was added to it. */
+    const recordOf = (): NonNullable<typeof record> => {
+      if (record?.past === talk.past) return record
+      const { past } = talk, agents = talk.reader.agents(), own = handles(agents), nameOf = (id: string): string => own.get(id) ?? 'it', at = talk.now()
+      let fell: Fell[] | undefined
+      return record = { past, went: wentTo(past, nameOf, at), ever: everTold(past, nameOf), fell: () => fell ??= fellOf(past, nameOf, names_(), at, (who) => agents.find(({ id }) => nameOf(id) === who)?.personAt) }
+    }
+    let record: { past: readonly Exchange[]; went: Went[]; ever: string[]; fell: () => Fell[] } | undefined
     /** Whether each sentence is so: of what went, and of what it has an agent say. */
     const readOf = (sentence: string): Read => {
-      const one = sentence.replace(/\[\w+\]\s*/g, '').trim(), left = did() || talk.delivery.isSending?.() ? one : leftToJudge(one, (part) => tellsNotWent(part, turn.left ?? heard, wentTo(talk.past, talk.nameOf, talk.now()), names_(), everTold(talk.past, talk.nameOf), { near: one, fell: fellOf(talk.past, talk.nameOf, names_(), talk.now(), typedAt) }), (part) => quotedIn(part, names_()).length > 0)
+      const one = sentence.replace(/\[\w+\]\s*/g, '').trim(), left = did() || talk.delivery.isSending?.() ? one : leftToJudge(one, (part) => { if (!mayBeUntold(part)) return false; const { went, ever, fell } = recordOf(); return tellsNotWent(part, turn.left ?? heard, went, names_(), ever, { near: one, fell }) }, (part) => quotedIn(part, names_()).length > 0)
       const its = left === '' || isJustSo(sentence) ? IS_SO : claimOf(left === one ? sentence : left), who = talk.wroteSo === undefined || did() ? [] : quotedIn(left, names_())
       if (!who.length) return its
       const had = quotes.get(one)
@@ -588,11 +595,11 @@ export function openByModel(talk: Talking): ByModel {
       // What code did, or knows that it did not: "Back on, and listening." was struck as done by nobody, and of an order that fell they never heard (2027-01-01).
       if (turn.speaksUp && isBack(one, names_())) return IS_SO
       // What the record of what went bears out, and the pick that they ask for: true words had been thrown away as a claim.
-      const went = acting || maybe ? [] : wentTo(talk.past, talk.nameOf, talk.now()), isNoneOpen = !turn.second && !turn.stands.offer && !turn.stands.crowd
+      const went = acting || maybe ? [] : recordOf().went, isNoneOpen = !turn.second && !turn.stands.offer && !turn.stands.crowd
       if (isNoneOpen && hasItNow(one, said, went, (who) => { const its = talk.reader.agents().find(({ id, state }) => state === 'working' && talk.nameOf(id) === who); return its && talk.brief.line(its) })) return IS_SO
       if (!acting && !maybe && (tellsWhatWent(one, said, went) || (asked !== undefined && givesView(one, said, asked.options, names_())))) return IS_SO
       // "Docs hasn't said how many pages it has.", to who asked just that, says of nothing that it was done: it was taken out, twice, and they heard "I have no answer to that." (2026-12-31)
-      if (asksFact(said) && !/[,;:–—]|\bI\b/u.test(one) && saysUntold(one, talk.reader.agents().map(({ id }) => talk.nameOf(id)))) return IS_SO
+      if (asksFact(said) && !/[,;:–—]|\bI\b/u.test(one) && saysUntold(one, names_())) return IS_SO
       if (isItsState(said, one)) return IS_SO
       // Nor does "Nobody has said anything about the flat one.", to who asked just of that one.
       if (typeof turn.points === 'object' && /^(?:nobody|no one|nothing|chưa (?:có )?ai) (?!.*[,;:–—])/iu.test(one)) return IS_SO
@@ -609,7 +616,7 @@ export function openByModel(talk: Talking): ByModel {
       if (made !== undefined) talk.voice.make()
       made = undefined
     }
-    const names_ = (): string[] => talk.reader.agents().map(({ id }) => talk.nameOf(id))
+    const names_ = (): string[] => { const agents = talk.reader.agents(), own = handles(agents); return agents.map(({ id }) => own.get(id)!) }
     // A word before a sentence is an answer only to who asked whether it is so. With others near none is said: their Chief takes it for theirs.
     const hearsYes = asksWhether(heard) && !talk.mayBeHeard() && !talk.isCrowded()
     /** The first sentence that may be said, as soon as it stands there whole and is known to be so: the rest can take seconds more. */

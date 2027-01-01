@@ -100,7 +100,7 @@ export const atItsComputer = (text: string, agent: ChiefAgent): string => text.r
   return /^\p{Lu}/u.test(said) ? name.replace(/^\p{Ll}/u, (first) => first.toUpperCase()) : name
 })
 export const project = (agent: ChiefAgent): string => tidy(lastFolder(agent.folder))
-const runs = (agent: ChiefAgent): boolean => agent.state !== 'stopped' && agent.state !== 'gone'
+const runs = (agent: Pick<ChiefAgent, 'state'>): boolean => agent.state !== 'stopped' && agent.state !== 'gone'
 const ORDER = ['', 'the other ', 'the third ', 'the fourth ', 'the fifth ']
 /** "The other Claude Code one", and not "the other the Claude Code one". */
 const nth = (before: number, said: string): string => `${ORDER[before] ?? `number ${before + 1} of `}${before ? said.replace(/^the /, '') : said}`
@@ -133,7 +133,20 @@ export const twinsOf = (agent: ChiefAgent, agents: ChiefAgent[]): ChiefAgent[] =
 /** What [namesOf] calls a closed one where another of its name runs: "the other old Garden", "number 6 of old Garden". */
 const AN_OLD_ONE = /^(?:the (?:other |third |fourth |fifth )?|number \d+ of )old /u
 /** Each agent's name, by id. The ones that run have the plain names; one that is closed is "the old" one of them. */
-export function namesOf(agents: ChiefAgent[]): Map<string, Name> {
+export function namesOf(agents: ChiefAgent[]): ReadonlyMap<string, Name> {
+  // Asked for some hundred times in one turn, and of a long answer in many pieces some ten thousand: that had taken seconds (2027-01-02).
+  const had = made.findIndex(({ of }) => of.length === agents.length && agents.every((agent, i) => isNamedAs(agent, of[i]!)))
+  if (had !== 0) made.unshift(had > 0 ? made.splice(had, 1)[0]! : { of: agents.map(({ id, name, folder, engine, machineName, app, state }) => ({ id, name, folder, engine, machineName, app, state })), names: namedAnew(agents) })
+  made.length = Math.min(made.length, LISTS)
+  return made[0]!.names
+}
+/** All that a name is made of. An agent changes in place, so it is held against what it was. */
+type Made = Pick<ChiefAgent, 'id' | 'name' | 'folder' | 'engine' | 'machineName' | 'app' | 'state'>
+const isNamedAs = (agent: ChiefAgent, was: Made): boolean => agent.id === was.id && agent.name === was.name && agent.folder === was.folder && agent.engine === was.engine && agent.machineName === was.machineName && agent.app === was.app && runs(agent) === runs(was)
+/** The same agents come in some orders, and those that run by themselves. */
+const LISTS = 6
+const made: Array<{ of: Made[]; names: ReadonlyMap<string, Name>; says?: ReadonlyMap<string, string> }> = []
+function namedAnew(agents: ChiefAgent[]): Map<string, Name> {
   const names = new Map<string, Name>()
   const taken = new Set<string>()
   /** What those that run are called before they are told apart: a closed one of that name is "the old" one. */
@@ -170,7 +183,7 @@ export function namesOf(agents: ChiefAgent[]): Map<string, Name> {
 }
 
 /** What each agent is called, by id. */
-export const handles = (agents: ChiefAgent[]): Map<string, string> => new Map([...namesOf(agents)].map(([id, name]) => [id, name.say]))
+export const handles = (agents: ChiefAgent[]): ReadonlyMap<string, string> => { const names = namesOf(agents); return made[0]!.says ??= new Map([...names].map(([id, name]) => [id, name.say])) }
 const COUNTED = /^(?:number \d+ of|the (?:third|fourth|fifth)) /
 /** Those of [handles] that a person can be told by: "number 6 of old Shop" says to nobody which. */
 export const tellable = (agents: ChiefAgent[]): Map<string, string> => new Map([...namesOf(agents)].filter(([, { say, full }]) => !COUNTED.test(say) || COUNTED.test(full)).map(([id, { say }]) => [id, say]))
@@ -256,7 +269,7 @@ function fits(said: string, name: Name, weigh: (word: string) => number): number
   }
   return Math.max(whole, found / sum)
 }
-const weigher = (names: Map<string, Name>): ((word: string) => number) => {
+const weigher = (names: ReadonlyMap<string, Name>): ((word: string) => number) => {
   const all = [...names.values()].map((name) => [...new Set([...telling(name.say), ...telling(name.full)])])
   return (word) => { const many = all.filter((one) => one.some((other) => sameWord(word, other))).length; return many ? 1 / many : 0 }
 }
@@ -287,7 +300,7 @@ export function findAgent(agents: ChiefAgent[], said: unknown): { ok: true; agen
 }
 
 /** Those of [agents] that [said] fits best: one, or some that fit about equally, or none. */
-function nearest(agents: ChiefAgent[], names: Map<string, Name>, weigh: (word: string) => number, said: string): ChiefAgent[] {
+function nearest(agents: ChiefAgent[], names: ReadonlyMap<string, Name>, weigh: (word: string) => number, said: string): ChiefAgent[] {
   if (isNobody(tokens(said))) return []
   const all = agents.map((agent) => ({ agent, score: fits(said, names.get(agent.id)!, weigh) })).sort((a, b) => b.score - a.score)
   if (!all.length) return []

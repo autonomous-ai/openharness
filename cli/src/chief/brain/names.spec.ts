@@ -18,6 +18,18 @@ describe('the name of an agent', () => {
     ['Export 3f9ab21c', 'Export'], ['Trang giá mới', 'Trang giá mới'], ['b7644466-5e22-49ff-8d98-1b4905b4b490', 'shop'], ['Claude Code', 'shop'], ['zsh', 'shop'], ['', 'shop'],
   ])('is "%s" said as "%s"', (title, name) => { expect(said(agent(title))).toEqual([name]) })
 
+  it('is worked out once for the same agents, and is right at once where one of them changed in place', () => {
+    const one = agent('Docs'), two = agent('Shop', { machineName: 'Mac 2' }), all = [one, two], names = handles(all)
+    expect(handles([...all])).toBe(names); Object.assign(one, { last: 9, state: 'working', personAt: '2027-01-02T05:00:00.000Z' }); expect(handles(all)).toBe(names)
+    one.name = 'Lamp'; expect(said(...all)).toEqual(['Lamp', 'Shop'])
+    one.name = 'Shop'; expect(said(...all)).toEqual(['Shop on Mac 1', 'Shop on Mac 2'])
+    one.machineName = 'Studio'; expect(said(...all)).toEqual(['Shop on Studio', 'Shop on Mac 2'])
+    one.state = 'stopped'; expect([handles(all).get(one.id), handles(all).get(two.id)]).toEqual(['the old Shop', 'Shop'])
+    one.state = 'idle'; expect(said(...all)).toEqual(['Shop on Studio', 'Shop on Mac 2'])
+    two.machineName = 'Studio'; two.app = 'Terminal'; expect(said(...all)).toEqual(['Shop in Harness', 'Shop in Terminal'])
+    expect(said(one)).toEqual(['Shop']); expect(said(...all, agent('Docs'))).toHaveLength(3)
+  })
+
   it('is no longer than about four words, and keeps what says which one it is', () => {
     expect(shorten('High mountain bakery business model')).toBe('bakery business model')
     expect(shorten('Rewrite the start page of the docs')).toBe('Rewrite the start page')

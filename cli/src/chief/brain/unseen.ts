@@ -76,7 +76,7 @@ export function openMemory(): Memory {
 }
 
 /** The question, with all there is to answer it from; undefined with nothing that could cover the choice. */
-export function checkText({ name, choice, open, answered = [], said, names, wrote }: { name: string; choice: Pick<Answer, 'question' | 'options' | 'spoken'>; open: Decision[]; /** What they answered a moment ago. */ answered?: Decision[]; said: Said[]; names: Map<string, string>; /** Of those open, by id, what its agent wrote where it asks for much the same, and what this one wrote. */ wrote?: { this: string; those: Map<string, string> } }): string | undefined {
+export function checkText({ name, choice, open, answered = [], said, names, wrote }: { name: string; choice: Pick<Answer, 'question' | 'options' | 'spoken'>; open: Decision[]; /** What they answered a moment ago. */ answered?: Decision[]; said: Said[]; names: ReadonlyMap<string, string>; /** Of those open, by id, what its agent wrote where it asks for much the same, and what this one wrote. */ wrote?: { this: string; those: Map<string, string> } }): string | undefined {
   if (!open.length && !answered.length && !said.length) return undefined
   const called = (id: string) => names.get(id) ?? 'an agent that is gone'
   return [

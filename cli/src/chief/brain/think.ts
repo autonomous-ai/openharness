@@ -1368,7 +1368,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   }
 
   /** [unsaid] gets the decisions that it asks which option it was of. */
-  const standing = (names: Map<string, string>, reading: Set<string>, unsaid: Decision[]): string[] => {
+  const standing = (names: ReadonlyMap<string, string>, reading: Set<string>, unsaid: Decision[]): string[] => {
     const parts: string[] = []
     const rules = rulesText()
     if (rules) parts.push(`How the person wants things done, in their own words:\n${rules}`)
@@ -1402,7 +1402,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     return isNews ? all.filter(({ project }) => !askedOf.has(project)) : all
   }
 
-  const lastWords = (names: Map<string, string>): string[] => {
+  const lastWords = (names: ReadonlyMap<string, string>): string[] => {
     for (const [id, { message }] of wroteLast) if (now() - Date.parse(message.at) >= BEFORE_MS) wroteLast.delete(id)
     const its = [...wroteLast].sort(([, a], [, b]) => Date.parse(a.message.at) - Date.parse(b.message.at)).slice(-BEFORE_AGENTS)
     return its.length ? [`FROM THE ROUNDS BEFORE, and no news: the last that each of these wrote. What is new may go on from it, or undo it.\n\n${its.map(([id, { name, message }]) => `${names.get(id) ?? name}, ${(reader.agent(id)?.answered ?? 0) > message.n ? shown(message, BEFORE_CHARS).replace(':\n', ', answered since:\n') : shown(message, BEFORE_CHARS)}`).join('\n\n')}`] : []

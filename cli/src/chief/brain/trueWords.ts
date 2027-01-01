@@ -109,11 +109,14 @@ const NOT_WENT = new RegExp(`^(?:(?:no|nope|sorry|not yet|không|chưa|dạ|xin 
   `x (?:never|didn t|did not) (?:get|got) (?:it|that|(?:the|that|your) (?:order|message|word))`, `nothing (?:went|was sent|has gone) to x`, `nothing (?:has |ever )?reached x`, `i (?:haven t|have not|didn t|did not) (?:told|tell|sent|send) x anything`,
   `${ORDER} (?:chưa|không) (?:tới|đến)(?: được)? ${GETS}`, `x (?:chưa|không) nhận được (?:lời|lệnh|tin) (?:đó|này|nhắn)`, `chưa (?:gửi|nhắn|nói) gì (?:cho|với|tới) x`,
 ].join('|')})$`, 'u')
+/** One of these is in each of them: looked for first, as hardly a sentence has any, and the rest takes all that is known of who was told what. */
+const UNTOLD = /(?:^| )(?:never|nothing|(?:did|has|have|was)(?: not|n t)|(?:didn|hasn|haven|wasn) t|không|chưa)(?= |$)/u
+export const mayBeUntold = (one: string): boolean => UNTOLD.test(plain(one))
 const NOTHING = /(?:^| )(?:nothing|anything|gì)(?= |$)/u
 /** What was sent is asked of with these, and they say nothing of what it was. */
 const OF_SENDING = new Set('order orders message messages word words reach arrive go went gone come happen happened through lately last exactly lời lệnh tin nhắn gửi báo tới đến nhận được chưa rồi'.split(' ').flatMap((word) => [word, ...content(word)]))
 /** "The order never reached it.", and that is so: what went of what they ask about is known to be lost, all of it, or there was never anything for that one, and it says just that: "it never went out" may be of a newsletter. Anything else the judge has. */
-export function tellsNotWent(one: string, heard: string, went: readonly Went[], all: readonly string[], ever: readonly string[] = [], { near = '', fell = [] }: { /** The sentence that it is a part of: "it" is the one named there. */ near?: string; fell?: readonly Fell[] } = {}): boolean {
+export function tellsNotWent(one: string, heard: string, went: readonly Went[], all: readonly string[], ever: readonly string[] = [], { near = '', fell = () => [] }: { /** The sentence that it is a part of: "it" is the one named there. */ near?: string; fell?: () => readonly Fell[] } = {}): boolean {
   const inIt = all.filter((who) => named(one, who)), inNear = all.filter((who) => named(near, who)), [who, more] = inIt.length ? inIt : inNear.length ? inNear : all.filter((who) => named(heard, who))
   if (more !== undefined || /\?/u.test(one) || !NOT_WENT.test(` ${plain(one)} `.replace(` ${plain(inIt[0] ?? 'x')} `, ' x ').trim())) return false
   const its = went.filter((sent) => who === undefined || sent.who === who), asked = content(heard).filter((word) => who === undefined || !plain(who).split(' ').includes(word)), of = its.filter((sent) => content(sent.went).some((word) => asked.includes(word)))
@@ -121,7 +124,7 @@ export function tellsNotWent(one: string, heard: string, went: readonly Went[], 
   const about = of.length ? of : who === undefined || asked.some((word) => !ASKING.has(word) && !OF_SENDING.has(word)) ? [] : its
   // "It never went out." may be of the thing itself: only what names that one, or says that it got nothing, is of the order.
   const isOfOrder = who !== undefined && (named(one, who) || /(?:^| )(?:reach(?:ed)?|got|get|received?|arrived?|heard|told|asked|nhận|tới|đến)(?= |$)/u.test(plain(one)))
-  if (who !== undefined && isOfOrder && !of.length && !ever.includes(who) && its.every(({ isLost }) => isLost) && fell.some((order) => order.who === who && content(order.heard).some((word) => asked.includes(word)))) return true
+  if (who !== undefined && isOfOrder && !of.length && !ever.includes(who) && its.every(({ isLost }) => isLost) && fell().some((order) => order.who === who && content(order.heard).some((word) => asked.includes(word)))) return true
   return about.length ? about.every(({ isLost }) => isLost) : who !== undefined && NOTHING.test(plain(one)) && !its.length && !ever.includes(who)
 }
 /** An order of theirs for [who] of which nothing went to that one. */

@@ -189,7 +189,7 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
   const runs = (agent: ChiefAgent): boolean => agent.state !== 'gone' && agent.state !== 'stopped'
 
   /** What Think has made of it all, and what the person wrote themselves: all that this mind is told. */
-  const told = async (names: Map<string, string>): Promise<string> => {
+  const told = async (names: ReadonlyMap<string, string>): Promise<string> => {
     const at = now(), theirs: Array<{ message: ChiefMessage; to: string }> = [], lines: string[] = [], all = decisions.all(), rules = notes.rules()
     const STATE: Partial<Record<ChiefAgent['state'], string>> = { working: 'at work', idle: 'finished its turn, waits', asking: 'has a question on its screen', failed: 'stopped on a failure', stopped: 'closed' }
     for (const agent of [...reader.agents()].filter((one) => one.state !== 'gone' && at - Date.parse(one.at) < NEAR_MS).sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, AGENTS)) {
@@ -229,7 +229,7 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
 
   /** Whether it is so, and in nobody's hands ([no]: why not), and what its agent is asked for that they do not hear ([more]): undefined when the model
    *  gave no answer. */
-  const hold = async (idea: Idea, said: readonly Said[], names: Map<string, string>, cause: string | undefined): Promise<{ is: string; no?: string; more?: string } | undefined> => {
+  const hold = async (idea: Idea, said: readonly Said[], names: ReadonlyMap<string, string>, cause: string | undefined): Promise<{ is: string; no?: string; more?: string } | undefined> => {
     const about = aboutOf(idea), who = ({ agent, message }: Said): string => { const name = names.get(agent.id) ?? agent.name; return message.from === 'agent' ? name : `${message.from === 'person' ? 'THE PERSON' : 'another agent'} to ${name}` }
     const quotes = idea.quotes.map((quote) => plain(quote).slice(0, QUOTE_LETTERS)).filter((quote) => quote.length > 12)
     const seen = quotes.flatMap((quote) => said.findLast(({ message }) => plain(message.text).includes(quote)) ?? [])
@@ -275,7 +275,7 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
   }
 
   /** One round: a mind of its own thinks over the notes, looks up what it wants to be sure of, and writes down the best. One that they [asked] for is not the day's. */
-  const over = async (asked: boolean, all: string, names: Map<string, string>): Promise<void> => {
+  const over = async (asked: boolean, all: string, names: ReadonlyMap<string, string>): Promise<void> => {
     const began = now()
     kept.at = new Date(began).toISOString()
     kept.none = 'begun'
