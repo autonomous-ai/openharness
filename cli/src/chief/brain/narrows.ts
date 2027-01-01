@@ -102,7 +102,7 @@ export const waitsForLook = (part: string, who: string): boolean => {
 /** "Site has seen them all.", "Garden hasn't seen them all.": told of somebody, and no word that all of it goes. */
 const TELLS_OF_ONE = /^(?!(?:i|we|you|it|that|this|they|these|those) )(?:\p{L}+ ){1,2}(?:has|hasn t|have|haven t|had|hadn t|is|isn t|did|didn t|saw|s) /u
 /** "Xóa hết mấy cái còn lại.", "Delete all the others.": that is what is left beside what they need, and no word for the whole. It had taken that back, and all nine were gone (2027-01-01). */
-export const ofTheRest = (heard: string): boolean => /(?:^| )(?:còn lại|kia|(?:mấy|những|các|phần|đống) (?:\p{L}+ ){0,3}khác|the rest|(?:the|those|these) other(?:s| ones| \p{L}+)?|remaining)(?= |$)/u.test(plain(heard))
+export const ofTheRest = (heard: string): boolean => /(?:^| )(?:còn lại|kia|(?:mấy|những|các|cái|phần|đống) (?:\p{L}+ ){0,3}khác|the rest|(?:the|those|these) other(?:s| ones| \p{L}+)?|remaining)(?= |$)/u.test(plain(heard))
 /** "Delete all of them.": whatever they had said of some of them before is over. */
 export const wantsAll = (heard: string): boolean => {
   const said = plain(heard)

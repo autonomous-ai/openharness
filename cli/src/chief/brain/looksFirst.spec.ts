@@ -93,7 +93,7 @@ describe('another one is to look first', () => {
     for (const one of ['Ừ.', 'Ừ.']) await say(one)
     for (const [, text] of got()) expect(text).toMatch(/hai cái|cuốn lịch|ảnh cưới|còn lại|kia/u)
   })
-  it.each(['Anh cần hai cái cho cuốn lịch.', 'Mẹ còn cần ảnh cưới.'].flatMap((needs) => ['Mấy cái khác thì xóa hết.', 'Mấy tấm khác thì bỏ hết.', 'Xóa hết mấy cái khác đi.', 'Mấy cái kia thì xóa hết.', 'Mấy cái còn lại thì xóa hết.', 'Những cái khác xóa hết đi.'].map((order) => [needs, order])))('"%s", and "%s" is of the rest: what stays is in what goes', async (needs, order) => {
+  it.each(['Anh cần hai cái cho cuốn lịch.', 'Mẹ còn cần ảnh cưới.'].flatMap((needs) => ['Mấy cái khác thì xóa hết.', 'Mấy tấm khác thì bỏ hết.', 'Xóa hết mấy cái khác đi.', 'Mấy cái kia thì xóa hết.', 'Mấy cái còn lại thì xóa hết.', 'Những cái khác xóa hết đi.', 'Cái khác thì xóa hết.', 'Cái nào khác thì xóa hết.'].map((order) => [needs, order])))('"%s", and "%s" is of the rest: what stays is in what goes', async (needs, order) => {
     await asks(XOA, ['Xoá đi', 'Giữ lại']); await say(needs); const back = [await say(order)]; expect(got()).toEqual([])
     while (!got().length && back.length < 3) back.push(await say('Ừ.'))
     // What was read back last before it went has it, and so has what goes.
