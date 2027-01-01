@@ -8,7 +8,7 @@ import { errorKind } from '../../../lib/log.js'
 import type { Decision } from '../../types.js'
 import { answerByName } from '../byName.js'
 import { couldDo, wantsOf } from '../could.js'
-import { asksAgain, asksElse, asksMore, asksOptions, asksSent, asksToHear, asksViewOn, asksWhy, hadEnough, isHum, isNoise, isQuestion, isYes, isYesOrNo, optionOf, plain, saysBye, saysThanks, shortOf, stopsShort, understood, wantsAnswer } from '../heard.js'
+import { asksAgain, asksElse, asksMore, asksOptions, asksSent, asksToHear, asksViewOn, asksWhy, hadEnough, isHum, isNoise, isOrder, isQuestion, isYes, isYesOrNo, optionOf, plain, saysBye, saysThanks, shortOf, stopsShort, understood, wantsAnswer } from '../heard.js'
 import { isIdea } from '../check.js'
 import { asksForIdea, asksWhose, wantsIdea } from '../initiative.js'
 import { asSaid, callsChief } from '../lead.js'
@@ -26,6 +26,7 @@ import { wantsTime } from '../time.js'
 import { SessionFailed } from '../session.js'
 import { calledOf, isForPerson } from '../toWhom.js'
 import { loudness } from '../volume.js'
+import { hasWord, wholeSoFar } from '../speech.js'
 import { holdsBack, passedOn } from '../words.js'
 import type { Answering, Talking } from './talking.js'
 
@@ -35,8 +36,10 @@ export interface Unheard {
   isTheirs: Promise<boolean>
   /** It does not: it need not go on. */
   signal: AbortSignal
-  /** It has begun its answer, or calls a tool, or has nothing to say. */
+  /** It calls a tool, or has nothing to say. */
   comes(): void
+  /** What it has written so far: it has come with the first sentence that is whole, and for a question with the first word. */
+  writes(soFar: string): void
   /** The session was told of it. */
   isAsked?: true
 }
@@ -122,7 +125,8 @@ export function openEarly(talk: Talking): Early {
     void talk.oddsOf(turn)
     const stop = new AbortController(), said = asSaid(turn), was = askedOf(turn), at = talk.onTable()?.id
     let tell!: (isTheirs: boolean) => void, isKnown = false
-    const its: Unheard = { isTheirs: new Promise((done) => { tell = done }), signal: stop.signal, comes }
+    const isAsking = isQuestion(turn.heard) && !isOrder(turn.heard) && !wantsOf(turn.heard, talk.reader.agents())
+    const its: Unheard = { isTheirs: new Promise((done) => { tell = done }), signal: stop.signal, comes, writes(soFar) { if (wholeSoFar(soFar).length || (isAsking && hasWord(soFar))) comes() } }
     turn.mayAct = its.isTheirs
     const doing = talk.byModel(turn, its)
     doing.catch((error) => {

@@ -152,6 +152,12 @@ export function wholeSoFar(wrote: string): string[] {
   return isClosed ? all : all.slice(0, -1)
 }
 
+/** It has written the first word of what they hear. How it is said ("[warm]") is none. */
+export function hasWord(wrote: string): boolean {
+  const text = inMarks(withoutOffers(wrote)).replace(NAMES_MARKS, ' '), said = isFelt(text) ? text : /<\s*say\s*>((?:(?!<\s*say\s*>)[^])*)$/iu.exec(text)?.[1] ?? ''
+  return /[\p{L}\p{N}]/u.test(said.replace(/\[[^\]]*(?:\]|$)|<[^>]*(?:>|$)/gu, ''))
+}
+
 /** What they listen to: a sentence, two at most, and about so many letters together. More only when they ask for more. */
 export const FEW = { sentences: 2, letters: 110 }
 export const MORE = { sentences: 4, letters: MOST_LETTERS }

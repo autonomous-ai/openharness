@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BLOCKED } from '../blocked.js'
-import { answerSaid, bareOption, askedOf, crowdSaid, offerSaid, tellSaid, aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, saysWaits, waitsSaid, waitsYet, passesOn, few, FEW, wentSaid, saidBackTo, hasAnswerSaid, unlabelled } from './speech.js'
+import { answerSaid, hasWord, bareOption, askedOf, crowdSaid, offerSaid, tellSaid, aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, saysWaits, waitsSaid, waitsYet, passesOn, few, FEW, wentSaid, saidBackTo, hasAnswerSaid, unlabelled } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
   for (const question of ['For the US only?', 'Drop the label?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhãn đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
@@ -325,3 +325,8 @@ describe('what is said shorter keeps the question, what there is to choose and i
 it.each([['Tell Site not to print the menu.', 'Should I tell Site not to print the menu?'], ['Tell Site to print the menu.', 'Should I tell Site to print the menu?']])('what an agent is not to do is offered as that: "%s"', (words, said) => {
   expect(offerSaid('Site', words, 'en').replace(/^\[\w+\] /, '')).toBe(said)
 })
+
+it.each<[string, boolean]>([
+  ['', false], ['Let me see what they asked', false], ['<say>', false], ['<say>[wa', false], ['<say>[calm] ', false], ['<say>S', true], ['[say] 42', true], ['[calm]', false], ['[calm] Si', true],
+  ['It goes between <say> and </say>, so', false], ['<say>Site is live.</say>', true], ['<say></say>', false], ['<say></s', false],
+])('the first word that they hear is in %j: %s', (wrote, is) => { expect(hasWord(wrote)).toBe(is) })

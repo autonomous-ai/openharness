@@ -701,7 +701,7 @@ export function openByModel(talk: Talking): ByModel {
           },
           onText(...soFar) {
             turn.isWriting ||= soFar[0].trim() !== ''
-            if (early && wholeSoFar(soFar[0]).length) early.comes()
+            early?.writes(soFar[0])
             ;[written.soFar, written.besideTool] = soFar
             for (const one of wholeSoFar(soFar[0])) readOf(withoutAnswer(talk.feelings.words(one)))
             if (!isTheirs) written_ = written

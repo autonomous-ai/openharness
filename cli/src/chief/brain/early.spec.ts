@@ -424,6 +424,33 @@ describe('it says when it has what comes next', () => {
     await settle()
     expect([devices.readies, devices.sends, devices.clips]).toEqual([[['v1', false]], [], []])
   })
+  // The first whole sentence came 0.15 to 0.44 s behind the first word, and the microphone stayed open for it (2027-01-02).
+  it.each<[string, string, boolean]>([
+    ['How is Site?', '[calm] Site', true], ['How is Site', 'Si', true], ['How is Site?', '[ca', false], ['How is Site?', '[calm] ', false], ['How is Site?', '', false],
+    ['Tell Docs to use the short title', 'Docs', false], ['Can you tell Docs to use the short title?', 'Docs', false], ['Could Docs use the short title?', 'Docs', false], ['Why is Docs so slow today?', 'It', true],
+  ])('of "%s" with %j written: %s', async (words, soFar, is) => {
+    await pauses('v1', words)
+    expect([asked.length, devices.readies]).toEqual([1, []])
+    begin(soFar)
+    begin(soFar)
+    await settle()
+    expect([devices.readies, devices.sends, devices.clips]).toEqual([is ? [['v1', false]] : [], [], []])
+  })
+  it('and where they go on behind that first word, what was written is dropped, and nobody hears it', async () => {
+    await pauses('v1', 'How is Site?')
+    const { mayAct } = talk.turn()!
+    begin('Site')
+    await settle()
+    expect(devices.readies).toEqual([['v1', false]])
+    talk.line({ speaking: true })
+    begin('Site is live. It')
+    await settle()
+    expect([stopped, await mayAct, devices.clips]).toEqual([1, false, []])
+    await pauses('v2', 'How is Site? And how is Docs?')
+    begin('Both')
+    await settle()
+    expect([asked.length, devices.readies, devices.clips]).toEqual([2, [['v1', false], ['v2', false]], []])
+  })
   it.each(['yes', 'Yes, open it.', 'no', 'keep it closed'])('at once with "%s" to its question, which need not wait', async (words) => {
     await tap(beta())
     await pauses('v1', words)
