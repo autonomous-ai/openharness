@@ -25,7 +25,8 @@ import { STANDS } from '../refused.js'
 import { narrows, wantsAll } from '../narrows.js'
 import { askedIn, asksNow, asTold, isRemark, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingIn, lastingOf } from '../lasting.js'
-import { eachAsked, eachSaid, joined, splitFor } from '../eachOwn.js'
+import { eachAsked, eachIn, eachSaid, joined, splitFor } from '../eachOwn.js'
+import { lostLimit } from '../lostLimit.js'
 import { justOf, saysIt, saysThem, talkOfWhom } from '../saidWhom.js'
 import { isUnnamed, pointsAt, whichThingSaid } from '../thatOne.js'
 import { lowered, REMOVES, staysOf, withLimit, saysWhatStays, behindAnswer, blindSaid, goesOf, goesSaid, hasAll, isHalfLimit, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, yesInItsWords, type Second } from '../second.js'
@@ -483,14 +484,19 @@ export function openAsksBack(talk: Talking): AsksBack {
   }
   const withPart = ({ option: _, ...rest }: Second, lead: string, part: string): Second => { const words = withLimit(lead, lowered(part)); return { ...rest, key: keyOf(rest.agents, words, rest.decision), words } }
   /** Two orders of one breath, each for another: both are in one question, each with its name, and one yes is for both (eachOwn.ts). Asked for fewer of them, what is for the others is out of it. */
-  const inPairs = (turn: Answering, second: Second): Second => {
-    if (second.decision !== undefined || second.instead !== undefined || second.blind) return second
-    const agents = talk.reader.agents(), its = splitFor(agents, second.words, second.agents)
+  const inPairs = (turn: Answering, given: Second): Second => {
+    if (given.decision !== undefined || given.instead !== undefined || given.blind) return given
+    const agents = talk.reader.agents(), heard = turn.whole ?? turn.heard, asked = eachAsked(agents, heard, talk.nameOf), all_ = [given, ...(turn.seconds?.all ?? []).slice(1)]
+    // What the model left out of what each is to do: each by the words for it alone.
+    const isNew = !turn.second && turn.earlier === undefined, apart = isNew ? eachIn(agents, heard) : undefined, names = agents.map(({ name }) => name)
+    const wordsFor = (one: { agents: string[] }): string | undefined => (!isNew || apart === 'unsure' ? undefined : apart ? apart.each.find(({ agents: of }) => one.agents.every((id) => of.includes(id)))?.words : all_.length === 1 && !turn.sent.length ? heard : undefined)
+    const withLeft = <T extends { agents: string[]; words: string; key: string }>(one: T): T => { const own = wordsFor(one), left = own === undefined ? undefined : lostLimit(one.words, own, names, apart !== undefined); if (left === undefined) return one; const words = withLimit(one.words, left); return { ...one, words, key: keyOf(one.agents, words) } }
+    const second = withLeft(given), its = splitFor(agents, second.words, second.agents)
     if (its?.length === 1) return { ...second, key: keyOf(second.agents, its[0]!.message), words: its[0]!.message }
     if (its || turn.second) return second
     // The model has written of one of them so far, or of one alone: what the other may not get without a yes either is in the same question. It had been lost without a word.
-    const asked = eachAsked(agents, turn.whole ?? turn.heard, talk.nameOf), at = (one: { agents: string[] }): number => asked?.each.findIndex(({ agents: of }) => of.some((id) => one.agents.includes(id))) ?? 0
-    const waits = (turn.seconds?.all ?? []).slice(1), others = waits.length ? [] : (asked?.each ?? []).filter((one) => !one.agents.some((id) => second.agents.includes(id) || turn.sent.some(({ agent }) => agent === id)) && lastingOf(one.words) !== undefined)
+    const at = (one: { agents: string[] }): number => asked?.each.findIndex(({ agents: of }) => of.some((id) => one.agents.includes(id))) ?? 0
+    const waits = all_.slice(1).map(withLeft), others = waits.length ? [] : (asked?.each ?? []).filter((one) => !one.agents.some((id) => second.agents.includes(id) || turn.sent.some(({ agent }) => agent === id)) && lastingOf(one.words) !== undefined)
     const all = [second, ...waits, ...others].sort((a, b) => at(a) - at(b)), to = all.flatMap((one) => one.agents), said = new Set(to).size === to.length ? joined(agents, all, talk.nameOf) : undefined
     return said === undefined || !isHeardWhole(eachSaid(said, talk.tongue)) ? second : { key: keyOf(to, said), agents: to, words: said }
   }
