@@ -43,7 +43,7 @@ import { placeFor } from './readOut.js'
 import { drops } from './words.js'
 import { isFor } from './spokenTo.js'
 import { answeredBy, hasNameOf, isAnothers, isAskedIn, isBareTo, saidTo, turnsDown } from './whichOpen.js'
-import { askedOf, partOf, bareOption, isUntold, offersToAsk, questionsIn, saidIt, sentences, takesYes, startsDoing } from './speech.js'
+import { askedOf, partOf, bareOption, isUntold, offersToAsk, questionsIn, saidIt, sentences, takesYes, startsDoing, orderTo } from './speech.js'
 import type { Calls } from './session.js'
 import { type Needs, shownOf } from './needed.js'
 import { refuses, saysInstead, wantsIt } from './instead.js'
@@ -529,7 +529,9 @@ function ofIts({ asked, heard, before, talk }: Turn, agent: string, text: string
   return isYes(heard) || talk?.at(-1)?.sent?.length ? text : [withWhatBefore(first, before), ...more].join('\n\n')
 }
 export function openDelivery({ reader, decisions, devices, trace = untraced, lasts, needs, picks, asWritten = (d) => d, fits = async () => 'so', settles = async () => 'send', isOpen: isOpenTo = async () => false }: { reader: Reader; decisions: Decisions; devices: Devices; trace?: Trace; /** A decision in its agent's own words, where [decisions] has it in the language they talk in (inTheirs.ts). */ asWritten?: (d: Decision) => Decision; /** Asked where the words of it say nothing. Without it, the words alone tell. */ lasts?: Lasts; /** Asked where they said more than the order. Without it, the agent reads all of it. */ needs?: Needs; /** Asked whether one that they name to "Which one?" is the one they pick. Without it, it is. */ picks?: Picks; /** Whether a message is what they want an agent to get now (fits.ts). Undefined: nobody could say. Left out, each is. */ fits?: (written: Written, signal: AbortSignal) => Promise<Fit | undefined>; /** Whether they want it told now (settled.ts). Left out, they always do. */ settles?: (wanting: Wanting, signal: AbortSignal) => Promise<Settled>; /** Whether they left it open which agent they mean (which.ts). Left out, they never do. */ isOpen?: (picked: Picked, signal: AbortSignal) => Promise<boolean> }): Delivery {
-  const send = async (turn: Turn, agent: string, text: string, { decision, about }: { decision?: string; about?: About } = {}): Promise<Sent> => {
+  const send = async (turn: Turn, agent: string, whole: string, { decision, about }: { decision?: string; about?: About } = {}): Promise<Sent> => {
+    // "Tell Shop to use the blue cones.": Shop gets what it is to do, and not that somebody is to tell it so.
+    const name = reader.agent(agent)?.name, text = name === undefined ? whole : orderTo(whole, name)
     const who = handles(reader.agents()).get(agent) ?? 'an agent', since = Date.now()
     const step = trace({ kind: 'sent', title: `Sending to ${who}`, from: [turn.step], agent, ...(decision && { decision }), in: text })
     // Listen will read these words as the person's own; they are, but not typed.

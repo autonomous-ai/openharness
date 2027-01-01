@@ -682,6 +682,11 @@ export function partOf(whole: string, who: string): string {
   const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = words.trim().replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name}(?: to |: ?)|(?:nhờ |bảo |nhắn |nói (?:với )?)${name}(?:: ?| )|${name}(?: ơi)?[,:] )(?=\\S)`, 'iu'), '')
   return own.replace(/[.!…]+,\s+(\p{L})/gu, (_, first: string) => `, ${first.toLowerCase()}`)
 }
+/** "Tell Kite to print it.", to Kite: "Print it." They said it of Kite, to Chief, and Kite had got it as it was (2027-01-01). "Kite, tell them to wait" and "nói với Kite là mình đóng cửa" stay as they are. */
+export function orderTo(words: string, who: string): string {
+  const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = words.replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name} to |(?:nhờ|bảo|kêu|nhắn|nói với) ${name} (?!(?:là|rằng) ))(?=\\S)`, 'iu'), '')
+  return own === words ? words : own.replace(/^\p{Ll}/u, (one) => one.toUpperCase())
+}
 /** "Remember to ask Kite for the bill": what Kite is asked or told, and nothing of the asking, for it is not to ask itself. Undefined: they said it another way. */
 export function remindedOf(words: string, who: string): string | undefined {
   const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), one = words.trim().replace(/[.!…]+$/u, '').replace(/\s+(?:nha|nhé|nhe|please)$/iu, '')

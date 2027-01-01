@@ -7,6 +7,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { takesOne } from './thatOne.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, gives: string, asks: string[], voices = 0
 let garden: ChiefAgent, bakery: ChiefAgent, shop: ChiefAgent, delivery: ReturnType<typeof openDelivery>
@@ -259,3 +260,8 @@ describe('how something was done is not how it stands now', () => {
     expect(await isTold('How?', 'Do you mean the big disk or the small one?', 'Is the disk full?')).toBe(false)
   })
 })
+it.each([
+  ['Tell Shop to use the paper cones.', ['Paper cones, 12 cents each', 'Waffle cones, 30 cents each'], 0], ['Tell Shop to use the paper cones.', ['Waffle cones (30 cents)', 'Paper cones (12 cents)'], 1], ['Tell Shop to take the harbor.', ['The lighthouse', 'The harbor'], 1],
+  ['Tell Shop to use the cones.', ['Paper cones, 12 cents each', 'Waffle cones, 30 cents each'], undefined], ['Tell Shop to use the harbor.', ['Skip the harbor', 'Keep both'], undefined], ['Tell Shop to use the old ones.', ['Delete the old ones', 'Keep them'], undefined],
+  ['Tell Shop to use the harbor.', ['The harbor goes', 'The harbor stays'], undefined], ['Tell Shop to take it.', ['It can wait', 'Now'], undefined], ['Tell Shop not to use the paper cones.', ['Paper cones, 12 cents each', 'Waffle cones'], undefined],
+])('an order to take one of its options: "%s" of %j is %s', (said, options, one) => { expect(takesOne(options, said, 'Shop')).toBe(one) })

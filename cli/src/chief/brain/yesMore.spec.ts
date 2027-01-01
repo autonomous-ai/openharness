@@ -12,8 +12,9 @@ import { besideSaid } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
 import type { Answering } from './talk/talking.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
-let model: (() => Promise<unknown>) | undefined, reply: string, isWritten: boolean, takes: number | undefined, ways: { own: number; else?: number } | undefined, reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, shop: ChiefAgent, voices: number, isWeighty = false, clock: number, sure = 0.4
+let model: (() => Promise<unknown>) | undefined, reply: string, isWritten: boolean, takes: number | undefined, ways: { own: number; else?: number } | undefined, reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, shop: ChiefAgent, voices: number, isWeighty = false, clock: number, sure = 0.4, unsure: string[] = []
 beforeEach(async () => {
+  unsure = []
   clock = Date.now(); voices = 0; isWeighty = false; model = undefined; reply = 'I see.'; isWritten = false; takes = undefined; ways = undefined; sure = 0.4
   const now = (): number => clock, book = new Book(folder(), now); reader = new FakeReader(now); devices = new FakeDevices()
   ;[shop] = ['Shop', 'Docs', 'Garden'].map((name) => reader.add(name)) as [ChiefAgent]
@@ -30,9 +31,9 @@ const say = async (text: string): Promise<string> => {
   clock += 2_000
   // As the Pro does it: the words at the pause first, and the same ones when they are surely all.
   const id = `v${++voices}`
-  talk.line({ perhaps: { id, text } })
+  talk.line({ perhaps: { id, text, ...(unsure.length && { unsure }) } })
   for (let i = 0; i < 40; i++) await new Promise((done) => setImmediate(done))
-  talk.line({ heard: { id, text } })
+  talk.line({ heard: { id, text, ...(unsure.length && { unsure }) } })
   await devices.until(() => devices.clips.length > from || devices.ends + devices.missed > ends)
   while (talk.turn()) await new Promise((done) => setImmediate(done))
   return devices.clips.slice(from).map((clip) => clip.text.replace(/\[\w+\] ?/g, '')).join(' ')
@@ -786,6 +787,22 @@ describe('an order to the one that asks, to take one of its options', () => {
   it.each(['Tell Shop to take the lighthouse.', 'Bảo Shop lấy the lighthouse đi.'])('and so where the reader takes it for words of their own: "%s"', async (words) => {
     await reads(asks(shop, 'Two covers are ready. The lighthouse, or the harbor?', COVER, { yes: undefined, no: undefined })); isWeighty = false; takes = undefined as unknown as number; ways = { own: 0.97 }
     model = acts(async () => {}); await say(words); expect(went()).toEqual(['Shop: The lighthouse'])
+  })
+  const CONES = ['Paper cones, 12 cents each', 'Waffle cones, 30 cents each'], TICKET = ['Family ticket', 'Single tickets']
+  it.each([
+    ['tells it', 'Tell Shop to use the paper cones.', 'Paper or waffle cones?', CONES, []], ['tells it', 'Tell Shop to use the family ticket.', 'The family ticket, or single tickets?', TICKET, ['Shop']],
+    ['decides', 'Tell Shop to use the paper cones.', 'Paper or waffle cones?', CONES, []], ['decides', 'Tell Shop to use the family ticket.', 'The family ticket, or single tickets?', TICKET, ['Shop']],
+    ['is late', 'Tell Shop to use the paper cones.', 'Paper or waffle cones?', CONES, []], ['is late', 'Tell Shop to use the family ticket.', 'The family ticket, or single tickets?', TICKET, ['Shop']],
+  ] as const)('goes at once, where an order of its own would be weighed and where the name was heard with doubt: the model %s, "%s"', async (how, words, question, options, doubted) => {
+    await reads(asks(shop, question, [...options], { yes: undefined, no: undefined })); isWeighty = false; takes = undefined as unknown as number; ways = how === 'is late' ? { own: 0.97 } : undefined; unsure = [...doubted]
+    model = acts(async (turn) => { if (how === 'tells it') await delivery.tell(turn, { agents: ['Shop'], message: words, words: turn.heard }); if (how === 'decides') await delivery.decide(turn, { decision: decisions.open()[0]!.id, words: turn.heard }) })
+    await say(words); expect(went()).toEqual([`Shop: ${options[0]}`])
+  })
+  it.each((['tells it', 'decides', 'is late'] as const).flatMap((how) => [false, true].flatMap((weighs) => ([['Tell Shop to use the blue cones.', 'use the blue cones'], ['Bảo Shop dùng ốc quế xanh.', 'dùng ốc quế xanh']] as const).map(([words, goes]) => [how, weighs, words, goes] as const))))('and gets what it is to do, never that it is to be told: the model %s, weighed %s, "%s"', async (how, weighs, words, goes) => {
+    await reads(asks(shop, 'Paper or waffle cones?', CONES, { yes: undefined, no: undefined })); isWeighty = weighs; takes = undefined as unknown as number; ways = how === 'is late' ? { own: 0.97 } : undefined
+    model = acts(async (turn) => { if (how === 'tells it') await delivery.tell(turn, { agents: ['Shop'], message: words, words: turn.heard }); if (how === 'decides') await delivery.decide(turn, { decision: decisions.open()[0]!.id, words: turn.heard }) })
+    await say(words); if (!went().length) { model = undefined; ways = undefined; await say('Yes.') }
+    expect(went().map((one) => one.toLowerCase().replace(/[.]$/u, ''))).toEqual([`shop: ${goes}`])
   })
   it.each(['Tell Shop to take the lighthouse, but in blue.', 'Tell Shop to take neither.', 'Tell Shop not to take the lighthouse.', 'Tell Shop to take the lighthouse down.', 'Should Shop take the lighthouse?'])('and with more in it it is not just that: "%s"', async (words) => {
     await reads(asks(shop, 'Two covers are ready. The lighthouse, or the harbor?', COVER, { yes: undefined, no: undefined })); isWeighty = false; takes = undefined as unknown as number; sure = 0
