@@ -46,6 +46,7 @@ import { couldDo, wantsOf } from '../could.js'
 import { inTime } from '../orders.js'
 import { answersThem, justOf, isForMore, notItsAsker, saidYesToWhom, saysAllDo, talkOfWhom } from '../saidWhom.js'
 import { givenTo, CHANGE_MS, namesOther, othersNamed, yesOrNoIn, ordersOther, whomTold, takesYesBack, isLimit, isMoreOfIt, isOfTheYes, isToOther, limitNaming, yesAnd, onlyOther, yesForOther, answeredLately, whoSaid } from '../other.js'
+import { matterOf, orderToOne, othersThan } from '../orderToOne.js'
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stillOpenSaid, stuckSaid, topicIn, wantsTopic } from '../picking.js'
 import { asksOfWork, asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { asksOwn, asksReady, sinceSaid, whetherDone } from '../plain.js'
@@ -992,12 +993,17 @@ export function openByCode(talk: Talking): ByCode {
     // "Actually, all of them." right behind "Told Baker: bake the three loaves." had brought what Attic would delete, or a question of Chief's own about that (2027-01-01).
     const told = !it.own && asked && !added && word === undefined && isOnlyHowMany(turn.heard) && !turn.signal.aborted ? justTold(turn) : undefined
     if (told && !(told.length === 1 && talk.isTwice(turn, told[0]!, turn.heard))) return did('how many, and not of what, right behind something that went: they are asked whether it is for that one, and nothing older is touched', () => askBehind(turn, told))
-    const plainly: Said | undefined = added ?? (isBehindIts ? { is: asked!.yes! } : undefined) ?? (word !== undefined ? { is: word } : undefined) ?? (isBare && isYes(turn.heard) ? { is: 0 } : isBare ? { is: 1 } : undefined)
+    // "Lamp, draw all of them but the last one.", to "Delete the 9 old photo folders?" of Otter's: read as an answer to that, all nine were gone, and Lamp heard nothing (2027-01-01). Where the question itself has that name, it may be one.
+    const spoken = turn.whole ?? turn.heard, others = !it.own && asked !== undefined && !isIdea(asked) && !isLedByAnswer(spoken) ? othersThan(talk.reader.agents(), asked) : []
+    const put = others.length ? orderToOne(spoken, others, matterOf(asked!)) : undefined, isOfOther = put !== undefined || (others.length > 0 && ordersOther(spoken, others, asked!.agent))
+    if (put) turn.orderToOne = put
+    if (isOfOther) turn.code.push('it is an order to another agent: no answer to what was asked')
+    const plainly: Said | undefined = isOfOther ? { is: 'else' } : added ?? (isBehindIts ? { is: asked!.yes! } : undefined) ?? (word !== undefined ? { is: word } : undefined) ?? (isBare && isYes(turn.heard) ? { is: 0 } : isBare ? { is: 1 } : undefined)
     const telling = turn.toldNow === undefined && !plainly ? talk.delivery.settled(turn, it.own?.agents ?? [asked!.agent], it.q) : undefined
     const read = plainly ?? await talk.said(turn, it)
     let said = plainly ?? (read && await stated(turn, it.q, read))
     // "The soups should stay.", read as no answer: the model asked in its own words what they meant, and their yes to that was asked about once more (2027-01-01).
-    if (!it.own && asked && !isIdea(asked) && said !== 'back' && (!said || said.is === 'else') && !ordersOther(turn.whole ?? turn.heard, talk.reader.agents(), asked.agent) && sparesPart(turn.whole ?? turn.heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`)) { said = { is: 'own' }; turn.code.push('they want a part of it kept: that is their answer, in their own words') }
+    if (!it.own && asked && !isIdea(asked) && said !== 'back' && (!said || said.is === 'else') && !isOfOther && sparesPart(turn.whole ?? turn.heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`)) { said = { is: 'own' }; turn.code.push('they want a part of it kept: that is their answer, in their own words') }
     // "Correct." behind "Told Docs" had answered what Docs had asked two orders before: a yes or a no alone is none to that, whoever reads it (2027-01-01). A nod is for what they
     // heard and gets no word, as the older question had come again at each of those; a yes or a no has it put again.
     if (!it.own && asked && !turn.signal.aborted && !turn.before.includes('?') && talk.past.at(-1)?.sent?.some(({ ok, decision }) => ok && decision !== asked!.id)) {

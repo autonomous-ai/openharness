@@ -1,6 +1,7 @@
 /**
  * What Chief asks back where their words could be to something else: one of the options, which of them, or whether it is to this.
  */
+import { orderToOne, othersThan } from '../orderToOne.js'
 import { isAgainst } from '../oneOrder.js'
 import type { ChiefAgent, Decision } from '../../types.js'
 import { isIdea } from '../check.js'
@@ -12,7 +13,7 @@ import { giveSaid, ideaBack } from '../initiative.js'
 import { agrees_, leaving } from '../letgo.js'
 import { mentioned, NAMED, namedIn } from '../names.js'
 import { bareWords } from '../lead.js'
-import { CHANGE_MS, onlyNames, othersNamed, yesOrNoIn } from '../other.js'
+import { CHANGE_MS, onlyNames, othersNamed, whomTold, yesOrNoIn } from '../other.js'
 import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import type { Marked } from '../offerMark.js'
@@ -454,8 +455,11 @@ export function openAsksBack(talk: Talking): AsksBack {
   const stoodFor: AsksBack['stoodFor'] = (d) => {
     const at = askedAt(d), past = at < 0 ? [] : talk.past.slice(at + 1)
     if (past.some((one) => isReadBack(one, d))) return undefined
+    const others = othersThan(talk.reader.agents(), d), ofIt_ = `${d.question} ${d.spoken} ${d.options.join(' ')}`
+    // "Docs still needs the boat folder" has another's name, and is of what is asked: only an order to that one is not.
+    const isOfIts = (heard: string): boolean => orderToOne(heard, others, ofIt_) === undefined && (!isToAnother(heard, d) || (mentioned(others, heard).length > 0 && saysWhatStays(heard, ofIt_) && !whomTold(heard, others).length))
     // "Louder", "Lamp, use only the first two." and "The rest tomorrow." are of something else, and half a limit is none. So is "sorry, white", put to them for the one who got the last answer.
-    return standsWith(d, past.filter((one) => (one.stands === undefined || isToIts(one.stands, d)) && one.stands?.later === undefined && one.stands?.rest === undefined && !setsLoudness(one.heard) && !asksRest(one.said) && !isToAnother(one.heard, d) && !isHalfLimit(behindAnswer(one.heard), talk.reader.agents().map(({ name }) => name))), talk.tongue)
+    return standsWith(d, past.filter((one) => (one.stands === undefined || isToIts(one.stands, d)) && one.stands?.later === undefined && one.stands?.rest === undefined && !setsLoudness(one.heard) && !asksRest(one.said) && isOfIts(one.heard) && !isHalfLimit(behindAnswer(one.heard), talk.reader.agents().map(({ name }) => name))), talk.tongue)
   }
   const asBefore: AsksBack['asBefore'] = (turn, d, words) => {
     const held = heldOf(d)

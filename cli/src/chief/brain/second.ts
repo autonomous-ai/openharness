@@ -3,7 +3,7 @@
  */
 import type { Decision } from '../types.js'
 import { figures } from './when.js'
-import { within, afterYes, NO_LIMIT, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, saysWhen, stopsShort, type Tongue, isLedByAnswer } from './heard.js'
+import { within, afterYes, NO_LIMIT, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, saysWhen, stopsShort, type Tongue, isLedByAnswer, shares } from './heard.js'
 import { saysInstead } from './instead.js'
 import { lastingOf } from './lasting.js'
 import { ALL_OF_IT, otherThing } from './otherThing.js'
@@ -495,7 +495,18 @@ const WANTS_KEPT = /(?:^| )(?:(?:wants?|needs?|like|ought|have|has|prefers?) to|
 const NEEDS = /(?:^| )(?:needs?|wants?|uses?|cần|dùng|xài) (?!(?:(?:it|them|that|this|these|those|nó|chúng)(?: |$)|(?:to|more|the|some|thêm) ?(?:space|room|chỗ)|space|room|chỗ|to ))\S/u, NO_NEED = /(?:^| )(?:don t|do not|doesn t|does not|not|nobody|no one|never|không|chẳng|chả|hết)(?= )/u
 export const REMOVES = /(?:^| )(?:delete|remove|erase|clear|drop|throw|wipe|trash|clean|xóa|xoá|gỡ|bỏ|dọn)(?= |$)/u
 /** Behind a yes to what was read back in [question], what is to be left out of it. */
-export const saysWhatStays = (words: string, question: string): boolean => (limitOf(words) ?? words).split(/[,.;!?…]+/u).some((one) => { const said = plain(one); return STAYS.test(said) || (WANTS_KEPT.test(said) && !NO_NEED.test(said)) || (REMOVES.test(plain(question)) && NEEDS.test(said) && !NO_NEED.test(said)) })
+export const saysWhatStays = (words: string, question: string): boolean => (limitOf(words) ?? words).split(/[,.;!?…]+/u).some((one) => { const said = plain(one); return STAYS.test(said) || (WANTS_KEPT.test(said) && !NO_NEED.test(said)) || (REMOVES.test(plain(question)) && ((NEEDS.test(said) && !NO_NEED.test(said) && needsIts(said, question)) || isToHave(said, question))) })
+/** "The girl still needs the beach folder", "Dana wants two of them", "Nora wants a copy first": of something that is there. "The dog needs a walk" and "I need a coffee" are of no folder, unless the question has the word. */
+const needsIts = (said: string, question: string): boolean => {
+  const at = NEEDS.exec(said)!, all = said.slice(at.index).trim().split(' ').slice(1).join(' ')
+  return ONE_OF.test(all) || OF_THINGS.test(all) || A_NUMBER.test(all.split(' ')[0]!) || shares(all, question) || (/(?:^| )(?:still|còn|vẫn)(?= )/u.test(said) && !/^(?:a|an|some|more)(?= )/u.test(all))
+}
+/** "Docs should have a copy first", "she must not lose the boat folder". */
+const isToHave = (said: string, question: string): boolean => { const all = /(?:^| )(?:must|should|ought to|phải|nên) (?:not |never |không |đừng )?(?:have|see|get|lose|có|xem|mất) (\S.*)$/u.exec(said)?.[1]; return all !== undefined && (OF_THINGS.test(all) || shares(all, question)) }
+/** It picks some of what is there. */
+const ONE_OF = /^(?:the|this|that|these|those|my|your|his|her|its|our|their|mine|hers|theirs|both|all|every|each|one|\d+|some of|any of|a few|few|a couple|couple|most|many|half|some$|any|nothing but|none but|several|at least|at most|only|just|about|around|almost|nearly|more than|number|what|whatever|which|whichever|cái|mấy|những|các|hai|ba|bốn|năm|tấm|bản|món|chiếc|quyển|bức|hết|tất cả|cả|nhiều|vài|nửa|phân nửa|một nửa|ít nhất|khoảng|chừng|mỗi|đúng|nguyên|cuốn|đám)(?= |$)|^\p{L}+ (?:s|ones?)(?= |$)/u
+/** What is taken away is most often one of these, by whatever word it was asked. */
+const OF_THINGS = /(?:^| )(?:cop(?:y|ies)|backups?|originals?|pictures?|photos?|pics?|images?|shots?|albums?|folders?|files?|drafts?|notes?|versions?|pages?|videos?|first|them|january|february|march|april|may|june|july|august|september|october|november|december|ảnh|hình|album|bản|tháng|thư mục|video|trong đó)(?= |$)/u
 /** Words that keep something, and name nothing that is kept. */
 const KEEPING = 'yes no oh well actually just then please now rather still i we my it them that those these all want wants like need needs have has should must keep leave spare stay stays remain ừ không thôi cứ đi nhé nha anh em mình nó chúng hết lại muốn cần phải nên vẫn giữ chừa để'
 /** And what stays is a part of it, or something that [of], all that they were asked, has no word for: "I want to keep the soups.", to "Delete the old dishes, or keep them?", is none of the two. */
