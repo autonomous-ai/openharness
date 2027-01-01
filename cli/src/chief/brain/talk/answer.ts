@@ -9,6 +9,7 @@ import { yesToDrop } from '../gone.js'
 import { isUntold, questionsIn, sentences } from '../speech.js'
 import { mentioned, NAMED } from '../names.js'
 import { isOfThem, isOfTheYes, isToOther, theirPart, whomTold, yesAnd } from '../other.js'
+import { matterOf, noAhead, othersThan } from '../orderToOne.js'
 import { isSame, mostly, type Heard, type Way } from '../reads.js'
 import type { Answering, Talking } from './talking.js'
 
@@ -26,7 +27,7 @@ export interface Answers {
   /** What was said since that question was first put to them, in this talk. */
   since(turn: Answering, q: Heard['d'] & { id: string }): Since[]
   /** The first part of their words, where behind it they ask something or tell another agent: that is heard by itself afterwards. */
-  parted(turn: Answering, it: Standing): { first: string; then: string } | undefined
+  parted(turn: Answering, it: Standing): { first: string; then: string; order?: { agent: string; words: string } } | undefined
   /** Their words need a reader: they are no plain answer to that. */
   isToRead(turn: Answering, it: Standing): boolean
   /** Undefined: nobody has to read it, or nobody could. */
@@ -68,6 +69,8 @@ export function openAnswers(talk: Talking): Answers {
       const ofIt = both.besides.filter((one) => both.ahead.includes(one) || isOfTheYes(one, { before, isOver: both.isOver, isOthers }))
       return { first: [both.first, ...ofIt].map((one) => one.replace(/[\s.!,;…]*$/u, '.')).join(' '), then: [...both.orders, ...both.besides.filter((one) => !both.ahead.includes(one) && !isOfThem(one, before) && !(both.isOver && ofIt.includes(one)) && !both.orders.some((order) => order.includes(one)))].join(' ') }
     }
+    const no = both || isBack || turn.rest !== undefined ? undefined : own ? noAhead(turn.heard, agents.filter(({ id }) => !its.includes(id)), turn.before) : noAhead(turn.heard, othersThan(agents, turn.asked!), matterOf(turn.asked!))
+    if (no) return no
     const [first, ...more] = two ? [two.first, two.then] : sentences(turn.heard)
     // "Yes. Tell Garden to stop, scratch that.": the first of it is no yes by itself.
     if (!first || turn.rest !== undefined || (isBack && isYes(first))) return undefined
