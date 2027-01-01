@@ -8,14 +8,14 @@ import type { AskOptions, Calls } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
-let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, voices: number, clock: number, tells: Array<[to: string, message: string]>, writes: string, writesMs: number, isBorne: boolean, isSure: boolean, tookMs: number
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, voices: number, clock: number, tells: Array<[to: string, message: string]>, writes: string, writesMs: number, isBorne: boolean, isSure: boolean, isDown: boolean, tookMs: number
 beforeEach(async () => {
-  clock = Date.now(); voices = 0; tells = []; writes = ''; writesMs = 0; isBorne = true; isSure = true
+  clock = Date.now(); voices = 0; tells = []; writes = ''; writesMs = 0; isBorne = true; isSure = true; isDown = false
   const now = (): number => clock, book = new Book(folder(), now)
   reader = new FakeReader(now); devices = new FakeDevices()
   for (const name of ['garden', 'bakery', 'docs']) reader.add(name)
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
-  delivery = openDelivery({ reader, decisions, devices, lasts: async ({ chosen }) => /publish|delete|đăng|xóa/iu.test(chosen), settles: async () => (isSure ? 'send' : 'unsure'), fits: async () => 'so' })
+  delivery = openDelivery({ reader, decisions, devices, lasts: async ({ chosen }) => (isDown ? undefined as never : /publish|delete|đăng|xóa/iu.test(chosen)), settles: async () => { if (isDown) throw new Error('down'); return isSure ? 'send' : 'unsure' }, fits: async () => (isDown ? undefined : 'so') })
   const ask = async (_: string, options?: AskOptions): Promise<{ text: string; tokens: number }> => {
     const some = tells, text = writes
     tells = []; writes = ''
@@ -91,5 +91,24 @@ describe('an answer beside what code asks first', () => {
     writesMs = 250; tells = [MAP]; writes = SIX
     const said = await say('Tell garden to publish the trail map.')
     expect([said, tookMs < 200]).toEqual(['Should I ask garden to publish the trail map?', true])
+  })
+  // "Should I ask garden to when does the shop close? And tell Garden to publish the map?": only the order's own part belongs in it, and the order comes before what nobody knows.
+  it.each(['publish', 'print'].flatMap((does) => [[], ['garden']].flatMap((calls) => ['', SIX, 'Nobody has said when the shop closes.', 'I have not seen anything about that. Shall I ask garden?'].map((wrote) => [does, calls.length ? 'tells' : 'does not tell', wrote] as const))))('the judges are down, and the model %s %s garden and writes "%s": the order alone is asked about, and goes at their yes', async (does, how, wrote) => {
+    isDown = true; isBorne = false; writes = wrote
+    tells = how === 'tells' ? [['garden', `${does === 'print' ? 'Print' : 'Publish'} the trail map.`]] : []
+    const said = await say(`When does the shop close? And tell garden to ${does} the trail map.`)
+    expect([said, new RegExp(`garden.*${does} the trail map\\?$`, 'u').test(said), /when does|and tell/iu.test(said), went()]).toEqual([said, true, false, []])
+    await say('Yes.')
+    expect(went().map((one) => one.toLowerCase())).toEqual([`garden: ${does} the trail map.`])
+  })
+  it.each(["When does the shop close? I'll tell garden to print the trail map.", 'When does the shop close? And garden will print the trail map.', 'When does the shop close? Garden has the trail map.', 'Mấy giờ tiệm đóng cửa? Để anh bảo garden in bản đồ.'])('the judges are down: no order stands in "%s", and nobody is asked for one', async (heard) => {
+    isDown = true; writes = /[ạ-ỹ]/u.test(heard) ? 'Sáu giờ đóng cửa.' : SIX
+    const said = await say(heard)
+    expect([said, /\?/u.test(said), went()]).toEqual([said, false, []])
+  })
+  it('the judges are down, in Vietnamese', async () => {
+    isDown = true; writes = 'Sáu giờ đóng cửa.'
+    const said = await say('Mấy giờ tiệm đóng cửa? Với lại bảo garden in bản đồ.')
+    expect([said, /garden.*in bản đồ.*\?$/iu.test(said), /mấy giờ/iu.test(said), went()]).toEqual([said, true, false, []])
   })
 })
