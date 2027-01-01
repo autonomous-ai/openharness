@@ -970,6 +970,17 @@ describe('an order to ask an agent, where the model writes nothing', () => {
     reply = wrote; isBorne = true
     expect([await say(words), judged]).toEqual([expect.stringMatching(/(?:Should I|Bảo) .*Shop.*[?]$|I didn't send "Ask Shop again/u), []])
   })
+  // "There are nine pages." was all they heard, and the print was lost (2027-01-02).
+  it.each([
+    ['Ask Shop how many pages there are and tell it to print them.', 'There are nine pages.'], ['Ask Shop how many pages there are, then close the window.', 'There are nine pages.'],
+    ['Ask Shop how many pages there are. And tell Docs to print the map.', 'There are nine pages.'],
+    ['Hỏi Shop có mấy trang rồi bảo nó in ra.', 'Có chín trang.'],
+  ])('and with more behind it the answer to the first settles nothing: "%s"', async (words, wrote) => {
+    const from = devices.sends.length; reply = wrote; isBorne = true
+    const all = await say(words)
+    expect([all === wrote, judged, goes(from)]).toEqual([false, [], []])
+    expect(all).toMatch(/Should I|I didn't send|Chưa gửi|[?]$/u)
+  })
   it('and what nothing bears out settles nothing', async () => {
     reply = 'There are nine pages.'
     expect(await say('Ask Shop how many pages there are.')).toMatch(/^Nothing went to Shop yet[.] Should I tell Shop .*how many pages there are[?]$/u)

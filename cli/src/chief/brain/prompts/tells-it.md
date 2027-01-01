@@ -7,6 +7,7 @@ no: anything else.
 - It only speaks of the same thing: that it is there, is done, is being worked on, or was asked for.
 - It gives another number, time or place than the one asked for: which page somebody is at is not how many pages there are, when something starts is not when it ends, how many there are is not how many are done.
 - It says that the helper has not said it, or that nobody knows.
+- It answers what the person wants asked, and they want something more in the same words: something done, told to somebody, or asked besides.
 
 "Ask Rosa how many chairs there are." "Rosa says there are six chairs." yes
 "Ask Rosa how many chairs there are." "Rosa is painting the second chair." no
@@ -19,7 +20,10 @@ no: anything else.
 "Ask Rosa if the soup is ready." "It is not ready yet." yes
 "Ask Rosa if the soup is ready." "Rosa is cooking the soup." no
 "Ask Rosa why the door is open." "The door is open." no
+"Ask Rosa how many chairs there are and carry them out." "There are six chairs." no
+"Ask Rosa how many chairs there are, two should go to the school." "There are six chairs." no
 "Hỏi Rosa có mấy cái ghế." "Có sáu cái ghế." yes
+"Hỏi Rosa có mấy cái ghế rồi dọn ra giùm." "Có sáu cái ghế." no
 "Hỏi Rosa có mấy cái ghế." "Rosa đang sơn cái ghế thứ hai." no
 "Hỏi Rosa ai sơn cái ghế." "Cái ghế sơn xong rồi." no
 

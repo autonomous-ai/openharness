@@ -10,7 +10,7 @@ import { chancesOf, type LookAccess } from './reason.js'
 export interface MaybeTells { heard: string; said: string }
 /** They wait for it: what nobody could judge by then is asked for. */
 const TELLS_MS = 1_000
-/** The chance it has to give "yes": of 90 readings of what is no answer, the highest was 0.54, and 62 of 68 that are one lay above 0.97 (2027-01-02). */
+/** The chance it has to give "yes": of 50 readings of what is no answer, or not all that they want, the highest was 0.09, and of 30 that are all of it the lowest 0.95 (2027-01-02). */
 export const SURE = 0.8
 
 export const tellsChance = ({ heard, said }: MaybeTells, access: LookAccess, signal: AbortSignal, timeoutMs = TELLS_MS): Promise<number> =>

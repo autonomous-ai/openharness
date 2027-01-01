@@ -873,7 +873,12 @@ export function asksNamed(words: string, names: string[]): boolean {
 /** They want one of [names] asked for something, and not told to do it: "Ask Shop when it opens.", "Hỏi Shop có mấy trang." "Again" wants it asked whatever is known. */
 export function isToAskOf(words: string, names: string[]): boolean {
   const said = plain(words), name = names.map(plain).filter(Boolean).join('|')
-  return name !== '' && !/(?:^| )(?:again|once more|lại|lần nữa)(?= |$)/u.test(said) && new RegExp(`(?:^| )(?:ask (?:the |my )?(?:${name}) (?!(?:please |kindly |not )*(?:to|for) )|hỏi (?:con |bên )?(?:${name}) )`, 'u').test(said)
+  return name !== '' && !/(?:^| )(?:again|once more|lại|lần nữa)(?= |$)/u.test(said) && new RegExp(`(?:^| )(?:ask (?:the |my )?(?:${name}) (?!(?:please |kindly |not )*(?:to|for) )|hỏi (?:con |bên )?(?:${name}) )`, 'u').test(said) && !hasMoreBehind(words, names)
+}
+/** Something stands behind the ask: "… how many pages there are, and print the map". An answer to the one settles nothing of the other. */
+const hasMoreBehind = (words: string, names: string[]): boolean => {
+  const low = words.normalize('NFC').toLowerCase(), at = Math.min(...names.map((one) => low.indexOf(one.normalize('NFC').toLowerCase())).filter((one) => one >= 0)), behind = words.normalize('NFC').slice(Number.isFinite(at) ? at : 0)
+  return hasMoreParts(behind) || /(?:^| )(?:then|rồi|xong)(?= )/u.test(plain(behind))
 }
 /** Words an answer begins with, and no order does. */
 const JOINS = set('yes no but if when once until unless after before with without for instead rather either neither both all none half except not nhưng nếu khi sau trước cho cả không')
