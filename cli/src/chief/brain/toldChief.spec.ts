@@ -160,12 +160,20 @@ describe('what they told Chief today, for a conversation begun anew', () => {
   const day = new Date(2026, 11, 30, 9).getTime(), at = (minutes: number): string => new Date(day + minutes * 60_000).toISOString()
   const one = (minutes: number, heard: string, said = 'Noted.', more: Partial<Exchange> = {}): Exchange => ({ t: at(minutes), heard, said, ...more })
   it('is read of the whole day from the talk file, far past what the talk holds, and nothing of yesterday', async () => {
-    clock = dayOf(clock) - 60 * MINUTE
+    clock = dayOf(clock) - 5 * 60 * MINUTE
     talk('The bank comes on Tuesday.')
-    clock += 2 * 60 * MINUTE
+    clock += 6 * 60 * MINUTE
     talk('The bank comes on Wednesday at four.')
     for (let i = 0; i < 80; i++) { clock += MINUTE; talk(`How far is Mail with part ${i}?`) }
     expect((await toldToday(book, clock)).map((one) => one.words)).toEqual(['The bank comes on Wednesday at four.'])
+  })
+  it.each([[10, ['The bank comes on Tuesday.', 'The shop stays shut.']], [4 * 60, ['The shop stays shut.']]])('is of the last hours too, where the day is only %i minutes old', async (minutes, words) => {
+    clock = dayOf(clock) - 10 * MINUTE
+    talk('The bank comes on Tuesday.')
+    clock += 15 * MINUTE
+    talk('The shop stays shut.')
+    clock += (minutes - 5) * MINUTE
+    expect((await toldToday(book, clock)).map((one) => one.words)).toEqual(words)
   })
   it('is their words, a yes or a no with the question it was to, and not what they took back, asked or may not have said', () => {
     const lines = [

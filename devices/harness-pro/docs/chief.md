@@ -988,7 +988,7 @@ Chief to devices:
   the order and the model only told how things are, or wrote nothing, they hear that it did not go, and are asked for it: "Nothing went to Shop yet. Should I tell Shop to open the safe?" "Hỏi Shop
   mở két thế nào." is such an order too, though it has a question's form (`asksNamed`); "Hỏi Shop chưa?" asks Chief.
 - **A conversation begun anew** keeps what they told Chief (`brain/toldChief.ts`, `theirWords`). It is given the last six
-  exchanges, and once, before them, what they told Chief earlier today in their own words, the oldest first: a limit, a name, a
+  exchanges, and once, before them, what they told Chief earlier today, and always in the last four hours, in their own words, the oldest first: a limit, a name, a
   choice, a yes or a no with the question it was to, "I'll check it myself". Not what they asked, took back ("Scratch that.",
   "Thôi bỏ đi.") or may not have said, nor an agent's words. Code picks them, from the talk held here at once and from the whole
   day's talk file once that is read, so no turn waits for it; 24 at most, 200 letters each, and the newer word counts.

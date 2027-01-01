@@ -100,10 +100,13 @@ export function theirWords(lines: readonly Exchange[], from: number): Theirs[] {
 
 /** When the day of [now] began, on this computer's clock. */
 export const dayOf = (now: number): number => new Date(now).setHours(0, 0, 0, 0)
+/** Since when what they told Chief is handed on: since the day began, and a night's talk does not lose at midnight what was said in its last hours. */
+const LAST_HOURS_MS = 4 * 3_600_000
+export const toldSince = (now: number): number => Math.min(dayOf(now), now - LAST_HOURS_MS)
 
-/** The same of today's talk, on every computer, read from the file's end. */
+/** The same of today's talk, and of the last hours, on every computer, read from the file's end. */
 export async function toldToday(book: Book, now: number): Promise<Theirs[]> {
-  const from = dayOf(now), all: Exchange[] = []
+  const from = toldSince(now), all: Exchange[] = []
   let blocks = 0
   for await (const lines of book.back('talk')) {
     const exchanges = lines.filter((line) => typeof line.t === 'string' && typeof line.heard === 'string') as unknown as Exchange[]

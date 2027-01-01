@@ -485,7 +485,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       // Begun anew it has only the last exchanges: what they told it before those is handed over once, in their words.
       const shown = unheard.slice(turn ? -EXCHANGES : -OF_A_TALK)
       const handed = isNew ? today.filter((one) => !shown.some((before) => before.t === one.t)) : []
-      if (handed.length) text += `<theirs>\nWhat they told you earlier today, in their own words, the oldest first. The newer word counts, and it is theirs, never an agent's.\n${handed.map((one) => `${stamp(one.t)} "${one.words}"${one.to ? ` to your "${one.to}"` : ''}`).join('\n')}\n</theirs>\n\n`
+      if (handed.length) text += `<theirs>\nWhat they told you earlier, in their own words, the oldest first. The newer word counts, and it is theirs, never an agent's.\n${handed.map((one) => `${stamp(one.t)} "${one.words}"${one.to ? ` to your "${one.to}"` : ''}`).join('\n')}\n</theirs>\n\n`
       if (unsaid.length) text += `Nobody heard what you wrote to ${unsaid.map((one) => `"${oneLine(one, 120)}"`).join(' and to ')}.\n\n`
       if (shown.length) text += `<before>\n${shown.map((one) => `${stamp(one.t)} ${one.heard ? `They: "${oneLine(one.heard, 300)}" ` : ''}You: "${one.said}"`).join('\n')}\n</before>\n\n`
       if (!turn) return { text, view: false }

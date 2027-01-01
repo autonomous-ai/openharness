@@ -89,6 +89,14 @@ it('what they had told Chief before the last exchanges is in it, in their words'
   const { text } = aheads.at(-1)![0]()
   expect(text).toMatch(/<theirs>[^]*The shop stays shut on Monday\.[^]*<\/theirs>/)
 })
+// Ten minutes past midnight all that they had said before it was gone (2027-01-01).
+it('so it is in a talk that goes on past midnight', async () => {
+  later = new Date().setHours(24, 0, 0, 0) - 5 * 60_000 - Date.now()
+  await say('The shop stays shut on Monday.', 'All right.')
+  for (let i = 0; i < 17; i++) await say(`How many pages has part ${i}?`, `Part ${i} has nine pages.`)
+  const { text } = aheads.at(-1)![0]()
+  expect(text).toMatch(/^It is .* 00:0\d\./); expect(text).toMatch(/<theirs>[^]*The shop stays shut on Monday\.[^]*<\/theirs>/)
+})
 it('none is made where Chief has just asked something, and what was made is not taken then', async () => {
   await say('How is Site?', 'Site is at the third page.')
   const made = aheads.length, [, isStill] = aheads.at(-1)!

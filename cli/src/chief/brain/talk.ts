@@ -93,7 +93,7 @@ import { DONE_HOLDS_MS } from './done.js'
 import { asks as mayAsk } from './still.js'
 import { withoutTags } from './offerMark.js'
 import { TABLE_MS, BACK_LETTERS, isAskedBy, onlyCameFor, putsOwn, LIMITS, standsOf, type Ahead, type Answering, type Before, type Talking, type TalkOptions } from './talk/talking.js'
-import { type Theirs, dayOf, theirWords, toldToday } from './toldChief.js'
+import { type Theirs, theirWords, toldSince, toldToday } from './toldChief.js'
 import { openLate } from './talk/late.js'
 import { isKeptFrom, wantsItAsked } from './ownMind.js'
 import { sentByChief, wasNow, type Was } from './whereWas.js'
@@ -506,11 +506,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** What they told Chief today: of the talk held here at once, so that no turn waits for it, and of the whole day once it is read. */
   function readTheirs(): void {
     const at = talk.now()
-    talk.theirs = theirWords(talk.past, dayOf(at))
+    talk.theirs = theirWords(talk.past, toldSince(at))
     toldToday(talk.book, at).then((all) => { talk.theirs = all }, (error) => talk.log(`talk: what they told today was not read: ${errorKind(error)}`))
   }
   /** The same with what they said since that was read. */
-  const theirsUntilNow = (): Theirs[] => { const from = talk.past[0]?.t ?? ''; return [...talk.theirs.filter(({ t }) => t < from), ...theirWords(talk.past, dayOf(talk.now()))] }
+  const theirsUntilNow = (): Theirs[] => { const from = talk.past[0]?.t ?? ''; return [...talk.theirs.filter(({ t }) => t < from), ...theirWords(talk.past, toldSince(talk.now()))] }
   /** The session holds nothing that it can be sure of: it is told all of it again. */
   const tellAnew = (): void => {
     talk.brief.fresh()
