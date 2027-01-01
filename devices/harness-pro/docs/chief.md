@@ -156,7 +156,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    that was said since (`askedBy`), and what they answered already is told as answered: of two things it had asked its last word was of the first, and they heard that it had asked nothing.
    Words that only point ("Why that one?", "And the other one?", "Why?") are of what Chief said last (`brain/thatOne.ts`), never of another question that waits or of
    an older choice. With others still to come behind it, "the other one?" is still the other of the two just told, and no list. Asked how an agent's question stands, Chief tells it with all there is to choose: from then on that one is before them. Of two
-   that were just named it asks which is meant, by their names, and what they name then is only what they meant: they hear of it, and nothing is chosen. "Why?" behind an order that
+   that were just named it asks which is meant, by their names ("Do you mean the cloth pouch, or the wooden case?"), and the one they name then is their pick: "The cloth pouch, then.", "OK, the cloth pouch." or its name alone goes (`picksOf` in `brain/thatOne.ts`).
+   "I mean the cloth pouch." may only say which, and is asked once: "Cloth pouch for the kite kit, to Shop?" What cannot be taken back is read back whole instead, once. "The cloth pouch?" still asks of it, and chooses nothing. "Why?" behind an order that
    went is why that went, and no reason is said twice.
    Behind an answer that compares the two, the other one is the other of that at which they pointed last.
    A half question that goes to an agent ("The flat one?") goes with what it is of: "About the menu card, folded or flat: the flat one?". One that stands by itself goes as it was said.
@@ -1275,7 +1276,7 @@ Chief to devices:
   With nothing read back, "send it" does not say which, and they are asked.
   Where it is not, it is one thing more, and only that is put to the order.
   Of two options it is the same (`understood` in `brain/heard.ts`): "The other one." is the one that Chief did not just speak of, "the first" and "the second" go by the order they were said in, and "Not that one, the other." is an answer, and no refusal.
-- **"What did you just tell Shop?" is of this talk alone** (`toldThen` in `brain/speech.ts`). Where nothing went to Shop in it, they hear that, and the last one with its hour: "Nothing to Shop in this talk. The last was today at
+- **"What did you just tell Shop?" and "Did Shop get that?" are of this talk alone** (`toldThen` in `brain/speech.ts`), or of the last two minutes. Where nothing went to Shop in it, they hear that, and the last one with its hour: "Nothing to Shop in this talk. The last was today at
   6:03: I told Shop to …". It had been told as if it had just gone, to who had that moment lost an order (2026-12-31). What went more than ten minutes ago is told with its hour in any talk.
 - **In a talk about an agent a question with a name that sounds like its own is about it** (`ofTalk` in `brain/nearName.ts`): "What did you just tell Shaw?", in a talk about Shop. Nobody is asked "Shop?" first, as nothing goes to anybody by it. An order goes there at once
   where the talk's model takes the word for that name, and what they hear says whom it went to. A name that the talk itself has brought up as another's is no agent's (`isOwnWord`). An agent's name that is written right is no doubted word, whatever the recognizer thinks of it: "Tell Shop to draft a sign." goes without a question for that.
