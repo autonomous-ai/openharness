@@ -30,7 +30,7 @@ import { byEar } from './nearName.js'
 import { holdsBoth } from './withChange.js'
 import { waitsInApp } from '../blocked.js'
 import { otherMeant } from './behindIt.js'
-import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, saysMany } from './saidWhom.js'
+import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, saysMany, saysThem } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import type { Fit, Written } from './fits.js'
@@ -213,6 +213,9 @@ export interface Turn {
   /** What they and Chief have said in this talk before that, and in their last few exchanges. */
   /** What they said of two of their agents since that, and to somebody else: whom "them" is, and nothing more. */
   remark?: string
+  /** From when on what was said is what they just spoke of, and whose question Chief's last words are. */
+  justFrom?: string
+  asker?: string
   talk?: ReadonlyArray<{ t?: string; heard: string; said: string; /** One of its words may be another. */ isDoubted?: true; sent?: ReadonlyArray<{ agent: string; ok: boolean; went?: string }> }>
   /** What the model calls in the message that it writes now. */
   calls?: Calls
@@ -1377,8 +1380,12 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const only = saidTo(reader.agents(), heard).rest
       if (!isOffered && !input.isById && !input.isSure && !earlier && (isNo(only) || drops(only)) && !plain(input.message).startsWith(only)) return no(`"${heard}" is a no. Nothing was sent.`)
       // "Yes, Oven.", to what is offered for Mill. "Yes. And tell Oven to wait." is a yes, and an order behind it.
+      // Without a name it is for the agent of what Chief said last, and only then for whoever the talk is of.
+      const just = isAll || isGiven || earlier ? undefined : justOf(reader.agents(), { heard, ...talkOfWhom(said.turn) }), matter = said.turn.matter && (said.turn.matter() ?? [])
+      // "Them" may be more than that one.
+      const of = just === undefined || (saysThem(heard) && !matter?.length) ? matter : saysThem(heard) ? [...matter!, just] : [just]
       const whole = said.turn.whole ?? heard, names_ = isOffered && isYesOrNo(saidTo(reader.agents(), whole).rest) ? whole : heard
-      const wrong = isAll || ((input.isById || input.isSure) && !isOffered) ? [] : goesTo.filter((id) => id !== theOther && isFor(names_, reader.agents(), id, earlier || isOffered ? [] : said.turn.matter && (said.turn.matter() ?? [])) === false)
+      const wrong = isAll || ((input.isById || input.isSure) && !isOffered) ? [] : goesTo.filter((id) => id !== theOther && isFor(names_, reader.agents(), id, earlier || isOffered ? [] : of) === false)
       if (wrong.length) {
         // "For Shop, or for Docs?": whom they named, or are talking of, and whom it was to go to.
         const { named } = namesIn(reader.agents(), names_), its = named.length ? named : said.turn.matter?.() ?? []

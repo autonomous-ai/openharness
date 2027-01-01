@@ -57,6 +57,8 @@ const placeIn = (words: string): { at: number | 'last' | 'other'; n: number } | 
   const its = words.match(TOLD_PLACE)?.slice(1).filter(Boolean) ?? [], at = PLACES.find(([is]) => its.some((one) => is.test(one)))?.[1]
   return at === undefined ? undefined : { at, n: Math.max(1, ...its.flatMap((one) => NUMBERS.map((all) => all.indexOf(one) + 2).filter((n) => n > 1))) }
 }
+/** "Tell them …": one or more. */
+export const saysThem = (heard: string): boolean => TOLD_THEM.test(plain(heard))
 /** Whether their words say whom an order is for, without a name: "it", "them", "both", all of them. */
 export const saysWhom = (heard: string): boolean => [TOLD_ONE, TOLD_THEM, TOLD_BOTH, TOLD_PLACE, ALL_OF, ALL_DO].some((one) => one.test(plain(heard)))
 /** Said right before a name, the order is not for that one: "not Site", "all but Site", "trừ Site". */
@@ -106,6 +108,8 @@ export interface Picked {
   /** What Chief said last, and the talk before: "So both wait?" "Yes." */
   before?: string
   talk?: ReadonlyArray<{ heard: string; said: string; sent?: ReadonlyArray<{ agent: string; ok: boolean }> }>
+  /** Whose question it is that Chief said last: "Should the lamps be round?" names nobody. */
+  asker?: string
   /** Who got this very order in this turn already, and who got any: told one by one they are as many. */
   also?: string[]
   sent?: string[]
@@ -127,9 +131,9 @@ function spokenOf(agents: ChiefAgent[], { earlier, before = '', talk = [] }: Pic
 /** The word itself, as they said it. */
 const THEM_WORD = new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])(?:${BOTH}|${THEM})(?![\\p{L}\\p{M}\\p{N}])`, 'iu')
 /** Whom their "them" or "both" is, where more than one was just spoken of. */
-export function themIn(agents: ChiefAgent[], { heard, before, talk }: Pick<Picked, 'heard' | 'before' | 'talk'>): string[] {
+export function themIn(agents: ChiefAgent[], { heard, before, talk, asker }: Pick<Picked, 'heard' | 'before' | 'talk' | 'asker'>): string[] {
   // Of one alone they say "them" too: that is whom the last that was said is about.
-  const said = plain(heard), isOne = !TOLD_BOTH.test(said) && justOf(agents, { heard, before, talk }) !== undefined, spoken = !isOne && (TOLD_THEM.test(said) || TOLD_BOTH.test(said)) ? spokenOf(agents, { heard, before, talk, to: [], isAll: false }, 2) : []
+  const said = plain(heard), isOne = !TOLD_BOTH.test(said) && justOf(agents, { heard, before, talk, asker }) !== undefined, spoken = !isOne && (TOLD_THEM.test(said) || TOLD_BOTH.test(said)) ? spokenOf(agents, { heard, before, talk, to: [], isAll: false }, 2) : []
   return spoken.length > 1 ? spoken : []
 }
 /** "The other one", "both", "everybody": whom that is the talk knows, and no name beside it (whomTheyMean, isToAll). "Them" may be one. */
@@ -196,8 +200,10 @@ export function namesTwo(agents: ChiefAgent[], words: string): boolean {
   return new Set(all.map(({ id }) => id)).size === 2 && all.length === 2 && first!.from >= 0 && !saysNot(words) && all.every(({ from }) => /^\p{Lu}/u.test(words.slice(from))) && PAIRED.test(words.slice(first!.from + first!.size, then!.from))
 }
 /** What they and Chief said, for whom an order means alone. Two that they named to somebody else just before ([remark]) stand beside what Chief said last: of others than these only they can say which. */
-export function talkOfWhom({ before = '', talk = [], remark }: { before?: string | undefined; talk?: Picked['talk'] | undefined; remark?: string | undefined }): { before: string; talk: NonNullable<Picked['talk']> } {
-  if (remark === undefined) return { before, talk }
+export function talkOfWhom({ before = '', talk: all = [], remark, justFrom = '', asker }: { before?: string | undefined; talk?: ReadonlyArray<NonNullable<Picked['talk']>[number] & { t?: string }> | undefined; remark?: string | undefined; justFrom?: string | undefined; asker?: string | undefined }): { before: string; talk: NonNullable<Picked['talk']>; asker?: string } {
+  // What was said the day before is in what the model reads, and nobody of it was just spoken of.
+  const talk = all.filter(({ t }) => t === undefined || t >= justFrom)
+  if (remark === undefined) return { before, talk, ...(asker && { asker }) }
   const last = talk.at(-1)
   return { before: '', talk: [...talk, { heard: [remark, last?.heard, last?.said, last?.said === before ? '' : before].filter(Boolean).join(' '), said: '' }] }
 }
@@ -219,10 +225,18 @@ export function justThose(agents: ChiefAgent[], { heard, before = '', talk = [] 
   const its = spokenOf(agents, { heard, before, talk, to: [], isAll: false }, 2)
   return its.length === 2 ? inOrderOf(agents, { before, talk }).filter((id) => its.includes(id)) : []
 }
-/** The one that an order with "it" or "them" is for: nobody else was in the last that was said, or got the last order. */
-export function justOf(agents: ChiefAgent[], { heard, before = '', talk = [] }: Pick<Picked, 'heard' | 'before' | 'talk'>): string | undefined {
+/** Whom a sentence of Chief's is of. It writes an agent as it is called: "Shop has the new docs ready" is of no agent Docs. */
+const toldOf = (agents: ChiefAgent[], said: string): string[] => {
+  const all = inOrderIn(agents, said), names = handles(agents), isWritten = (id: string): boolean => [names.get(id), agents.find((one) => one.id === id)?.name].some((name) => !!name && new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u').test(said)), written = all.filter(isWritten)
+  return written.length ? written : all
+}
+/** The one that an order with "it" or "them" is for: the agent of what Chief said last, where that is one. Where it names none, the one of all that was last said and sent. */
+export function justOf(agents: ChiefAgent[], { heard, before = '', talk = [], asker }: Pick<Picked, 'heard' | 'before' | 'talk' | 'asker'>): string | undefined {
   const said = plain(heard), last = talk.at(-1)
   if (!TOLD_ONE.test(said) && !TOLD_THEM.test(said)) return undefined
+  const told = [...new Set([...toldOf(agents, before || (last?.said ?? '')), ...(asker ? [asker] : [])])]
+  // "How are Docs and Shop?" "Docs is done." "Tell them to rest.": they are the two that they named.
+  if (told.length && !(TOLD_THEM.test(said) && inOrderIn(agents, last?.heard ?? '').length > 1)) return told.length === 1 ? told[0] : undefined
   const its = [...new Set([...inOrderIn(agents, `${last?.heard ?? ''}. ${last?.said ?? ''}. ${before}`), ...(last?.sent ?? []).flatMap(({ agent, ok }) => (ok ? [agent] : []))])]
   return its.length === 1 ? its[0] : undefined
 }
@@ -351,6 +365,8 @@ export function isToAll(agents: ChiefAgent[], picked: Picked): true | 'ask' | st
   const areTwo = agents.filter(({ state }) => state !== 'gone' && state !== 'stopped').length < 3
   // "All of them.", to "Which one?", is what counts, and no longer the "it" before that.
   if (earlier === undefined || !(saysAll(theirs[0]!) || soMany(theirs[0]!) !== undefined) || isOne(theirs[0]!) || isThem(theirs[0]!)) {
+    // It goes to the one that Chief spoke of last.
+    if (earlier === undefined && !isAll && ids.length === 1 && !sent.length && justOf(agents, picked) === ids[0]) return true
     // In other words it is the same order to one more, unless they called that one something of its own.
     if (theirs.some(isOne)) return new Set([...ids, ...(isNamedSo ? [] : sent)]).size > 1 ? [] : true
     const place = theirs.map(placeIn).find((one) => one !== undefined), there = place && placed(agents, picked, place)
