@@ -333,6 +333,27 @@ describe('what Chief asks back is what their yes is to', () => {
     expect(await say('Yes, but only the first one.')).toMatch(/Should I ask Shop to pay the two open bills, but only the first one\?$/)
     await say('Yes.'); expect(devices.sends.map(({ agentId }) => reader.agent(agentId)!.name)).toEqual(['Shop'])
   })
+  const ONCE = [[['The printer sent a bill of 80 dollars. Pay it?', 'Pay the bill.', 'Not yet.'], 'Yes, ask Shop.', 'Yes.', 'Yes, but only 40.', 'Yes, Docs.', 'What is Mail doing?'], [['Hóa đơn in là 1.200.000đ. Trả nhé?', 'Trả hóa đơn', 'Chưa'], 'Ừ, để Shop làm đi em.', 'Ừ.', 'Ừ, nhưng chỉ 40 thôi.', 'Ừ, Docs.', 'Mail đang làm gì?'], [['Docs có hóa đơn hai triệu rưỡi. Trả nhé?', 'Có, trả đi', 'Chưa'], 'Ừ, để Shop làm đi em.', 'Ừ.', 'Ừ, nhưng chỉ 40 thôi.', 'Ừ, Docs.', 'Mail đang làm gì?'], [ANH, 'Ừ, để Shop làm đi em.', 'Ừ.', 'Ừ, nhưng chỉ 40 thôi.', 'Ừ, Docs.', 'Mail đang làm gì?']] as const
+  it.each(ONCE)('%j "%s": given back to Docs with their limit, it goes there once, and with it', async ([spoken, option, no], words, yes, but, back, aside) => {
+    const d = await ask(spoken, option, no), beside = async (): Promise<void> => { reply = yes === 'Ừ.' ? 'Mail đang viết thư.' : 'Mail is on the letters.'; await say(aside) }
+    await say(words); await beside(); await say(but); await beside()
+    const again = await say(back); expect(again).toMatch(/Docs[^.]*40[^.]*\?$/); expect(again).not.toContain('Shop'); await say(yes)
+    expect(devices.sends.map(({ agentId, text }) => [reader.agent(agentId)!.name, /40/.test(text)])).toEqual([['Docs', true]]); expect(decisions.get(d.id)!.how).toBeDefined()
+  })
+  it.each(ONCE)('%j "%s": given back to Docs right away it goes there once, and that question is over', async ([spoken, option, no], words, yes, _, back) => {
+    const d = await ask(spoken, option, no); await say(words); await say(back); await say(yes)
+    expect([devices.sends.map(({ agentId }) => reader.agent(agentId)!.name), decisions.get(d.id)!.how !== undefined]).toEqual([['Docs'], true])
+    for (let i = 0; i < 3; i++) await say(yes)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it.each(["Yes, but not Docs' one.", 'Yes, but not Docs.'])('"%s" behind what was read back for Shop is still for Shop', async (but) => {
+    await ask('The printer sent a bill of 80 dollars. Pay it?', 'Pay the bill.', 'Not yet.'); await say('Yes, ask Shop.')
+    expect(await say(but)).not.toMatch(/ask Docs|to the printer/); expect(sent()).toEqual([])
+  })
+  it.each([[BILLS, 'Yes.', 'What is Mail doing?', 'No.'], [DOUBLES, 'Yes.', 'What is Mail doing?', 'No.'], [ANH, 'Ừ.', 'Mail đang làm gì?', 'Không.']] as const)('%j: a no after an aside is to what was read back for its own agent too', async ([spoken, option, no], yes, aside, then) => {
+    const d = await ask(spoken, option, no); if (/\?$/.test(await say(yes))) { reply = yes === 'Ừ.' ? 'Mail đang viết thư.' : 'Mail is on the letters.'; await say(aside); expect(await say(then)).not.toMatch(/\?$/) }
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+  })
   it('and put anew, the question is of the one that asks', async () => {
     await ask(...BILLS); await say('Yes, ask Shop.'); reply = 'I see.'; await say('No.'); await say('What is waiting?')
     expect(await say('Yes.')).not.toMatch(/ask Shop to/); expect(sent()).toEqual([])

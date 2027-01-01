@@ -432,9 +432,17 @@ export function openByCode(talk: Talking): ByCode {
     if (putsOwn(stands) || stands.opens || stands.cameFor || stands.tells || stands.near || stands.later || (talk.past.at(-1)?.sent?.some(({ ok }) => ok) && !talk.heldOf(d))) return undefined
     return !isAt(turn, d) || isAside(turn, d) ? is : undefined
   }
+  /** What was read back for another agent goes to the one that asks [d] after all, with the limit they had said to it: "Yes, Docs.". */
+  const backToIts = (turn: Answering, d: Decision, was: string): Promise<void> => {
+    const words = d.options[d.yes!]!, agents = [d.agent]
+    if (was === insteadOf(d, d.yes!, talk.nameOf(d.agent), tongueOf(d.spoken))) return talk.askSecond(turn, { key: keyOf(agents, words, d.id), agents, words, decision: d.id, option: d.yes! })
+    return talk.asLimited(turn, d, sentences(was).at(-1)!.trim())
+  }
   /** A yes to [d] behind something else, and what it takes cannot be taken back: it is read back as their yes to it, so the next one sends it and no third is needed. */
   const readBackOf = (turn: Answering, d: Decision, takes: ReturnType<typeof understood>): (() => Promise<void>) | undefined => {
-    if (talk.heldOf(d, turn)) return talk.asBefore(turn, d, '')
+    const held = talk.heldOf(d), offer = held?.stands?.offer
+    if (offer?.instead && turn.isByName) return () => backToIts(turn, d, offer.words)
+    if (held) return talk.asBefore(turn, d, '')
     if (typeof takes !== 'object' || !takes.sure || lastingIn(d, takes.option, talk.namesIn(turn.heard)) === undefined) return undefined
     const { option } = takes, words = d.options[option]!
     return () => talk.askSecond(turn, { key: keyOf([d.agent], words, d.id), agents: [d.agent], words, decision: d.id, option })
@@ -1089,8 +1097,8 @@ export function openByCode(talk: Talking): ByCode {
     // "Ask them.", to "Shall I ask Docs?": with two spoken of it was taken for an order to both, and "ask them" went to Docs.
     if (turn.stands.offer && !turn.second && asksThem(turn.heard) && !isShaky(turn.heard, turn.unsure)) Object.assign(turn, { whole: undefined, heard: talk.tongue === 'vi' ? 'Ừ.' : 'Yes.' })
     const itsWords = goesOf(turn)
-    // "Yes, Docs.", to what was read back for Shop with Docs in it: it had been a yes for Shop.
-    if (itsWords && !isShaky(turn.heard, turn.unsure) && !forAnother(turn)?.isPlain && yesInItsWords(turn.heard, itsWords, turn.second!.agents.map(talk.nameOf))) Object.assign(turn, { whole: undefined, heard: talk.tongue === 'vi' ? 'Ừ.' : 'Yes.' })
+    // "Yes, Docs.", to what was read back for Shop instead of Docs, with Docs in it: it had been a yes for Shop.
+    if (itsWords && !isShaky(turn.heard, turn.unsure) && !(turn.stands.offer?.instead && forAnother(turn)) && yesInItsWords(turn.heard, itsWords, turn.second!.agents.map(talk.nameOf))) Object.assign(turn, { whole: undefined, heard: talk.tongue === 'vi' ? 'Ừ.' : 'Yes.' })
     const agreed = turn.second && yesFirst(turn.heard, turn.stands.crowd?.message ?? turn.stands.offer?.words ?? '', talk.tongue)
     if (agreed) Object.assign(turn, { whole: turn.whole ?? turn.heard, heard: agreed })
     const { asked, heard } = turn
@@ -1210,15 +1218,15 @@ export function openByCode(talk: Talking): ByCode {
       const small = asked && behindSmall(turn, asked), odds = small && await talk.oddsOf(turn)
       // A choice of two has neither a yes nor a no: whatever its options are kept as, a bare word takes none of them.
       const means = small ? understood({ ...asked!, advice: undefined }, heard) : undefined, takes = typeof means === 'object' && means.sure ? means.option : undefined
-      // What was read back for another agent than the one that asks, before something small: a no is to that, and a limit is for that agent.
-      const instead_ = asked && !isIdea(asked) && !turn.question && !turn.second && !turn.put && !putsOwn(turn.stands) ? talk.heldOf(asked, turn)?.stands?.offer : undefined
-      if (instead_?.instead && small === 'no') return did('a no to what was read back for another one: nothing goes', () => talk.finish(turn, SAID.unsaid[talk.tongue]))
+      // What was read back before something small: a no is to that, and where it was for another agent than the one that asks a limit is for that agent.
+      const held__ = asked && !isIdea(asked) && !turn.question && !turn.second && !turn.put && !putsOwn(turn.stands) ? talk.heldOf(asked) : undefined, instead_ = held__?.stands?.offer
+      if (held__ && small === 'no') return did('a no to what was read back: nothing goes', () => talk.finish(turn, SAID.unsaid[talk.tongue]))
       const but_ = instead_?.instead && !isQuestion(heard) && !isShaky(heard, turn.unsure) && !namedIn(talk.reader.agents(), turn.whole ?? heard).length ? limitOf(turn.whole ?? heard) : undefined
       if (but_ !== undefined) {
         const its = sentences(instead_!.words), order = its.pop()!, all = `${asked!.question} ${asked!.spoken} ${asked!.options.join(' ')}`, now = /, /u.test(order) ? limitNow(order, withJoin(turn), all, true) : withLimit(order, but_), words = now === undefined ? undefined : [...its.map((one) => one.trim()), now].join(' ')
         return did('a limit to what was read back for another one: it is read back with that, for the same one', () => words === undefined ? talk.sayNotIn(turn, asked!) : talk.askSecond(turn, { key: keyOf([instead_!.agent], words), agents: [instead_!.agent], words, instead: asked!.id }))
       }
-      const noIs = small === 'no' && !talk.heldOf(asked!) && !/^(?:no|not|nope|nothing|không|chưa)(?= |$)/u.test(plain(turn.before)) && sinceAsked(turn).every((one) => asksElsewhere(one.heard, asked!)) ? takes : undefined
+      const noIs = small === 'no' && !/^(?:no|not|nope|nothing|không|chưa)(?= |$)/u.test(plain(turn.before)) && sinceAsked(turn).every((one) => asksElsewhere(one.heard, asked!)) ? takes : undefined
       if (small && !(odds !== undefined && odds < 0 && talk.weighs(turn, odds) < 0)) {
         // It sends nothing by itself: they may have meant what they just heard.
         if (small === 'yes') {
@@ -1241,7 +1249,7 @@ export function openByCode(talk: Talking): ByCode {
       // "Keep the last one.", to "delete the forty?", had gone as "Keep them.".
       // "No, June.", with something small in between: May was read back, and June by itself had gone.
       const held_ = asked && !isIdea(asked) && !turn.question && (turn.second || !turn.put) ? talk.heldOf(asked)?.stands : undefined, whole_ = turn.second && held_?.put?.of === asked?.id && held_?.put?.option !== undefined ? asked!.options[held_.put.option]?.replace(/[.!…]+$/u, '') : undefined
-      const was_ = held_?.offer?.words ?? whole_, instead = was_ !== undefined && (turn.second ? /^(?:(?:no|yes|but|and|please|well|sorry|wait|actually|just|i want to|i d like to|i would like to|we should|let s) )*(?:keep|save|spare|not|leave|skip) /u.test(plain(heard)) : /, /u.test(was_)) ? limitNow(was_, withJoin(turn), `${asked!.question} ${asked!.spoken} ${asked!.options.join(' ')}`, true) : undefined
+      const was_ = held_?.offer?.instead ? undefined : held_?.offer?.words ?? whole_, instead = was_ !== undefined && (turn.second ? /^(?:(?:no|yes|but|and|please|well|sorry|wait|actually|just|i want to|i d like to|i would like to|we should|let s) )*(?:keep|save|spare|not|leave|skip) /u.test(plain(heard)) : /, /u.test(was_)) ? limitNow(was_, withJoin(turn), `${asked!.question} ${asked!.spoken} ${asked!.options.join(' ')}`, true) : undefined
       if (instead !== undefined) return did('another limit than the one that was read back before: it takes the place of that one, and is read back', () => talk.asLimited(turn, asked!, instead))
       // They were asked for the whole of it, and say yes: the whole of what was asked is read back, and not the same words once more.
       const isWhole = asked && !turn.question && SAYS_YES.test(plain(heard)) && isYesOrNo(heard) && plain(turn.before.replace(/\[\w+\] ?/gu, '')) === plain(askWhatSaid(talk.nameOf(asked.agent), talk.tongue).replace(/\[\w+\] ?/gu, '')) ? readBackOf(turn, asked, understood({ ...asked, advice: undefined }, heard)) : undefined
@@ -1522,6 +1530,8 @@ export function openByCode(talk: Talking): ByCode {
     const forOther = forAnother(turn)
     if (forOther) {
       const instead = forOther.agents, words = stands.offer?.words ?? stands.crowd?.message
+      const its = stands.offer?.instead ? talk.decisions.get(stands.offer.instead) : undefined
+      if (its && !its.how && forOther.isPlain && instead.length === 1 && instead[0] === its.agent) return did('it is for the one that asked, after all: it is read back for that one', () => backToIts(turn, its, words!))
       // An answer to a question of that agent's own says nothing to another.
       if (words === undefined || stands.offer?.decision !== undefined) return did('a yes, and the name of another behind it: nothing is sent, and they are asked the same once more', () => talk.finish(turn, questionsIn(turn.before) || turn.before, { ...stands, ...(turn.put && { put: turn.put }), ...(turn.second && { second: turn.second }), ...(asked && { asks: asked.id }) }))
       if (!turn.second && forOther.isPlain) {
