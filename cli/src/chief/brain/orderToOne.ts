@@ -2,12 +2,13 @@
  * An order to one agent, however it is put: "Let Lamp print the map", "I want Lamp to …", "Lamp should …", "Lamp, …", "Để Lamp in bản đồ". Beside a question of another agent's that is open it is no answer to that:
  * "Lamp, draw all of them but the last one.", to "Delete the 9 old photo folders?" of Otter's, had deleted all nine, and Lamp heard nothing (2027-01-01).
  */
+import { namesNoPart, namesPart } from './someStay.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { afterYes, content, isQuestion, isYesOrNo, passesOn, plain, shares, tongueOf, type Tongue } from './heard.js'
 import { lastingOf } from './lasting.js'
 import { mentioned, NAMED } from './names.js'
 import { givenTo } from './other.js'
-import { isNoToIt, limitOf, notThose, REMOVES, saysWhatStays, staysOf } from './second.js'
+import { isNoToIt, limitOf, REMOVES, saysWhatStays, staysOf } from './second.js'
 import { sentences } from './speech.js'
 import { standsWith } from './standsWith.js'
 
@@ -135,8 +136,9 @@ function sentenceBehind(words: string, others: ChiefAgent[], matter: string): [l
   const isIts = (one: string): boolean => staysOf(one, matter) === 'part' && content(one).slice(1).some((word) => of.some((its) => its === word || its === `${word}s`))
   return [[...all.slice(0, at), ...behind.filter(isIts)].join(' ').replace(/[\s.!…]+$/u, ''), [all[at]!, ...all.slice(at + 1).filter((_, n) => !isIts(behind[n]!))].join(' ')]
 }
-/** "No, don't delete them." "Not all of them." is none: some may go. */
-const isWholeNo = (lead: string, matter: string): boolean => isNoToIt(lead, matter) && !notThose(lead, matter)
+/** "No, don't delete them.", "No, leave the folders alone.": what begins with a no is the no, where it names no part. "Not all of them." is none: some may go. */
+const BEGINS_NO = /^(?:(?:oh|ah|well|sorry|please|à|ờ) )*(?:no|nope|nah|not|don t|do not|never|leave|keep|không|đừng|thôi|khỏi|chưa|giữ|để)(?= |$)/u
+const isWholeNo = (lead: string, matter: string): boolean => (isNoToIt(lead, matter) || BEGINS_NO.test(plain(lead))) && !namesPart(lead, matter) && !lead.split(/[,.;]\s+/u).some((one) => namesNoPart(one, matter))
 /** "No, let Lamp print the map.", "No, don't delete them. Let Lamp print the map.", to what Otter asks: the no is the answer, and behind it is an order for Lamp. */
 export function noAhead(words: string, others: ChiefAgent[], matter: string): { first: string; then: string; order: { agent: string; words: string } } | undefined {
   const behind = sentenceBehind(words, others, matter)

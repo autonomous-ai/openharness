@@ -560,6 +560,16 @@ describe('what Chief asks back is what their yes is to', () => {
     const heard = [await say(words)]; expect([heard, toldSo(), decisions.open().includes(d)]).toEqual([heard, [], true])
     devices.taking = async () => ({ ok: true }); heard.push(await say(then)); expect([heard, orders().length, toldSo(), decisions.open().includes(d)]).toEqual([heard, 2, ['Docs'], false])
   })
+  // Where it is first asked whether it is to go now, the question has the thing and the day, and the one that asked is told with their yes (2027-01-01).
+  it.each((['later', 'unsure'] as const).flatMap((judge) => [
+    [judge, 'Put a frame around the cover photo?', 'Put a frame', 'Let Shop do it tomorrow please.', /Shop.*frame around the cover photo, tomorrow\?$/, 'Put a frame around the cover photo, tomorrow.', 'Yes.'],
+    [judge, 'The branch is green. Merge it into main?', 'Merge it', 'Let Shop do it tomorrow please.', /Shop.*branch is green.*into main, tomorrow\?$/, 'The branch is green. Merge it into main, tomorrow.', 'Yes.'],
+    [judge, 'Sửa lỗi chữ ở trang đầu nhé?', 'Sửa đi', 'Để Shop làm mai nhé.', /Shop.*chữ ở trang đầu, mai nhé\?$/, 'Sửa lỗi chữ ở trang đầu, mai.', 'Ừ.'],
+  ] as const))('judged %s, %j, %j, "%s": %s, and with the yes both hear', async (judge, spoken, yes, words, asks, goes, then) => {
+    const d = await ask(spoken, yes); settles = judge as never
+    const heard = [await say(words)]; expect([heard, devices.sends.length, decisions.open().includes(d)]).toEqual([[expect.stringMatching(asks)], 0, true])
+    settles = 'send'; heard.push(await say(then)); expect([heard, sent(), toldSo(), decisions.open().includes(d)]).toEqual([heard, [goes], ['Docs'], false])
+  })
   it('and it stays open after a no', async () => {
     const d = await ask(...BILLS); await say('Yes, ask Shop.'); expect(decisions.get(d.id)?.how).toBeUndefined()
     await say('No.'); expect(decisions.get(d.id)?.how).toBeUndefined()

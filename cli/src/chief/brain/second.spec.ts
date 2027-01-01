@@ -219,12 +219,12 @@ describe('an answer', () => {
   })
   it('a change begins it again, whole', async () => {
     await ask('Publish the guide?'); await say('Yes.')
-    expect(await say('Yes, but not all of it.')).toBe('Should I ask Docs to publish the guide, but not all of it?')
-    expect(await say('Yes, but without the video.')).toBe('Should I ask Docs to publish the guide, but not all of it, but without the video?')
+    expect(await say('Yes, but not all of it.')).toBe('What should be left out?')
+    expect(await say('Yes, but without the video.')).toBe('Should I ask Docs to publish the guide, but without the video?')
     expect(sent()).toEqual([])
     await say('Yes.')
     expect(sent()).toHaveLength(1)
-    expect(sent()[0]).toContain('not all of it, but without the video')
+    expect(sent()[0]).toContain('but without the video')
   })
   it('and one yes is enough for what can be taken back, or for the option that leaves it', async () => {
     await ask('Merge the branch?'); await say('Yes.'); expect(sent()).toHaveLength(1)
@@ -412,7 +412,7 @@ describe('what has gone when all of it is said', () => {
     [['Tell Site, Docs and Shop to delete the old photos.']], [['Tell Site to merge the branch, but delete the old photos first.']], [['Tell Site to stop testing and just delete the photos.']], [['Tell Site to permanently delete the old photos.']],
     [['Tell Site to test it on staging, then publish the guide.']], [['Tell Site to push it to production.']], [['Tell Site to email Mia the prices.']],
   ])('%j: nothing', async (says) => { expect(await played(says)).toEqual([]) })
-  it.each(['all but the big ones', 'but keep the ones from May', 'but leave out May', 'half of them', 'but ask Mia first'])('the limit "%s" is never left out', async (limit) => {
+  it.each(['all but the big ones', 'but keep the ones from May', 'but leave out May', 'but ask Mia first'])('the limit "%s" is never left out', async (limit) => {
     expect((await played(['Tell Site to delete the old photos.', `Yes, ${limit}.`, 'Yes.'])).join()).toContain(limit)
   })
   it('a yes to what was read back is to that, though an option is called "Yes"', async () => {

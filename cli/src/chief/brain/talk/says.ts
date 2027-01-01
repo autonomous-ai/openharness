@@ -40,6 +40,7 @@ import { bareWords } from '../lead.js'
 import { LIKELY } from '../toWhom.js'
 import { placeChosen } from '../readOut.js'
 import { restOf } from '../saidWhom.js'
+import { namesNoPart } from '../someStay.js'
 import { andKnowsSaid, INSIDE, bareOption, askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, besideSaid, wentSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, offersToDo, askingSaid, bothSaid, few, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat, withYes, sendItSaid, nothingWentSaid, list } from '../speech.js'
 import { OF_THAT } from './asksBack.js'
 import { GOT, MOMENTS } from '../../standby.js'
@@ -678,6 +679,8 @@ export function openSays(talk: Talking): Says {
     if (turn.spoken || turn.signal.aborted) return
     const whole = mark && mark !== 'broken' ? talk.lostIn(turn, mark) : undefined
     if (whole) return await whole()
+    // Asked whether that is to go to the other one now: with their yes the one that asked is told all the same (byCode.ts closeInstead).
+    if (stands.offer && stands.offer.decision === undefined && turn.instead?.agent === stands.offer.agent) stands = { ...stands, offer: { ...stands.offer, instead: turn.instead.of } }
     if (isModels) said_ = withoutOthers(turn, said_, { asks: stands.asks, isOffer: mark !== undefined })
     // "Then put it up in the kitchen.", to a colleague, right after a question of Chief's: "What should I tell Shop?" (2026-12-31)
     if (turn.vague && !turn.sent.length && ![stands.leaves, stands.later, stands.again].some((one) => one !== undefined) && (!isQuestion(turn.heard) || (isModels && withoutQuestions(said_) === said_))
@@ -719,7 +722,7 @@ export function openSays(talk: Talking): Says {
     const beside = turn.also?.besides, isUnsent = beside !== undefined && !turn.sent.some(({ ok, agent }) => ok && agent === itsAgent)
     if (also && beside) {
       const went = new Set(turn.sent.flatMap(({ ok, text }) => (ok ? content((text ?? '').split('\n\n')[0]!) : [])))
-      const isOthers = (one: string): boolean => isToOther(one, talk.reader.agents(), itsAgent === undefined ? [] : [itsAgent]), isBack = (one: string): boolean => !isOthers(one) && takesYesBack(one, beside.before, beside.to)
+      const isOthers = (one: string): boolean => isToOther(one, talk.reader.agents(), itsAgent === undefined ? [] : [itsAgent]), isBack = (one: string): boolean => !isOthers(one) && !namesNoPart(inside(one), beside.before) && takesYesBack(one, beside.before, beside.to)
       const left = beside.said.filter((one) => isBack(one) || isOfTheYes(one, { ...beside, isOthers, isLeft: (it) => content(it).length === 0 || !content(it).every((word) => went.has(word)) }))
       if (left.some(isBack)) { also = undefined; said_ = [...tells, nothingWentSaid(beside.to, talk.tongue)].join(' '); stands = {} }
       else if (left.length) also = { ...also, ...beside.with(left.map(inside).join(', ')) }

@@ -769,8 +769,12 @@ export const untoldSaid = (who: string, tongue: Tongue): string => tongue === 'v
 export const nothingWentSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `[calm] Chưa gửi gì cho ${who}.` : `[calm] Nothing went to ${who} yet.`
 /** They do not want it told now. */
 export const notToldSaid = (who: string[], tongue: Tongue): string => { const [last, ...more] = [...who].reverse(), all = [more.reverse().join(', '), last].filter(Boolean); return tongue === 'vi' ? `Chưa nói gì với ${all.join(' và ')}.` : `I won't tell ${all.join(' or ')} yet.` }
+const STAYS_WHICH = { en: ['[curious] Which ones should stay?', '[curious] What should be left out?'], vi: ['[curious] Giữ lại cái nào?', '[curious] Bỏ lại cái nào?'] } as const
+/** Some of it is to be left out, and they have not said what (someStay.ts). */
+export const whatStaysSaid = (isRemoved: boolean, tongue: Tongue): string => STAYS_WHICH[tongue][isRemoved ? 0 : 1]
+export const asksWhatStays = (said: string): boolean => Object.values(STAYS_WHICH).flat().some((one) => said.endsWith(one.replace(/^\[\w+\] /u, '')))
 /** They want it told another time, which Chief cannot promise. */
-export const tellNowSaid = (who: string[], tongue: Tongue): string => { const [last, ...more] = [...who].reverse(), all = [more.reverse().join(', '), last].filter(Boolean); return tongue === 'vi' ? `[curious] Nói với ${all.join(' và ')} ngay bây giờ nhé?` : `[curious] Tell ${all.join(' and ')} now?` }
+export const tellNowSaid = (who: string[], words: string, tongue: Tongue): string => { const what = goesOut(who.length === 1 ? partOf(words, who[0]!) : words, tongue), to = list(who, tongue === 'vi' ? 'và' : 'and'); return tongue === 'vi' ? `[curious] Nói ${to} ngay bây giờ: ${what} nhé?` : `[curious] Tell ${to} now: ${what}?` }
 /** Whether what they said of an option was the answer. */
 export const sendsSaid = (option: string, who: string[], tongue: Tongue): string => { const what = bareOption(option).replace(INSIDE, (first) => first.toLowerCase()), [last, ...more] = [...who].reverse(), all = [more.reverse().join(', '), last].filter(Boolean); return tongue === 'vi' ? `[curious] Gửi ${what} cho ${all.join(' và ')} nhé?` : `[curious] Send ${what} to ${all.join(' and ')}?` }
 /** What the model hands over, as code asks it: always with the name, and with all that goes (offerMark.ts). [asks]: it is a question to that agent. */

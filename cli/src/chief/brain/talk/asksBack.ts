@@ -17,7 +17,7 @@ import { CHANGE_MS, onlyNames, othersNamed, whomTold, yesOrNoIn } from '../other
 import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import type { Marked } from '../offerMark.js'
-import { asksRest, startsDoing, askWhatSaid, asksWhichOf, itTold, whichSaid } from '../speech.js'
+import { asksRest, asksWhatStays, startsDoing, askWhatSaid, asksWhichOf, itTold, whichSaid } from '../speech.js'
 import { needsNone, leavesAll, standsWith } from '../standsWith.js'
 import { setsLoudness } from '../volume.js'
 import { passesOn as isPassedOn, saysStop } from '../heard.js'
@@ -31,6 +31,7 @@ import { eachAsked, eachIn, eachSaid, joined, splitFor } from '../eachOwn.js'
 import { goesToo, lostLimit } from '../lostLimit.js'
 import { justOf, saysIt, saysThem, talkOfWhom } from '../saidWhom.js'
 import { isUnnamed, pointsAt, whichThingSaid } from '../thatOne.js'
+import { keepsNone, keptOf, namedOnly, whatStays } from '../someStay.js'
 import { lowered, REMOVES, staysOf, withLimit, saysWhatStays, behindAnswer, blindSaid, goesOf, goesSaid, hasAll, isHalfLimit, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, yesInItsWords, type Second } from '../second.js'
 import { SessionFailed } from '../session.js'
 import { noThinkingSaid, laterSaid, asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, partOf, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, remindedOf, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid, saidBackTo, toWhomSaid } from '../speech.js'
@@ -334,10 +335,13 @@ export function openAsksBack(talk: Talking): AsksBack {
   }
 
   /** What cannot be taken back, read back whole with whom it goes to. Their yes to that sends it. */
-  const secondOf: AsksBack['secondOf'] = (turn, { key: key_, agents, words: words_, decision, option: option_, to, blind, instead }) => {
+  const secondOf: AsksBack['secondOf'] = (turn, { key: key__, agents, words: words__, decision, option: option_, to, blind, instead }) => {
     // Their "Yes." was English, and what goes is not: one question is in one language, and that is the one of what goes.
-    if (decision === undefined && wrongTongue(words_, 'en')) talk.tongue = 'vi'
+    if (decision === undefined && wrongTongue(words__, 'en')) talk.tongue = 'vi'
     const d = decision === undefined ? undefined : talk.decisions.get(decision), who = namesSaid(agents.map(talk.nameOf), talk.tongue)
+    // "Not all of them." names nothing that stays: a yes to that would have the agent choose (someStay.ts).
+    const of = d ? `${d.question} ${d.spoken} ${d.options.join(' ')}` : words__, { words: words_, isOpen } = d && isIdea(d) ? { words: words__, isOpen: false } : namedOnly(words__, of, d?.options), key_ = words_ === words__ ? key__ : keyOf(agents, words_, decision)
+    if (isOpen) return { text: whatStays(of, talk.tongue), stands: { ...(d && { asks: d.id }), ...(agents.length === 1 ? { offer: { agent: agents[0]!, words: words__, ...(d && { decision: d.id }), ...(instead !== undefined && { instead }) } } : { crowd: { agents, message: words__, words: words__ } }) } }
     const isVi = talk.tongue === 'vi', idea = d && isIdea(d) ? d : undefined
     // Given to another, it is asked with that one's name in it.
     const asksIt = d && (questionsIn(d.spoken) || d.question).replaceAll(talk.nameOf(d.agent), idea ? who : talk.nameOf(d.agent))
@@ -367,7 +371,7 @@ export function openAsksBack(talk: Talking): AsksBack {
   const matterOf_ = (d: Decision): string => `${d.question} ${d.spoken} ${d.options.join(' ')}`
   /** To [d]'s own agent, or for one that is to do it instead, and has not got it: [d] is over once it has. What was read back for another, and went there, had come again at the next yes, and gone twice (2027-01-01). */
   const isToIts = (stands: NonNullable<Exchange['stands']>, d: Decision): boolean => { if (stands.offer?.instead === d.id) return true; const to = stands.second?.agents ?? (stands.offer ? [stands.offer.agent] : stands.crowd?.agents); return to === undefined || to.includes(d.agent) || d.also?.some(({ agent }) => to.includes(agent)) === true }
-  const isReadBack = ({ stands }: Exchange, d: Decision): boolean => stands !== undefined && isToIts(stands, d) && ((stands.asks === d.id || stands.put?.of === d.id || stands.offer?.decision === d.id) && (stands.second ?? stands.offer ?? stands.crowd) !== undefined || (stands.put?.of === d.id && stands.put.how !== 'view'))
+  const isReadBack = ({ stands, said }: Exchange, d: Decision): boolean => stands !== undefined && !asksWhatStays(said) && isToIts(stands, d) && ((stands.asks === d.id || stands.put?.of === d.id || stands.offer?.decision === d.id) && (stands.second ?? stands.offer ?? stands.crowd) !== undefined || (stands.put?.of === d.id && stands.put.how !== 'view'))
   /** Where [d] was first put to them: what they said before that is none of it, and neither is what it was put behind. An order for another agent, minutes before, had counted as a limit (2027-01-01). */
   const askedAt = (d: Decision): number => {
     const at = talk.past.findIndex(({ stands, table }) => table === d.id || stands?.asks === d.id || stands?.put?.of === d.id || stands?.offer?.decision === d.id)
@@ -463,7 +467,11 @@ export function openAsksBack(talk: Talking): AsksBack {
     const isOfIts = (heard: string, said: string): boolean => keepsIts(heard, others, ofIt_) || isLooked(heard) || (orderToOne(heard, others, ofIt_) === undefined && !isNoWithAnother(heard, others, ofIt_) && (!isToAnother(heard, d) || (saysStillOpen(said) && saysOfOne(heard, others, ofIt_)) || (mentioned(others, heard).length > 0 && saysWhatStays(heard, ofIt_) && !whomTold(heard, others).length)))
     // "Louder", "Lamp, use only the first two." and "The rest tomorrow." are of something else, and half a limit is none. So is "sorry, white", put to them for the one who got the last answer.
     // With an order for another in it, what was put to them then is of that order, and the rest is of this.
-    const partsOf = (all: Exchange[]): string | undefined => standsWith(d, all.map((one) => { const heard = withoutOrders(one.heard, talk.reader.agents(), d); return { ...one, heard, isOpen: isLooked(one.heard), ...(heard !== one.heard && { stands: undefined }) } }).filter((one) => (one.stands === undefined || isToIts(one.stands, d) || one.isOpen) && one.stands?.later === undefined && one.stands?.rest === undefined && !setsLoudness(one.heard) && !asksRest(one.said) && isOfIts(one.heard, one.said) && (needsNone(one.heard) || !isHalfLimit(behindAnswer(one.heard), talk.reader.agents().map(({ name }) => name)))), talk.tongue)
+    const partsOf = (all_: Exchange[]): string | undefined => {
+      // "The wedding.", to "Which ones should stay?", keeps that, and "None." takes back that any does.
+      const isToWhich = (at: number): boolean => at > 0 && asksWhatStays(all_[at - 1]!.said), none = all_.findLastIndex((one, at) => isToWhich(at) && keepsNone(one.heard)), all = all_.map((one, at) => ({ ...one, heard: (isToWhich(at) ? keptOf(one.heard, ofIt_, talk.tongue) : undefined) ?? one.heard })).slice(none + 1)
+      return standsWith(d, all.map((one) => { const heard = withoutOrders(one.heard, talk.reader.agents(), d); return { ...one, heard, isOpen: isLooked(one.heard), ...(heard !== one.heard && { stands: undefined }) } }).filter((one) => (one.stands === undefined || isToIts(one.stands, d) || one.isOpen) && one.stands?.later === undefined && one.stands?.rest === undefined && !setsLoudness(one.heard) && !asksRest(one.said) && isOfIts(one.heard, one.said) && (needsNone(one.heard) || !isHalfLimit(behindAnswer(one.heard), talk.reader.agents().map(({ name }) => name)))), talk.tongue)
+    }
     // What Chief gave no answer to is there too: "Ben needs Christmas." was taken for half a sentence, and two yeses deleted all nine (2027-01-01). Behind the read-back, which has the rest, only what was said since brings it up once more.
     const since = [...talk.past.slice(at + 1), ...talk.unanswered.filter(({ t }) => t > talk.past[at]!.t)].sort((a, b) => (a.t < b.t ? -1 : 1)), back = since.findLastIndex((one) => isReadBack(one, d))
     return back >= 0 && partsOf(since.slice(back + 1)) === undefined ? undefined : partsOf(since)

@@ -691,7 +691,7 @@ describe('a yes, and in the same breath an order for another', () => {
     model = undefined; await say('Yes.')
     expect(went()[1]).toMatch(new RegExp(`^Shop: Delete the old drafts, .*${more.slice(0, -1)}`, 'i'))
   })
-  it.each(['Make a copy first.', 'Not before Friday, though.', 'Half of them for now.', 'Ten at most.', "Don't touch the shared ones.", 'Leave the last three.', 'Once Docs is through with them.', "Move them to the trash, don't wipe them.", 'Xoá năm cái trước thôi.', 'Sao ra một bản rồi hẵng xoá.', 'Mấy cái cũ thôi.', 'Nhớ sao lưu trước.'])('also where the other had it with its order, as nothing more is to come of a stop: "%s"', async (more) => {
+  it.each(['Make a copy first.', 'Not before Friday, though.', 'Ten at most.', "Don't touch the shared ones.", 'Leave the last three.', 'Once Docs is through with them.', "Move them to the trash, don't wipe them.", 'Xoá năm cái trước thôi.', 'Sao ra một bản rồi hẵng xoá.', 'Mấy cái cũ thôi.', 'Nhớ sao lưu trước.'])('also where the other had it with its order, as nothing more is to come of a stop: "%s"', async (more) => {
     isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9
     model = acts(async (turn) => { isWeighty = false; await delivery.tell(turn, { agents: ['Garden'], message: `Stop. ${more}`, words: turn.heard }); isWeighty = true })
     expect((await say(`Yes. Tell Garden to stop. ${more}`)).toLowerCase()).toContain(`delete the old drafts, ${more.slice(0, -1).toLowerCase()}`)

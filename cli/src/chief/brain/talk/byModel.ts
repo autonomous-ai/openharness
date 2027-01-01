@@ -1119,7 +1119,8 @@ export function openByModel(talk: Talking): ByModel {
       return await talk.finish(turn, all, { heardBySession: true, ...(how === 'asks' ? { offer: { agent: undone.agent, words: undone.words } } : own ? { isModels: true } : { tells: true }) })
     }
     // It speaks as if that were done, or only puts the question again, and nothing went: what the second reader takes for their answer is said back.
-    if (asked && turn.points === undefined && !turn.spoken && !did() && (reply.text || acting) && !told.view && !isAsking(heard) && !doubts(heard) && talk.isAt(turn, asked) !== undefined && !turn.stands.offer && !turn.stands.crowd) {
+    // Where an order for another stood in it, the question comes behind that as it has to be by now: "Leave them?" had taken the place of "Which ones should stay?" (2027-01-01).
+    if (asked && turn.points === undefined && !turn.spoken && !did() && (reply.text || acting) && !told.view && !isAsking(heard) && !doubts(heard) && talk.isAt(turn, asked) !== undefined && !turn.stands.offer && !turn.stands.crowd && !turn.also) {
       // What they only thought aloud is no message to its agent: "Shall I tell Docs: the attic, who even goes up there?".
       const isNone = turn.read?.of === heard && turn.read.is === 'else', own = !isNone && (acting || turn.unclear !== undefined) && !isIdea(asked) && !asked.how ? talk.askOwn(turn, asked, reply.text) : undefined
       if (own) return await own

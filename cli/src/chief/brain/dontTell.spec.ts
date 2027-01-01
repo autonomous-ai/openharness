@@ -158,7 +158,7 @@ describe('a yes to what Chief offered', () => {
   /** Chief offers it in its own words, as it does where nobody can tell. */
   const offered = async (): Promise<void> => {
     settles = () => 'later'
-    expect(await say('Tell Attic to print the poster.')).toBe('Tell Attic now?')
+    expect(await say('Tell Attic to print the poster.')).toBe('Tell Attic now: print the poster?')
     expect(sent()).toEqual([])
   }
   it.each([['hold', "Yes, but don't tell Attic yet.", yes], ['hold', "Yeah, it should. I'll tell Attic myself.", own], ['later', 'Do it, but not before I have seen it.', yes]] as const)('and %s: "%s" sends nothing, and is not read back', async (how, words, is) => {
@@ -217,7 +217,7 @@ describe('where its agent is not listed any more', () => {
 describe('where the reader of answers was late to an offer', () => {
   it.each([['send', 1], ['hold', 0], ['open', 0]] as const)('and says the second time that it is a wish of theirs, by the judge %s', async (how, goes) => {
     settles = () => 'later'
-    expect(await say('Tell Attic to print the poster.')).toBe('Tell Attic now?')
+    expect(await say('Tell Attic to print the poster.')).toBe('Tell Attic now: print the poster?')
     settles = () => how
     late = 2; reading = own
     const said = await say('Twice as big, I would say.')
@@ -228,9 +228,9 @@ describe('where the reader of answers was late to an offer', () => {
 describe('a yes with more, of which nobody can tell whether it is to be told', () => {
   it('has the offer asked once more, and a plain yes to that sends it', async () => {
     settles = () => 'later'
-    expect(await say('Tell Attic to print the poster.')).toBe('Tell Attic now?')
+    expect(await say('Tell Attic to print the poster.')).toBe('Tell Attic now: print the poster?')
     settles = () => 'unsure'; reading = { options: [1, 0], ways }
-    expect(await say('In blue would be good. Keep it to yourself for now.')).toBe('Tell Attic now?')
+    expect(await say('In blue would be good. Keep it to yourself for now.')).toBe('Tell Attic now: print the poster?')
     expect(sent()).toEqual([])
     await say('Yes.')
     expect(sent().join()).toContain('rint the poster')

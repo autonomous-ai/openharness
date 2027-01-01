@@ -318,8 +318,8 @@ describe('what they say right behind an open question, as the only voice', () =>
     await inVietnamese(); await say(words); odds = 4; await say('Ừ.'); await say('Ừ.')
     expect(devices.sends.map((one) => one.text.split('\n')[0])).toEqual(['Xoá đi'])
   })
-  it.each([['Lots to leave.', 'Lots to leave'], ['There are plenty of good ones.', 'good ones'], ['There are many I still need.', 'I still need'], ['I still need some of them.', 'I still need some of them'], ['I still need them.', 'I still need them']])('and with a word more it is one: "%s"', async (words, part) => {
-    await inEnglish(); await say(words); odds = 4; expect(await say('Delete them.')).toContain(part); expect(devices.sends).toEqual([])
+  it.each([['Lots to leave.', 'Lots to leave'], ['There are plenty of good ones.', 'good ones'], ['There are many I still need.', 'I still need'], ['I still need some of them.', 'Which ones should stay?'], ['I still need them.', 'I still need them']])('and with a word more it is one: "%s"', async (words, part) => {
+    await inEnglish(); const first = await say(words); odds = 4; const next = await say('Delete them.'); expect([first, next]).toEqual([expect.anything(), expect.stringContaining(part)]); expect(devices.sends).toEqual([])
   })
   it.each([['Nhiều cái giữ lại quá.', 'giữ lại'], ['Nhiều cái của mình quá.', 'của mình']])('and so in Vietnamese: "%s"', async (words, part) => {
     await inVietnamese(); await say(words); odds = 4; expect((await say('Ừ.')).toLowerCase()).toContain(part); expect(devices.sends).toEqual([])

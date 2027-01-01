@@ -1253,7 +1253,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       turn.code.push(how === 'hold' ? 'they do not want it told now: nothing is sent, and it stays open' : how === 'later' ? 'they want it told another time: nothing is sent, and they are asked whether it is to go now' : 'nobody can tell whether they want that sent now: nothing is sent, and they are asked')
       const isShort = d && option !== undefined && tongueOf(d.options[option]!) === talk.tongue && bareOption(d.options[option]!).length <= BACK_LETTERS
       const order = message === undefined ? undefined : agents.length === 1 ? { offer: { agent: agents[0]!, words: message } } : { crowd: { agents, message, words } }
-      turn.asking = how === 'later' && order ? talk.finish(turn, tellNowSaid(who, talk.tongue), { ...order, heardBySession: true })
+      turn.asking = how === 'later' && order ? talk.finish(turn, tellNowSaid(who, message!, talk.tongue), { ...order, heardBySession: true })
         : how !== 'unsure' ? talk.finish(turn, notToldSaid(who, talk.tongue), { heardBySession: true })
           : isShort ? talk.finish(turn, sendsSaid(d.options[option]!, who, talk.tongue), { asks: d.id, put: { of: d.id, option, how: 'back' }, heardBySession: true })
             : agents.length === 1 ? talk.finish(turn, tellSaid(who[0]!, message ?? words, talk.tongue), { offer: { agent: agents[0]!, words: message ?? words, ...(d && { decision: d.id }) }, heardBySession: true })
