@@ -564,8 +564,8 @@ export const askSaid = (who: string, tongue: Tongue): string => tongue === 'vi' 
  *  had left open whether an agent was asked at all, and which (2026-12-31). */
 export const askingSaid = (who: string[], tongue: Tongue, /** What they are asked: "what it is called". */ what = ''): string => { const asked = what && ` ${what}`; return tongue === 'vi' ? `Để hỏi ${list(who, 'và')}${asked}.` : `I'm asking ${list(who, 'and')}${asked}.` }
 const WHOM_WORDS = new Set('which one agent of them the or and do you mean is it that for cái agent nào hay hoặc và ý là của bên ai'.split(' '))
-/** [question] asks which of them is meant: "Garden or Shop?", "Which one should stop, Garden or Shop?" */
-export const asksWhichOf = (question: string, names: readonly string[]): boolean => question.trimEnd().endsWith('?') && (asksOnlyWhom(question, names) || /^(?:which (?:one|agent|of (?:them|those|the two))|who (?:should|do you)|(?:con|đứa|agent) nào|(?:nhắn|bảo) (?:cho )?(?:ai|con nào|đứa nào))(?= |$)/u.test(plain(question.replace(/^\s*\[\w+\]\s*/u, ''))))
+/** [question] asks which of them is meant: "Garden or Shop?", "Which one should stop, Garden or Shop?" To "You mean Garden and Kitchen?" a yes is for both. */
+export const asksWhichOf = (question: string, names: readonly string[]): boolean => question.trimEnd().endsWith('?') && ((/(?:^| )(?:or|hay|hoặc)(?= )/u.test(plain(question)) && asksOnlyWhom(question, names)) || /^(?:which (?:one|agent|of (?:them|those|the two))|who (?:should|do you)|(?:con|đứa|agent) nào|(?:nhắn|bảo) (?:cho )?(?:ai|con nào|đứa nào))(?= |$)/u.test(plain(question.replace(/^\s*\[\w+\]\s*/u, ''))))
 /** "Which one? Bakery, Shop, or Docs?", "Bakery hay Shop?": it asks which agent, and nothing else. */
 export function asksOnlyWhom(text: string, names: readonly string[]): boolean {
   if (!text.trimEnd().endsWith('?')) return false
