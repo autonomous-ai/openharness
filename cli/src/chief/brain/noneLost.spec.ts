@@ -156,7 +156,7 @@ describe('what code may send by itself', () => {
     'Tell garden to print the map so bakery can fold it.', 'Tell garden to print the map, and bakery will fold it.', 'Tell garden to print the map, bakery should be fine.', 'Tell garden to print the map, and bakery should be fine.',
     'Tell garden to print the map, and bakery knows already.', 'Tell garden to print the map, and bakery is done.', 'Tell garden to print the map, and bakery has it already.', 'Tell garden to print the map, and bakery would love that.', 'Tell garden to print the map, and we can tell bakery later.',
     'Tell garden to print the map. My brother will tell bakery to bake the muffins.', 'Tell garden to print the map, and bakery might fold it.',
-    'Bảo garden in bản đồ, và bakery biết rồi.', 'Bảo garden in bản đồ, còn bakery để mai.', 'Bảo garden in bản đồ, còn bakery để anh bảo.', 'Bảo garden in bản đồ, để anh bảo bakery.', 'Bảo garden in bản đồ, bakery sẽ gấp lại.', 'Bảo garden in bản đồ, còn bakery thì ổn rồi.', 'Bảo garden in bản đồ để bakery gấp lại.', 'Bảo garden in bản đồ, bakery đang nướng bánh.',
+    'Bảo garden in bản đồ, và bakery biết rồi.', 'Bảo garden in bản đồ, còn bakery để mai.', 'Bảo garden in bản đồ, còn bakery để anh bảo.', 'Bảo garden in bản đồ, để anh bảo bakery.', 'Bảo garden in bản đồ, bakery sẽ gấp lại.', 'Bảo garden in bản đồ, còn bakery thì ổn rồi.', 'Bảo garden in bản đồ để bakery gấp lại.', 'Bảo garden in bản đồ, bakery đang nướng bánh.', 'Bảo garden in bản đồ, bakery thì kệ.', 'Bảo garden in bản đồ, còn bakery mặc kệ.',
   ])('nothing of "%s", where no order for bakery stands in it, and nobody is asked', async (heard) => {
     tells = first(heard)
     const said = await say(heard)
@@ -172,6 +172,20 @@ describe('what code may send by itself', () => {
     tells = first(heard)
     const said = await say(heard)
     expect([said, /bakery.*\?$/u.test(said), went().map((one) => one.split(':')[0])]).toEqual([said, true, ['garden']])
+  })
+  // "Should I ask bakery to fold it?", and a yes had it folded at once.
+  it.each([
+    ['Tell garden to print the map, and when that is done tell bakery to fold it.', 'fold it when that is done'], ["Tell garden to print the map, and once it's done, tell bakery to fold it.", "fold it once it's done"], ['Tell garden to print the map, and when I say so tell bakery to fold it.', 'fold it when I say so'],
+    ['Tell garden to print the map. When it is ready, tell bakery to fold it.', 'fold it when it is ready'], ['Tell garden to print the map, and if it is late tell bakery to fold it.', 'fold it if it is late'], ['Tell garden to print the map, and tomorrow tell bakery to fold it.', 'fold it tomorrow'],
+    ['Tell garden to print the map, and on Monday tell bakery to fold it.', 'fold it on Monday'], ['Tell garden to print the map, and as soon as it is ready tell bakery to fold it.', 'fold it as soon as it is ready'], ['Tell garden to print the map, and tell bakery to fold it tomorrow.', 'fold it tomorrow'],
+    ['Tell garden to print the map, and maybe bakery to fold it.', 'fold it'], ['Tell garden to print the map, then ask bakery to fold it, please.', 'fold it'],
+    ['Bảo garden in bản đồ, khi nào xong thì bảo bakery gấp lại.', 'gấp lại khi nào xong'], ['Bảo garden in bản đồ, mai bảo bakery gấp lại.', 'gấp lại mai'], ['Bảo garden in bản đồ, nếu trễ thì bảo bakery gấp lại.', 'gấp lại nếu trễ'],
+  ])('"%s": the time is in the question, and in what goes at their yes: %s', async (heard, order) => {
+    tells = first(heard)
+    const said = await say(heard)
+    expect([said, said.toLowerCase().includes(order.toLowerCase())]).toEqual([said, true])
+    await say(/[ạ-ỹ]/u.test(heard) ? 'Ừ.' : 'Yes.')
+    expect(went().filter((one) => one.startsWith('bakery')).map((one) => one.toLowerCase().replace(/\.$/u, ''))).toEqual([`bakery: ${order.toLowerCase()}`])
   })
   it.each([
     'Tell garden to print the map and bakery to fold it.', 'Tell garden to print the map, and tell bakery to fold it.', 'Tell garden to print the map. Tell bakery to fold it.', 'Please ask garden to print the map and also ask bakery to fold it.',

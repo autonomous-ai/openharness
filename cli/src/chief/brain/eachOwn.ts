@@ -3,7 +3,7 @@
  * for both, and each got the other's as well (2027-01-01). Whose words are whose is told here, by where the names stand: no agent gets words that stand with the name of another.
  */
 import type { ChiefAgent } from '../types.js'
-import { content, plain, tongueOf, type Tongue } from './heard.js'
+import { content, plain, saysWhen, tongueOf, type Tongue } from './heard.js'
 import { mentioned, NAMED } from './names.js'
 import { withLimit } from './second.js'
 import { namesSaid, startsDoing } from './speech.js'
@@ -228,7 +228,7 @@ const TOLD = /(?:^|[\s,])(ask|tell|have|let|get|bảo|nhờ|nhắn|kêu|hỏi|n�
 /** Somebody else tells them, or the person does: "I'll tell Bakery", "my brother will tell Bakery", "để anh bảo Bakery". */
 const TELLS_SELF = /(?:(?<!(?<![\p{L}])you\s)(?<![\p{L}])(?:will|can|should|could|would|might|must|may|shall|i|we|they|he|she|let me|let us|let['’]s|sẽ|tự|anh|chị|tôi|mình|để(?:\s+\p{L}+)?)|['’](?:ll|d|m|ve))(?:\s+(?:just|also|then))?\s*$/iu
 /** What stands behind a name that is told nothing: "Bakery will fold it", "Bakery should be fine", "Bakery để mai". "Bakery should fold it" may be an order. */
-const IS_SO = /^\s*,?\s*(?:(?:already|just|also|still|then|thì)\s+)*(?:will|can|could|(?:should|must|ought to|has to|needs to) (?:be|have|know)|would|may|might|shall|is|are|was|were|be|has(?! to)|had|does|did|knows|needs(?! to)|wants|gets|got|seems|sẽ|đã|đang|để|biết|là|có|cũng|được|tốt|khỏi|thôi|ổn|xong|rồi|chưa|không|vẫn)(?![\p{L}\p{M}])|^\s*['’](?:s|ll|d)(?![\p{L}])|^\s*(?:[.!?;]|$)/iu
+const IS_SO = /^\s*,?\s*(?:(?:already|just|also|still|then|thì)\s+)*(?:will|can|could|(?:should|must|ought to|has to|needs to) (?:be|have|know)|would|may|might|shall|is|are|was|were|be|has(?! to)|had|does|did|knows|needs(?! to)|wants|gets|got|seems|sẽ|đã|đang|để|biết|là|có|cũng|được|tốt|khỏi|thôi|(?:mặc )?kệ|ổn|xong|rồi|chưa|không|vẫn)(?![\p{L}\p{M}])|^\s*['’](?:s|ll|d)(?![\p{L}])|^\s*(?:[.!?;]|$)/iu
 const GOES_ON = /(?:^|,|(?<![\p{L}\p{M}])(?:and|but|so|also|và|còn))\s*(?:(?:and|but|so|also|please|the|both|con|bên|cả|và|còn|nhớ|remember to|don['’]?t forget to|(?:can|could|would|will) you|you can|em)\s+)*$/iu
 /** Whether what [heard] has for the one of [id] is an order to it, and may go as it is. 'plain': "tell Garden to … and (tell) Bakery to …", and no time or condition in it. 'open': it may be one, and only they can
  *  tell, so that they are asked. Undefined: it tells how things are, or who does it. Where the model had rightly told Garden alone, "and Bakery will fold it" sent Bakery "Will fold it." (2027-01-01). */
@@ -249,16 +249,29 @@ export function orderedOf(agents: ChiefAgent[], heard: string, id: string): 'pla
   }
   return is
 }
+/** The time or the condition that stands before it, for the one of [id]: "when that is done", of "and when that is done tell Bakery to fold it". With a yes to the order alone it went at once. */
+function waitOf(agents: ChiefAgent[], heard: string, id: string): string {
+  const named = namedIn(agents, heard).find((one) => one.id === id)?.heard
+  for (const sentence of named === undefined ? [] : heard.split(/(?<=[.!?;])\s+/u)) {
+    const at = sentence.toLowerCase().search(new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])${named!.split(' ').map((one) => one.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`)}(?![\p{L}\p{M}\p{N}])`, 'iu')), told = at < 0 ? null : TOLD.exec(sentence.slice(0, at))
+    if (!told) continue
+    const its = sentence.slice(0, told.index).replace(/[\s,]+$/u, '').split(/\s*,\s*|\s+(?:and|but|và|còn)\s+/u).at(-1)!.replace(/^(?:(?:and|but|so|then|also|please|và|còn|rồi)\s+)+/iu, '').replace(/(?:\s+(?:thì|then|please))+$/iu, '')
+    if (!/^(?:then|next|maybe|perhaps|possibly|rồi|xong|xong rồi|có lẽ|chắc)?$/iu.test(its) && (MAY_WAIT.test(its) || saysWhen(its)) && !startsDoing(its, tongueOf(its))) return ` ${its.replace(/^\p{Lu}(?=\p{Ll})(?!(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday))/u, (first) => first.toLowerCase())}`
+  }
+  return ''
+}
+/** [words], with that time behind it. */
+const withWait = (agents: ChiefAgent[], heard: string, id: string, words: string): string => { const wait = waitOf(agents, heard, id); return wait && !plain(words).includes(plain(wait)) ? words.replace(/\s*([.!…]*)$/u, `${wait}$1`) : words }
 const noneFor = (agents: ChiefAgent[], heard: string): string[] => [...new Set(namedIn(agents, heard).map(({ id }) => id))].filter((id) => orderedOf(agents, heard, id) === undefined)
 /** What [heard] has for some that got nothing, and that nobody has asked about: no order of several is lost in silence (2027-01-01). [done]: who was sent its own, or is asked about it. */
 export function owedOf(agents: ChiefAgent[], heard: string, nameOf: (id: string) => string, done: ReadonlyArray<string>): Array<{ agents: string[]; words: string }> {
   const out = [...done, ...notFor(agents, heard), ...noneFor(agents, heard)]
-  return (eachAsked(agents, heard, nameOf)?.each ?? []).flatMap((one) => { const left = one.agents.filter((id) => !out.includes(id)); return left.length ? [{ agents: left, words: one.words }] : [] })
+  return (eachAsked(agents, heard, nameOf)?.each ?? []).flatMap((one) => { const left = one.agents.filter((id) => !out.includes(id)); return left.length ? [{ agents: left, words: withWait(agents, heard, left[0]!, one.words) }] : [] })
 }
 /** The same, of a breath that cannot be read back as one: "Tell Garden the map is wrong, and Bakery to …". Each part in the words for that one. */
 export function partsLeft(agents: ChiefAgent[], heard: string, done: ReadonlyArray<string>): Array<{ agents: string[]; words: string }> {
   const is = eachIn(agents, heard), out = [...done, ...notFor(agents, heard), ...noneFor(agents, heard)]
-  return is === undefined || is === 'unsure' || is.lead || is.all ? [] : is.each.flatMap((one) => { const left = one.agents.filter((id) => !out.includes(id)); return left.length ? [{ agents: left, words: order(one.words) }] : [] })
+  return is === undefined || is === 'unsure' || is.lead || is.all ? [] : is.each.flatMap((one) => { const left = one.agents.filter((id) => !out.includes(id)); return left.length ? [{ agents: left, words: withWait(agents, heard, left[0]!, order(one.words)) }] : [] })
 }
 
 /** What is for every one of [to], and what is for others. */
