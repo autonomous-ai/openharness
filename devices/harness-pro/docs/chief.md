@@ -1763,6 +1763,8 @@ An answer goes to the question it was given to, or nowhere. It never goes into a
   the next other thing that is said, also where Chief says nothing to it. "Hm" and "let me think" leave it standing.
   So does what others say who speak from further away than the person, and are judged to speak with each other (`leavesNobody` in `brain/talk.ts`).
   Where the last of it is a question, a bare yes may be the answer to that, and what was offered is asked once more.
+  Who answers another from there, "Yes, and the key is on the hook.", is not for Chief whatever the judge makes of it: nothing is said, and the person's yes behind it still counts
+  (`answersFromAfar`). What names Chief or an agent, or is of what Chief had asked, is for Chief from wherever it is said.
   All this is for a yes and a bare answer. "Tell Shop to use squares for the guest passes" names the agent and what it is told: it goes at once, whatever came in
   between, also where Chief had not put that question to them, and though they had said "not yet" before.
 - **What changes an order belongs to that order** (`ofOrder` in `brain/talk/byCode.ts`): "Tell Docs to list the shops." "Actually, make it all of them.", with a question of Shop's open.

@@ -191,6 +191,23 @@ describe('a yes is to what Chief said last', () => {
     await known(); await others(words); await say('Yes.', undefined, NEAR)
     expect(went()).toEqual([expect.stringMatching(/^Oven: Bake two trays of rolls/)])
   })
+  // The judge gave the answer of one to the other to Chief, and it spoke up; the person's yes after that had nothing left to go to (2027-01-01).
+  it.each([['Did you lock the shed?', 'Yes, and the key is on the hook.'], ['Did you lock the shed?', 'No, Tom has the key.'], ['Did you lock the shed?', 'Yes.'], ['Em khoá nhà xe chưa?', 'Ừ, chìa treo trên móc.']])('"%s" and "%s", both from further away: Chief says nothing, whatever the judge makes of the answer, and the yes behind it goes', async (asks, answer) => {
+    await known(); await others([asks])
+    expect(await say(answer, undefined, AWAY)).toBe('')
+    await say('Yes.', undefined, NEAR)
+    expect(went()).toEqual([expect.stringMatching(/^Oven: Bake two trays of rolls/)])
+  })
+  it('nor to one who goes on with what another has said', async () => {
+    await known(); await others(['Did you lock the shed?', 'The key is on the hook.'])
+    expect(await say('Yes, Tom told me.', undefined, AWAY)).toBe('')
+    await say('Yes.', undefined, NEAR)
+    expect(went()).toEqual([expect.stringMatching(/^Oven: Bake two trays of rolls/)])
+  })
+  it.each(['Yes, tell Oven.', 'Yes, two trays.', 'Chief, yes, and add a loaf.', 'Chief, yes.', 'No, be quiet.'])('"%s" from further away, which is of what was offered, is not theirs', async (heard) => {
+    await known(); await others(['Did you lock the shed?'])
+    expect(await say(heard, undefined, AWAY)).not.toBe('')
+  })
   it('a question of theirs that nobody has answered may be what the yes is to: they are asked once more', async () => {
     await known(); await others(['Is the kettle on?'])
     expect([await say('Yes.', undefined, NEAR), went()]).toEqual([expect.stringMatching(/rolls\?$/), []])
