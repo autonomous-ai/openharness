@@ -1512,6 +1512,14 @@ const AGAIN = new RegExp(`^${led(['joins', 'calls', 'okays', 'stops'], 'excuse m
 const WHAT_WAS_ASKED = new RegExp(`^${led(['joins', 'calls', 'okays', 'stops'], 'excuse me|oh|well')}(?:what did you (?:just )?want(?: (?:to know|to ask|from me|me to (?:say|answer)))?|(?:tell|ask|told|to) (?:who|whom|which one)(?: (?:what|again|exactly))?|(?:who|which one|which|whom)(?: (?:was|is) (?:it|that|this)(?: (?:for|to|again|about))?)?|tell (?:them|it|him|her) what|(?:em |chief )?(?:vừa |mới )?(?:nãy )?(?:hỏi|nói|nhắn|bảo) (?:gì|cái gì|ai|cho ai|đứa nào|cái nào)(?: (?:vậy|thế|đó|cơ|nhỉ|ạ))*|(?:cái|đứa|ai|con) nào(?: (?:vậy|thế|đó|cơ|nhỉ|ạ))*|ai (?:vậy|thế|cơ))$`, 'u')
 /** They ask what Chief has just asked them, or of whom that was: "Tell who?" It is for where Chief had offered something, and tells nothing anywhere else. */
 export const asksWhatAsked = (words: string): boolean => asksAgain(words) || WHAT_WAS_ASKED.test(plain(words))
+/** The asking, and nothing that is asked: these, the name of who asks, and the words that every question has. */
+const OF_ASKING = new Set(content('ask asks asked asking question want wants tell decide answer again agent thing exactly hỏi câu muốn biết ai thế vậy cơ nhỉ'))
+const NAMES_ASKING = has('asks?|asked|asking|questions?|wants?|wanted|decide|hỏi|muốn'), WHAT_OR_WHO = has('what|who|whom|which|gì|ai|nào'), ASKS_MORE = has('why|how|when|where|sao|khi nào|bao giờ|lúc nào|thế nào')
+/** "What did it ask?", "Who wants to know?", of whoever [name] is: of the question itself, and that is its answer. There is nothing of the matter in it that an agent could be asked. */
+export function asksTheQuestion(words: string, name = ''): boolean {
+  const said = plain(words), its = new Set(content(name))
+  return NAMES_ASKING.test(said) && WHAT_OR_WHO.test(said) && !ASKS_MORE.test(said) && content(words).every((word) => OF_ASKING.has(word) || its.has(word))
+}
 
 const ADDS_TO = /^(?:(?:oh|ok|okay|yes|à|ừ) )*(?:and|also|plus|và|cả|thêm)(?= )| (?:too|as well|also|nữa)$/u
 /** "And for the evening texts as well." Behind an order, it adds to that. */
