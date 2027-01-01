@@ -48,9 +48,14 @@ function isPlainOrder(said: string, message: string): boolean {
   const same = new Set(content(message)), all = content(one)
   return one.split(' ').length > 2 && !isQuestion(said) && !doubts(said) && !LEFT_OPEN.test(one) && !NO_WORK.test(one) && startsDoing(one, tongueOf(one)) && all.length > 0 && all.every((word) => same.has(word)) && content(bare(message)).every((word) => all.includes(word))
 }
+/** "Let it know I am out until noon.": they tell of themselves, and when that is, is a part of the message. It was taken for "not before noon", and nothing went (2027-01-01). */
+const OF_THEMSELVES = /^(?:(?:let (?:\S+ ){1,3}know|tell (?:(?!(?:at|on|in|by|after|tonight|tomorrow|this) )\S+ ){1,3}?)(?: ?that)? ?(?:i|we)(?: ?m| am| are| ?re| ?ll| will| have| ?ve| was| were| need| want)|(?:báo|bảo|nhắn|nói)(?: với| cho)? (?:\S+ ){1,3}?(?:là |rằng )?(?:tôi|mình|anh|chị|em) )(?= |\S|$)/u
+const WAITS_TO_TELL = /(?:^| )(?:but|yet|later|not|don ?t|if|unless|when|once|before|after i|i (?:say|tell you)|nhưng|khoan|chưa|đừng|nếu|lát nữa)(?= |$)/u
+const tellsOfThemselves = (said: string): boolean => { const one = plain(said).replace(LED, ''); return OF_THEMSELVES.test(one) && !WAITS_TO_TELL.test(one) && !/[.!?]\s+\S/u.test(said) }
 /** [settledBy], and what code knows itself: a plain order is not undecided, nor is "Can Garden come up with a name?" where the reader of orders finds one in it ([isOrdered]): that was asked back three times of three (2026-12-31). That it is to wait is for the judge alone. */
 export function settledAs({ said, message, asks }: Pick<Wanting, 'said' | 'message' | 'asks'>, odds: readonly number[], isOrdered?: boolean): Settled {
   const is = settledBy(odds), [, hold, later] = odds as [number, number, number, number]
+  if (is !== 'send' && !asks && message !== undefined && odds.some((one) => one > 0) && tellsOfThemselves(said)) return 'send'
   return (is === 'open' || is === 'unsure') && odds.some((one) => one > 0) && hold + later < MAY_WAIT && !asks && message !== undefined && (isOrdered === true || isPlainOrder(said, message)) ? 'send' : is
 }
 /** Undecided where nobody could say in time: never sent blindly. */

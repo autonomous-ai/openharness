@@ -11,7 +11,7 @@
  *
  * Each step is written down for whoever watches (steps.ts), and nothing waits for that.
  */
-import { byItsName, inOrderOf, namesTwo } from './saidWhom.js'
+import { byItsName, inOrderOf, namesTwo, othersCame } from './saidWhom.js'
 import { refused } from './refused.js'
 import { actOf, besideName, isAskedOf, isOther, isOwnWord, meantBy, nearIn, ofTalk, toStranger, withName } from './nearName.js'
 import { openTopics } from './topics.js'
@@ -588,6 +588,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const from = talk.talking?.at ?? (isOver && lastTalk ? (talk.now() - lastTalk.at < LATE_MS ? lastTalk.from : lastTalk.at) : 0)
     return talk.past.filter((one) => Date.parse(one.t) >= from)
   }
+  /** Whose question is before them: "it" is that one until others come up. */
+  const askerOf = (last: { asks?: string; text: string } | undefined): { asker?: string; passed?: string } => {
+    const d = last?.asks === undefined ? undefined : talk.decisions.get(last.asks)
+    if (!d) return {}
+    const here = saidHere(), put = here.findLastIndex(({ said }) => said.includes(d.spoken)), isLast = last!.text.trimEnd().endsWith('?')
+    const since = put < 0 ? (isLast ? [] : here.slice(-1)) : [{ heard: here[put]!.heard, said: '' }, ...here.slice(put + 1)]
+    return othersCame(talk.reader.agents(), d.agent, since) ? { passed: d.agent } : { asker: d.agent }
+  }
   talk.matterOf = ({ heard, whole }) => matterOf({ heard: whole ?? heard, past: saidHere(), agents: talk.reader.agents(), open: talk.decisions.all().filter((d) => isOpen(d) && !isIdea(d)) })
   /** Whom they name, or else of whom the two are talking: what was left unread of it is read as they speak. */
   const readOf = (heard: string): void => {
@@ -1078,7 +1086,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       // An order that waits on whom Chief asked for is of those in that question.
       ...(earlier === undefined && remarkNow() !== undefined && { remark: remarkNow()! }),
       talk: talk.past.filter((one, i, all) => i >= all.length - EXCHANGES || saidHere().includes(one)),
-      justFrom: [saidHere()[0]?.t, talk.iso(talk.now() - TABLE_MS)].filter((one) => one !== undefined).sort()[0]!, ...(last?.asks !== undefined && { asker: talk.decisions.get(last.asks)?.agent }),
+      justFrom: [saidHere()[0]?.t, talk.iso(talk.now() - TABLE_MS)].filter((one) => one !== undefined).sort()[0]!, ...askerOf(last),
       isKept: (agent) => { const names = [talk.nameOf(agent), talk.reader.agent(agent)?.name ?? ''], now = whole ?? heard; return !wantsItAsked(now, names) && isKeptFrom([...talk.past, { heard: now, said: '' }], names, { others: talk.reader.agents().map(({ id }) => talk.nameOf(id)), agent }) },
       hadQuestion: talk.hadQuestion, signal: abort.signal, abort, sent: [], done: new Map(), spoken: false, words: '', told: 0, code: whyDoubted?.id === id && unsure?.length ? [whyDoubted.why] : [], runs: [], release: [], ...(isGuess && { isGuess }), ...(lapses && { lapses }), ...(notThem && { notThem }),
       ...(speechless?.id === id && speechless.loud === loud && { isSpeechless: true as const }),

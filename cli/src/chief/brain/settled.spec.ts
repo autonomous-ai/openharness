@@ -35,3 +35,13 @@ it('what is a question by its form, and an order by its reader, is decided: only
   for (const odds of [OPEN, UNSURE, [0.07, 0, 0, 0.93]]) expect([settledAs(asked, odds), settledAs(asked, odds, true)]).toEqual([expect.not.stringMatching('send'), 'send'])
   expect([HELD, NOBODY, [0.1, 0.8, 0, 0.1], [0.1, 0, 0.8, 0.1]].map((odds) => settledAs(asked, odds, true))).toEqual(['unsure', 'unsure', 'hold', 'later'])
 })
+
+describe('when they are away', () => {
+  const held = [0.1, 0.8, 0.1, 0]
+  it.each(['Let it know I am out until noon.', "Tell Shop I'm away until Monday.", 'Please let Shop know that we are back after lunch.', 'Tell it I will be late today.', 'Báo nó là mình nghỉ tới trưa.'])('is a part of the message, and it goes: "%s"', (said) => {
+    expect(settledAs({ said, message: 'They are out for now.' }, held)).toBe('send')
+  })
+  it.each(["Tell Shop I'm away until Monday, but not yet.", "Don't tell Shop I am out.", 'Tell Shop at noon that I am back.', "Let Shop know I'm out once I say so.", 'Tell Shop I am out. Do it at noon.', 'Chưa báo nó là mình nghỉ.', 'Tell Shop to wait until noon.'])('and a wait with the telling is for the judge: "%s"', (said) => {
+    expect(settledAs({ said, message: 'They are out for now.' }, held)).toBe('hold')
+  })
+})
