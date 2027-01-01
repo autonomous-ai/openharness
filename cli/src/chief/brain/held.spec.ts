@@ -927,21 +927,25 @@ describe('an order to ask an agent, where the model writes nothing', () => {
   it.each([
     ['Ask Shop how the safe opens.', 'Shop is at the front page.'], ['Ask Shop how the safe opens.', 'Shop has not said. Should I ask Shop?'], ['Tell Shop to open the safe.', 'Shop is at the front page.'],
     ['Hỏi Shop mở két thế nào.', 'Shop đang làm trang đầu.'], ['Hỏi Shop mở két thế nào.', 'Shop chưa nói. Hỏi Shop nhé?'], ['Hỏi Shop mấy giờ xong.', 'Shop chưa nói. Hỏi Shop nhé?'], ['Bảo Shop mở két.', 'Shop chưa mở. Bảo Shop nhé?'],
+    // And with a word of the order in it: "The window is open." was all they heard of "Tell Ribbon to close the window."
+    ['Tell Shop to close the window.', 'The window is open.'], ['Tell Shop to delete the old lists.', 'There are nine lists.'], ['Ask Shop how many pages there are.', 'Shop is on page two.'], ['Shop, close the window.', 'The window is open.'],
+    ['Hỏi Shop có mấy trang.', 'Shop đang ở trang hai.'], ['Bảo Shop đóng cửa sổ.', 'Cửa sổ đang mở.'],
   ])('nor where it only tells how things are: "%s" "%s"', async (words, wrote) => {
     const from = devices.sends.length; reply = wrote
     expect(await say(words)).toMatch(/(?:Should I (?:tell|ask)|Bảo|Hỏi) Shop.*\?$/u)
     expect(goes(from)).toEqual([]); reply = ''
-    await say(/^(?:Ask|Tell)/u.test(words) ? 'Yes.' : 'Ừ.')
+    await say(/^(?:Ask|Tell|Shop,)/u.test(words) ? 'Yes.' : 'Ừ.')
     expect(goes(from)).toHaveLength(1)
   })
   it.each([
     ['Ask Shop how it is going.', 'Shop is at the front page.'], ["Ask Shop what it's doing.", 'Shop is at the front page.'], ['Ask Shop for an update.', 'Shop is at the front page.'],
+    ['Tell Shop to close the window.', 'Shop already closed the window at nine.'], ['Bảo Shop đóng cửa sổ.', 'Shop đã đóng cửa sổ lúc chín giờ rồi.'],
     ['Hỏi Shop tới đâu rồi.', 'Shop đang làm trang đầu.'], ['Hỏi Shop xong chưa.', 'Shop đang làm trang đầu.'], ['Hỏi Shop đang làm gì.', 'Shop đang làm trang đầu.'],
   ])('and how things are is the answer where they ask for just that: "%s"', async (words, wrote) => {
     reply = wrote
     expect(await say(words)).toBe(wrote)
   })
-  it.each(['How is Shop?', 'Hỏi Shop chưa?', 'Hỏi Shop rồi à?', 'Đã hỏi Shop chưa?'])('and what they ask Chief is no order: "%s"', async (words) => {
+  it.each(['How is Shop?', 'Did Shop close the window?', 'Is Shop closing the window?', 'I told Shop to close the window.', 'Hỏi Shop chưa?', 'Hỏi Shop rồi à?', 'Đã hỏi Shop chưa?'])('and what they ask Chief is no order: "%s"', async (words) => {
     const from = devices.sends.length; reply = ''
     expect(await say(words)).not.toMatch(/Nothing went|Chưa gửi gì/u)
     expect(goes(from)).toEqual([])

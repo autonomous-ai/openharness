@@ -987,7 +987,8 @@ Chief to devices:
   tool was called for, only a question of its is said; and what an agent "will do" is never said unless something was sent to
   it in that turn. How work stands is told as to its owner: what they can use or see now, what comes next, what is stuck. Where an agent was named in
   the order and the model only told how things are, or wrote nothing, they hear that it did not go, and are asked for it: "Nothing went to Shop yet. Should I tell Shop to open the safe?" "Hỏi Shop
-  mở két thế nào." is such an order too, though it has a question's form (`asksNamed`); "Hỏi Shop chưa?" asks Chief.
+  mở két thế nào." is such an order too, though it has a question's form (`asksNamed`); "Hỏi Shop chưa?" asks Chief. So is "Shop, close the window.", and "The window is open." says
+  no more of it than any other remark. Only "Shop already closed the window." answers it. Asked then what it just told Shop, Chief says that it did not go.
 - **A conversation begun anew** keeps what they told Chief (`brain/toldChief.ts`, `theirWords`). It is given the last six
   exchanges, and once, before them, what they told Chief earlier today, and always in the last four hours, in their own words, the oldest first: a limit, a name, a
   choice, a yes or a no with the question it was to, "I'll check it myself". Not what they asked, took back ("Scratch that.",

@@ -140,7 +140,7 @@ describe('an order that nothing was sent of', () => {
     says = ['Blue it is.']
     expect(await say('tell Docs to make the title blue')).toBe('Nothing went to Docs yet. Should I tell Docs to make the title blue?')
     says = ['Blue it is. The title is red so far.']
-    expect(await say('tell Docs to make the title green')).toBe('The title is red so far.')
+    expect(await say('tell Docs to make the title green')).toMatch(/Nothing went to Docs yet[.] Should I tell Docs to make the title green[?]$/u)
     expect(devices.sends).toEqual([])
     // That was another order than the one Chief had asked about: no yes behind it sends the older.
     talk.line({ heard: { id: randomUUID(), text: 'yes' } })

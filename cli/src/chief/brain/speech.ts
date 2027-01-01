@@ -773,6 +773,8 @@ export const endsUntold = (text: string, names: string[]): boolean => text.split
 export const untoldSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `${who} chưa nói.` : `${who} hasn't said.`
 /** Nothing carried an order of theirs: said before they are asked for it. */
 export const nothingWentSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `[calm] Chưa gửi gì cho ${who}.` : `[calm] Nothing went to ${who} yet.`
+/** Whether [said] told them so, and asked whether it goes now. */
+export const asksUnsent = (said: string): boolean => /(?:Nothing went to \S.* yet[.]|Chưa gửi gì cho [^.]+[.]) .*[?]$/u.test(said)
 /** They do not want it told now. */
 export const notToldSaid = (who: string[], tongue: Tongue): string => { const [last, ...more] = [...who].reverse(), all = [more.reverse().join(', '), last].filter(Boolean); return tongue === 'vi' ? `Chưa nói gì với ${all.join(' và ')}.` : `I won't tell ${all.join(' or ')} yet.` }
 const STAYS_WHICH = { en: ['[curious] Which ones should stay?', '[curious] What should be left out?'], vi: ['[curious] Giữ lại cái nào?', '[curious] Bỏ lại cái nào?'] } as const

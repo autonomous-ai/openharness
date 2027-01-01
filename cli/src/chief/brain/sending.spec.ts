@@ -373,7 +373,7 @@ describe('what went, as they ask for it', () => {
     for (const one of before) await say(one)
     const n = devices.sends.length
     mind = async () => { await delivery.tell(talk.turn()!, { agents: ['Docs'], message: 'Paint the fence.', words: 'draft a sign' }); return '<say></say>' }
-    expect(await say('Get Docs to draft a sign for the picnic.')).toMatch(/^I didn't send "/)
+    expect(await say('Get Docs to draft a sign for the picnic.')).toBe('Nothing went to Docs yet. Should I tell Docs to draft a sign for the picnic?')
     expect(devices.sends).toHaveLength(n)
     expect(await say('What did you just tell Docs?')).toBe('That did not go to Docs. Say it again, and I will send it.')
   })

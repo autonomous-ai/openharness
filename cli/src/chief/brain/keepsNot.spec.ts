@@ -365,7 +365,7 @@ describe('a part that stays, said as the first answer, where the model asks it b
     await start(FOLDERS, 'The girl still needs the beach folder.', wrote); isWeighty = true; takes = how; sure = 0.95; ways = how === undefined ? { own: 0.01, else: 0.97 } : undefined; reply = 'I see.'; await say('Yes.'); expect(went()).toEqual([])
   })
   it.each(['Hỏi Docs có mấy trang.', 'Docs, use only the first two.', 'Ask Docs how many pages it has.'])('an order to another is no part: "%s"', async (words) => {
-    await reads(asks(shop, FOLDERS[0], [...FOLDERS[1]], { yes: 0, no: 1 })); takes = undefined; ways = { own: 0.01, else: 0.97 }; reply = 'Docs is on its second of two pages.'; await say(words); devices.sends.length = 0
+    await reads(asks(shop, FOLDERS[0], [...FOLDERS[1]], { yes: 0, no: 1 })); takes = undefined; ways = { own: 0.01, else: 0.97 }; reply = 'Docs is on its second of two pages.'; if (/^Nothing went to Docs yet/u.test(await say(words))) await say('Yes.'); devices.sends.length = 0
     isWeighty = true; takes = 0; sure = 0.95; ways = undefined; const back = await say('Yes.'); expect(back).not.toMatch(/trang|first two|how many/iu)
   })
   it('a small question of theirs in between takes nothing of it away', async () => {

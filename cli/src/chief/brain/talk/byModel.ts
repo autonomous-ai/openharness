@@ -15,6 +15,7 @@ import { stamp } from '../page.js'
 import { EVERYDAY, EXCHANGES, LAST_WORDS, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
 import { alike, isBreach, isIdea } from '../check.js'
 import { asksOfSending, mayClaim } from '../claims.js'
+import { orderToOne } from '../orderToOne.js'
 import { asksTheQuestion, asksNamed, clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, promisesEach, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, asksAgain, asksOfIt, asksOptions, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, asksHowOneIs, asksWhether, asksNicely, saysTheOther } from '../heard.js'
 import { asksJustSo } from '../heard.js'
 import { callsChief, asSaid, withJoin } from '../lead.js'
@@ -164,6 +165,8 @@ const ASKS_IT = new RegExp(['(?:^| )which (?:two|three|ones)$', '(?:^| )what (?:
 const EITHER = /(?:^|\s)(?:or|hay|hoặc)\s/iu
 /** What it asks to know what they mean. "Which one, the fish or the crab?" is the question itself. */
 const asksOwn = (one: string): boolean => asksMeaning(one) && (!namesTwoWays(one) || /\bmean\b|(?:^|[^\p{L}])ý (?:là|bạn|anh|chị|em)(?=$|[^\p{L}])/iu.test(one))
+/** It was done before they ordered it. */
+const IS_DONE = /(?:^| )already(?= |$)|(?:^| )(?:đã|vừa) .* rồi(?= |$)/u
 const asksOfQuestion = (heard: string, d: Decision): boolean => { const its = new Set(content(`${d.question} ${d.topic ?? ''} ${d.options.join(' ')}`)), said = content(heard); return isQuestion(heard) && said.length > 0 && said.every((word) => its.has(word)) }
 /** What only hands an order on: none of it is a part that did not go. */
 const ORDERS_IT = /^(?:tell|ask|have|let|get|want|need|like|please|thanks|thank|should|can|could|would|will|you|yes|i|we|the|a|an|to|that|it|its|this|my|our|your|of|out|bảo|nhờ|kêu|nói|nhắn|muốn|cần|giúp|cho|với|mình|tôi|anh|em|chị|bạn|nhé|nha|đi|hãy|ừ|có|cái|là|thì|d|ll|m)$/u
@@ -881,9 +884,10 @@ export function openByModel(talk: Talking): ByModel {
     /** Whom they told something by name: that goes, whatever question stands. */
     const told_ = !isYesOrNo(heard) && isOrder(heard) && !isReported() ? whomTold(heard, talk.reader.agents()) : []
     /** "Hỏi Sóng mở két thế nào." has a question's form, and is an order: with nothing from the model it was lost (2027-01-01). */
-    const isToAsk = !told_.length && (turn.orderToOne !== undefined || asksNamed(heard, mentioned(talk.reader.agents(), heard).map((one) => one.heard)))
-    /** [text] only tells how things are, and nothing of what they ordered. To "ask Shop how it is going" that is the answer. */
-    const isBesideIt = (text: string): boolean => !questionsIn(text) && !ASKS_HOW_IT_STANDS.test(plain(heard)) && !shares(text, mentioned(talk.reader.agents(), heard).reduce((words, one) => words.replaceAll(one.heard, ' '), plain(heard)))
+    // "Shop, close the window.": by its name alone.
+    const byName_ = turn.orderToOne ?? (isQuestion(heard) ? undefined : orderToOne(heard, talk.reader.agents(), '')), isToAsk = !told_.length && (byName_ !== undefined || asksNamed(heard, mentioned(talk.reader.agents(), heard).map((one) => one.heard)))
+    /** [text] only tells how things are. "The window is open.", to "Tell Shop to close the window.", has a word of the order, and says as little of it as any other (2027-01-02). To "ask Shop how it is going" that is the answer, and so is "Shop already closed the window." */
+    const isBesideIt = (text: string): boolean => !questionsIn(text) && !ASKS_HOW_IT_STANDS.test(plain(heard)) && !(IS_DONE.test(plain(text)) && shares(text, mentioned(talk.reader.agents(), heard).reduce((words, one) => words.replaceAll(one.heard, ' '), plain(heard))))
     /** [text] asks about that order. What waits for them is no answer to it: they gave one to Shop, heard the question of Bakery once more, and Shop got nothing (2026-12-31). */
     const asksOfOrder = (text: string): boolean => { const asks = questionsIn(text); return asks !== '' && !asksTheirs(text) && talk.decisions.open().every((d) => !talk.isItsQuestion(d, asks) && !nearTo([d], asks, 2).length) && asks !== questionsIn(turn.before) }
     /** What they ordered beside their question: all they said, without a plain question at its end. One that names an agent, or asks for something to be done, stays. */
@@ -937,7 +941,7 @@ export function openByModel(talk: Talking): ByModel {
       const said = answer ? ordered() : ofBeside.length ? besideAsk() : heard, from = clauses(said).find((one) => said.includes(one) && whomTold(one, talk.reader.agents()).length), whole = from === undefined ? said : said.slice(said.indexOf(from))
       // "Tell Shop to send the sign to Docs" is for Shop, though it names both.
       const whom = mentioned(talk.reader.agents(), whole).map((one) => ({ agent: one.agent.id, heard: one.heard, words: partOf(whole, one.heard) })).filter(({ words }) => words !== whole), besideTo = ofBeside.length === 1 ? onlyOf(talk.reader.agents(), besideAsk(), ofBeside[0]!) : undefined
-      const [one] = besideTo !== undefined ? [{ agent: ofBeside[0]!, heard: talk.nameOf(ofBeside[0]!), words: withWait(talk.reader.agents(), besideAsk(), ofBeside[0]!, besideTo) }] : whom.length || !turn.orderToOne ? whom : [{ ...turn.orderToOne, heard: talk.nameOf(turn.orderToOne.agent) }]
+      const [one] = besideTo !== undefined ? [{ agent: ofBeside[0]!, heard: talk.nameOf(ofBeside[0]!), words: withWait(talk.reader.agents(), besideAsk(), ofBeside[0]!, besideTo) }] : whom.length || !byName_ ? whom : [{ ...byName_, heard: talk.nameOf(byName_.agent) }]
       if (!one || (besideTo === undefined && whom.length > 1) || talk.isTwice(turn, one.agent, one.words)) return false
       code.push('they told an agent something by its name, and nothing went: they are asked for just that')
       // What cannot be taken back is read back by the name of the thing, or they are asked what it is.

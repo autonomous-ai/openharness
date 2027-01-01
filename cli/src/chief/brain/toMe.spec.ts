@@ -248,8 +248,8 @@ describe('an order for another agent, with a question before them', () => {
   ])('goes there, and the question stands: "%s"', async (words, goes) => {
     await ask(ASKS.give)
     await say(words)
-    // Code is not sure that this one is an order: it is the model's, and never Van's.
-    if (/should/.test(words)) expect([devices.sends, last()]).toEqual([[], 'They come at nine.'])
+    // Code is not sure that this one is an order: the model let it lie, so it is asked about, and it is never Van's.
+    if (/should/.test(words)) expect([devices.sends, last()]).toEqual([[], expect.stringMatching(/Nothing went to Shelf yet[.] Should I tell Shelf to stop now[?]$/u)])
     else expect(devices.sends.map(({ agentId, text }) => `${agentId}: ${text.split('\n')[0]}`)).toEqual([expect.stringMatching(new RegExp(`^shelf.*: ${goes.replace('.', '\\.')}`, 'i'))])
     expect(devices.sends.filter(({ agentId }) => agentId === van.id)).toEqual([])
     expect(decisions.open()).toHaveLength(1)

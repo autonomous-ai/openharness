@@ -701,9 +701,11 @@ describe('a yes or a no alone behind something small they had asked is never met
       const back = await then('Only the ones from May.')
       isOrder = true
       await then('Lamp, paint the gate red.')
+      // The model let it lie: this yes is to Chief's own question about it.
+      await then('Yes.')
       isOrder = false
       reading = reads
-      wentNow()
+      expect(wentNow()).toHaveLength(1)
       expect(await then('Yes.')).toBe(back)
     })
     it.each(['Tell the one with the food to use the short title.', "Tell Lamp to keep Dana's.", 'Only the first two.'])('what they said before it was asked is none of it: "%s"', async (words) => {
