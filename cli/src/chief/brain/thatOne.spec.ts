@@ -127,9 +127,21 @@ describe('what they point at is what Chief said last, beside an old choice and o
   // `within` passes over "not": that had sent "Shrink the tiles" for "Let's not shrink the tiles.".
   it.each([
     ['Shrink the tiles.', true], ['OK, shrink the tiles then.', true], ['Ừ, shrink the tiles nhé.', true], ['I mean shrink the tiles.', false], ['Maybe shrink the tiles.', false], ['No, shrink the tiles.', false],
-    ["Let's not shrink the tiles.", undefined], ["Don't shrink the tiles.", undefined], ['Never shrink the tiles.', undefined], ['Shrink the tiles, no.', false], ['Đừng shrink the tiles.', undefined], ['Show me more of shrink the tiles.', undefined], ['Shrink the tiles?', undefined], ['Shrink the tiles was nice.', undefined], ['Shrink the tiles sounds like fun.', undefined],
+    ["Let's not shrink the tiles.", undefined], ["Don't shrink the tiles.", undefined], ['Never shrink the tiles.', undefined], ['Shrink the tiles, no.', undefined], ['Đừng shrink the tiles.', undefined], ['Show me more of shrink the tiles.', undefined], ['Shrink the tiles?', undefined], ['Shrink the tiles was nice.', undefined], ['Shrink the tiles sounds like fun.', undefined],
   ])('a pick is the name and what may stand beside it: "%s" %s', (words, isSure) => {
     expect(picksOf({ options: ['Shrink the tiles', 'Load them after the rain'] }, { heard: words, all: words }, 'garden')).toEqual(isSure === undefined ? undefined : { option: 0, isSure })
+  })
+  it.each<[string, string[], boolean | undefined]>([
+    ['Wait.', ['Wait until Friday', 'Ship it now'], false], ['Oh, wait.', ['Wait until Friday', 'Ship it now'], false], ['Wait until Friday.', ['Wait until Friday', 'Ship it now'], true], ['Hold it.', ['Hold the launch', 'Go ahead'], undefined], ['Hold the launch.', ['Hold the launch', 'Go ahead'], true],
+    ['Khoan.', ['Khoan gửi', 'Gửi luôn'], false], ['Chờ.', ['Chờ tới thứ sáu', 'Gửi luôn'], false], ['Chờ tới thứ sáu đi.', ['Chờ tới thứ sáu', 'Gửi luôn'], true],
+    ['Not the mint.', ['Mint, not too sweet', 'Lemon'], undefined], ['The mint.', ['Mint, not too sweet', 'Lemon'], true], ['Do not leave it.', ['Leave it, do not repaint', 'Paint it blue'], undefined], ['Leave it.', ['Leave it, do not repaint', 'Paint it blue'], true],
+    ['Không để nguyên.', ['Để nguyên, không sơn lại', 'Sơn xanh'], undefined], ['Để nguyên đi.', ['Để nguyên, không sơn lại', 'Sơn xanh'], true],
+    ['Let the cloth pouch go.', ['Cloth pouch', 'Wooden case'], false], ['Just one cloth pouch.', ['Cloth pouch', 'Wooden case'], false], ['The cloth pouch is good.', ['Cloth pouch', 'Wooden case'], undefined], ['Will the cloth pouch go with it.', ['Cloth pouch', 'Wooden case'], undefined],
+    ['No cloth pouch.', ['Cloth pouch', 'Wooden case'], undefined], ['No, the cloth pouch.', ['Cloth pouch', 'Wooden case'], false], ['The cloth pouch it is.', ['Cloth pouch', 'Wooden case'], true], ['Just the cloth pouch, thanks.', ['Cloth pouch', 'Wooden case'], true],
+    ['Không lấy túi vải.', ['Túi vải', 'Hộp gỗ'], undefined], ['Túi vải ạ.', ['Túi vải', 'Hộp gỗ'], true], ['Dạ, lấy túi vải nha em.', ['Túi vải', 'Hộp gỗ'], true],
+  ])('and of an option with such words in it: "%s" %j %s', (words, options, isSure) => {
+    const is = picksOf({ options }, { heard: words, all: words }, 'garden')
+    expect(is?.isSure).toBe(isSure); if (is) expect(is.option).toBe(0)
   })
   it('of the one it has just spoken of the other is known, and nothing is asked', async () => {
     await scene()

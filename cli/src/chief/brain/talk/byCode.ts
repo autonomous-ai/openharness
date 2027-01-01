@@ -4,7 +4,7 @@
  */
 import { orderAskedWhy, theirReasonSaid, type TheirOrder } from '../whyTheirs.js'
 import { answerAskedWhy } from '../thatOne.js'
-import { asksOfOne, askedForSaid, isAllTold, isOfLast, meantOf, pickedSaid, picksOf, pointedAt, pointsAt, whichOneSaid, twoIn } from '../thatOne.js'
+import { asksOfOne, asksWhatOther, askedForSaid, otherSaid, isAllTold, isOfLast, meantOf, pickedSaid, picksOf, pointedAt, pointsAt, whichOneSaid, twoIn } from '../thatOne.js'
 import type { Decision, Mode } from '../../types.js'
 import { asHeard, takes } from '../../decide/advice.js'
 import { argues, isWithAnother, isYesPastNod, isPlainYes, isYesTo } from '../anew.js'
@@ -1085,6 +1085,7 @@ export function openByCode(talk: Talking): ByCode {
     const { before, stands } = turn, heard = withJoin(turn), last = talk.past.at(-1)
     // Known since their pause: this turn's own is no exchange before it.
     if (typeof turn.points === 'object') return turn.points
+    if (turn.left) return undefined
     const chain = pointed && pointed.talking === talk.talking && pointed.heard === last?.heard ? pointed : undefined
     const asked = turn.asked && (chain?.of === turn.asked.id || isAt(turn, turn.asked) !== undefined || talk.matterOf(turn)?.decision === turn.asked.id) ? turn.asked : undefined
     // Asked which they mean, the name of one is their pick: with only advice to it they thought that it had gone (2027-01-01).
@@ -1283,6 +1284,7 @@ export function openByCode(talk: Talking): ByCode {
       if (asked && !turn.forRoom && !turn.isWhose && !turn.isRecalled && !turn.second && !turn.put && !putsOwn(turn.stands) && !isIdea(asked) && sendsOff(turn.whole ?? turn.heard) && !speaksOfSending(asked)) return did('they want it to go, and have not said which: they are asked', () => talk.askOptions(turn, asked, true))
       const placed = turn.forRoom || turn.isWhose ? undefined : await placedIn(turn, did, isOver)
       if (placed) return true
+      if (turn.left && !turn.forRoom && !turn.isWhose && asksWhatOther(turn.whole ?? turn.heard)) return did('they ask what the other one was, of the two they have just picked from', () => talk.finish(turn, otherSaid(turn.left!, talk.tongue)))
       // What they name to "do you mean this one, or that one?" is their pick, and never passed over: what nobody can send is asked about.
       const bare = (text: string): string => plain(text.replace(/\[\w+\] ?/gu, '')), ofThese = ofTwo && ofTwo.talking === talk.talking && bare(ofTwo.said) === bare(turn.before) && !turn.forRoom && !turn.isWhose ? ofTwo : undefined
       const pickedOf = ofThese && picksOf({ options: ofThese.two }, { heard: turn.heard, all: asSaid(turn) }, '')

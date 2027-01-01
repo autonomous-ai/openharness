@@ -68,16 +68,23 @@ export function meantOf(d: Pick<Decision, 'options'>, heard: string, name: strin
   const told = toldIn(d.options, heard, name)
   return told.length === 1 && within(heard, `${d.options[told[0]!]} one mean meant please sorry cái ý mình là`) ? told[0] : undefined
 }
-/** What may stand beside the name of the one they pick. By a list of what may, and none of what may not: "Let's not shrink the tiles." has the name of an option in it too. */
-const PICKING = new Set('the a an one ones it is then so and ok okay oke alright all right fine sure great good perfect please just um oh well yes yeah yep chief i ll d we will would let s lets us go with for take pick choose use want sorry ừ ừm vâng dạ rồi cái con tấm vậy thế thì đi nhé nha em mình chọn lấy dùng chốt theo cứ'.split(' '))
-/** They want none of it, or hear more of it first. */
-const NO_PICK = /(?:^| )(?:not|never|don|nor|wait|hold|see|hear|look|talk|tell|show|about|explain|know|more|understand|đừng|khoan|xem|nghe|kể|về|biết|hiểu)(?= |$)/u
-/** Asked "Do you mean the pouch, or the case?", "The pouch, then." is their pick. "The pouch?" only asks of it. "I mean the pouch." or "maybe the pouch" may be one: that is no sure one. */
+/** What leads up to the name of the one they pick, and what ends it. All else stays beside the name: "Let the cloth pouch go." and "Just one cloth pouch." are not plainly that one. */
+const TO_PICK = /^(?:(?:um|oh|well|so|then|and|ok|okay|oke|alright|all right|right|fine|sure|great|good|perfect|yes|yeah|yep|chief|sorry|please|just|ừm?|vâng|dạ|rồi|vậy|thế|thì|cứ) )*(?:(?:i ll|i will|we ll|we will|i d|i would|let s|lets|let us|i|we|em|mình) )?(?:just )?(?:(?:go (?:with|for)|take|pick|choose|use|do|want|chọn|lấy|dùng|chốt|theo) )?(?:(?:cái|con|tấm) )?/u
+const PICKED = /(?: (?:ones?|it is|then|please|sorry|chief|ok|okay|thanks|thank you|đi|nhé|nha|ạ|em|vậy|thôi|luôn))+$/u
+/** They want none of it, hear more of it first, ask, or tell how it is. */
+const NO_PICK = /(?:^| )(?:no|not|never|don|nor|wait|hold|see|hear|look|talk|tell|show|about|explain|know|more|understand|is|are|was|were|không|chưa|đừng|khoan|chờ|đợi|xem|nghe|kể|về|biết|hiểu)(?= |$)|^(?:will|would|can|could|should) /u
+/** "Wait.", to "Wait until Friday, or ship it now?", may be to Chief. */
+const MAY_HALT = /^(?:(?:wait|hold|stop|khoan|chờ|đợi|thôi|it|on|a|second|moment|minute|đã)(?: |$))+$/u
+/** Asked "Do you mean the pouch, or the case?", "The pouch, then." is their pick. "The pouch?" only asks of it, and "The pouch is nice." tells. "I mean the pouch.", "maybe the pouch" or "no, the pouch"
+ *  may be one: that is no sure one. */
 export function picksOf(d: Pick<Decision, 'options'>, { heard, all }: { heard: string; all: string }, name: string): { option: number; isSure: boolean } | undefined {
   const option = isQuestion(all) || /\?\s*$/u.test(all) ? undefined : meantOf(d, heard, name)
   if (option === undefined) return undefined
-  const its = new Set(plain(d.options[option]!).split(' ')), beside = plain(all).split(' ').filter((word) => !its.has(word))
-  return NO_PICK.test(beside.join(' ')) ? undefined : { option, isSure: beside.every((word) => PICKING.has(word)) }
+  const bare = (text: string): string => ` ${text} `.replace(/ (?:the|an?)(?= )/gu, '').trim(), own = bare(plain(d.options[option]!)), isNo = /^\s*(?:no|không|thôi)\s*[,.]/iu.test(all), said = plain(isNo ? all.replace(/^[^,.]*[,.]/u, '') : all)
+  // First as it stands: what an option begins with may be what leads up to it, "Do it now".
+  const core = [said, said.replace(PICKED, ''), said.replace(TO_PICK, ''), said.replace(PICKED, '').replace(TO_PICK, '')].map(bare).find((one) => one !== '' && ` ${own} `.includes(` ${one} `))
+  if (core !== undefined) return { option, isSure: !isNo && !MAY_HALT.test(core) }
+  return NO_PICK.test(said.replace(PICKED, '').replace(TO_PICK, '')) ? undefined : { option, isSure: false }
 }
 /** "Tell Shop to take the lighthouse, please.", said to what [name] asked: which option that is. Undefined where more is in it. */
 export function takesOne(options: string[], heard: string, name: string): number | undefined {
@@ -108,6 +115,23 @@ export function twoIn(said: string): [string, string] | undefined {
 const MOST_SIDE = 4
 /** "Do you mean the shrink the tiles?" (2027-01-01): what is done takes no "the". */
 const isDone = (one: string): boolean => /^\S+ (?:.* )?(?:the|a|an|it|them|this|that|these|those|my|our|your) /u.test(`${plain(one)} `)
+/** "Which animal was the other one?", "What's the other option?": what it is, and no more. Of an agent, or of what "the other one is doing", it is not. */
+const WHAT_OTHER = new RegExp(`^${FIRST}(?:(?:what|which)(?: (?!(?:agent|one of|computer|machine)(?= ))\\S+){0,2} (?:was|is|s|were) the other(?: (?:one|option|choice|way|thing|possibility))?(?: again)?|(?:còn )?(?:cái|con|tấm|hình|màu|loại|bản|cách|lựa chọn|phương án) (?:kia|còn lại) là (?:cái |con |hình |màu |loại |cách )?(?:gì|nào))${LAST}$`, 'u')
+const OTHER_ONE = /(?:^| )(?:the other (?:one|option|choice|way)|(?:cái|con|tấm|hình|màu|loại|bản|cách|lựa chọn|phương án) (?:kia|còn lại))(?= |$)/u
+/** "It", "that", "which": of what was handled a moment ago. */
+const REFERS = /(?:^| )(?:it|its|that|this|which|one|nó|cái (?:đó|này|ấy|nào)|vậy)(?= |$)/u
+export const asksWhatOther = (heard: string): boolean => WHAT_OTHER.test(plain(heard))
+/** The two that they picked from last in this talk, [since] its beginning, where they speak of "the other one", or right behind it of "it" or "that", and Chief has told of no other two, and asked them nothing else: "Which animal was the
+ *  other one?" had got the turtle of an older question (2027-01-01). */
+export function leftOf(heard: string, since: readonly { said: string; sent?: Array<{ ok: boolean; decision?: string }>; stands?: { asks?: string; put?: { of: string } } }[], get: (id: string) => Decision | undefined): { asked: string; took: string; other: string } | undefined {
+  const at = since.findLastIndex((one) => one.sent?.some(({ ok }) => ok)), words = plain(heard)
+  if (!(asksWhatOther(heard) || (isQuestion(heard) && (OTHER_ONE.test(words) || (at === since.length - 1 && REFERS.test(words)))))) return undefined
+  const d = at < 0 ? undefined : get(since[at]!.sent!.find(({ ok }) => ok)!.decision ?? since[at]!.stands?.asks ?? '')
+  if (!d || d.options.length !== 2 || typeof d.call !== 'number' || since.slice(at).some(({ said, stands }, i) => twoIn(said) !== undefined || (i > 0 && (stands?.asks ?? stands?.put?.of ?? d.id) !== d.id))) return undefined
+  return { asked: d.spoken, took: d.options[d.call]!, other: d.options[1 - d.call]! }
+}
+/** "Fox. You picked hare." */
+export const otherSaid = ({ took, other }: { took: string; other: string }, tongue: Tongue): string => { const its = bareOption(took).replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase()); return tongue === 'vi' ? `[calm] ${bareOption(other)}. Vừa chọn ${its}.` : `[calm] ${bareOption(other)}. You picked ${its}.` }
 /** They picked [one] of two that no open question of an agent's has: it is asked whom that is for, and [words] go with their yes. */
 export function pickedSaid(one: string, who: string | undefined, tongue: Tongue): { text: string; words: string } {
   const words = tongue === 'vi' || isDone(one) ? one.replace(/^\p{Ll}/u, (first) => first.toUpperCase()) : `The ${one.replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase())}`
