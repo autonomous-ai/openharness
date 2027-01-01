@@ -716,10 +716,10 @@ describe('between Talk and the model', () => {
         const OF_NONE = '{"error":{"code":"context_length_exceeded","message":"The input is longer than this model\'s limit of 1 tokens.","type":"invalid_request_error"}}'
         const nothing = (words = OF_NONE): Does => (response) => { response.writeHead(400, { 'content-type': 'application/json' }).end(words) }
         let lines: string[]
-        const opens = async (hungMs = 40): Promise<void> => {
+        const opens = async (hungMs = 40, lateMs = 120): Promise<void> => {
           const at = (server: Server): string => `http://127.0.0.1:${(server.address() as AddressInfo).port}`
           lines = []
-          three = await openDoor({ baseUrl: at(model), instead: { baseUrl: at(ours), model: 'our own' }, isPlain: () => false, log: (line) => logged.push(line), calls: (line) => lines.push(line), now: () => time, lateMs: 120, besideMs: 20, hungMs, patientMs: 5_000 })
+          three = await openDoor({ baseUrl: at(model), instead: { baseUrl: at(ours), model: 'our own' }, isPlain: () => false, log: (line) => logged.push(line), calls: (line) => lines.push(line), now: () => time, lateMs, besideMs: 20, hungMs, patientMs: 5_000 })
           does = { first: [], second: [nothing(), nothing(), nothing(), nothing()] }
         }
 
@@ -804,7 +804,8 @@ describe('between Talk and the model', () => {
         })
 
         it('and where the first does that, ours answers', async () => {
-          await opens()
+          // Not one that is slow on a busy computer.
+          await opens(5_000, 5_000)
           does = { first: [nothing()], second: [tells('Ours.')] }
           expect(await ask()).toBe(whole('Ours.'))
           expect(logged).toEqual([expect.stringContaining('(400')])
