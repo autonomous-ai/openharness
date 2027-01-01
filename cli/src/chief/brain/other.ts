@@ -19,7 +19,7 @@ export function ordersOther(words: string, agents: ChiefAgent[], id: string): bo
   return told.length > 0 && !told.includes(id)
 }
 /** What may stand around a name where somebody is to do what was asked, and says nothing more of it. */
-const FILLS = /(?:^| )(?:please|just|to|do|doing|handle|take care of|it|that|this|one|them|for me|instead|then|làm|lo|đi|nhé|nha|ạ|luôn|giúp|hộ|việc|đó|này|nó|em|anh|chị)(?= |$)/gu
+const FILLS = /(?:^| )(?:please|just|to|do|doing|handle|take care of|it|that|this|one|them|for me|instead|then|thanks|thank you|cảm ơn|làm|lo|đi|nhé|nha|ạ|luôn|giúp|hộ|việc|đó|này|nó|em|anh|chị)(?= |$)/gu
 const LEAD = /^(?:(?:actually|well|hmm|oh|wait|sorry|à|thật ra|yes|yeah|yep|yup|ok|okay|sure|go ahead|no|nope|nah|but|please|just|not (?:now|yet|today)|maybe later|later|ừ+|ừa|vâng|dạ|không|thôi|để sau|chưa|nhưng|mà) )+/u, YES_LEAD = /(?:^| )(?:yes|yeah|yep|yup|ok|okay|sure|go ahead|ừ+|ừa|vâng|dạ) /u, NO_LEAD = /(?:^| )(?:no|nope|nah|not (?:now|yet|today)|later|không|thôi|để sau|chưa) /u
 const GIVES_TO = /^(?:ask|tell|have|let|get|bảo|nhắn|nhờ|kêu|để) @(?= |$)/u
 const BESIDES = /(?:^| )(?:and|also|as well|too|both|about|cả|cũng|nữa|và|ask|tell|have|let|get|give|bảo|nhắn|nhờ|hỏi|kêu|để|giao|cho)(?= |$)/gu
@@ -60,6 +60,17 @@ export function givesPlainly(words: string, agents: ChiefAgent[]): boolean {
   const said = namedOne(words, agents)?.said, lead = said === undefined ? '' : LEAD.exec(said)?.[0] ?? ''
   return said !== undefined && !NO_LEAD.test(lead) && HANDS_OVER.test(said.slice(lead.length))
 }
+/** [left] of [words], as they said it: "tomorrow" of "Let Lamp do it tomorrow please." Counted from the end, only the "please" was left, and it went at once (2027-01-01). */
+function asSaid(words: string, left: string): string {
+  const all = words.trim().split(/\s+/u), forms = all.map(spelt), of = left.split(' ')
+  let from = all.length, to: number | undefined
+  for (const word of [...of].reverse()) {
+    from = forms.slice(0, from).lastIndexOf(word)
+    if (from < 0) return left
+    to ??= from
+  }
+  return all.slice(from, to! + 1).join(' ').replace(/[\s.,;!]+$/u, '')
+}
 /** To "Pay them?" of another agent: "Yes, ask Harbor.", "No, let Harbor pay it." and "Harbor pays it." have that done by Harbor. [order]: what would be done; [its]: the question and the option, whose
  *  verb they may say as well; [asker]: the one that asks, whom they may say it is not for. [more]: the other sum, or the time, they say with it. [isNotClear]: that one is to do something, and code
  *  cannot tell that it is all of that. [isFirst]: the name stands first, as in an answer that tells of it. Undefined: they name nobody or several, or only have that one asked or told of it. */
@@ -78,10 +89,10 @@ export function givenTo(words_: string, order: string, its: string, agents: Chie
     if (all.join(' ').replace(FILLS, '').trim() === '') return (isYes_ ? isGiven : isFor || / instead$/u.test(rest) || (isNo_ && !/^(?:ask|tell|get|hỏi|nhắn) @/u.test(rest))) ? { id: one.id } : undefined
     return isNo_ && /^(?:let|have|để|nhờ|ask @ to|tell @ to) /u.test(rest) ? { id: one.id, isNotClear: true } : undefined
   }
-  const left = all.slice(1).join(' ').replace(FILLS, '').replace(/^for /u, '').trim(), asSaid = (many: number): string => words.trim().replace(/[\s.!]+$/u, '').split(/\s+/u).slice(-many).join(' '), isMany = new Set(spelt(`${order} ${its}`).match(/\d+/gu)).size > 1 || /(?:^| )(?:both|all|two|three|each|hai|cả|and|và)(?= |$)/u.test(spelt(order))
+  const left = all.slice(1).join(' ').replace(FILLS, '').replace(/^for /u, '').trim(), isMany = new Set(spelt(`${order} ${its}`).match(/\d+/gu)).size > 1 || /(?:^| )(?:both|all|two|three|each|hai|cả|and|và)(?= |$)/u.test(spelt(order))
   const unclear = isNo_ ? { id: one.id, isNotClear: true as const } : undefined, much = SO_MUCH.exec(left)?.[1]
   if (much !== undefined) return !isMany && has.has(much.split(' ')[0]!) ? { id: one.id, ...(isFirst && { isFirst }) } : { id: one.id, more: much, ...(isFirst && { isFirst }) }
-  if (left !== '' && saysWhen(left)) return { id: one.id, more: asSaid(left.split(' ').length), ...(isFirst && { isFirst }) }
+  if (left !== '' && saysWhen(left)) return { id: one.id, more: asSaid(words, left), ...(isFirst && { isFirst }) }
   // "To pay the first one" is another thing, and "to pay the florist" is this one. Of two it may be one of them.
   const things = left.split(' ').filter((word) => word !== '' && !SMALL.test(word) && !new RegExp(`^${UNIT}$`, 'u').test(word)), isWhole = !isMany || spelt(order).split(' ').slice(1).every((word) => SMALL.test(word) || things.includes(word))
   return things.every((word) => has.has(word)) && (things.length === 0 || isWhole) ? { id: one.id, ...(isFirst && { isFirst }) } : unclear

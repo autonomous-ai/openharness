@@ -355,6 +355,44 @@ describe('what Chief asks back is what their yes is to', () => {
     // The one that asked is told who does it, and its question is over: brought back later, a yes to it had both do it (2027-01-01).
     expect([toldSo(), decisions.open().includes(d)]).toEqual([['Docs'], false])
   })
+  // What "it" is stands in the sentence before, and a day stands with a word behind it: each was lost, and the act went at once without it (2027-01-01).
+  it.each([
+    ['The branch is green. Merge it into main?', 'Merge it', 'Let Shop do it.', 'The branch is green. Merge it into main.'],
+    ['The cover is ready. Print it in color?', 'Print it', 'Let Shop do it.', 'The cover is ready. Print it in color.'],
+    ['The test server hangs. Restart it tonight?', 'Restart it', 'Shop should do it.', 'The test server hangs. Restart it tonight.'],
+    ['Put a frame around the cover photo?', 'Put a frame', 'Let Shop do it tomorrow please.', 'Put a frame around the cover photo, tomorrow.'],
+    ['Put a frame around the cover photo?', 'Put a frame', 'Let Shop do it tomorrow morning, please.', 'Put a frame around the cover photo, tomorrow morning.'],
+    ['Put a frame around the cover photo?', 'Put a frame', 'Let Shop do it tomorrow, thanks.', 'Put a frame around the cover photo, tomorrow.'],
+    ['Put a frame around the cover photo?', 'Put a frame', 'Let Shop do it tomorrow for me.', 'Put a frame around the cover photo, tomorrow.'],
+    ['Put a frame around the cover photo?', 'Put a frame', 'Let Shop do it tomorrow please at five.', 'Put a frame around the cover photo, tomorrow please at five.'],
+    ['Nhánh đó chạy tốt. Gộp nó vào main nhé?', 'Gộp nó', 'Để Shop làm đi.', 'Nhánh đó chạy tốt. Gộp nó vào main.'],
+    ['Sửa lỗi chữ ở trang đầu nhé?', 'Sửa đi', 'Để Shop làm mai nhé.', 'Sửa lỗi chữ ở trang đầu, mai.'],
+    ['Sửa lỗi chữ ở trang đầu nhé?', 'Sửa đi', 'Để Shop làm sáng mai giúp anh nhé.', 'Sửa lỗi chữ ở trang đầu, sáng mai.'],
+  ])('%j, %j, "%s": all of it goes there', async (spoken, yes, words, goes) => {
+    const d = await ask(spoken, yes); await say(words)
+    expect([sent(), toldSo(), decisions.open().includes(d)]).toEqual([[goes], ['Docs'], false])
+  })
+  it.each([
+    ['The letter to Ben is ready. Send it now?', 'Send it', 'Let Shop do it.', /letter to Ben.*ask Shop to send it now\?$/, 'The letter to Ben is ready. Send it now.', 'Yes.'],
+    ['Delete the 9 old photo folders?', 'Delete them', 'Let Shop do it tomorrow please.', /9 old photo folders, tomorrow\?$/, 'Delete the 9 old photo folders, tomorrow.', 'Yes.'],
+    ['Xóa 9 thư mục ảnh cũ nhé?', 'Xóa đi', 'Để Shop làm mai nhé.', /9 thư mục ảnh cũ, mai, đúng không\?$/, 'Xóa 9 thư mục ảnh cũ, mai.', 'Ừ.'],
+  ] as const)('%j, %j, "%s": all of it is read back', async (spoken, yes, words, back, goes, then) => {
+    await ask(spoken, yes); const heard = await say(words); expect([heard, sent()]).toEqual([expect.stringMatching(back), []])
+    await say(then); expect([sent(), toldSo()]).toEqual([[goes], ['Docs']])
+  })
+  // They ask about the one that was told of it: what it heard is what Chief says (2027-01-01).
+  it.each([
+    ['Put a frame around the cover photo?', 'Put a frame', 'Let Shop do it.', 'Did you tell Docs?', /told Docs.*Shop takes care of it/],
+    ['Put a frame around the cover photo?', 'Put a frame', 'Let Shop do it.', 'What did you tell Docs?', /Docs.*Shop takes care of it/],
+    ['Put a frame around the cover photo?', 'Put a frame', 'Let Shop do it.', 'Does Docs know?', /told Docs.*Shop takes care of it/],
+    ['Put a frame around the cover photo?', 'Put a frame', 'Let Shop do it.', 'Did you tell Shop?', /^Shop has/],
+    ['Put a frame around the cover photo?', 'Put a frame', 'Let Shop do it.', 'What did you tell Shop?', /Shop.*frame/],
+    ['Put a frame around the cover photo?', 'Put a frame', 'Let Shop do it.', 'Did that go out?', /^Shop has/],
+    ['Sửa lỗi chữ ở trang đầu nhé?', 'Sửa đi', 'Để Shop làm đi.', 'Đã báo Docs chưa?', /nhắn Docs.*Shop lo việc này/],
+    ['Sửa lỗi chữ ở trang đầu nhé?', 'Sửa đi', 'Để Shop làm đi.', 'Em nhắn gì cho Docs?', /Docs.*Shop lo việc này/],
+  ])('%j, %j, "%s" and then "%s"', async (spoken, yes, words, then, answer) => {
+    await ask(spoken, yes); await say(words); reply = 'The model says something.'; expect((await say(then)).replace(/\[\w+\] /g, '')).toMatch(answer); expect(sent()).toHaveLength(1)
+  })
   it('and whatever yes comes after it, it goes there no second time', async () => {
     await ask(...BILLS); await say('Yes, ask Shop.'); await say('Yes.'); reply = 'Okay.'
     for (let i = 0; i < 5; i++) await say('Yes.')
@@ -459,6 +497,11 @@ describe('what Chief asks back is what their yes is to', () => {
     await say(yes); expect(decisions.get(d.id)?.how).toBeUndefined()
     devices.taking = async () => ({ ok: true }); const before = orders().length; await say(yes); expect([orders().length, toldSo(), decisions.open().includes(d)]).toEqual([before + 1, ['Docs'], false])
     await say(waits); for (let i = 0; i < 3; i++) await say(yes); expect(orders()).toHaveLength(before + 1)
+  })
+  it.each([['Put a frame around the cover photo?', 'Put a frame', 'Let Shop do it.', 'Yes.'], ['Sửa lỗi chữ ở trang đầu nhé?', 'Sửa đi', 'Để Shop làm đi.', 'Ừ.']])('%j, %j, "%s": nobody was there, it goes once more with their yes, and Docs is told then', async (spoken, yes, words, then) => {
+    const d = await ask(spoken, yes); devices.taking = async () => ({ ok: false, why: 'it is gone' }) as never
+    const heard = [await say(words)]; expect([heard, toldSo(), decisions.open().includes(d)]).toEqual([heard, [], true])
+    devices.taking = async () => ({ ok: true }); heard.push(await say(then)); expect([heard, orders().length, toldSo(), decisions.open().includes(d)]).toEqual([heard, 2, ['Docs'], false])
   })
   it('and it stays open after a no', async () => {
     const d = await ask(...BILLS); await say('Yes, ask Shop.'); expect(decisions.get(d.id)?.how).toBeUndefined()

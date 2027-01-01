@@ -263,17 +263,17 @@ const isAllOf = (does: string, all: string): boolean => { const had = content(al
 export function insteadOf(d: Pick<Decision, 'question' | 'spoken' | 'options' | 'yes'>, option: number, who: string, tongue: Tongue): string {
   const pays = paymentOf(d, option), said = inside(bareOption(d.options[option]!)), its = sentences(d.spoken), does = !isYesOrNo(said) ? said : actOf(d) ?? inside((its.at(-1) ?? '').replace(ENDS_VI, '')), order = (words: string): string => `${words.replace(/^\p{Ll}/u, (one) => one.toUpperCase())}.`
   const isAll = pays?.all !== undefined && isAllOf(pays.does, pays.all), goes = isAll ? pays!.all! : does
-  const all = its.filter((one) => !/\?\s*$/u.test(one)).join(' ').trim(), told = pays?.told ?? (!isAll && (IT.test(does) || onlyDoes(does)) && all.length <= MOST_BEFORE ? all : '')
   // "Delete the 9 old folders?", "Delete them": what is meant stands in the question alone. Without it nobody else could be told, and the one they named never was (2027-01-01).
   // "Sửa lỗi chữ nhé?", "Sửa đi": the question begins with that very act.
   const asks = inside(its.at(-1) ?? '').replace(ENDS_VI, ''), isIts = plain(asks).split(' ')[0] === plain(does).split(' ')[0]
-  if (!told && !isAll && (IT.test(does) || onlyDoes(does))) return order(actOf(d) ?? (isIts ? asks : does))
   // "Put a frame around the cover photo?", "Put a frame": where the question says more of that very act, it is the question that says it. Nobody else could tell which photo (2027-01-01).
-  const act = actOf(d) ?? (isIts && !/ (?:or|hay|hoặc) /iu.test(asks) ? asks : undefined)
-  if (!pays && act !== undefined && plain(act).startsWith(`${plain(does)} `)) return order(act)
-  if (!told) return order(goes)
+  const act_ = actOf(d) ?? (isIts && !/ (?:or|hay|hoặc) /iu.test(asks) ? asks : undefined), act = !pays && act_ !== undefined && plain(act_).startsWith(`${plain(does)} `) ? act_ : undefined
+  // "The branch is green. Merge it into main?": nor what "it" is, without the sentence before.
+  const all = its.filter((one) => !/\?\s*$/u.test(one)).join(' ').trim(), told = pays?.told ?? (!isAll && (IT.test(act ?? does) || (act === undefined && onlyDoes(does))) && all.length <= MOST_BEFORE ? all : '')
+  if (!told && !isAll && (IT.test(does) || onlyDoes(does))) return order(actOf(d) ?? (isIts ? asks : does))
+  if (!told) return order(act ?? goes)
   // To the other one "I" is the person.
-  return `${/(?<!\p{L})(?:I|my|mine|we|our|em|mình|tôi|tụi em)(?!\p{L})/iu.test(told) ? `${who} ${tongue === 'vi' ? 'nói' : 'says'}: ` : ''}${told} ${order(goes)}`
+  return `${/(?<!\p{L})(?:I|my|mine|we|our|em|mình|tôi|tụi em)(?!\p{L})/iu.test(told) ? `${who} ${tongue === 'vi' ? 'nói' : 'says'}: ` : ''}${told} ${order(act ?? goes)}`
 }
 /** That order with another sum ("No, Harbor pays 60."), or with the limit they had said to it. */
 export function insteadWith(words: string, more: string | undefined, tongue: Tongue): string {

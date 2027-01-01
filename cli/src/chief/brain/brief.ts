@@ -76,6 +76,10 @@ export interface Exchange {
   rest?: string
   /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. [asks]: that agent asks something first. */
   sent?: Array<{ agent: string; ok: boolean; /** Nobody knows whether it arrived. */ unknown?: true; held?: boolean; asks?: true; id?: string; text?: string; /** What it was told, the first line of it, for as long as it is asked about. */ went?: string; decision?: string; unwanted?: true }>
+  /** The one that asked was told that another does it: no order of theirs, and it has that all the same. */
+  knows?: Exchange['sent']
+  /** What was to go to [agent] and not to the one that asked [of], and did not get there: once it has, that question is over. */
+  instead?: { agent: string; words: string; of: string }
   ms?: number
   /** How loud their voice was, in dB of full scale, where it surely was theirs. */
   loud?: number

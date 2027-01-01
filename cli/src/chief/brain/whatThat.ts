@@ -28,7 +28,7 @@ export function namesOne(d: Pick<Decision, 'options'>, heard: string): boolean {
 export function whatThat(past: readonly Exchange[], since: number, of: string | undefined, { isAsk, tells }: { isAsk: (heard: string) => boolean; tells: (heard: string) => boolean }): What {
   const here = past.filter(({ t, heard }) => heard !== '' && Date.parse(t) >= since && !isAsk(heard))
   for (const one of [...here].reverse()) {
-    if (one.sent?.length) return { is: !of || one.sent.some(({ agent }) => agent === of) ? 'went' : 'elsewhere', one }
+    if (one.sent?.length) return { is: !of || [...one.sent, ...one.knows ?? []].some(({ agent }) => agent === of) ? 'went' : 'elsewhere', one }
     // What Chief gave no word to was not for it.
     if (one.said !== '' && tells(one.heard)) return { is: 'unsent', one }
   }

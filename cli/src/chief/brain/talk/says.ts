@@ -452,8 +452,8 @@ export function openSays(talk: Talking): Says {
       : turn.declined ? (dropsForNow(turn.heard) ? IDEA_SAID.dropped : SAID.leave)[talk.tongue] : ''
     // Told once in a turn; it is off the talk once a clip with it is taken.
     if (first) turn.unsent = ''
-    const all = became && turn.knows && !became.includes('?') ? andKnowsSaid(became, talk.nameOf(turn.knows), talk.tongue) : became
-    if (became) turn.knows = undefined
+    const all = became && turn.knows && !turn.knows.isSaid && !became.includes('?') ? andKnowsSaid(became, talk.nameOf(turn.knows.sent[0]!.agent), talk.tongue) : became
+    if (became && turn.knows) turn.knows.isSaid = true
     return [first, all].filter(Boolean).join(' ')
   }
   /** What the one agent asks that their order waits behind: it is put to them with that. */
@@ -470,7 +470,7 @@ export function openSays(talk: Talking): Says {
     if (turn.sent.length) talk.lastOrder = { t: talk.iso(turn.since), from: turn.from }
     return {
       t: talk.iso(turn.since), heard: turn.saidAs ?? turn.whole ?? turn.heard, said, ...(turn.isMeasure && turn.loud !== undefined && { loud: turn.loud }), ...(turn.asked && { table: turn.asked.id }), ...(turn.wished && { wished: true }), ...(isDoubted(turn) && { isDoubted: true }), ...(turn.isFound && { isOrder: true }), ...(rest !== undefined && { rest }),
-      ...(turn.sent.length && { sent: sentOf(turn.sent, turn.currentFact !== undefined) }),
+      ...(turn.sent.length && { sent: sentOf(turn.sent, turn.currentFact !== undefined) }), ...(turn.knows && { knows: sentOf(turn.knows.sent) }), ...(turn.instead && { instead: turn.instead }),
     }
   }
 
