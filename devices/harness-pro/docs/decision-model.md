@@ -88,7 +88,7 @@ old sessions, Claude Code and  ->   read into decisions   ->  decisions.jsonl  -
 Codex, newest first                 (Qwen4, one word                ^                                          |
                                     at a time)                       |                                          v
 what Chief brings them     --------------------------------------> guessed before they answer  <-- one letter -- their own model
-what they type each day    ->   read minutes later, the same way ->  decisions.jsonl
+what they type each day    ->   read minutes later, with the talk before it ->  decisions.jsonl
 ```
 
 1. **Collect** (`decide/collect.ts`, on each computer of theirs). Every session of Claude Code and Codex that lies on it, in Harness or from before,
@@ -113,8 +113,11 @@ what they type each day    ->   read minutes later, the same way ->  decisions.j
    30 days, so of somebody new there is a month of it, and all of Codex. Four at once while nobody talks and the model is as quick as ever, none while it is
    slow. A restart goes on where it was, and so does another computer that takes the thinking over. A computer that is off, or that has no page to give, is waited for, a week at most, and
    holds up none of the others.
-   And Chief goes on: what they type to an agent is read the same way five minutes later, out of Chief's own record of every agent on every computer. Most of what they decide
-   there it never opens, as they had answered before a look was through: 106 of 115 such answers of one person in two and a half days (2027-01-01). What it opened itself, or gave
+   And Chief goes on: what they type to an agent is read five minutes later, out of Chief's own record of every agent on every computer. They write while the agent works, so its
+   latest line is mostly not what they answer. One thought sees the end of the talk, eight messages of the agent's and what they wrote in between, and says which of these their words decide something
+   of, if any, and whether they go along with it (`past-speaks`); it copies the part that they speak to, and the question is written about that, in the agent's words alone. Then it is read on
+   as above, and where the two do not fit there is no decision. Of 80 messages of one person 16 became one, 15 of them right; read as answers to the latest line, 32 of 84 had been (2027-01-01).
+   Most of what they decide there it never opens, as they had answered before a look was through. What it opened itself, or gave
    the agent for them, is passed over, and one that came both ways is one call, its own (`known`): of the same agent, and to the same message or in the same words within half an hour.
    One round takes 21 ms beside a record of 40,000 messages, and nothing runs while nobody types. Whoever had Chief before has the days since then read at the first start.
 4. **Train** (`decide/trainer.ts` says when, `training/` does it). From every decision there is: none is too old, or one too many. First with 300, or with

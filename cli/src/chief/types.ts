@@ -138,6 +138,8 @@ export interface PastAnswer {
   /** The end of what the agent had last said, and what they had begun that with, or nothing. */
   said: string
   began: string
+  /** The end of their talk, both sides, the newest last, where Chief followed it: they write while it works, so any of what it told there may be what they answer. */
+  talk?: Array<{ from: 'agent' | 'person'; message: number; at: string; text: string }>
   /** Their words. Of a form: what they took of it, or wrote in its place. */
   words: string
   /** It was a form of the agent's: what it asked, and what it offered. */
