@@ -179,6 +179,12 @@ of asking with and without them (142).
 
 What they want in place of the options is not guessed: options written by a model that knows their past calls held it in 39 of 168, those of one that knows nothing of them in 36 (2026-12-31).
 
+### When they step in
+
+It does not foresee when a person steps in by themselves. Of 1,900 messages that agents had written in 201 sessions, 366 were followed by words that wanted it otherwise. Two halves with no session in both, each
+foreseen by one that had learned from the other: it tells the two apart at 0.53 and 0.62, and with nothing learned at 0.51 and 0.55. Of the tenth of which it was surest 28 and 24 in 100 were such, where of all it
+is 22 and 16: too little to tell anybody that an agent is about to go wrong.
+
 ### How far its confidence goes
 
 The 492 calls split in two with no session in both, 264 of one session and 228 of 90 others, each half foreseen by one that had learned from the other half alone, and the 138 by the one that had learned from all
