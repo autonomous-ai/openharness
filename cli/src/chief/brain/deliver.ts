@@ -1388,7 +1388,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const just = isAll || isGiven || earlier ? undefined : justOf(reader.agents(), { heard, ...talkOfWhom(said.turn) }), matter = said.turn.matter && (said.turn.matter() ?? [])
       // "How are Site and Docs?" "Both are at work." "Tell it to stop.": that had gone to Shop, whose question was open still (2027-01-01).
       const over = isAll || isGiven || earlier ? undefined : notItsAsker(reader.agents(), { heard, passed: said.turn.passed, ...talkOfWhom(said.turn) })
-      if (over && over.just === undefined && goesTo.includes(said.turn.passed!)) {
+      if (over && !over.areAll && over.just === undefined && goesTo.includes(said.turn.passed!)) {
         said.turn.onWhich?.(input.message, over.came.length > 1 ? { agents: over.came, n: 1 } : undefined)
         return no(NOT_TO_THEM(heard, goesTo.map((id) => names.get(id) ?? id)))
       }

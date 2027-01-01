@@ -916,8 +916,8 @@ export function openByCode(talk: Talking): ByCode {
     // "Are Site and Docs still working?" "Both are." "Tell it to stop.", read as an answer, had gone to Shop, whose question was open still, and closed that (2027-01-01).
     const over = !it.own && asked && turn.passed === asked.agent && !/^(?:it|nó|this one|that one) /u.test(plain(turn.heard)) ? notItsAsker(talk.reader.agents(), { heard: turn.heard, passed: turn.passed, ...talkOfWhom(turn) }) : undefined
     if (over && !turn.signal.aborted) {
-      if (over.just === undefined) return did('others came up since that question, and no name says who "it" is: nothing is sent, and they are asked which', () => talk.askWhich(turn, turn.heard, over.came.length > 1 ? { agents: over.came, n: 1 } : undefined))
-      turn.code.push('others came up since that question, and "it" is one of those: that is no answer')
+      if (!over.areAll && over.just === undefined) return did('others came up since that question, and no name says who "it" is: nothing is sent, and they are asked which', () => talk.askWhich(turn, turn.heard, over.came.length > 1 ? { agents: over.came, n: 1 } : undefined))
+      turn.code.push('others came up since that question, and it is for those: that is no answer')
       return undefined
     }
     if (telling && !turn.signal.aborted && said !== 'back') {
