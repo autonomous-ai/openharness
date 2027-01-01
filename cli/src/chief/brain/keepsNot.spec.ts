@@ -594,11 +594,11 @@ describe('a no and an order for another in one breath: the no is the answer, and
   })
   // "No. I want Garden to print the trail map." went to Lamp whole: "No." alone was surely the no, and the whole was weighed all the same, by what stays and by whether it is to be sent now.
   const ODDS: Array<[number, number] | undefined> = [[0.76, 0.23], [0.5, 0.5], [0.9, 0.07], [0.2, 0.75], undefined], NO_FIRST = [
-    ...['No. I want Docs to print the trail map.', 'No, I want Docs to print the trail map.', 'No I want Docs to print the trail map.', 'No. I need Docs to print the trail map.', 'Leave them. I want Docs to sort the photos.', 'Keep them. I need Docs to fix the title.', 'Not now. I want Docs to print the trail map.', 'Not now. Docs, print the trail map.'].map((words) => [words, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Yes.'] as const),
-    ...['Không. Chị muốn Docs in bản đồ.', 'Để lại. Anh cần Docs sửa tiêu đề.', 'Để sau. Chị muốn Docs in bản đồ.'].map((words) => [words, 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại'], 'Ừ.'] as const)]
+    ...['No. I want Docs to print the trail map.', 'No, I want Docs to print the trail map.', 'No I want Docs to print the trail map.', 'Not now Docs print the trail map.', 'No Docs should fix the title.', 'No. I need Docs to print the trail map.', 'Leave them. I want Docs to sort the photos.', 'Keep them. I need Docs to fix the title.', 'Not now. I want Docs to print the trail map.', 'Not now. Docs, print the trail map.'].map((words) => [words, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Yes.'] as const),
+    ...['Khoan đã bảo Docs in bản đồ.', 'Không. Chị muốn Docs in bản đồ.', 'Để lại. Anh cần Docs sửa tiêu đề.', 'Để sau. Chị muốn Docs in bản đồ.'].map((words) => [words, 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại'], 'Ừ.'] as const)]
   it.each(NO_FIRST.flatMap((row) => ODDS.flatMap((odds) => [true, false].flatMap((isSure) => ['both', 'the answer', 'nothing'].map((does) => [...row, odds, isSure, does] as const)))))('each part is heard alone: "%s" %s %s %s, the whole %j, the no by itself %s, the model does %s', async (words, question, options, yes, odds, isSure, does) => {
-    const d = await reads(asks(shop, question, [...options], { yes: 0, no: 1 })).then(() => decisions.open()[0]!), none = { own: 0, later: 0, over: 0, else: 0 }, isLater = /^(?:Not now|Để sau)/.test(words)
-    settles = (said) => (/Docs/.test(said) && !/^(?:I|Docs|Chị|Anh)/.test(said) ? 'unsure' : 'send')
+    const d = await reads(asks(shop, question, [...options], { yes: 0, no: 1 })).then(() => decisions.open()[0]!), none = { own: 0, later: 0, over: 0, else: 0 }, isLater = /^(?:Not now|Để sau|Khoan)/.test(words)
+    settles = (said) => (/Docs/.test(said) && !/^(?:I|Docs|Chị|Anh|Bảo)/.test(said) ? 'unsure' : 'send')
     readsIt = (heard) => (/^(?:yes|ừ)/i.test(heard) ? { options: [1, 0], ways: none } : !/Docs/.test(heard) ? (!isSure ? undefined : isLater ? { options: [0, 0], ways: { ...none, later: 1 } } : { options: [0, 1], ways: none }) : odds && { options: [0, odds[1]], ways: { ...none, else: odds[0] } })
     model = acts(async (turn) => {
       if (does !== 'nothing') await delivery.decide(turn, { decision: d.id, option: 1, words, clear: true } as Parameters<Delivery['decide']>[1])
@@ -623,6 +623,32 @@ describe('a no and an order for another in one breath: the no is the answer, and
     expect([heard, went().sort()]).toEqual([heard, ['Docs: Do that with the photos.', `Shop: ${options[1]}`]])
     // Nor is it in the quote beneath what goes to the one that asked.
     expect(devices.sends.find(({ agentId }) => agentId === shop.id)!.text).not.toMatch(/Docs/)
+  })
+  // What is no no, with an order for another behind it: that order is in no read-back of what waits.
+  it.each([...['No rush, but ask Docs to print the trail map.', 'No problem. Let Docs print the trail map.', 'No idea. Ask Docs to check the list.'].map((words) => [words, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Yes.'] as const), ...['Không sao, để Docs in bản đồ.'].map((words) => [words, 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại'], 'Ừ.'] as const)])('"%s"', async (words, question, options, yes) => {
+    await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); isWeighty = false; ways = { own: 0, else: 0.95 }; sure = 0.9
+    model = acts(async (turn) => { await delivery.tell(turn, { agents: ['Docs'], message: 'Do that.', words: turn.heard }) })
+    const heard = [await say(words)]; model = undefined; takes = 0; ways = undefined; sure = 0.97; isWeighty = true
+    for (let i = 0; i < 3; i++) heard.push(await say(yes))
+    for (const one of devices.sends.filter(({ agentId }) => agentId === shop.id)) expect([heard, one.text.split('\n')[0]]).toEqual([heard, expect.not.stringMatching(/Docs|trail map|bản đồ|list|rush/)])
+  })
+  // What another is to keep of it is a limit on the delete, and no order beside it: it stands in the read-back and goes with the yes (2027-01-01).
+  it.each([
+    ...[['Delete them, but Docs should keep the wedding.', /wedding/], ['Delete them, but let Docs keep the boat folder.', /boat/], ['Yes, but keep the Christmas ones.', /Christmas/], ['Yes, but Docs should keep the Christmas ones.', /Christmas/], ['Yes, but ask Docs to keep the Christmas ones.', /Christmas/], ['Yes, but let Docs keep the Christmas ones.', /Christmas/], ['Yes, but let Docs have a copy first.', /copy/], ['Delete them, but let Docs have a copy first.', /copy/], ['Delete them, but let me keep the boat folder.', /boat/]].map(([words, part]) => [words, part, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Yes.'] as const),
+    ...[['Xóa đi, nhưng để Docs giữ ảnh cưới.', /ảnh cưới/], ['Xóa đi, nhưng Docs nên giữ ảnh cưới.', /ảnh cưới/]].map(([words, part]) => [words, part, 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại'], 'Ừ.'] as const),
+  ].flatMap((row) => ['else', 'yes', 'nobody'].map((how) => [...row, how] as const)))('"%s" keeps %s %s %s %s, read as %s', async (words, part, question, options, yes, how) => {
+    await reads(asks(shop, question, [...options], { yes: 0, no: 1 })); isWeighty = true; takes = how === 'yes' ? 0 : undefined; ways = how === 'else' ? { own: 0, else: 0.95 } : undefined; sure = 0.9
+    const heard = [await say(words as string)]; takes = 0; ways = undefined; sure = 0.97
+    for (let i = 0; i < 3; i++) heard.push(await say(yes))
+    const sent = devices.sends.filter(({ agentId }) => agentId === shop.id).map(({ text }) => text)
+    expect([heard, sent]).toEqual([heard, sent.map(() => expect.stringMatching(part as RegExp))]); expect(heard.join(' ')).toMatch(part as RegExp)
+  })
+  // A yes with an order for another that keeps nothing: that order is no limit, and never goes to the one that asked.
+  it.each(['Sure. I want Docs to print the trail map.', 'Yes, but ask Docs to print the trail map.', 'Yes. Docs needs to print the trail map.'].flatMap((words) => ['else', 'yes', 'nobody'].map((how) => [words, how] as const)))('"%s" limits nothing, read as %s', async (words, how) => {
+    await reads(asks(shop, 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true; takes = how === 'yes' ? 0 : undefined; ways = how === 'else' ? { own: 0, else: 0.95 } : undefined; sure = 0.9
+    const heard = [await say(words)]; takes = 0; ways = undefined; sure = 0.97
+    for (let i = 0; i < 3; i++) heard.push(await say('Yes.'))
+    for (const { text } of devices.sends.filter(({ agentId }) => agentId === shop.id)) expect([heard, text.split('\n')[0]]).toEqual([heard, expect.not.stringMatching(/trail map|Docs/)])
   })
   // The same thing by another is asked about; and no yes behind that sends it to the one that asked with that in it.
   it.each([['Không, để Docs dọn ổ đĩa.', 'Xóa 9 thư mục ảnh cũ nhé?', ['Xóa đi', 'Giữ lại'], 'Ừ.'], ['No, let Docs clean up the disk.', 'Delete the 9 old photo folders?', ['Delete them', 'Keep them'], 'Yes.']] as const)('"%s", and then yes, yes', async (words, question, options, yes) => {

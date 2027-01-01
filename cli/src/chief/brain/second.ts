@@ -502,8 +502,8 @@ const LEADS_LIMIT = /^(?:but|only|except|unless|until|nhưng|chỉ|trừ|miễn)
 const LEADS_NOT = /^(?:(?:just|only|but|and|with|definitely|really|please|i said|i mean|go ahead|do it|mà|nhưng|thì|là) )*(?:without|except|no(?! one )|not(?! (?:needed|used|wanted) )|none|nothing|never|don t|do not|không(?! (?:ai|còn) )|đừng|chưa|chẳng(?! ai )|khỏi)(?= )/u
 /** What is to stay: "the videos stay", "keep the May ones", "ảnh tháng Năm thì để lại". */
 const STAYS = /(?:^| )(?:stays?(?: out(?: of it)?)?|remains?|để lại|giữ lại|ở lại)$|^(?:but |nhưng |mà )?(?:(?:keep|leave|spare) (?!(?:me|us|up|on|in|going|an eye|at it)(?: |$)|(?:it|that|this|them|all) (?:to|with|up)(?: |$))|(?:giữ|chừa|để lại|để dành) (?!nguyên$))\S/u
-/** And somebody wants it kept: "my wife wants to keep the soups", "anh muốn giữ món bánh". "We don't need to keep them" is a reason. */
-const WANTS_KEPT = /(?:^| )(?:(?:wants?|needs?|like|ought|have|has|prefers?) to|must|should|muốn|cần|phải|nên) (?:(?:keep|leave|spare) (?!(?:me|us|up|on|in|going|an eye|at it|it|that|this|them|all|these|those|now|soon|early|by|for|today|tomorrow|tonight)(?: |$))|(?:giữ|chừa|để lại|để dành) (?!(?:nó|chúng)(?: |$)|(?:nguyên|hết|lại)$))\S/u
+/** And somebody wants it kept: "my wife wants to keep the soups", "anh muốn giữ món bánh", "let Lamp keep the wedding". "We don't need to keep them" is a reason. */
+const WANTS_KEPT = /(?:^| )(?:(?:wants?|needs?|like|ought|have|has|prefers?) to|must|should|(?:let|have|ask|tell) \S+(?: to)?|muốn|cần|phải|nên|(?:để|cho|nhờ|bảo|nói) \S+) (?:(?:keep|leave|spare) (?!(?:me|us|up|on|in|going|an eye|at it|it|that|this|them|all|these|those|now|soon|early|by|for|today|tomorrow|tonight)(?: |$))|(?:giữ|chừa|để lại|để dành) (?!(?:nó|chúng)(?: |$)|(?:nguyên|hết|lại)$))\S/u
 /** And somebody needs it: of what is taken away that is a limit, "they need the space" a reason. */
 const NEEDS = /(?:^| )(?:needs?|wants?|uses?|cần|dùng|xài) (?!(?:(?:it|them|that|this|these|those|nó|chúng)(?: |$)|(?:to|more|the|some|thêm) ?(?:space|room|chỗ)|space|room|chỗ|to ))\S/u, NO_NEED = /(?:^| )(?:don t|do not|doesn t|does not|not|nobody|no one|never|không|chẳng|chả|hết)(?= )/u
 export const REMOVES = /(?:^| )(?:delete|remove|erase|clear|drop|throw|wipe|trash|clean|xóa|xoá|gỡ|bỏ|dọn)(?= |$)/u
@@ -521,7 +521,7 @@ export const isOwnDay = (said: string): boolean => { const at = NEEDS.exec(said)
 /** "I need to print a few first", "Anna wants to see them first", "we need them for the calendar", "mẹ muốn in ảnh cưới": something is still to be done with it. */
 const HAS_USE = /(?:^| )(?:(?:needs?|wants?) to (?:print|copy|save|scan|show|see|look at|look through|go through|check|sort|use|pick|choose|send|share|finish)|(?:cần|muốn) (?:in|chép|lưu|gửi|xem|chọn|lọc|dùng|chia sẻ)) \S|(?:^| )(?:needs?|wants?|uses?) (?:it|them|these|those|this|that) (?:for|first|before|until|till|when|in|on|at|tomorrow|tonight|today|again|later)(?= |$)/u
 /** "Docs should have a copy first", "she must not lose the boat folder". */
-const isToHave = (said: string, question: string): boolean => { const all = /(?:^| )(?:must|should|ought to|phải|nên) (?:not |never |không |đừng )?(?:have|see|get|lose|có|xem|mất) (\S.*)$/u.exec(said)?.[1]; return all !== undefined && (OF_THINGS.test(all) || shares(all, question)) }
+const isToHave = (said: string, question: string): boolean => { const all = /(?:^| )(?:must|should|ought to|let \S+|phải|nên|để \S+) (?:not |never |không |đừng )?(?:have|see|get|lose|có|xem|mất) (\S.*)$/u.exec(said)?.[1]; return all !== undefined && (OF_THINGS.test(all) || shares(all, question)) }
 /** What is taken away is most often one of these, by whatever word it was asked. */
 const OF_THINGS = /(?:^| )(?:cop(?:y|ies)|backups?|originals?|pictures?|photos?|pics?|images?|shots?|albums?|folders?|files?|drafts?|notes?|versions?|pages?|videos?|first|them|january|february|march|april|may|june|july|august|september|october|november|december|ảnh|hình|album|bản|tháng|thư mục|video|trong đó)(?= |$)/u
 /** Words that keep something, and name nothing that is kept. */
@@ -538,7 +538,12 @@ const LEFT_ALONE = /(?:^| )(?:keep|leave) (?:it|them|those|these|that|this|all o
 const namesOnes = (said: string, of: string): boolean => { const one = /(?:^| )(?:the|those|these|my|our) (\S+) ones?(?= |$)/u.exec(said)?.[1]; return one !== undefined && !A_NUMBER.test(one) && !ALL_OF_IT.test(one) && !` ${plain(of)} `.includes(` ${one} `) }
 /** What [words] keep of what [of] takes away: a part that they name, all of it, or nobody can tell which of the two. Undefined where they keep nothing. */
 export function staysOf(words: string, of: string): 'part' | 'all' | 'unsure' | undefined {
-  if (isLedByAnswer(words) && !isNo(words)) return LEFT_ALONE.test(plain(words)) && REMOVES.test(plain(of)) ? 'all' : undefined
+  if (isLedByAnswer(words) && !isNo(words)) {
+    if (!REMOVES.test(plain(of))) return undefined
+    // "Yes, but Lamp should keep the Christmas ones.": the yes in front takes nothing from what is to stay.
+    const limit = limitOf(words)
+    return LEFT_ALONE.test(plain(words)) ? 'all' : limit !== undefined && limit !== words && !isLedByAnswer(limit) && staysOf(limit, of) === 'part' ? 'part' : undefined
+  }
   const count = (text: string): number[] => figures(text).flatMap(({ is }) => (is === undefined ? [] : [is])), nums = new Set(count(of))
   const kinds = new Set(words.split(/[,.;!?…]+/u).flatMap((all): Array<'part' | 'all' | 'unsure'> => {
     const one = all.trim().replace(/^(?:(?:just|please|oh|well|actually|no|then)\s+)+/iu, ''), said = plain(one)

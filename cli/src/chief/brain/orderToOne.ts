@@ -7,7 +7,7 @@ import { isQuestion, isYesOrNo, plain, shares, tongueOf } from './heard.js'
 import { lastingOf } from './lasting.js'
 import { mentioned, NAMED } from './names.js'
 import { givenTo } from './other.js'
-import { REMOVES } from './second.js'
+import { limitOf, REMOVES, saysWhatStays } from './second.js'
 import { sentences } from './speech.js'
 
 /** What leads up to it. */
@@ -52,12 +52,21 @@ export function orderToOne(words: string, agents: ChiefAgent[], matter: string):
 const verbOf = (act: string | undefined): string | undefined => act?.replace(/(^|[,;] (?:but |and )?|(?: and | but ))(\p{L}{2,}[^s\W])s(?= )/giu, '$1$2')
 
 /** A no that stands by itself, or what puts it off: "No,", "Leave them, and", "Not now.", "Thôi,", "Để sau,". */
-const NO_FIRST = /^((?:(?:oh|ah|uh|um|well|hmm|actually|sorry|à|ờ|ừm)[\s,]+)*(?:(?:no|nope|nah)(?:[\s,]+(?:no|thanks|thank you))*|(?:leave|keep) (?:them|it|those|these|that)(?: all)?(?: alone| be)?|(?:maybe |perhaps )?(?:not (?:now|yet|today)|later|another time)|không|thôi|khỏi|chưa|(?:để |lúc )(?:sau|khác)|(?:để|giữ)(?: (?:lại|đó|nguyên|chúng|nó|hết))+)(?:\s+(?:đi|nhé|nha|ạ|em|for now|please))*)(?:\s*[.,;:!…–-]+\s*|\s+(?=(?:and|but|và|nhưng|mà|let|ask|tell|have|để|bảo|nhờ|kêu|nhắn|i(?:['’]d)?|\p{L}+ (?:muốn|cần))\s))(?:(?:and|but|then|instead|just|và|nhưng|mà)[\s,]+)*(\S[^]*)$/iu
+const A_NO = String.raw`(?:(?:oh|ah|uh|um|well|hmm|actually|sorry|à|ờ|ừm)[\s,]+)*(?:(?:no|nope|nah)(?:[\s,]+(?:no|thanks|thank you))*|(?:leave|keep) (?:them|it|those|these|that)(?: all)?(?: alone| be)?|(?:maybe |perhaps )?(?:not (?:now|yet|today)|later|another time)|không|thôi|khỏi|chưa|khoan(?: đã)?|(?:để |lúc )(?:sau|khác)|(?:để|giữ)(?: (?:lại|đó|nguyên|chúng|nó|hết))+)(?:\s+(?:đi|nhé|nha|ạ|em|for now|please))*`
+const NO_FIRST = new RegExp(String.raw`^(${A_NO})(?:\s*[.,;:!…–-]+\s*|\s+(?=(?:and|but|và|nhưng|mà|let|ask|tell|have|để|bảo|nhờ|kêu|nhắn|i(?:['’]d)?|\p{L}+ (?:muốn|cần))\s))(?:(?:and|but|then|instead|just|và|nhưng|mà)[\s,]+)*(\S[^]*)$`, 'iu'), NO_BARE = new RegExp(String.raw`^(${A_NO})\s+(\S[^]*)$`, 'iu')
+/** That no, and what is behind it. With no stop to hear, the name of another ends it: "Not now Lamp print the map." */
+function noThen(words: string, others: ChiefAgent[]): [first: string, then: string] | undefined {
+  const all = words.normalize('NFC').trim(), [, first, then] = NO_FIRST.exec(all) ?? []
+  if (then !== undefined) return [first!, then]
+  const [, no, rest] = NO_BARE.exec(all) ?? [], name = rest && mentioned(others, rest).find(({ heard, score }) => score >= NAMED && rest.toLowerCase().startsWith(heard.toLowerCase()))?.heard
+  if (!rest || !name) return undefined
+  return [no!, orderToOne(rest, others, '') ? rest : `${rest.slice(0, name.length)},${rest.slice(name.length)}`]
+}
 /** A no with another's name behind it, whatever that one is to do: nothing of it limits what was asked. */
-export const isNoWithAnother = (words: string, others: ChiefAgent[], matter: string): boolean => { const then = NO_FIRST.exec(words.normalize('NFC').trim())?.[2]; return then !== undefined && orderToOne(then, others, matter) !== undefined }
+export const isNoWithAnother = (words: string, others: ChiefAgent[], matter: string): boolean => { const then = noThen(words, others)?.[1]; return then !== undefined && orderToOne(then, others, matter) !== undefined }
 /** "No, let Lamp print the map.", to what Otter asks: the no is the answer, and behind it is an order for Lamp. Where that is the same thing, "No, let Lamp do it.", "No, Lamp should delete half.", it is no second one. */
 export function noAhead(words: string, others: ChiefAgent[], matter: string): { first: string; then: string; order: { agent: string; words: string } } | undefined {
-  const [, first, then] = NO_FIRST.exec(words.normalize('NFC').trim()) ?? [], order = then === undefined ? undefined : orderToOne(then, others, matter)
+  const [first, then] = noThen(words, others) ?? [], order = then === undefined ? undefined : orderToOne(then, others, matter)
   // "No, let Lamp do the deleting." hands over what was asked: that is read back whole for Lamp (byCode.ts).
   const given = order && givenTo(words, '', matter, others)
   if (given && !given.isNotClear) return undefined
@@ -68,8 +77,23 @@ export function noAhead(words: string, others: ChiefAgent[], matter: string): { 
   if (!order || does.length < (tongueOf(order.words) === 'vi' ? 3 : 2) || isSame || (REMOVES.test(plain(order.words)) && REMOVES.test(plain(matter))) || THOSE.test(plain(order.words)) || /^\S+ (?:it|that|this|nó)(?= |$)/u.test(plain(order.words)) || OF_TURN.test(plain(order.words))) return undefined
   return { first: `${first!}.`, then: `${then!.charAt(0).toUpperCase()}${then!.slice(1)}`, order }
 }
-/** [words] without what is ordered of another agent in them: "I want Lamp to print the map" is nothing that they need of the matter, and it had gone to the one that asks (2027-01-01). */
+/** "Delete them, but Lamp should keep the wedding.": that limits the delete, whoever keeps it. */
+const SPARES = /^(?:(?:still|also|just|please|only|vẫn|cứ|chỉ) )*(?:keep(?! an eye)|save|store|hold on to|back up|spare|have|get|giữ|lưu|cất|chừa|có)(?= |$)/u
+const spares = (one: string, others: ChiefAgent[], matter: string): boolean => REMOVES.test(plain(matter)) && SPARES.test(plain(orderToOne(one, others, matter)?.words ?? ''))
+/** "Let Lamp keep the Christmas ones" and "let Lamp have a copy" say what is to stay, "I want Lamp to print the map" does not. */
+export const saysKept = (one: string, others: ChiefAgent[], matter: string): boolean => REMOVES.test(plain(matter)) && saysWhatStays(one, matter) && (orderToOne(one, others, matter) === undefined || spares(one, others, matter))
+/** "Yes, but ask Lamp to keep the Christmas ones." */
+export const keepsIts = (words: string, others: ChiefAgent[], matter: string): boolean => { const limit = limitOf(words); return limit !== undefined && spares(limit, others, matter) }
+/** [words] without what is ordered of another agent in them: "I want Lamp to print the map" is nothing that they need of the matter, and it had gone to the one that asks; so had "No rush, but ask Lamp to print the map." (2027-01-01). */
 export function withoutOrders(words: string, agents: ChiefAgent[], d: Pick<Decision, 'agent' | 'question' | 'spoken' | 'options'>): string {
-  const others = othersThan(agents, d), then = NO_FIRST.exec(words.normalize('NFC').trim())?.[2] ?? words, all = sentences(then), kept = all.filter((one) => orderToOne(one, others, matterOf(d)) === undefined)
-  return kept.length === all.length ? words : `${words.slice(0, words.normalize('NFC').lastIndexOf(then))}${kept.join(' ')}`.trim()
+  const others = othersThan(agents, d), all = words.normalize('NFC').trim(), isOrder = (one: string): boolean => orderToOne(one, others, matterOf(d)) !== undefined && !spares(one, others, matterOf(d))
+  const then = noThen(all, others)?.[1] ?? all, begins = all.endsWith(then) ? all.slice(0, all.length - then.length) : '', from = begins ? then : all
+  let isLess = false
+  const kept = sentences(from).flatMap((one) => {
+    const at = [0, ...[...one.matchAll(/,\s+/gu)].map(({ index, 0: gap }) => index + gap.length)].find((start) => isOrder(one.slice(start)))
+    if (at === undefined) return [one]
+    isLess = true
+    return at === 0 ? [] : [one.slice(0, at).replace(/,\s*$/u, '.')]
+  })
+  return isLess ? `${begins}${kept.join(' ')}`.trim() : words
 }

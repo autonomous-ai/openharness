@@ -1,7 +1,7 @@
 /**
  * What Chief asks back where their words could be to something else: one of the options, which of them, or whether it is to this.
  */
-import { isNoWithAnother, orderToOne, othersThan, withoutOrders } from '../orderToOne.js'
+import { isNoWithAnother, keepsIts, orderToOne, othersThan, withoutOrders } from '../orderToOne.js'
 import { isAgainst } from '../oneOrder.js'
 import type { ChiefAgent, Decision } from '../../types.js'
 import { isIdea } from '../check.js'
@@ -457,7 +457,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     if (at < 0) return undefined
     const others = othersThan(talk.reader.agents(), d), ofIt_ = `${d.question} ${d.spoken} ${d.options.join(' ')}`
     // "Docs still needs the boat folder" has another's name, and is of what is asked: only an order to that one is not.
-    const isOfIts = (heard: string): boolean => orderToOne(heard, others, ofIt_) === undefined && !isNoWithAnother(heard, others, ofIt_) && (!isToAnother(heard, d) || (mentioned(others, heard).length > 0 && saysWhatStays(heard, ofIt_) && !whomTold(heard, others).length))
+    const isOfIts = (heard: string): boolean => keepsIts(heard, others, ofIt_) || (orderToOne(heard, others, ofIt_) === undefined && !isNoWithAnother(heard, others, ofIt_) && (!isToAnother(heard, d) || (mentioned(others, heard).length > 0 && saysWhatStays(heard, ofIt_) && !whomTold(heard, others).length)))
     // "Louder", "Lamp, use only the first two." and "The rest tomorrow." are of something else, and half a limit is none. So is "sorry, white", put to them for the one who got the last answer.
     const partsOf = (all: Exchange[]): string | undefined => standsWith(d, all.filter((one) => (one.stands === undefined || isToIts(one.stands, d)) && one.stands?.later === undefined && one.stands?.rest === undefined && !setsLoudness(one.heard) && !asksRest(one.said) && isOfIts(one.heard) && !isHalfLimit(behindAnswer(one.heard), talk.reader.agents().map(({ name }) => name))).map((one) => ({ ...one, heard: withoutOrders(one.heard, talk.reader.agents(), d) })), talk.tongue)
     // What Chief gave no answer to is there too: "Ben needs Christmas." was taken for half a sentence, and two yeses deleted all nine (2027-01-01). Behind the read-back, which has the rest, only what was said since brings it up once more.
@@ -523,7 +523,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     // "Leave all nine for now?" "Yes." is a yes to no part of the order.
     if (stood !== undefined) return leavesAll(d!, turn.before) ? 'unsure' : withPart(second, lead, stood)
     // Picked by the model, behind a yes that is said and sent beside it, and "get rid of them" is that very order. "The page has waited a whole week" is why, where nothing is taken away.
-    if (!saysMore(all) || within(all, of) || (d ? isLedByAnswer(said) || second.option !== d.yes || (stays === undefined && !REMOVES.test(plain(of)) && !limitsIt(said)) : isOrder(all)) || (stays === undefined && (startsDoing(plain(all), talk.tongue) || isUnsure(said)))) return second
+    if (!saysMore(all) || within(all, of) || (d ? (isLedByAnswer(said) && stays !== 'part') || second.option !== d.yes || (stays === undefined && !REMOVES.test(plain(of)) && !limitsIt(said)) : isOrder(all)) || (stays === undefined && (startsDoing(plain(all), talk.tongue) || isUnsure(said)))) return second
     return withPart(second, lead, all)
   }
   const askSecond: AsksBack['askSecond'] = async (turn, given_) => {
