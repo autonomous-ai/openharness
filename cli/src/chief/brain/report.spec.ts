@@ -555,6 +555,26 @@ describe('what they asked for is words', () => {
     mind = () => gives('long', 'a letter on the noise and how long it will last')
     expect(await comesOf('tell Shelf to write to the neighbours', `Dear neighbours,\n\n${'We build until the end of May, from eight to five, and we are sorry for the hammering. '.repeat(4)}\n\nWant me to make it shorter?`)).toEqual(['Shelf is done: a letter on the noise and how long it will last. More on its screen.'])
   })
+  it.each(['We will let you know when the road is open again.', 'We cannot say yet how long it will take.'])('a letter may close as it likes: "%s"', async (close) => {
+    mind = () => gives('long', 'a letter on the noise and how long it will last')
+    expect(await comesOf('tell Shelf to write to the neighbours', `Dear neighbours,\n\n${'We build until the end of May, from eight to five, and we are sorry for the hammering. '.repeat(4)}\n\n${close}`)).toEqual(['Shelf is done: a letter on the noise and how long it will last. More on its screen.'])
+  })
+  it('how a letter greets is no news of it', async () => {
+    mind = () => { throw new LookFailed('unreachable') }
+    expect((await comesOf('tell Shelf to write to the dear neighbours', `Dear neighbours,\n\n${'We build until the end of May, from eight to five, and we are sorry for the hammering. '.repeat(4)}`)).join()).not.toContain('Dear neighbours,')
+  })
+  it('"hay" is "nice" too', async () => {
+    mind = () => gives('Sương Sớm', 'con thuyền đã có tên')
+    expect(await comesOf('bảo Shelf đặt tên cho con thuyền', 'Tên hay nhất là Sương Sớm.')).toEqual(['Shelf xong rồi: Sương Sớm.'])
+    mind = () => gives('Sương Sớm', '')
+    expect((await comesOf('bảo Shelf đặt tên cho con thuyền', 'Sương Sớm hay Nắng Mai đều được.')).join()).not.toContain('xong rồi: Sương Sớm.')
+  })
+  it('a text with no end to its sentences is looked through at once', async () => {
+    mind = () => gives('Early Heron\nLow Tide', '')
+    const from = vi.getRealSystemTime()
+    await comesOf('tell Shelf to find names for the boat', `${'a b '.repeat(25_000)} Early Heron, Low Tide`)
+    expect(vi.getRealSystemTime() - from).toBeLessThan(1_000)
+  })
   it.each(['Call 5551234567 for a table.', 'Book at https://example.com/t today.'])('and never with a hole: "%s"', async (words) => {
     mind = () => gives(words, 'there is a line on how to book a table')
     expect((await comesOf('tell Shelf to write a line on how to book a table', words)).join()).not.toMatch(/Call for|Book at today/)

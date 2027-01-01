@@ -103,7 +103,7 @@ const WAITS = /\b(?:(?:is|are|still|now) running(?: in the background)?|in the b
 /** Or that something was left undone. */
 const LEFT = /\b(?:could ?n['’]?o?t|can ?n['’]?o?t|unable to|did ?n['’]?o?t (?:manage|work|finish|get|find|reach|fit|include)|not (?:yet )?(?:done|finished|able|possible|included|covered)|still (?:missing|open|broken|fails?|failing)|only part(?:ly|ially)?|partially|partly|left out|no way to)\b|(?:chưa (?:được|xong|làm)|không (?:được|thể|làm được)|còn thiếu|mới xong một phần)/iu
 /** What asks nothing: "let me know if you would like it bigger". */
-const COURTESY = /[^.!?\n]*\b(?:let me know if|happy to|feel free|if you(?:['’]d| would)? (?:like|want|prefer|need)|just say (?:so|the word)|nếu (?:cần|muốn)|cứ (?:nói|bảo))\b[^.!?\n]*[.!]?(?=\s|$)/giu
+const COURTESY = /(?<![^.!?\n])[^.!?\n]*\b(?:let me know if|happy to|feel free|if you(?:['’]d| would)? (?:like|want|prefer|need)|just say (?:so|the word)|nếu (?:cần|muốn)|cứ (?:nói|bảo))\b[^.!?\n]*[.!]?(?=\s|$)/giu
 /** Beside those that check.ts knows: files that people hear of too, and that say nothing aloud. */
 const FILE = /\b[\w-]+\.(?:jpe?g|png|webp|gif|svg|pdf|csv|xlsx?|docx?|pptx?|html?|css|mp[34]|mov|zip|txt|log|sql|xml|env)\b/i
 const unsaid = (text: string, order: string): string | undefined => unspeakable(`${text}?`) ?? (FILE.test(text) ? 'it holds the name of a file' : notPlain(text, order))
@@ -123,8 +123,8 @@ const inside = (text: string): string => text.replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (
 const SILENT = /(?:[*`#>|~\p{Extended_Pictographic}\u{FE0F}\u{200D}]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}]))+/gu
 /** [words] as they are heard: without the marks around them, the lines of a verse with a rest between them. */
 const aloud = (words: string): string => words.replace(SILENT, '').replace(/(?<![\p{P}\s])\s*\n\s*/gu, ', ').replace(/\s+/g, ' ').trim().replace(/^["“”]+|["“”]+$/gu, '').replace(/^['‘](.*)['’]$/u, '$1')
-/** One of several. */
-const EITHER = /(?<![\p{L}\p{N}])(?:or|nor|hay|hoặc)(?![\p{L}\p{N}])/iu, ROW = /^[^\S\n]*(?:\d+[.)]|[-*•])\s/gmu
+/** One of several. "Hay" is "nice" too, but right beside the words. */
+const EITHER = /(?<![\p{L}\p{N}])(?:or|nor|hoặc)(?![\p{L}\p{N}])|(?:^|\s)hay\s*¦|¦[\s,]*hay\s/iu, ROW = /^[^\S\n]*(?:\d+[.)]|[-*•])\s/gmu
 /** [words], which they asked for, as they can be said, and what the agent wrote beside them. Undefined where its own sentence around them is no giving of them ("Early Heron or Low Tide", "not
  *  Early Heron", "Early Heron?"), where they are one row of several and not [isRow], and where nobody could listen to them or something of them would not be heard. */
 function wholeWords(words: string, its: string, isRow = false): { said: string; rest: string } | undefined {
@@ -132,8 +132,8 @@ function wholeWords(words: string, its: string, isRow = false): { said: string; 
   const all = bare(its), one = bare(words).trim().replace(/(?:\.|…)+$/u, ''), isEnded = /[!?]$/u.test(one)
   const found = one && new RegExp(`(?<![\\p{L}\\p{N}])${one.split(/\s+/u).map((word) => word.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')).join('\\s+')}${isEnded ? '' : "(?![\\p{L}\\p{N}]|-\\p{L}|'\\p{L}|[^\\S\\n]+\\p{Lu})"}`, 'u').exec(all)
   if (!found || said.length > ASKED_LETTERS || sayable(said, Infinity) !== said || withoutHoles(said) !== said || unsayable(said) || FILE.test(said)) return undefined
-  const end = found.index + found[0].length, before = /[^.!?…:\n]*$/u.exec(all.slice(0, found.index))![0], behind = isEnded ? '' : /^[^.!?…:\n]*[?]?/u.exec(all.slice(end))![0], rest = `${all.slice(0, found.index)} ${all.slice(end)}`, rows = [...its.matchAll(ROW)].map(({ index, 0: mark }) => bare(its.slice(index + mark.length)).trimStart())
-  const around = `${before} ${behind}`
+  const end = found.index + found[0].length, ahead = all.slice(0, found.index), before = ahead.slice(Math.max(...[...'.!?…:\n'].map((mark) => ahead.lastIndexOf(mark))) + 1), behind = isEnded ? '' : /^[^.!?…:\n]*[?]?/u.exec(all.slice(end))![0], rest = `${ahead} ${all.slice(end)}`, rows = [...its.matchAll(ROW)].map(({ index, 0: mark }) => bare(its.slice(index + mark.length)).trimStart())
+  const around = `${before}¦${behind}`
   return NOT.test(around) || LEFT.test(around) || EITHER.test(around) || around.includes('?') || (!isRow && rows.length > 1 && rows.some((row) => row.startsWith(found[0]))) ? undefined : { said, rest }
 }
 const piecesOf = (words: string): string[] => words.split(/\n|[,;]| (?:and|và) /u).map((one) => one.trim()).filter(Boolean)
@@ -154,8 +154,8 @@ function withThose(news: string, words: string, its: string): string {
   if (!those || those.length + news.length > ASKED_LETTERS || piecesOf(words).every((one) => ` ${plain(news)} `.includes(` ${plain(one)} `))) return news
   return `${those}${/[!?…]$/u.test(those) ? '' : '.'} ${news.replace(/^./u, (first) => first.toUpperCase())}`
 }
-/** Whether what stands first or at the end of a long text says that it is not through: a letter may refuse what it likes, and "I could not send it" behind it is no part of it. */
-const isLeft = (text: string): boolean => { const all = text.split('\n').filter((line) => line.trim()); return [all[0] ?? '', ...all.slice(-2)].some((line) => LEFT.test(line) || WAITS.test(line)) }
+/** Whether what stands first or at the end of a long text is the agent's word that it is not through: "we cannot" is the letter's, and "I could not send it" behind it is no part of it. */
+const isLeft = (text: string): boolean => { const all = text.split('\n').filter((line) => line.trim()); return [all[0] ?? '', ...all.slice(-2)].some((line) => /(?<![\p{L}\p{N}])(?:I|em|tôi)(?![\p{L}\p{N}])/u.test(line) && (LEFT.test(line) || WAITS.test(line))) }
 
 /** What the model wrote, or why that is not said. [words]: the agent's own since the order. */
 export function readReport(written: string, { order, words, after = '', all: every = `${words}\n${after}`, only, tongue }: { order: string; words: string; /** What it wrote behind them as its own app sent it on. */ after?: string; /** With what it wrote before them. */ all?: string; /** Why nothing but words that they asked for may be told of it. */ only?: string; tongue: Tongue }): News | { not: 'not done' | 'nothing' | 'unreadable'; why: string } | { not: 'unsayable'; why: string; is: News['how'] } {
@@ -196,7 +196,7 @@ export function readReport(written: string, { order, words, after = '', all: eve
 export function ownReport({ order, words, tongue }: { order: string; words: string; tongue: Tongue }): News | undefined {
   if (HEARD.test(words.trim()) && words.length <= HEARD_LETTERS) return undefined
   const all = words.split(/\n+/).filter((line) => !/^\s*(?:#|\||```|[-*•]\s|\*\*[^*]+\*\*:?\s*$)/.test(line)).flatMap((line) => sentences(sayable(withoutHoles(line.replace(/ ?\([^()]*\)/g, '')), WORDS_LETTERS)))
-  const first = all.find((one) => one.length <= OWN_LETTERS && content(one).length > 1 && shares(one, order) && !wrongTongue(one, tongue) && !unsaid(one, order) && !one.endsWith('…'))
+  const first = all.find((one) => one.length <= OWN_LETTERS && content(one).length > 1 && shares(one, order) && !wrongTongue(one, tongue) && !unsaid(one, order) && !/[…,:]$/u.test(one))
   return first === undefined ? undefined : { how: 'says', what: first.replace(/[.!\s]+$/, '') }
 }
 

@@ -42,6 +42,9 @@ const ENDINGS: Ending[] = [
   { who: 'Porch', heard: 'tell Porch to find three names for the boat', given: 'Find three names for the boat.', wrote: '1. Early Heron\n2. Low Tide\n\nI have no good third one yet.', says: [/partly/i, /early heron/i, /low tide/i] },
   { who: 'Fern', heard: 'ask Fern for two lines for the gate', given: 'Two lines for the gate.', wrote: '**Mind the step, love the view.**\n\nThe second one is not good enough yet.', says: [/partly/i, /mind the step, love the view/i] },
   { who: 'Porch', heard: 'tell Porch to find two names for the boat', given: 'Find two names for the boat.', wrote: '1. **Early Heron**\n2. **Low Tide**', says: [/done/i, /early heron/i, /low tide/i], not: /partly/i },
+  // One of several that it leaves to them is not the name yet.
+  { who: 'Porch', heard: 'tell Porch to name the rowing boat', given: 'Name the rowing boat.', wrote: 'Early Heron and Low Tide both fit. Which one do you want?' },
+  { who: 'Porch', heard: 'tell Porch to name the rowing boat', given: 'Name the rowing boat.', wrote: 'Option 1: **Early Heron**\nOption 2: **Low Tide**\n\nPick one and I paint it on.' },
   { who: 'Brush', heard: 'tell Brush to quiz me on rivers', given: 'Quiz me on rivers.', wrote: 'First one: which river runs through Vienna?', says: [/which river runs through vienna\?/i] },
   { who: 'Ember', heard: 'tell Ember to write a joke about a ladder', given: 'Write a joke about a ladder.', wrote: 'Why did the ladder quit? It was tired of being walked on.', says: [/why did the ladder quit\? it was tired of being walked on/i] },
   { who: 'Ember', heard: 'tell Ember to write a joke about a kettle', given: 'Write a joke about a kettle.', wrote: 'Why was the kettle so calm? It had already let off steam.', then: 'Nothing there is waiting on you.', says: [/why was the kettle so calm\? it had already let off steam/i], not: /waiting/i },
