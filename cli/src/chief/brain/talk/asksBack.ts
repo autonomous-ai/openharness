@@ -68,6 +68,8 @@ export interface AsksBack {
   asBefore(turn: Answering, d: Decision, words: string): (() => Promise<void>) | undefined
   /** [d] read back whole, with [words] of theirs as it is to be: "Yes, but only the ones from June". */
   asLimited(turn: Answering, d: Decision, words: string): Promise<void>
+  /** With a bare yes the model would have the agent of what waits told [mark], and that has not all that they had said of it: then it is read back whole. "Can you keep the last one?" was gone from it (2027-01-01). */
+  lostIn(turn: Answering, mark: { to: string; words: string }): (() => Promise<void>) | undefined
   /** What it is read back as, and what a yes to that is to. */
   secondOf(turn: Answering, second: Second): { text: string; stands: Stands }
   askUnheard(turn: Answering, d: Decision, to?: string): Promise<boolean>
@@ -94,6 +96,8 @@ const KNOWS_NOT = /(?:^| )(?:nobody|no one|none|nothing|not|never|isn t|hasn t|h
 const LEANS = /^(?:if|when|once|unless|since|as|because|before|until|nếu|khi|hễ|vì|trước|trong|để)(?= |$)/u
 
 /** So many letters of an act are enough to know it by. */
+/** What stands around the thing in a limit: that it is not in other words says nothing of what is left out. */
+const FRAMED = /^(?:yes|no|but|only|just|the|a|an|and|of|from|in|on|for|to|ones?|it|them|please|có|ừ|nhưng|chỉ|và|của|mấy|các)$/u
 const MOST_ACT = 90
 
 /** They speak of what was just said. */
@@ -415,6 +419,15 @@ export function openAsksBack(talk: Talking): AsksBack {
     const { text, stands } = secondOf(turn, { key: keyOf([d.agent], words, d.id), agents: [d.agent], words, decision: d.id })
     return talk.finish(turn, text, { ...stands, heardBySession: true })
   }
+  const lostIn: AsksBack['lostIn'] = (turn, mark) => {
+    if (!isYes(turn.heard) || !isYesOrNo(turn.heard) || turn.sent.length > 0) return undefined
+    const d = talk.decisions.open().find((one) => !isIdea(one) && plain(talk.nameOf(one.agent)) === plain(mark.to) && shares(mark.words, matterOf_(one))), now = d && madeOf(d), its = new Set(plain(mark.words).split(' '))
+    if (!d || now === undefined || plain(now).split(' ').every((word) => FRAMED.test(word) || its.has(word))) return undefined
+    return () => {
+      turn.code.push('what the model would have it told leaves out how they want it: it is read back with that')
+      return asLimited(turn, d, now)
+    }
+  }
   const asBefore: AsksBack['asBefore'] = (turn, d, words) => {
     const held = heldOf(d)
     if (leftOut(d, held, words)) return () => {
@@ -556,5 +569,5 @@ export function openAsksBack(talk: Talking): AsksBack {
 
   const isTwice = ({ stands: { offer: now }, refused: offer = now }: Answering, agent: string, words: string): boolean => offer?.agent === agent && (plain(offer.words) === plain(words) || !(isOrder(words) || ordersIt(words, [talk.nameOf(agent)]) || ordersIt(words, [])))
 
-  return { isTwice, askOwn, askUnread, putIn, isItsQuestion, offerOf, unseen, sayBack, backOf, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, heldOf, asBefore, asLimited, secondOf, askNeeded, askWhether, inOwnWords, notSent }
+  return { isTwice, askOwn, askUnread, putIn, isItsQuestion, offerOf, unseen, sayBack, backOf, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, heldOf, asBefore, asLimited, lostIn, secondOf, askNeeded, askWhether, inOwnWords, notSent }
 }

@@ -7,7 +7,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
-import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 
 let devices: FakeDevices, reader: FakeReader, decisions: Decisions, talk: Talk, says: string[], asks: number, isOrder: boolean | undefined, borne: (one: string) => boolean, found: boolean, odds: number, put: string, made: string[]
 const begin = async (): Promise<void> => {
@@ -16,7 +16,7 @@ const begin = async (): Promise<void> => {
   for (const name of ['Lamp', 'Otter', 'Ribbon']) reader.add(name)
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   const delivery = openDelivery({ reader, decisions, devices, fits: async () => 'so', settles: async () => 'send' })
-  const session = { ask: async (text: string) => { asks++; put = text; const turn = talk.turn(); if (asksIt && turn) { const { words, to } = asksIt; asksIt = undefined; await delivery.ask(turn, { agents: [to], words, isWanted: true }) } if (found) Object.assign(talk.turn()!, { looks: ['read_agent'], hasFound: true }); return { text: `<say>${says.length > 1 ? says.shift()! : says[0]!}</say>`, tokens: 1 } }, close: async () => {} }
+  const session = { ask: async (text: string) => { asks++; put = text; const turn = talk.turn(); if (asksIt && turn) { const { words, to } = asksIt; asksIt = undefined; await delivery.ask(turn, { agents: [to], words, isWanted: true }) } if (found) Object.assign(talk.turn()!, { looks: ['read_agent'], hasFound: true }); return { text: written(`${says.length > 1 ? says.shift()! : says[0]!}`, text), tokens: 1 } }, close: async () => {} }
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {},
     reads: async ({ d }) => (reading === undefined ? undefined : { options: d.options.map(() => 0.01), ways: { own: 0.01, later: 0.01, over: 0.01, else: 0.95 } }), orders: async () => isOrder, whom: async () => odds, claims: async ({ sentences }) => [...sentences], wroteSo: async ({ sentence, who, wrote }) => { read = { who, wrote }; return !made.includes(sentence) }, bears: async ({ sentences }) => sentences.filter(borne),
@@ -750,6 +750,36 @@ describe('a yes or a no alone behind something small they had asked is never met
       const heard = [await then('Yes.')]
       if (heard[0] !== 'What should I ask Otter?') await then('Yes.')
       expect(wentNow().filter((one) => !/newest|wedding|half|dog|Dana|first two|Lamp wrote/i.test(one))).toEqual([])
+    })
+    it('what the model would have its agent told has all that they said of it, or that is read back', async () => {
+      await asked(DRAFTS)
+      await then('Yes, but only the ones from May.')
+      says = ['Keep the last draft, or keep the last of the forty?']
+      await then('Can you keep the last one?')
+      says = ['<offer to="Otter">Delete the 40 old drafts, but only the ones from May.</offer>']
+      reading = 'else'
+      expect([await then('Yes.'), wentNow()]).toEqual([expect.stringMatching(/from May.*keep the last one\?$/), []])
+      await then('Yes.')
+      expect(wentNow()).toEqual([expect.stringMatching(/from May.*keep the last one/)])
+    })
+    it('and an offer of the model\'s that has it all stays its own', async () => {
+      await asked(DRAFTS)
+      says = ['The ones from May are the oldest. All of them?']
+      await then('Maybe only the ones from May.')
+      says = ['<offer to="Otter">Delete the ones from May, and no others.</offer>']
+      expect(await then('Yes.')).toMatch(/^Should I tell Otter to delete the ones from May, and no others\?$|from May\?$/)
+      expect(wentNow()).toEqual([])
+    })
+    it.each([['Not the pictures.', /not the pictures\?$/], ['No pictures.', /no pictures\?$/], ['Without the pictures.', /without the pictures\?$/]])('"%s" stands beside what was read back, though no word of the question has it', async (words, back) => {
+      await asked({ question: 'Publish the new post?', spoken: 'The new post is ready. Publish it?', options: ['Publish the post.', 'Leave the post as a draft.'], topic: 'New post' })
+      await then('Yes, but only for members.')
+      says = ['So publish the post, but leave the pictures out?']
+      let heard = await then(words)
+      if (!back.test(heard)) heard = await then('Yes.')
+      expect([heard, wentNow()]).toEqual([expect.stringMatching(back), []])
+      expect(heard).toMatch(/only for members/)
+      await then('Yes.')
+      expect(wentNow()).toEqual([expect.stringMatching(/members.*pictures/)])
     })
     it('what was asked of its agent as well is a limit all the same: the whole does not go', async () => {
       await asked(DRAFTS)
