@@ -21,6 +21,10 @@ await writeE2ee(A, { 'identity.json': ids(a), 'machinePeers.json': [b, c].map((m
 const trust = [{ identityPub: b64e(a.identity.pub), label: a.name, pairedAt: now, role: 'web', machineId: a.machineId, kind: 'machine' }]
 await writeE2ee(B, { 'identity.json': ids(b), 'paired.json': trust }); await writeE2ee(C, { 'identity.json': ids(c), 'paired.json': trust })
 copyFileSync(join(CLI_ROOT, '../.github/try/windows-answers.json'), join(C.env.HOME!, 'windows-answers.json'))
+// A made-up API on this Mac with a long list of models; its key is the words "made up".
+httpServer((q, r) => r.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: Array.from({ length: 600 }, (_, i) => ({ id: `maker-${i % 20}/model-${String(i).padStart(3, '0')}`, context_length: 200000 })) }))).listen(19565, '127.0.0.1')
+const apis = join(A.dataDir, 'api-connections'); mkdirSync(apis, { recursive: true, mode: 0o700 })
+writeFileSync(join(apis, 'connections.json'), JSON.stringify({ version: 1, connections: [{ id: 'longlist', provider: 'custom', name: 'Longlist', baseUrl: 'http://127.0.0.1:19565/v1', keyEnv: 'LONGLIST_API_KEY', authHeader: 'Authorization', authPrefix: 'Bearer', apiKey: 'made-up' }] }), { mode: 0o600 })
 await Promise.all([A.start(), B.start(), C.start()])
 // What the app looks for in the home: a Node, a CLI that answers its version, and the address of the stand-in backend.
 const home = A.env.HOME!; for (const d of ['.harness/runtime', '.harness/cli', '.harness/desktop-app-v2', 'projects/demo']) mkdirSync(join(home, d), { recursive: true, mode: 0o700 })

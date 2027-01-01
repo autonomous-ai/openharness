@@ -1,4 +1,4 @@
-name: An update and the branch list, from the built app
+name: An update, its tabs, lists and last log lines, from the built app
 # A try of one branch; it never goes to main.
 on:
   push:

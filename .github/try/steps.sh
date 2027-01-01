@@ -1,44 +1,58 @@
-# The clicks and keys. A signed-in start of the version before, the update, and the branch list of folders on this Mac.
+# The clicks and keys. Signed in on the version before: two agents and an empty tab; then the update, and the same again.
 no() { ! has "$1"; say $? "$2"; }
 signed() { see "$1"; no "Continue with" "$1: no sign-in asked"; want Machines "$1: the computers are there"; no "Setting up" "$1: nothing set up again"; }
+snap() { screencapture -x -R 0,0,1024,768 "$work/now.png"; "$L" words "$work/now.png" 2>/dev/null >"$work/words"; }
+# The words in the bar of tabs, from left to right.
+tabs() { snap; awk '$2>34 && $2<60 && $1>90 && $1<930' "$work/words" | sort -n | cut -d' ' -f3- | tr '\n' '|'; }
+plus() { snap; "$L" click "$(awk '$2>34 && $2<60 && $1>90 && $1<930' "$work/words" | sort -n | tail -1 | awk '{print $1+144}')" 44; sleep 2; }
 pill() {
-  screencapture -x -R 0,0,1024,768 "$work/now.png"; "$L" words "$work/now.png" 2>/dev/null >"$work/words"
-  local y; y="$(grep -F 'Claude Code' "$work/words" | head -1 | cut -d' ' -f2)"; [ -n "$y" ] || { echo "note  no form"; return 1; }
+  snap; local y; y="$(grep -F 'Claude Code' "$work/words" | head -1 | cut -d' ' -f2)"; [ -n "$y" ] || { echo "note  no form"; return 1; }
   read -r x y _ <<<"$(awk -v y="$y" '$2>y-12 && $2<y+12' "$work/words" | sort -n | sed -n "$1p")"; "$L" click "$x" "$y"; sleep 1.5
 }
-# The round arrow has no words: it stands at the right end of the search row, the list being 240 wide.
-arrow() {
-  screencapture -x -R 0,0,1024,768 "$work/now.png"; local left y rest
-  read -r left y rest <<<"$("$L" words "$work/now.png" left 2>/dev/null | grep -F 'Search branches' | head -1)"; [ -n "$left" ] || { echo "note  no search row"; return 1; }
-  case "$rest" in Search*) left=$((left - 42));; *) left=$((left - 16));; esac
-  echo "note  the arrow at $((left + 240 - 30)) $y"; "$L" click $((left + 240 - 30)) "$y"; sleep "${1:-3}"
+now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
+# A click, then the screen again and again: when do these words stand on it?
+quick() { # name, words, x, y
+  local i t0 t; rm -f "$work"/q-*.png; t0="$(now)"; "$L" click "$3" "$4"
+  for i in $(seq 10 24); do screencapture -x -R 0,0,1024,768 "$work/q-$i.png"; t="$(now)"; echo "$t" >"$work/q-$i.t"; done
+  for i in $(seq 10 24); do
+    if "$L" words "$work/q-$i.png" 2>/dev/null | grep -qi -- "$2"; then
+      echo "time  $1: \"$2\" on the screen within $(perl -e 'printf "%d", 1000*($ARGV[0]-$ARGV[1])' "$(cat "$work/q-$i.t")" "$t0") ms, picture $((i - 9)) of 15"; return 0; fi
+  done; say 1 "$1: \"$2\" did not come in $(perl -e 'printf "%.1f", $ARGV[0]-$ARGV[1]' "$t" "$t0") s"; return 1
 }
-g() { git -c user.name=A -c user.email=a@example.invalid -c init.defaultBranch=trunk "$@"; }
-push() { g -C "$work/seed" push -q origin "trunk:refs/heads/$1"; say $? "another computer pushes $1"; }
+at() { snap; grep -i -- "$1" "$work/words" | head -1 | cut -d' ' -f1,2; }
+lists() { # version, name of the agent, a word of its model in the pane's head
+  local xy; xy="$(at "$3")"; [ -n "$xy" ] || { say 1 "$1, $2: no model in the pane's head"; see "$1-$2-nohead"; return; }
+  quick "$1, $2, its model list" Longlist $xy; sleep 1; see "$1-$2-list"
+  want Longlist "$1, $2: the API with 600 models is in the list"; want "600" "$1, $2: with its number of models"
+  xy="$(at Longlist)"; [ -n "$xy" ] && { quick "$1, $2, the 600 opened" "model-0" $xy; sleep .5; see "$1-$2-open"; }
+  local m; for m in model-000 model-300 model-599; do "$L" key 0 cmd; "$L" type "$m"; sleep 1.2; snap; grep -v "^[0-9]* [0-9]* *$m\$" "$work/words" | grep -q -- "$m"; say $? "$1, $2: $m is found"; done
+  see "$1-$2-found"; "$L" key 53; sleep .8; "$L" key 53; sleep .8; "$L" key 53; sleep .8
+}
 app_home="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["HOME"])' "$work/app-env.json")"
-g init -q "$work/seed"; echo '# Garden' >"$work/seed/README.md"; g -C "$work/seed" add .; g -C "$work/seed" commit -q -m first
-branches() { # name of the folder, the folder
-  local name="$1" folder="$2" remote="$work/$1.git"
-  echo "=== $name: $folder"
-  git init -q --bare -b trunk "$remote"; git -C "$work/seed" remote remove origin 2>/dev/null; git -C "$work/seed" remote add origin "$remote"
-  g -C "$work/seed" push -q origin trunk "trunk:refs/heads/oldone"; git clone -q "$remote" "$folder"; say $? "a clone of a repository with trunk and oldone"
-  g -C "$work/seed" push -q origin :oldone; push early
-  pill 3; tap "Open Folder"; sleep 2; "$L" key 5 cmdshift; sleep 1.5; "$L" type "$folder"; sleep 1; see "$name-dialog"; "$L" key 36; sleep 2; "$L" key 36; sleep 3
-  see "$name-chosen"; want "$name" "the folder is on the form"; want "From" "with its branch"
-  tap From; sleep 3; see "$name-list"; want early "the opened list has the branch pushed since the clone"; no oldone "and not the one deleted there"
-  push later; sleep 1; see "$name-before"; no later "a branch pushed just now is not there yet"
-  arrow; see "$name-arrow"; want later "the arrow clicked: it is there"; no "refresh remote" "no fault told"
-  push last; "$L" key 15 cmd; sleep 3; see "$name-key"; want last "Command-R: the next one is there too"
-  mv "$remote" "$remote.away"; arrow; see "$name-away"; want "refresh remote" "the remote gone: said so"; want trunk "and the saved branches stay"
-  mv "$remote.away" "$remote"; arrow; see "$name-back"; want later "the remote back: the list is whole again"; no "refresh remote" "and nothing told any more"
-  "$L" key 53; sleep 1; "$L" key 53; sleep 1
+runs() { pgrep -f '^/Applications/Tim.app/Contents/MacOS/' >/dev/null; }
+# Ended right after a click that the log tells of: is that in it, whole?
+end_by() { # version, quit|close
+  local log lines t0 t xy; log="$(ls -t "$app_home"/.harness/logs/app-*.log | head -1)"; xy="$(at '^.*Models')"; lines="$(wc -l <"$log")"
+  t0="$(now)"; "$L" click $xy; sleep .25; lines2="$(wc -l <"$log")"
+  if [ "$2" = quit ]; then "$L" key 12 cmd; else "$L" click 19 44; fi; t="$(now)"
+  for _ in $(seq 100); do runs || break; sleep .1; done; ! runs; say $? "$1, $2: it ends, $(perl -e 'printf "%.1f", $ARGV[0]-$ARGV[1]' "$(now)" "$t") s after"
+  echo "log   $1, $2: $lines lines before the click, $lines2 as it was told to end, $(wc -l <"$log") after; click at $(date -r "${t0%.*}" +%T)"; tail -3 "$log" | cut -c1-170
+  [ "$(wc -l <"$log")" -gt "$lines2" ]; say $? "$1, $2: lines were written at the end"; [ "$(tail -c1 "$log" | xxd -p)" = 0a ]; say $? "$1, $2: the last line is whole"
+  last="$(tail -1 "$log" | sed -nE 's/^\[[0-9-]+ ([0-9:]+)\].*/\1/p')"; [[ ! "$last" < "$(date -r "${t0%.*}" +%T)" ]]; say $? "$1, $2: the last line is from the click or after it ($last)"
+  kept="$(wc -c <"$log")"
 }
-echo "=== the version before, signed in"; begin; signed "start-$before"; quit
-echo "=== updated"; install "$address" "$version"; begin; signed "start-$version"
-mkdir -p "$app_home/projects"; branches garden "$app_home/projects/garden"
-mkdir -p /Users/Shared/outside; branches meadow /Users/Shared/outside/meadow
-echo "=== an agent from a branch only the remote has"
-tap From; sleep 2; "$L" type later; sleep 1.5; see pick; "$L" key 36; sleep 1.5; see picked; want later "the branch is chosen"
-tap "What would you like to work on?"; "$L" type "hello there"; sleep 1; tap "New Harness"; sleep 10; see agent
-where="$(curl -s '127.0.0.1:19564/panes?m=a')"; echo "panes on this Mac: $where"; grep -q "meadow" <<<"$where"; say $? "the agent runs in that repository's worktree"
-echo "=== later starts"; for i in 2 3; do quit; begin; signed "start-$i"; done
+again() { begin; signed "$1"; t="$(tabs)"; [ "$t" = "$tabs" ]; say $? "$1: the tabs are as they were ($t)"; }
+echo "=== the version before, signed in"; begin; signed "start-$before"
+tap "What would you like to work on?"; "$L" type "hello there"; sleep 1; tap "New Harness"; sleep 10; see "$before-claude"; want "hello there" "a Claude Code agent works"
+plus; pill 1; tap Codex; sleep 1; tap "What would you like to work on?"; "$L" type "good day"; sleep 1; tap "New Harness"; sleep 10; see "$before-codex"; want "good day" "a Codex agent works"
+lists "$before" Codex gpt; "$L" key 18 cmd; sleep 1.5; lists "$before" Claude Opus
+plus; see "$before-three"; tabs="$(tabs)"; echo "note  the tabs: $tabs"
+end_by "$before" quit
+echo "=== updated"; install "$address" "$version"; again "start-$version"
+"$L" key 18 cmd; sleep 2; see "$version-claude"; want "hello there" "the Claude Code agent is there"; lists "$version" Claude Opus
+"$L" key 19 cmd; sleep 2; see "$version-codex"; want "good day" "the Codex agent is there"; lists "$version" Codex gpt
+echo "=== new agents on $version"; plus; tap "What would you like to work on?"; "$L" type "a new one"; sleep 1; tap "New Harness"; sleep 10; see "$version-new-claude"; want "a new one" "a new Claude Code agent works"
+plus; pill 1; tap Codex; sleep 1; tap "What would you like to work on?"; "$L" type "one more"; sleep 1; tap "New Harness"; sleep 10; see "$version-new-codex"; want "one more" "a new Codex agent works"
+tabs="$(tabs)"; echo "note  the tabs: $tabs"
+for how in close quit close quit; do end_by "$version" "$how"; again "after-$how"; done
+echo "log   lines of its own faults:"; grep -hE ' (WARN|ERROR) ' "$app_home"/.harness/logs/app-*.log | cut -d' ' -f3- | cut -c1-150 | sort | uniq -c | sort -rn | head -12
