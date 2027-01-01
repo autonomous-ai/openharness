@@ -1067,6 +1067,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const said = turn.whole ?? turn.heard, around = asSaid(turn).length - turn.heard.length, why = [...code ?? [], ...(around > 0 ? [`${around} letters around it only lead up to it, or end it: the rules read it without them, and the model all of it`] : [])]
     turn.step = heardStep({ title: `They said: ${said}`, in: said, ...(from && { from: [from] }), ...(turn.asked && { decision: turn.asked.id }), ...(why.length && { code: why }) }, ms)
     newest = { turn, before, table }
+    turn.saidAt = talk.now()
   }
   /** Whom a yes to what is before them would go to. */
   const whomTo = (last: Before, asked: Decision | undefined): string[] => last.near ? last.near.agents : last.second?.agents ?? last.crowd?.agents ?? (last.again?.length ? [...new Set(last.again.map(({ agent }) => agent))] : undefined)
@@ -2167,7 +2168,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           if (line.said.ok && newest) newest.isHeard = true
           if (line.said.ok) endedAt = talk.saidAt = talk.now()
         }
-        if ('speaks' in line) talk.soundAt = talk.now()
+        if ('speaks' in line) {
+          talk.soundAt = talk.now()
+          const its = newest?.turn, clip = talk.voice.under()
+          // What they wait for behind the shut microphone: in numbers alone.
+          if (its?.saidAt !== undefined && clip?.id === line.speaks.id && clip.answers === its.id) talk.log(`talk: first sound ${talk.soundAt - its.saidAt} ms after their words · sentence=${its.firstAt === undefined ? '-' : its.firstAt - its.saidAt} check=${its.checkMs ?? '-'} voice=${line.speaks.voice} ahead=${clip.isAhead ? 'yes' : 'no'}`)
+        }
         const over = talk.voice.line(line)
         if (over) talk.saidLast = { at: talk.now(), ...(over.clip.isNews && { isNews: true }), isCut: over.heard !== Infinity }
         if (over?.heard === Infinity) { talk.heardWhole(over.clip.text); talk.saidWhole(talk.feelings.words(over.clip.text)) }

@@ -134,6 +134,10 @@ export interface Answering extends Turn {
   isOnQuiet?: true
   /** The end of their words: its clock runs from there. */
   from: number
+  /** For the log alone: when its words were known to be theirs, when its first sentence stood there whole, and how long the first check of one took. */
+  saidAt?: number
+  firstAt?: number
+  checkMs?: number
   /** Stops the model alone. */
   over: AbortController
   /** It is over, and what it sent has come to its end: only then is that remembered with it. */

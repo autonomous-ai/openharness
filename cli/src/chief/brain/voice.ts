@@ -22,6 +22,10 @@ export interface Clip {
   hasSound?: true
   /** It tells something that nobody had asked for just then. */
   readonly isNews?: true
+  /** The voice note it answers. */
+  readonly answers?: string
+  /** Its first words had their voice made before they were to be said. */
+  isAhead?: true
   /** Resolves once it was heard to its end, or is over. */
   readonly ended: Promise<void>
 }
@@ -87,7 +91,7 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
         const step = trace({ kind: 'said', title: `Said: ${felt.text}`, in: felt.text, from, ...(decision && { decision }), ...(lines.length && { code: lines }) })
         let end = (): void => {}
         const ended = new Promise<void>((done) => { end = done })
-        one = { clip: { id: number, step, text: words, isOver: false, isWhole: false, ...(isNews && { isNews }), ended }, at: Date.now(), code: lines, answers, taken: Promise.resolve(true), end, felt: felt.text }
+        one = { clip: { id: number, step, text: words, isOver: false, isWhole: false, ...(isNews && { isNews }), ...(answers !== undefined && { answers }), ended }, at: Date.now(), code: lines, answers, taken: Promise.resolve(true), end, felt: felt.text }
         going.set(number, one)
       } else {
         one.clip.text = [one.clip.text, words].filter(Boolean).join(' ')
@@ -100,7 +104,10 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
       const { clip } = one, its = one
       const give = async (): Promise<boolean> => {
         // They are two requests: a clip that came first would have its voice made twice.
-        if (ahead?.text && `${felt.text} `.startsWith(`${ahead.text} `)) await ahead.isAsked
+        if (ahead?.text && `${felt.text} `.startsWith(`${ahead.text} `)) {
+          if (!on) clip.isAhead = true
+          await ahead.isAsked
+        }
         if (clip.isOver) return false
         const took = await devices.say({ id: clip.id, text: felt.text, ...(its.answers !== undefined && { answers: its.answers }), ...(decision && { about: decision }), ...(ends && { ends }), ...(more && { more }), ...(quiet !== undefined && { quiet }), ...(isNews && { news: true }) })
         if (took) return true

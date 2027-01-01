@@ -208,7 +208,9 @@ describe('what it says went, and did not', () => {
     await delivery.tell(talk.turn(), { agents: [who], message, words: talk.turn()!.heard })
     return '<say></say>'
   }
+  let logs: string[]
   beforeEach(async () => {
+    logs = []
     const book = new Book(folder()), reader = new FakeReader()
     devices = new FakeDevices()
     for (const name of ['Kho hàng', 'Kite', 'Site']) reader.add(name)
@@ -219,7 +221,7 @@ describe('what it says went, and did not', () => {
     reads = async (one) => (await goes({ said: '', sentences: [one] })).length > 0
     const session: Session = { ask: async (text, options) => { asked.push(text); return { text: await mind[Math.min(asked.length, mind.length) - 1]!({ onText: (soFar) => options?.onText?.(soFar, false) }), tokens: 1 } }, close: async () => {} }
     talk = openTalk({
-      book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, whom: async () => 4,
+      book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: (line) => { logs.push(line) }, whom: async () => 4,
       claims: async ({ sentences }) => { const open = await Promise.all(sentences.map(reads)); return sentences.filter((_, i) => open[i]) },
     })
     talk.line({ touch: 'talk' })
@@ -364,6 +366,18 @@ describe('what it says went, and did not', () => {
     talk.line({ perhaps: { id: 'p', text: 'How is the gate?' } })
     await devices.until(() => devices.made.length > 0)
     expect([devices.made, devices.pieces]).toEqual([[made], []])
+  })
+  it('the log tells what the first sound waited for, in numbers and no word of theirs', async () => {
+    const first = (): string[] => logs.filter((one) => one.includes('first sound')), speaks = (): void => { talk.line({ speaks: { id: devices.clips.at(-1)!.id, voice: 7, began: 9 } }) }
+    mind = [async ({ onText }) => { onText('<say>Site wrote at ten that the gate is dry. It'); return '<say>Site wrote at ten that the gate is dry. It paints now.</say>' }]
+    reads = async () => { await new Promise((done) => setTimeout(done, 20)); return true }
+    await say('Is the gate dry?')
+    speaks()
+    expect(first()).toEqual([expect.stringMatching(/^talk: first sound \d+ ms after their words · sentence=\d+ check=\d{2,} voice=7 ahead=yes$/)])
+    // What code says itself waited for no sentence and no check.
+    await say('What can you do?')
+    speaks()
+    expect(first().slice(1)).toEqual([expect.stringMatching(/^talk: first sound \d+ ms after their words · sentence=- check=- voice=7 ahead=no$/)])
   })
   it('with no word at all they still get an answer', async () => {
     reads = async () => false

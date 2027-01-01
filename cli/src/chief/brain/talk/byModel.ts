@@ -611,7 +611,7 @@ export function openByModel(talk: Talking): ByModel {
       if (isPlainAsk && !maybe && said === heard && !mayClaim(one)) return IS_SO
       const had = reads.get(key)
       if (had) return had
-      const its: Read = { word: talk.claims({ said, sentences: [one] }, signal).then((open) => its.isSo = open.length > 0) }
+      const from = talk.now(), its: Read = { word: talk.claims({ said, sentences: [one] }, signal).then((open) => { turn.checkMs ??= talk.now() - from; return its.isSo = open.length > 0 }) }
       reads.set(key, its)
       return its
     }
@@ -636,6 +636,7 @@ export function openByModel(talk: Talking): ByModel {
       if (hearsYes) turn.front = yesInFront(wholeSoFar(soFar).map((one) => talk.feelings.words(one)).join(' '))
       const first = wholeSoFar(soFar).map((one) => withoutAnswer(talk.feelings.words(one))).find((one) => /\p{L}/u.test(one) && !isAnswerAlone(one) && !asksForHands(one) && !isBareNoted(one) && !promisesReminder(one, ofReminding) && !promisedAsk(one, names_()) && !asksOnlyWhom(one, names_()) && readOf(one).isSo !== false)
       if (!first || !mayBegin(first)) return
+      turn.firstAt ??= talk.now()
       const its = readOf(first)
       // Its voice takes about as long as the word on it: one after the other, an answer began half a second later (measured with the real model, 2026-12-31).
       if (made !== first && turn.likely === undefined && !(its.isSo && isTheirs)) {
