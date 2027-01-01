@@ -4,7 +4,7 @@ import { isIdea } from '../check.js'
 import { afterYes, asksAgain, asksElse, asksMore, isNo, isYes, letsItBe, plain, shares } from '../heard.js'
 import { mentioned } from '../names.js'
 import { asksWhatSaid, asksWhichOnes, BUSY_MS, busyUntil, isBusy, opensIt, setsTime, wantsIt, whenIn, whoseSaid } from '../opening.js'
-import { laterSaid, moreWaits, offSaid, pick, restSaid, topicIn, whatWaits, whichTopicSaid } from '../picking.js'
+import { laterSaid, offSaid, pick, restSaid, topicIn, whatWaits, whichTopicSaid } from '../picking.js'
 import { ownReport } from '../report.js'
 import { placeChosen, READS, wantsOffered, wantsRead } from '../readOut.js'
 import { answersSaid, hasAnswerSaid, isUntold, MOST_LETTERS, nothingSaid, SAID } from '../speech.js'
@@ -25,7 +25,8 @@ export interface ByList {
 /** So long an answer of theirs is what they ask of, where its agent asks nothing new. */
 const ANSWERED_MS = 60 * 60_000
 /** "Yes, both.", "all of them", "cả hai đi", to "Two things need your attention." */
-const WANTS_ALL = /(?:^| )(?:both|all of (?:them|those|it)|all (?:two|three|four|five)|(?<!(?:that|this|it) (?:s|is) )all$|everything|every one|each(?: one)?|the (?:two|three|four|five)(?= of |$)|one (?:after|by) (?:the other|another|one)|cả (?:hai|ba|bốn|năm)|tất cả|(?:đọc|nói|kể|nghe|làm) hết|từng (?:cái|việc)|lần lượt)(?= |$)/u
+const ALL_OF = '(?:both(?: of (?:them|those))?|all(?: of (?:them|those)| (?:two|three|four|five))?(?: of them)?|them (?:all|both)|every one|each(?: one)?(?: of them)?|one (?:after|by) (?:the other|another|one)|cả (?:hai|ba|bốn|năm)(?: (?:cái|việc|câu))?|tất cả|(?:đọc )?hết|lần lượt|từng (?:cái|việc|câu)(?: một)?)'
+const WANTS_ALL = new RegExp(`^(?:(?:yes|yeah|yep|sure|ok|okay|please|well|chief|let s|i want|i d like|go through|go|do|hear|have|take|read|tell|give|me|ừ|vâng|dạ|có|được|rồi|anh|chị|em|cho|muốn|nghe|đọc|nói|làm) )*${ALL_OF}(?:(?: and| then)? (?:${ALL_OF}|please|now|chief|then|đi|luôn|nhé|nha|em))*$`, 'u')
 const OF_WHAT_WAS_SAID = /^(?:(?:and|so|ok|okay|but|what about|how about|còn|thế còn|vậy còn) )*(?:(?:the|that) other(?: one)?|(?:that|this) one|(?:cái|con|đứa) (?:kia|đó|còn lại))(?: (?:then|thì sao|sao|thế nào))?$/u
 /** Behind an answer to something of theirs "And the other one?" is of that: they name nothing, and it picks nothing that waits. */
 export const isOfAnswer = ({ heard, asked, before, stands: { opens, picks, rest, tells } }: Answering, queue: string[]): boolean =>
@@ -67,12 +68,12 @@ export function openByList(talk: Talking): ByList {
       if (asksWhatSaid(heard) ? isTold || (!named.length && !opens) : asksMore(heard) && !opens && talk.finished.some((one) => !one.isTold)) return did('they want to hear what was answered', () => talk.finish(turn, tellAnswers(isTold ? new Set(named) : undefined, !asksWhatSaid(heard)), { ...left, did: true }))
     }
     /** What Chief had come for, and they said yes: all of it where they say so, else what the agent asks that it named. */
-    const cameWith = (ids: string[]): string[] => (WANTS_ALL.test(plain(heard)) ? ids : talk.ofOne(ids))
+    const isForAll = (opens?.length ?? 0) > 1 && WANTS_ALL.test(plain(heard)), cameWith = (ids: string[]): string[] => (isForAll ? ids : talk.ofOne(ids))
     /** The first of these now, and the others after it by themselves. */
     const go = (ids: string[], line: string, isRead = false): Promise<true> => did(line, async () => {
       // What they bring up themselves comes before what they had picked. A pick from the list is all they want of it.
       talk.queue = [...ids.slice(1), ...(picks ? [] : talk.queue.filter((id) => !ids.includes(id)))]
-      talk.some = (opens || turn.stands.tells) && ids.length > 1 && ids.length < all.length ? ids.length : undefined
+      talk.some = (isForAll || (turn.stands.tells && !opens)) && ids.length > 1 && ids.length < all.length ? ids.length : undefined
       turn.spoken = true
       // "Shop, take the first one." is the first of what Shop asks, and not of the list.
       const [first] = talk.openOf(ids), isOfTheirs = first !== undefined && placeChosen(heard, first.options.length) !== undefined && mentioned(talk.reader.agents(), heard).some(({ agent }) => agent.id === first.agent)
@@ -110,7 +111,7 @@ export function openByList(talk: Talking): ByList {
     // "What else is waiting?" leaves out what they know of already, and is answered further down.
     if (!got || ('all' in got && asksElse(heard)) || (hush && (busyUntil(heard, talk.now()) ?? 0) - talk.now() <= BUSY_MS)) {
       // Whom or what they name with it, they speak of.
-      const isToIt = opens && (wantsIt(heard) || (opensIt(heard) && whenIn(heard, talk.now()) === undefined && talk.namesIn(heard).length === 0 && !all.some((one) => shares(heard, `${one.topic} ${one.question}`))))
+      const isToIt = opens && (isForAll || wantsIt(heard) || (opensIt(heard) && whenIn(heard, talk.now()) === undefined && talk.namesIn(heard).length === 0 && !all.some((one) => shares(heard, `${one.topic} ${one.question}`))))
       if (opens && !hush && isToIt) return talk.openOf(opens).length ? go(cameWith(talk.openOf(opens).map(({ id }) => id)), 'they have a minute') : opens.length && all.length ? go([all[0].id], 'they have a minute, and what Chief came for is settled: what waits first is brought') : did('they want to hear what was answered', () => talk.finish(turn, tellAnswers()))
       // "Tell Docs to wait until tomorrow" is an order of their own, and no "tomorrow" to that.
       if (hush) {

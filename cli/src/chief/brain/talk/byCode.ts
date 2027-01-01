@@ -2132,6 +2132,8 @@ export function openByCode(talk: Talking): ByCode {
       const open = talk.decisions.open(), rows = talk.waits()
       if (asked) return did('they greet: what they were asked is said again', () => talk.finish(turn, `${greetSaid(1, '', talk.greeted++, talk.tongue)} ${questionsIn(asked.spoken) || asked.spoken}`, { asks: asked.id }))
       if (!open.length) return did('they greet, and nothing waits', () => talk.finish(turn, isBehind(talk.behind()) ? `${greetSaid(1, '', talk.greeted++, talk.tongue)} ${nothingSaid(talk.behind(), talk.tongue)}` : quietSaid(talk.greeted++, talk.tongue)))
+      // "Hey Chief." in the middle of a talk only calls it: another agent's question had come.
+      if (!turn.isFresh && !talk.owesRest()) return did('they call Chief: it says that it hears them', () => hearsThem(turn))
       turn.spoken = true
       return did('they greet: what waits comes', () => talk.bring(open, '', { answers: turn.id, from: turn.step, first: greetSaid(open.length, topicIn(rows[0], talk.tongue), talk.greeted++, talk.tongue) }))
     }
