@@ -30,7 +30,7 @@ import { byEar, hasNear } from './nearName.js'
 import { holdsBoth } from './withChange.js'
 import { waitsInApp } from '../blocked.js'
 import { otherMeant } from './behindIt.js'
-import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, notItsAsker, saysMany, saysThem } from './saidWhom.js'
+import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, notItsAsker, saysIt, saysMany, saysThem } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import type { Fit, Written } from './fits.js'
@@ -1435,6 +1435,16 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (Array.isArray(whom) && goesTo.length === 1 && !isShown && said.turn.onWhich) {
         said.turn.onWhich(input.message)
         return no(WHICH_ONE(heard))
+      }
+      // "Bảo nó nghỉ tay đi.", with nobody spoken of: it went to one that the model picked, as its judge had found something in it that shows whom (2027-01-01). The judge is asked where
+      // something may: the talk names somebody, or the order is of what that one wrote or was told last.
+      if (goesTo.length === 1 && !isShown && !isGiven && !earlier && !input.isById && !input.isSure && !isOffered && theOther === undefined && said.turn.onWhich && saysIt(heard) && !matter?.length && !namesIn(reader.agents(), heard).named.length) {
+        const { before, talk } = talkOfWhom(said.turn), isTalkOfOne = namesIn(reader.agents(), [...talk.flatMap((one) => [one.heard, one.said]), before].join('. ')).named.length > 0 || talk.some(({ sent }) => sent?.length)
+        const { wrote = '', told = '' } = isTalkOfOne ? {} : await lastsOf([...to, ...resting][0]!)
+        if (!isTalkOfOne && !shares(`${wrote} ${told}`, heard)) {
+          said.turn.onWhich(input.message)
+          return no(WHICH_ONE(heard))
+        }
       }
       // Of those that run not two are left: then it is which one.
       if (Array.isArray(whom) || (whom === 'ask' && to.length === 1)) return no(`"${heard}" does not say that all of them should have it, nor which one. Nothing was sent. Ask which one they mean, with the names of those you think of in the question: a yes to that is enough.`)
