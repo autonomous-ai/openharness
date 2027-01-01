@@ -11,25 +11,28 @@ import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivered, type Delivery, type Turn } from './deliver.js'
 import { openNotes } from './notes.js'
+import type { Reading } from './reads.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, mill: ChiefAgent, clock: number, voices: number
 /** What the model does with their words and says, and what the one reader takes them for: the place of an option, as it does with "the second one". */
-let model: (() => Promise<unknown>) | undefined, reply: string, takes: number | undefined
-beforeEach(async () => {
-  clock = Date.now(); voices = 0; model = undefined; reply = 'I see.'; takes = undefined
+let model: (() => Promise<unknown>) | undefined, reply: string, takes: number | undefined, odds: number | undefined, reads: Reading | undefined
+/** [lasts]: whoever weighs whether an order can be taken back. Without one, only its words are looked at. */
+const opens = async (lasts?: () => Promise<boolean>): Promise<void> => {
+  clock = Date.now(); voices = 0; model = undefined; reply = 'I see.'; takes = undefined; odds = reads = undefined
   const now = (): number => clock, book = new Book(folder(), now)
   reader = new FakeReader(now); devices = new FakeDevices()
   ;[mill] = ['Mill', 'Docs'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
-  delivery = openDelivery({ reader, decisions, devices })
+  delivery = openDelivery({ reader, decisions, devices, ...(lasts && { lasts }) })
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {}, now, session: { ask: async () => { await model?.(); return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} },
-    reads: async ({ d }) => (takes === undefined ? undefined : { options: d.options.map((_, at) => (at === takes ? 0.95 : 0)), ways: { own: 0, later: 0, over: 0, else: 0 } }),
+    whom: async () => odds, reads: async ({ d }) => reads ?? (takes === undefined ? undefined : { options: d.options.map((_, at) => (at === takes ? 0.95 : 0)), ways: { own: 0, later: 0, over: 0, else: 0 } }),
   })
   talk.line({ touch: 'talk' })
-})
+}
+beforeEach(() => opens())
 afterEach(async () => { await talk.close(); decisions.stop() })
 
 const say = async (text: string): Promise<string> => {
@@ -283,5 +286,25 @@ describe('a bare yes to two ways picks neither', () => {
     await read(add({ ...LEAVE, options: ['Delete them', 'Keep them'] })); takes = 0; await say('Delete them.'); takes = undefined
     await say(words)
     expect(sent()).not.toContain('Keep them')
+  })
+  // Real models, 2027-01-01: a bare yes to what Chief had just read back, with the question in it, was taken for a no one time in three.
+  const short = (of: Asked, options: string[]): Asked => ({ ...of, options }), KE2 = short(CUT, ['Xóa cả 12', 'Chỉ 2 cái cũ nhất']), EN2 = short(CUT_EN, ['All 12', 'Only the 2 oldest'])
+  const NOT_TWO = { topic: 'Bản nháp', spoken: 'Xóa mấy bản nháp cũ nhé?', options: ['Xóa mấy bản nháp cũ', 'Giữ lại'], yes: 0, no: 1 } as Asked
+  const YES_VI = ['Ừ.', 'Ừ', 'Có.', 'Đúng.', 'Đúng rồi.', 'Vâng.', 'Dạ.'], YES_EN = ['Yes.', 'Yeah.', 'Yep.', 'yes']
+  const BACKS = [...YES_VI.flatMap((words) => [[words, KE2, 'Chỉ 2 cái cũ nhất.', 1], [words, CUT, 'Chỉ 2 cái cũ nhất.', 1], [words, NOT_TWO, 'Xóa mấy bản nháp cũ.', 0]] as const), ...YES_EN.flatMap((words) => [[words, EN2, 'Only the two oldest.', 1], [words, CUT_EN, 'Only the two oldest.', 1]] as const)] as const
+  const readBack = async (of: Asked, way: string): Promise<string> => { await talk.close(); decisions.stop(); await opens(async () => true); odds = 7; await read(add({ ...of, kind: 'delete' } as Asked)); await say(way); return devices.clips.at(-1)!.text }
+  it.each(BACKS)('"%s" to what was read back is a yes, whatever the reader makes of it: %#', async (words, of, way, is) => {
+    const back = await readBack(of, way)
+    expect([back, sent()]).toEqual([expect.stringMatching(/should I|đúng không\?$/iu), []])
+    reads = { options: [0.28, 0.72], ways: { own: 0, later: 0, over: 0, else: 0 } }
+    await say(words)
+    expect([back, sent()]).toEqual([back, [of.options[is]]])
+  })
+  // What is no bare yes, or surely not to Chief, is the reader's as before.
+  it.each([['Ừ', KE2, -4], ['Ừm.', KE2, 7], ['Ờ.', KE2, 7], ['Uh.', EN2, 7], ['Không.', KE2, 7], ['No.', EN2, 7]] as const)('"%s" is no such yes: %#', async (words, of, is) => {
+    await readBack(of, of === KE2 ? 'Chỉ 2 cái cũ nhất.' : 'Only the two oldest.')
+    odds = is; reads = { options: [0.28, 0.72], ways: { own: 0, later: 0, over: 0, else: 0 } }
+    await say(words)
+    expect(sent()).toEqual([])
   })
 })
