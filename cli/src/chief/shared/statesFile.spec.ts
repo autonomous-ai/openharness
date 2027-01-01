@@ -1,5 +1,6 @@
 // How this computer's agents stand, from Listen to the devices' process (statesFile.ts), by the file between them.
-import { chmodSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, watch, writeFileSync } from 'node:fs'
+import { EventEmitter } from 'node:events'
+import { chmodSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -9,11 +10,22 @@ import { keepStates, openStatesFile, type StatesFile } from './statesFile.js'
 import type { AccountThere } from '../listen/accounts.js'
 import type { AgentRow } from './words.js'
 
+/** Where a case sets it, every watch hears nothing but by [tells]: macOS may tell of a change in a folder many seconds late, or never. */
+let tells: ((name: string) => void) | undefined
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>()
+  return { ...fs, watch: (...given: [string, { persistent: boolean }, (event: string, name: string | null) => void]) => {
+    if (!tells) return fs.watch(...given)
+    tells = (name) => given[2]('rename', name)
+    return Object.assign(new EventEmitter(), { close: () => {} })
+  } }
+})
+
 const row = (id: string, state: AgentRow['state'] = 'working'): AgentRow => ({ id, name: 'shed', engine: 'Claude Code', folder: 'garden', state, at: '2026-12-30T09:00:00.000Z' })
 let folder: string, logged: string[], rows: AgentRow[], tell: (news: StatesNews) => void, met: () => void, open: Array<{ close(): void }>
 let accounts: AccountThere[], changes: number, purged: string[], canTake: boolean
 
-beforeEach(() => { folder = mkdtempSync(join(tmpdir(), 'listen-states-file-')); logged = []; rows = []; accounts = []; open = []; changes = 0; purged = []; canTake = true })
+beforeEach(() => { folder = mkdtempSync(join(tmpdir(), 'listen-states-file-')); logged = []; rows = []; accounts = []; open = []; changes = 0; purged = []; canTake = true; tells = undefined })
 afterEach(() => {
   for (const one of open) one.close()
   rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
@@ -140,21 +152,19 @@ it('stands for a minute after Listen ended or the computer started, and then non
 
 it('is heard as soon as there is one, and nothing runs until then but a look now and then', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  tells = () => {}
   try {
     const file = devices()
     await vi.advanceTimersByTimeAsync(70_000)
     expect(vi.getTimerCount()).toBe(1)
-    // Another file there is none of its own: one that watches as it does has heard of that.
-    let hasHeard = false
-    const other = watch(folder, (_, name) => { hasHeard ||= name === 'other.json' })
-    for (let i = 0; i < 500 && !hasHeard; i++) { writeFileSync(join(folder, 'other.json'), `${i}`); await sleep(10) }
-    other.close()
-    expect([hasHeard, vi.getTimerCount()]).toEqual([true, 1])
-    for (let i = 0; i < 500 && vi.getTimerCount() === 1; i++) {
-      writeFileSync(`${path()}.tmp`, JSON.stringify({ rows: [row('agent-a')], purged: ['agent-b'] }))
-      renameSync(`${path()}.tmp`, path())
-      await sleep(10)
-    }
+    // Another file there is none of its own.
+    writeFileSync(join(folder, 'other.json'), '')
+    tells('other.json')
+    expect(vi.getTimerCount()).toBe(1)
+    writeFileSync(`${path()}.tmp`, JSON.stringify({ rows: [row('agent-a')], purged: ['agent-b'] }))
+    renameSync(`${path()}.tmp`, path())
+    tells('states.json')
+    expect(vi.getTimerCount()).toBe(2)
     canTake = false
     await vi.advanceTimersByTimeAsync(100)
     expect(file.rows()).toEqual([row('agent-a')])
