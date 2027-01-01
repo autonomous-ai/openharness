@@ -60,10 +60,11 @@ import { orderedOf, startsDoing, noStandsSaid, nothingWentSaid } from '../speech
 import { asksSaid, whoDoesSaid, askedSaid, askingSaid, areThereSaid, leaveSaid, askWhatSaid, hoursSaid, isThereSaid, toldThen, notToldSaid, asksRest, backSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, stoppedSaid, toldSaid, neverWentSaid, saysUnsent, type Went, asksThemAgain, asksWhole, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer, saysUnknown } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { noneOr, otherThing, thingChosen, twoSaid } from '../otherThing.js'
+import { leavesAll, speaksOf } from '../standsWith.js'
 import { withChange } from '../withChange.js'
 import { yesWords } from '../ownOffer.js'
 import { tellsOfThemselves } from '../settled.js'
-import { behindAnswer, staysOf, sparesPart, keepsPart, insteadOf, insteadWith, goesOf, hasAll, insteadSaid, isHalfLimit, isInOption, isWrongOne, isOnlyNo, keyOf, limitOf, limitsIt, limitsNot, saysWhatStays, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst, yesInItsWords, yesWithMore, sendsIt } from '../second.js'
+import { lowered, behindAnswer, staysOf, sparesPart, keepsPart, insteadOf, insteadWith, goesOf, hasAll, insteadSaid, isHalfLimit, isInOption, isWrongOne, isOnlyNo, keyOf, limitOf, limitsIt, limitsNot, saysWhatStays, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst, yesInItsWords, yesWithMore, sendsIt } from '../second.js'
 import { dueSaid, asksDeadline, asksOnly, asksWho, deadlineSaid, namesDue, saidTimeOf, spokeOfTime, tooLateSaid } from '../deadline.js'
 import { againAt, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
@@ -138,8 +139,6 @@ const ASKS_WHO = /(?:^| )(?:who|whom|which agent|ai|đứa nào|con nào)(?= |$)
 const SAYS_IT_OVER = /^(?:(?:delete|remove|erase|clear|drop|wipe|trash)(?: (?:it|them|all|everything|the rest))+|(?:xóa|xoá|gỡ|bỏ|dọn)(?: (?:nó|chúng|hết|đi|tất cả))+)[,\s]+(?=(?:but|and|nhưng|mà|và) )/iu
 /** How sure the reader has to be that it is a no, or "later", to all of it, and how sure at most where a part may stay. */
 const SURE_NO = 0.8, PART_NO = 0.45
-/** A limit as it stands behind an order: no capital, but of a name. */
-const lowered = (limit: string): string => limit.replace(/^(?:Not|Only|Just|Except|Keep|Leave|Skip|The|My|We|But|Everything|Giữ|Chừa|Trừ|Chỉ|Đừng|Cái|Mấy|Vợ|Anh|Em|Mình|Vẫn|Để|Nhưng)(?=\s)/u, (one) => one.toLowerCase())
 /** How much is to stay, behind what was read back and cannot be taken back (second.ts staysOf). */
 const staysHere = (turn: Answering): ReturnType<typeof staysOf> => {
   const { second, before, asked } = turn, all = turn.whole ?? turn.heard
@@ -1342,6 +1341,12 @@ export function openByCode(talk: Talking): ByCode {
         Object.assign(turn, { heard: order.replace(/^\p{Ll}/u, (one) => one.toUpperCase()), ...(!isQuestionFirst && { earlier: undefined }), second: undefined, put: undefined, isBack: undefined, stands: onlyCameFor(turn.stands), ...(also && { also: { ...also, again: [], ...(besides && { besides }) }}) })
         // No reader of answers or of what waits has it: "How many are there?" is of what they were asked.
         return false
+      }
+      // What they said of a part before stands with the question. Their yes to a sentence of the model's own settles that part, and sends nothing: code reads the whole back once, and the yes to that does.
+      const d_ = asked && !isIdea(asked) && asked.yes !== undefined && !turn.second && !turn.put && !putsOwn(turn.stands) && !turn.stands.later && !turn.stands.rest && !turn.forRoom && !turn.isWhose && !turn.also && turn.rest === undefined && isPlainYes(heard) && !isShaky(heard, turn.unsure) && turn.before.includes('?') && !leavesAll(asked, turn.before) ? asked : undefined, part = d_ && talk.stoodFor(d_)
+      if (d_ && part !== undefined && speaksOf(d_, part, turn.before)) {
+        const words = withLimit(d_.options[d_.yes!]!, lowered(part))
+        return did('a yes, and what they had said of a part stands with it: it is read back with that', () => talk.askSecond(turn, { key: keyOf([d_.agent], words, d_.id), agents: [d_.agent], words, decision: d_.id }))
       }
       const isLastingYes = turn.second !== undefined || (isItsOwn && !turn.put && lasts(asked!.yes))
       const limit = isLastingYes && !behindYes && !turn.also && turn.rest === undefined && !turn.isWhose && !turn.forRoom && !takenBack(heard, asked, turn.before) ? limitNaming(heard, talk.reader.agents(), its) ?? notIn(heard, turn) : undefined

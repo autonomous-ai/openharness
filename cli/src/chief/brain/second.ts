@@ -135,6 +135,8 @@ export function saysWhole(heard: string, before: string, who: string): boolean {
   const it = /^(\S+) (?:it|them|that|this|nó)$/u.exec(said)?.[1], isOne = !/[,;]| (?:and|then|but|và|rồi|nhưng) /iu.test(before.replace(who, ''))
   return whole.endsWith(` ask ${name} to ${said}`) || whole.endsWith(`bảo ${name} ${said} đúng không`) || (it !== undefined && isOne && whole.includes(` ask ${name} to ${it} `))
 }
+/** A limit as it stands behind an order: no capital, but of a name. */
+export const lowered = (limit: string): string => limit.replace(/^(?:Not|Only|Just|Except|Keep|Leave|Skip|The|My|We|But|Everything|Giữ|Chừa|Trừ|Chỉ|Đừng|Cái|Mấy|Vợ|Anh|Em|Mình|Vẫn|Để|Nhưng)(?=\s)/u, (one) => one.toLowerCase())
 /** [was], and with it what they said beside their yes, as one. */
 export const withLimit = (was: string, limit: string): string => `${was.replace(/[.!…]+$/u, '')}${/^(?:and|và) /iu.test(limit) ? ' ' : ', '}${limit}`
 /** [words] without the yes or the no before them. In "no more steps" and "không thêm nữa" that is no answer: without it they say the contrary. */
