@@ -8,6 +8,7 @@ import { openDelivery, type Turn } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
 import { CODE_LEFT_OUT, CUT_MIDDLE, OTHERS_LETTERS } from './outward.js'
 import { sectionsOf, stamp } from './page.js'
+import type { Round } from './think.js'
 import { openTools, type ToolServer } from './tools.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 import { redact } from '../listen/redact.js'
@@ -16,6 +17,7 @@ let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes
 let docs: ChiefAgent
 let site: ChiefAgent
 let turn: Turn | undefined
+let round: Round | undefined
 let logged: string[]
 
 type Answer = { status: number; body: any }
@@ -50,7 +52,7 @@ beforeEach(async () => {
   const log = (line: string): void => { logged.push(line) }
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log })
   notes = await openNotes({ book: new Book(dir), log })
-  tools = await openTools({ reader, decisions, notes, talk: { delivery: openDelivery({ reader, decisions, devices }), turn: () => turn }, log, now: () => Date.now() })
+  tools = await openTools({ reader, decisions, notes, talk: { delivery: openDelivery({ reader, decisions, devices }), turn: () => turn }, round: () => round, log, now: () => Date.now() })
 })
 afterEach(async () => {
   vi.useRealTimers()
@@ -370,6 +372,24 @@ describe('Think', () => {
     expect(text).toBe(`Written. This stood there and is given no more:\n- ${at('Berths are paid by card')}\nWhere it still holds, write the project again with it beside the others.`)
     expect((await use('think', 'write_page', { project: 'Gamma', text: [at('The calendar of free berths is done'), at('The sign-in works again for both skippers')].join('\n') })).text).toBe('Written.')
     expect((await use('think', 'write_page', { project: 'Gamma', text: '' })).text).toBe('Written.')
+  })
+  it('takes the lines as a list too, or as one written out', async () => {
+    const lines = ['Berths are paid by card', 'A new boat came'].map((one) => `${one} (${stamp(Date.now())})`)
+    for (const text of [lines, JSON.stringify(lines), lines.join('\n')]) {
+      expect(await use('think', 'write_page', { project: 'Gamma', text })).toMatchObject({ refused: false, text: 'Written.' })
+      expect(notes.page()).toContain(lines.map((one) => `- ${one}`).join('\n'))
+    }
+  })
+  it('tells it of each point once a round, and never of one that the round was told is over', async () => {
+    const at = (text: string): string => `${text} (${stamp(Date.now())})`, write = async (...lines: string[]): Promise<string> => (await use('think', 'write_page', { project: 'Gamma', text: lines.map(at).join('\n') })).text
+    const [card, calendar, boat, lamp] = ['Berths are paid by card', 'The calendar shows free places', 'A new boat came', 'The lamp on the pier is broken']
+    await write(card, calendar, lamp)
+    round = { over: [{ project: 'Gamma', line: `- ${at(lamp)}` }], named: new Set() }
+    expect(await write(boat)).toBe(`Written. This stood there and is given no more:\n- ${at(card)}\n- ${at(calendar)}\nWhere it still holds, write the project again with it beside the others.`)
+    // It gives those alone: the other is named, once too, and then it is as Think has it.
+    expect(await write(card, calendar)).toContain(`no more:\n- ${at(boat)}\nWhere`)
+    expect([await write(boat), await write(card, calendar)]).toEqual(['Written.', 'Written.'])
+    round = undefined
   })
 
   it('writes over no line that another computer put there meanwhile, before it was given it', async () => {

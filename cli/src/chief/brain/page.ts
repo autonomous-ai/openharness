@@ -174,7 +174,7 @@ export const fitted = (sections: Section[], now: number): string => whole(sectio
 export const freshPage = (page: string, now: number): string => joined(sectionsOf(page, now), false)
 
 /** The lines a model means: a list of them, a text of several, or a list written as a text. */
-function linesOf(said: string | string[]): string[] {
+export function linesOf(said: string | string[]): string[] {
   let list = said
   if (typeof list === 'string' && /^\s*\[\s*["\]]/.test(list)) try { list = JSON.parse(list) as string[] } catch { /* a line that starts so */ }
   return [list].flat().flatMap((l) => String(l).split('\n')).map((l) => l.trim().replace(/^[-*•]\s*/, '')).filter((l) => l && !l.startsWith('#'))
@@ -203,11 +203,14 @@ export function writeSection(page: string, project: string, said: string | strin
   return { ok: true, page: fitted(next, now) }
 }
 
-/** Those of the points that stood there ([had]) of which none there now tells, and for which there is room. */
-export function noMoreIn(had: string[], now: string[]): string[] {
+/** Those of the points that stood there ([had]) of which none of [now] tells, where there is room for one more. A point tells of one that stood there: of the one
+ *  most like it, with at least half of its words. */
+export function noMoreIn(had: readonly string[], now: readonly string[]): string[] {
   if (now.length >= SECTION_LINES) return []
-  const told = now.map((line) => new Set(content(bare(line))))
-  return had.filter((line) => { const its = content(bare(line)); return its.length > 0 && !told.some((words) => its.filter((word) => words.has(word)).length * 2 >= its.length) })
+  const gone = new Map(had.map((line) => [bare(line), line])), free = now.filter((line) => !gone.delete(bare(line))).map((line) => new Set(content(bare(line))))
+  const pairs = [...gone].flatMap(([said, line]) => { const its = content(said); return free.map((words) => ({ said, line, words, like: its.filter((word) => words.has(word)).length / (its.length || 1) })) })
+  for (const { said, words, like } of pairs.sort((a, b) => b.like - a.like)) if (like >= 0.5 && gone.has(said) && free.includes(words)) { gone.delete(said); free.splice(free.indexOf(words), 1) }
+  return [...gone.values()]
 }
 
 /** The page with what is said of a project beside the points it was made from. Undefined once these are others. */

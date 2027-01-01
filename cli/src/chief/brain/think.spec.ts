@@ -13,7 +13,8 @@ import { openNotes, type Notes } from './notes.js'
 import { LookFailed, type Answer, type LookOptions, type Looks as Taken, type Run } from './look.js'
 import { holdLooks } from './reason.js'
 import { SessionFailed, type Session } from './session.js'
-import { BATCH_TOKENS, CHECK_WAIT_MS, NEWS_MS, openThink, STARTING_MS, type ThinkOptions } from './think.js'
+import { sectionsOf } from './page.js'
+import { BATCH_TOKENS, CHECK_WAIT_MS, NEWS_MS, openThink, STARTING_MS, type Think, type ThinkOptions } from './think.js'
 import type { Told, ToldChief } from './toldChief.js'
 
 const START = new Date(2026, 11, 29, 14, 0).getTime()
@@ -2771,12 +2772,12 @@ describe('what the person told Chief', () => {
 
 describe('a page that two computers wrote', () => {
   const page = (projects: Record<string, string>): string => Object.entries(projects).map(([name, line]) => `## ${name}\n- ${line} (29 Dec 13:00)\n`).join('\n')
-  const two = async (more: Parameters<typeof open>[1] = {}) => {
+  const two = async (more: Parameters<typeof open>[1] = {}, later: Said[] = []) => {
     const book = new Book(mkdtempSync(join(folder, 'here-')), () => START), there = new Book(mkdtempSync(join(folder, 'there-')), () => START)
     const notes = await openNotes({ book, log: () => {}, now: () => START })
     notes.writePage(page({ Shop: 'It sells', Docs: 'They wait' }))
     there.takePage(book.page()!)
-    const at = open(kept({ shop: [[-5, 'person', 'Build it'], [0, 'agent', 'Built.'], [3, 'person', 'And the cart'], [5, 'agent', 'The cart too.']] }), { notes, ...more })
+    const at = open(kept({ shop: [[-5, 'person', 'Build it'], [0, 'agent', 'Built.'], [3, 'person', 'And the cart'], [5, 'agent', 'The cart too.'], ...later] }), { notes, ...more })
     /** What the other computer wrote comes. */
     const comes = (projects: Record<string, string>): void => { there.page(); there.writePage(page(projects)); book.takePage(there.page()!) }
     return { ...at, notes, comes }
@@ -2809,5 +2810,62 @@ describe('a page that two computers wrote', () => {
     expect((await turn(6))!.batch).toContain('WRITTEN ON TWO COMPUTERS')
     notes.writePage(page({ Shop: 'It sells, and is shut at night', Docs: 'They wait' }))
     expect(notes.apart()).toEqual([])
+  })
+  // Both lines hold, and written back as they stand the page is what it was: every round from then on asked for them again.
+  it('is one again once Think has written it, also with the lines it had, and no more once others came', async () => {
+    const writes = { out: 'ok', ms: 1, tools: [{ name: 'mcp__chief__write_page', in: '{"project":"shop","text":"as it stands"}', out: 'Written.', ms: 1 }] }
+    const session: Session = { ask: async () => ({ text: 'ok', tokens: 1, run: writes }), close: async () => {} }
+    const { turn, comes, notes } = await two({ session }, [[6.5, 'person', 'A picture'], [7, 'agent', 'The cart has a picture.'], [8.5, 'person', 'Two'], [9, 'agent', 'The cart has two.']])
+    await turn(1)
+    notes.page()
+    notes.writePage(page({ Shop: 'It sells well', Docs: 'They wait' }))
+    comes({ Shop: 'It is shut', Docs: 'They wait' })
+    expect((await turn(6))!.batch).toContain('WRITTEN ON TWO COMPUTERS')
+    expect(notes.apart()).toHaveLength(1)
+    expect((await turn(8))!.batch).not.toContain('WRITTEN ON TWO COMPUTERS')
+    notes.writePage(page({ Shop: 'It sells very well', Docs: 'They wait' }))
+    comes({ Shop: 'It moves to the harbour', Docs: 'They wait' })
+    expect((await turn(10))!.batch).toMatch(/WRITTEN ON TWO COMPUTERS[^]*harbour/)
+  })
+  it('is not one yet where the other computer wrote it again before the round was over', async () => {
+    const writes = { out: 'ok', ms: 1, tools: [{ name: 'mcp__chief__write_page', in: '{"project":"Shop","text":"as one"}', out: 'Written.', ms: 1 }] }
+    let meanwhile = (): void => {}
+    const session: Session = { ask: async () => { meanwhile(); return { text: 'ok', tokens: 1, run: writes } }, close: async () => {} }
+    const { turn, comes, notes } = await two({ session })
+    await turn(1)
+    meanwhile = () => {
+      meanwhile = () => {}
+      notes.writePage(page({ Shop: 'It sells well', Docs: 'They wait' })); notes.give(sectionsOf(notes.page(), START), true)
+      comes({ Shop: 'It is shut', Docs: 'They wait' })
+    }
+    const { batch } = (await turn(6))!
+    expect([notes.apart().length, batch.includes('WRITTEN ON TWO COMPUTERS')]).toEqual([1, true])
+  })
+  it('tells also of a line that was taken off right after the round was cut off', async () => {
+    let fails = true
+    const { turn, asked, notes } = await two({ answer: async () => { if (!fails) return 'ok'; fails = false; throw new SessionFailed('timeout') } })
+    await turn(1).catch(() => {})
+    notes.writePage(page({ Shop: 'A boat came', Docs: 'They wait' }))
+    await turn(2)
+    expect(asked[1]).toMatch(/LEFT OUT [^]*\nShop\n- It sells/)
+  })
+  // The round begins anew and has the page alone: what the one before had left out of it, and would have put back, was known to nobody.
+  it('tells what a round that was cut off had taken off the page, until one is over', async () => {
+    let fails = 2
+    const rounds: Array<ReturnType<Think['round']>> = []
+    const { turn, asked, notes } = await two({ answer: async () => {
+      rounds.push(think!.round())
+      if (fails-- > 0) { notes.writePage(page(fails ? { Shop: 'The cart is there', Docs: 'They wait' } : { Shop: 'A boat came', Docs: 'They wait' })); throw new SessionFailed('timeout') }
+      return 'ok'
+    } })
+    for (const minute of [1, 2]) await turn(minute).catch(() => {})
+    await turn(3); await turn(6)
+    // Its tools know of the round only while it runs, and each has its own.
+    expect([new Set(rounds).size, rounds.every((one) => one?.over.length === 0), think!.round()]).toEqual([4, true, undefined])
+    const cut = asked.map((one) => /LEFT OUT [^]*?\n\n[^]*?(?=\n\n)/.exec(one)?.[0])
+    expect([cut[0], cut[3]]).toEqual([undefined, undefined])
+    expect(cut[1]).toMatch(/^LEFT OUT [^]*\nShop\n- It sells \(29 Dec 13:00\)$/)
+    // What the first of them wrote itself is with the news, which is told again.
+    expect(cut[2]).toBe(cut[1])
   })
 })

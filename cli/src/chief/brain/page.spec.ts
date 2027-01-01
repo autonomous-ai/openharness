@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bare, freshPage, leftBehind, lineTime, PAGE_BYTES, PAGE_MOST, sectionsOf, stamp, writeSection } from './page.js'
+import { bare, freshPage, leftBehind, lineTime, noMoreIn, PAGE_BYTES, PAGE_MOST, sectionsOf, stamp, writeSection } from './page.js'
 
 const now = new Date(2026, 11, 29, 14, 30).getTime()
 const HOUR = 60 * 60_000
@@ -10,6 +10,17 @@ const written = (...args: Parameters<typeof writeSection>) => {
   if (!done.ok) throw new Error(done.why)
   return done.page
 }
+
+describe('the points of a project that are given no more', () => {
+  const none = (had: string[], now: string[]): string[] => noMoreIn(had.map((one) => `- ${one} (29 Dec 13:00)`), now.map((one) => `${one} (29 Dec 14:00)`)).map(bare)
+  it.each<[string, string[], string[], string[]]>([
+    ['none where each is told anew', ['The sign-in is broken', 'The cart is being built'], ['The sign-in works', 'The cart is built'], []],
+    ['one new point tells of one old, the nearest', ['The cart shows a picture', 'The cart shows prices in euros'], ['The cart shows prices in dollars'], ['The cart shows a picture']],
+    ['one with no word of its own, unless it stands there', ['It is out now', 'Done'], ['It is out now', 'A new boat came'], ['Done']],
+    ['in Vietnamese', ['Giỏ hàng có hình', 'Thuyền trả bằng thẻ'], ['Giỏ hàng có hai hình'], ['Thuyền trả bằng thẻ']],
+    ['none where there is no room for it', ['Berths are paid by card'], ['One boat', 'Two lamps', 'Three piers', 'Four ropes', 'Five sails', 'Six oars'], []],
+  ])('%s', (_, had, now, gone) => { expect(none(had, now)).toEqual(gone) })
+})
 
 describe('the page', () => {
   it('writes one project and leaves the others as they are', () => {

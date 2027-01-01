@@ -12,6 +12,7 @@ import type { AddressInfo } from 'node:net'
 import { errorKind } from '../../lib/log.js'
 import type { ChiefAgent, ChiefMessage, Log, Reader, Trace } from '../types.js'
 import { oneByOne } from './bring.js'
+import type { Round } from './think.js'
 import { checkClose, checkOpen, isOpen, type CloseInput, type OpenInput } from './check.js'
 import { LATER_MS, type Decisions } from './decisions.js'
 import { looksNoMore, type Delivery, type Turn } from './deliver.js'
@@ -25,7 +26,7 @@ import { withoutTags } from './offerMark.js'
 import { findAgent, handles, madeBy } from './names.js'
 import { veiled, veiledFound, VEILED_BY } from './notAloud.js'
 import type { Notes } from './notes.js'
-import { noMoreIn, sectionsOf, stamp, writeSection, type Section } from './page.js'
+import { linesOf, noMoreIn, sectionsOf, stamp, writeSection, type Section } from './page.js'
 import { readRule } from './rules.js'
 import { untraced } from './steps.js'
 import type { Mind } from './session.js'
@@ -96,7 +97,7 @@ const LEFT = 16
 /** Beside so many that have every word, what has only some of them is not shown. */
 const ENOUGH = 3
 
-export async function openTools({ reader, decisions, notes, talk, log, now = Date.now, trace = untraced }: {
+export async function openTools({ reader, decisions, notes, talk, log, now = Date.now, trace = untraced, round = () => undefined }: {
   reader: Reader
   decisions: Decisions
   notes: Notes
@@ -105,6 +106,8 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
   log: Log
   now?: () => number
   trace?: Trace
+  /** The round of Think that runs. */
+  round?: () => Round | undefined
 }): Promise<ToolServer> {
   const agentOf = (said: unknown): ChiefAgent => {
     const found = findAgent(reader.agents(), said)
@@ -212,18 +215,21 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       },
       required: ['project', 'text'],
       async run(input) {
-        const all = text(input.text).split('\n'), kept = all.filter((line) => !tellsUndone(line)), isCut = kept.length < all.length
+        const all = linesOf(Array.isArray(input.text) ? input.text.map(text) : text(input.text)), kept = all.filter((line) => !tellsUndone(line)), isCut = kept.length < all.length
         const cut = 'What the person ordered and nobody did is no news, and no fault of an agent\'s: the part of you that talks to them sees to it.'
-        if (isCut && !kept.some((line) => line.trim())) return `Not written. ${cut}`
+        if (isCut && !kept.length) return `Not written. ${cut}`
         const its = (one: Section): boolean => one.project.toLowerCase() === text(input.project).trim().toLowerCase(), other = notes.unread().find(its)
         // It came from another computer since this session was given the page: written over, that computer's lines were gone and Think knew nothing of them.
         if (other) { notes.give([other]); return `Not written: another computer wrote it too. There it says:\n${other.lines.join('\n')}\nWrite it again with what holds of both.` }
         const had = sectionsOf(notes.page(), now()).find(its), page = writeSection(notes.page(), text(input.project), kept.join('\n'), now())
         if (!page.ok) throw new Refused(page.why)
         notes.writePage(page.page)
-        const has = sectionsOf(page.page, now()).filter(its), gone = has[0] ? noMoreIn(had?.lines ?? [], has[0].lines) : []
-        notes.give(has)
-        // It keeps nothing of the rounds before but the page: what it leaves out by writing of other news is known to nobody any more.
+        notes.give(sectionsOf(page.page, now()).filter(its))
+        // It keeps nothing of the rounds before but the page: what it leaves out by writing of other news is known to nobody any more. Once a round, or it would
+        // give now these and now those.
+        const { over, named } = round() ?? { over: [], named: new Set<string>() }
+        const gone = kept.length ? noMoreIn(had?.lines ?? [], kept).filter((line) => !named.has(line) && !over.some((one) => one.line === line)) : []
+        for (const line of gone) named.add(line)
         const left = gone.length ? ` This stood there and is given no more:\n${gone.join('\n')}\nWhere it still holds, write the project again with it beside the others.` : ''
         return `${isCut ? `Written, but for ${all.length - kept.length} of its lines. ${cut}` : 'Written.'}${left}`
       },

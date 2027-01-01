@@ -137,7 +137,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     limits.set(kind!, Date.now())
     log(`reason: a model refuses (${said})`)
   })
-  const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
+  const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, round: () => think?.think.round(), log, trace: inTalk })
   const usedUp = (until?: number): void => took(false, until)
   const door = await openTalkDoor(model, { isPlain: () => session.isAhead?.() === true || talk?.turn()?.isPlain === true, writes: () => { const turn = session.isAhead?.() ? undefined : talk?.turn(); if (turn) turn.isWriting = true }, heard: heardOf('talk'), usedUp, log })
   const ideasDoor = await openMindDoor(model, 'ideas', log, { heard: heardOf('ideas'), usedUp }), thinkDoor = await openMindDoor(model, 'think', log, { heard: heardOf('think'), usedUp })
