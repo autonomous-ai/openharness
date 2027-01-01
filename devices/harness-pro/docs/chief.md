@@ -1049,7 +1049,8 @@ Chief to devices:
 - **A yes costs one question more at most.** Where their yes to a short question would only get the whole of it read back, the whole
   is asked at once ("Should I ask Docs to publish the price page tonight?", and not "Put it up?" before it): `whole` in
   `brain/deliver.ts` says which those are. Of an idea of Chief's own that is its whole order, as soon as the second reader takes their
-  words for the yes. Where Chief itself has asked something ("Shall I tell Docs: ...?", "Both, ...?", "Which one, ...?") and code
+  words for the yes. Who asks what that was ("What did you just ask me?", "Say that again?", "Tell who?", `asksWhatAsked`) hears it once more,
+  whole, by code, and it stands: the yes behind it sends it. Where Chief itself has asked something ("Shall I tell Docs: ...?", "Both, ...?", "Which one, ...?") and code
   does not know their answer, the second reader reads it against just that question, before the model that talks (`talk/standing.ts`): a yes
   has the same question put once more, unchanged, or with whom they mean; a no or "later" is a no; something of their own is asked for
   whole. None of these sends anything. Where the model speaks as if something were done and nothing went, the option that the second
@@ -1769,7 +1770,7 @@ An answer goes to the question it was given to, or nowhere. It never goes into a
   between, also where Chief had not put that question to them, and though they had said "not yet" before.
 - **What changes an order belongs to that order** (`ofOrder` in `brain/talk/byCode.ts`): "Tell Docs to list the shops." "Actually, make it all of them.", with a question of Shop's open.
   Once an order has gone, only what is of the open question answers it: a word of it that the order does not have, its agent's name, or one of its options by its place ("the second one").
-  All else is the model's, which knows of both: it goes to Docs at once, and they hear so. Chief asks, "Shall I tell Docs: make it all of them?", behind an order that cannot be taken back, where the model took it for an answer, and at "Not right now.", which may put off the one or the other. Where the question has been put to them again since, it is what they answer.
+  All else is the model's, which knows of both: it goes to Docs at once, and they hear so. Chief asks, "Shall I tell Docs: make it all of them?", behind an order that cannot be taken back, and where the model took it for an answer. "Not right now." may put off the one or the other: nothing goes, and they are asked which, or hear what was put off. Where the question has been put to them again since, it is what they answer.
 - **After a bare no, a bare yes sends nothing** (`turnsDown` in `brain/whichOpen.ts`): "Thôi.", "No thanks.", "Never mind.", "Not now.", "Leave it." right behind a
   question take it out of reach of "yes", also where the no met silence. Asking it again, or an answer in full, brings it back. And such a no chooses only the no,
   whatever a reader makes of it.
