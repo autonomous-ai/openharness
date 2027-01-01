@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BLOCKED } from '../blocked.js'
-import { answerSaid, bareOption, askedOf, crowdSaid, tellSaid, aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, saysWaits, waitsSaid, waitsYet, passesOn, few, FEW, wentSaid, saidBackTo, hasAnswerSaid, unlabelled } from './speech.js'
+import { answerSaid, bareOption, askedOf, crowdSaid, offerSaid, tellSaid, aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, saysWaits, waitsSaid, waitsYet, passesOn, few, FEW, wentSaid, saidBackTo, hasAnswerSaid, unlabelled } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
   for (const question of ['For the US only?', 'Drop the label?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhãn đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
@@ -320,4 +320,8 @@ describe('what is said shorter keeps the question, what there is to choose and i
     ['Thực đơn mới đã lên rồi. Site cần hai giờ nữa cho phần ảnh. Có báo Docs không?', 'Thực đơn mới đã lên rồi. Có báo Docs không?'], ['Docs đã xong phần mở đầu. Site còn chờ ảnh mới và chữ. Thấy thế nào?', 'Docs đã xong phần mở đầu. Thấy thế nào?'],
     ['Three wait for you. Docs asks whether to keep the old page for the people who still have the link. Site asks which of the two pictures goes on top of the menu page. Pumps needs your word on the new label.', 'Three wait for you. Docs asks whether to keep the old page for the people who still have the link.'],
   ])('and else is as short as before: %s', (text, said) => { expect(short(text)).toBe(said) })
+})
+
+it.each([['Tell Site not to print the menu.', 'Should I tell Site not to print the menu?'], ['Tell Site to print the menu.', 'Should I tell Site to print the menu?']])('what an agent is not to do is offered as that: "%s"', (words, said) => {
+  expect(offerSaid('Site', words, 'en').replace(/^\[\w+\] /, '')).toBe(said)
 })

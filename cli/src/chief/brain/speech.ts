@@ -733,7 +733,7 @@ export function offerSaid(who: string, words: string, tongue: Tongue, asks = wor
   const what = goesOut(partOf(words, who), tongue, true), isOne = sentences(words).length < 2
   if (asks) return tongue === 'vi' ? `[curious] Hỏi ${who} ‘${what}’ nhé?` : `[curious] Should I ask ${who}, ‘${what}’?`
   if (tongue === 'vi') return `[curious] Bảo ${who} ${isOne ? what : `‘${what}’`} nhé?`
-  return isOne && ORDERS.test(plain(words)) ? `[curious] Should I tell ${who} to ${what}?` : `[curious] Should I tell ${who}, ‘${what}’?`
+  return isOne && ORDERS.test(plain(words)) ? `[curious] Should I tell ${who} ${/^(?:do not|don['’]t) /iu.test(what) ? what.replace(/^\S+(?: not)? /iu, 'not to ') : `to ${what}`}?` : `[curious] Should I tell ${who}, ‘${what}’?`
 }
 /** "Shop asks: …": whose it is, before what it asks. */
 export const TOLD = /^[^?]*?(?<!\p{L})(?:asks|asked|said|says|wrote|writes|hỏi|nói|viết)\s*:\s*/iu
