@@ -7,7 +7,7 @@
 import { errorKind } from '../../../lib/log.js'
 import type { Decision } from '../../types.js'
 import { couldDo, wantsOf } from '../could.js'
-import { asksElse, asksOptions, asksSent, asksView, asksWhy, hadEnough, isHum, isNoise, isQuestion, isYesOrNo, optionOf, plain, saysBye, saysThanks, shortOf, stopsShort, understood, wantsAnswer } from '../heard.js'
+import { asksElse, asksOptions, asksSent, asksViewOn, asksWhy, hadEnough, isHum, isNoise, isQuestion, isYesOrNo, optionOf, plain, saysBye, saysThanks, shortOf, stopsShort, understood, wantsAnswer } from '../heard.js'
 import { isIdea } from '../check.js'
 import { asksForIdea, asksWhose, wantsIdea } from '../initiative.js'
 import { asSaid, callsChief } from '../lead.js'
@@ -85,7 +85,7 @@ export function openEarly(talk: Talking): Early {
     // What has its answer from code alone, whatever stands before the model.
     const [came] = talk.recent()?.opens?.length === 1 ? talk.openOf(talk.recent()!.opens!).filter(isIdea) : []
     if (asksForIdea(heard) || (came && wantsIdea(heard, came.topic)) || (asked && isIdea(asked) && asksWhose(heard))) return false
-    if (asked && (asksWhy(heard) || asksOptions(heard) || asksView(heard) || isPassed || talk.thenElse(heard, asked))) return false
+    if (asked && (asksWhy(heard) || asksOptions(heard) || asksViewOn(heard, asked, talk.nameOf(asked.agent)) || isPassed || talk.thenElse(heard, asked))) return false
     return talk.whoWaits(heard) === undefined && talk.pageSays(heard, asked) === undefined
   }
   const hasOrder: Early['hasOrder'] = (turn) => {

@@ -601,6 +601,8 @@ const WHY_NOT = /^(?:(?:but|and|so|then|ok|okay|hm+|well|oh|chief|mà|nhưng|v�
 export const asksWhyNot = (words: string): boolean => { const all = words.split(/[,.;!?…]+\s+/u), last = plain(all.at(-1)!); return WHY_NOT.test(`${last} `) && !/^(?:.* )?(?:why not|sao không|sao chưa)$/u.test(last) && !all.slice(0, -1).some(isYes) }
 /** They ask for Chief's own view, and of nothing but [about], which is before them. "I don't know" before it says why they ask. */
 export const asksViewOf = (words: string, about: string): boolean => asksView(words) && within(words, `${about} don know clue think recommend suggest prefer advise pick choose choice opinion view advice take yourself idea better best gut`)
+/** So they do of [d], which is before them, whose agent is [name]: code has that. "Which one did you recommend earlier?" asks of more. */
+export const asksViewOn = (words: string, d: Pick<Decision, 'question' | 'spoken' | 'options' | 'topic'>, name: string): boolean => asksViewOf(words, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${name}`)
 const RETRY = has('again|retry|resend|once more|gửi lại|thử lại|lần nữa')
 /** Told that it did not arrive, they say so in fewer words, and nothing beside it. */
 const SENDS_IT = /^(?:(?:yes|yeah|ok|okay|well|then|so|please|and|ừ|thì|vậy|rồi) )*(?:(?:just )?send (?:it|that|them|both)|gửi(?: nó)?(?: (?:đi|luôn|giúp|nhé))+)(?: (?:then|now|please|nhé|đi))*$/u
