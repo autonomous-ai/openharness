@@ -800,13 +800,20 @@ describe('a yes or a no alone behind something small they had asked is never met
     it.each([['Not the pictures.', /not the pictures\?$/], ['No pictures.', /no pictures\?$/], ['Without the pictures.', /without the pictures\?$/]])('"%s" stands beside what was read back, though no word of the question has it', async (words, back) => {
       await asked({ question: 'Publish the new post?', spoken: 'The new post is ready. Publish it?', options: ['Publish the post.', 'Leave the post as a draft.'], topic: 'New post' })
       await then('Yes, but only for members.')
+      // It had asked "is that a no to publishing it?", and with their yes the post stayed a draft.
       says = ['So publish the post, but leave the pictures out?']
-      let heard = await then(words)
-      if (!back.test(heard)) heard = await then('Yes.')
+      reading = reads
+      const heard = await then(words)
       expect([heard, wentNow()]).toEqual([expect.stringMatching(back), []])
       expect(heard).toMatch(/only for members/)
       await then('Yes.')
       expect(wentNow()).toEqual([expect.stringMatching(/members.*pictures/)])
+    })
+    it.each(['No worries.', 'No, thanks.', 'Not the best day.', 'No problem.'])('and "%s" stands beside nothing', async (words) => {
+      await asked({ question: 'Publish the new post?', spoken: 'The new post is ready. Publish it?', options: ['Publish the post.', 'Leave the post as a draft.'], topic: 'New post' })
+      await then('Yes, but only for members.')
+      says = ['All right.']
+      expect([await then(words), wentNow().filter((one) => /members/.test(one))]).toEqual([expect.not.stringMatching(/members, /), []])
     })
     it('what was asked of its agent as well is a limit all the same: the whole does not go', async () => {
       await asked(DRAFTS)
