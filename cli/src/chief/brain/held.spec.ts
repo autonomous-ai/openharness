@@ -419,13 +419,39 @@ describe('what Chief asks back is what their yes is to', () => {
   })
   // Said alone these are for Chief: behind an act for another agent they are no part of it, and the act is done all the same, whatever the model calls. It had called nothing in 2 of 4: "That is not done yet. Quiet for an hour." (2027-01-01).
   const GREEN = ['The branch is green. Merge it into main?', 'Merge it'] as const
-  it.each([...['and keep quiet for an hour', "and don't bother me", 'and be quiet until five', "and don't ask again", 'and stop asking', 'and next question', 'and skip the next one', 'and yes to the other one', 'and move on to the next one', 'and now the next question', 'now go on to the next one', 'and read me the next one'].map((more) => [FRAME, `Let Shop do it, ${more}.`, 'Put a frame around the cover photo.'] as const),
-    ...['và im lặng đi', 'và im lặng một tiếng nhé', 'và đừng hỏi nữa', 'và câu tiếp'].map((more) => [KHUNG, `Để Shop làm, ${more}.`, 'Thêm khung cho ảnh bìa.'] as const), [GREEN, 'Let Shop do it, and keep quiet for an hour.', 'The branch is green. Merge it into main.'] as const, [GREEN, 'Let Shop do it. Keep quiet for an hour.', 'The branch is green. Merge it into main.'] as const,
+  it.each([...['and keep quiet for an hour', "and don't bother me", 'and be quiet until five', "and don't ask again", 'and stop asking', 'and next question', 'and skip the next one', 'and yes to the other one', 'and no to the other one', 'and be quiet', 'and no more questions today', "and let's go on", 'and turn the volume down', 'and thanks', 'and move on to the next one', 'and now the next question', 'now go on to the next one', 'and read me the next one'].map((more) => [FRAME, `Let Shop do it, ${more}.`, 'Put a frame around the cover photo.'] as const),
+    ...['và im lặng đi', 'và im lặng một tiếng nhé', 'và im lặng', 'và đừng hỏi nữa', 'và câu tiếp', 'và cảm ơn em', 'và vặn nhỏ tiếng lại'].map((more) => [KHUNG, `Để Shop làm, ${more}.`, 'Thêm khung cho ảnh bìa.'] as const), [GREEN, 'Let Shop do it, and keep quiet for an hour.', 'The branch is green. Merge it into main.'] as const, [GREEN, 'Let Shop do it. Keep quiet for an hour.', 'The branch is green. Merge it into main.'] as const,
   ])('%j "%s": the act alone goes, once, and the one that asked is told', async ([spoken, yes], words, goes) => {
     const d = await ask(spoken, yes), heard = await say(words)
-    expect([heard, sent(), toldSo(), decisions.open().includes(d)]).toEqual([expect.stringMatching(/Shop.*Docs/u), [goes], ['Docs'], false])
+    expect([heard, sent(), toldSo(), decisions.open().includes(d)]).toEqual([expect.stringMatching(/Shop.*Docs/u), [goes], ['Docs'], false]); expect(heard).not.toMatch(/Nothing sent|Chưa gửi/u)
   })
-  it.each([['Let Shop do it, and keep quiet for an hour.', /Quiet for an hour\.$/], ['Let Shop do it. Quiet for an hour, please.', /Quiet for an hour\.$/]])('"%s": and then it is quiet', async (words, ends) => { await ask(...FRAME); expect(await say(words)).toMatch(ends) })
+  // No more of Chief's than what can be nothing else: a limit of the act in words that Chief has too was left out of it, and out of the read-back (2027-01-01).
+  it.each([...['no to the beach folder', "don't bother with the beach folder", 'read me the names first', 'remember the beach folder stays', 'stop asking customers for a phone number', "don't ask customers for a phone number", 'the next one'].map((more) => `Let Shop do it, and ${more}.`), 'Để Shop làm, và nhớ chừa thư mục biển.', 'Để Shop làm, và không cho khách xem giá.'])('"%s": nothing goes, and a read-back has all of it', async (words) => {
+    isWeighty = true; await ask('Delete the 9 old photo folders?', 'Delete them'); const heard = await say(words), more = /, (?:and|và) (.*)\.$/u.exec(words)![1]!
+    expect([sent(), heard.includes('9') && heard.endsWith('?') && !heard.includes(more)]).toEqual([[], false])
+    await say('Yes.'); for (const one of sent()) expect(one).toContain(more)
+  })
+  it.each(['Để Shop làm, để sau nhé.', 'Để Shop làm, và cho anh xem trước.', 'Để Shop làm, và nhắc anh ngày mai.', 'Let Shop do it, and remind me tomorrow.'])('"%s": nothing goes unheard', async (words) => {
+    const [spoken, yes] = words.startsWith('Let') ? FRAME : KHUNG; await ask(spoken, yes); await say(words); expect(sent()).toEqual([]); await say(words.startsWith('Let') ? 'Yes.' : 'Ừ.'); for (const one of sent()) expect(one).toMatch(/cover photo|ảnh bìa/u)
+  })
+  // And where what was asked has to do with it, or it belongs to the words of the act, none of it is left out.
+  it.each([
+    ['Ask the guests for their size?', "Let Shop do it, and don't ask again."], ['Rotate the first photo?', 'Let Shop do it, and skip the next one.'], ['Rotate the first photo?', 'Let Shop do it, and take the next one.'], ['Cut the intro of the film?', 'Let Shop do it, and turn the volume down.'],
+    ['Record the intro of the song?', 'Let Shop do it, and be quiet until the song starts.'], ['Nhắc khách mang áo mưa nhé?', 'Để Shop làm, và đừng nhắc hôm nay.'], ['Sửa câu đầu nhé?', 'Để Shop làm, và bỏ qua câu sau.'],
+    ['Finish the card for the guests?', 'Let Shop do it, and sign it with love and thanks.'], ['Finish the card for the guests?', 'Let Shop do it, with the words yes and okay.'], ['In bảng giờ tàu nhé?', 'Để Shop làm, và ghi giờ đến và đi.'], ['Viết thiệp cho khách nhé?', 'Để Shop làm, và viết xin lỗi và cảm ơn.'], ['Viết thiệp cho khách nhé?', 'Để Shop làm, và ghi tên anh và em.'],
+  ])('"%s" "%s": all of it is in what goes', async (spoken, words) => {
+    const more = /, (?:and |và )?(.*)\.$/u.exec(words)![1]!; await ask(spoken, 'Yes'); await say(words); for (const one of sent()) expect(one).toContain(more)
+    if (!sent().length) await say(words.startsWith('Let') ? 'Yes.' : 'Ừ.'); expect(sent()).toEqual([expect.stringContaining(more)])
+  })
+  it('a wish for the volume and one to be asked no more: both are done', async () => { await ask(...FRAME); devices.level = 8; await say("Let Shop do it. And turn the volume down. And don't ask again."); expect([sent(), devices.level! < 8]).toEqual([['Put a frame around the cover photo.'], true]) })
+  it.each([['Let Shop do it, but not today, and be quiet.', 'Put a frame around the cover photo, but not today.'], ['Let Shop do it, and keep quiet until it is done.', 'Put a frame around the cover photo.']])('"%s": the quiet is no part of it, and begins', async (words, goes) => {
+    await ask(...FRAME); expect([await say(words), sent()]).toEqual([expect.stringMatching(/Quiet for 10 minutes\.$/), [goes]])
+  })
+  it.each(['closed', 'over', 'unknown'] as const)('"and next question", where it did not plainly get there (%s): it is sent once, and they hear of it', async (how) => {
+    await ask(...FRAME); devices.taking = async ({ agentId }) => (reader.agent(agentId)!.name !== 'Shop' ? { ok: true } : how === 'unknown' ? { ok: false, unknown: true } : { ok: false, over: how }) as never; const heard = await say('Let Shop do it, and next question.')
+    expect(devices.sends.filter(({ agentId }) => reader.agent(agentId)!.name === 'Shop').length).toBeLessThan(2); expect(heard).toMatch(/Shop/); expect(heard).not.toMatch(/last one/)
+  })
+  it.each([['Let Shop do it, and keep quiet for an hour.', /Quiet for an hour\.$/], ['Let Shop do it, and be quiet.', /Quiet for 10 minutes\.$/], ['Let Shop do it. Quiet for an hour, please.', /Quiet for an hour\.$/]])('"%s": and then it is quiet', async (words, ends) => { await ask(...FRAME); expect(await say(words)).toMatch(ends) })
   it('"Shop, be quiet." is no order to do it', async () => { const d = await ask(...FRAME); await say('Shop, be quiet.'); expect([sent().includes('Put a frame around the cover photo.'), toldSo(), decisions.open().includes(d)]).toEqual([false, [], true]) })
   it('what cannot be taken back does not go unheard into the quiet, and they hear that it is not done', async () => {
     isWeighty = true; const d = await ask('Delete the 9 old photo folders?', 'Delete them'), heard = await say('Let Shop do it, and keep quiet for an hour.')

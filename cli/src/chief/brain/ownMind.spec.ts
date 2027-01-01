@@ -76,7 +76,7 @@ describe('a question about their own mind', () => {
     const said = await say(words, answer); expect([said, sent(), ASKS.test(said)]).toEqual([expect.stringMatching(/Circles|hình tròn/), [], false])
   })
   // What only its agent can tell is still asked there.
-  it.each([['Which badge works best on the old jacket?', "Nobody has said. Should I ask Falcon?"], ['How long should I bake them?', 'Falcon hasn\'t said how long. Should I ask Falcon?'], ['Which does Falcon think is better?', "Falcon hasn't said."]])('"%s", and nobody has said: that is for its agent', async (words, answer) => {
+  it.each([['Which badge works best on the old jacket?', "Nobody has said. Should I ask Falcon?"], ['How long should I bake them?', 'Falcon hasn\'t said how long. Should I ask Falcon?'], ['Which does Falcon think is better?', "Falcon hasn't said."], ['Which shape would work better at night?', "Good question. Falcon hasn't said which."], ['Which shape would work better at night?', "I can find out. Falcon hasn't said which."]])('"%s", and nobody has said: that is for its agent', async (words, answer) => {
     const spoken = 'The badges for the night walk are next. Squares or circles?', d = decisions.add({ kind: 'other', agent: falcon.id, message: reader.write(falcon, 'agent', spoken).n, question: 'Should the badges for the night walk be squares or circles?', spoken, options: ['Squares', 'Circles'], facts: [], pick: 1, why: '' })
     talk.line({ touch: 'next', decision: d.id }); await pass(1_000)
     const said = await say(words, answer); expect([said, sent().length > 0 || ASKS.test(said)]).toEqual([said, true])

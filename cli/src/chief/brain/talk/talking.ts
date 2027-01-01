@@ -273,6 +273,8 @@ export interface Answering extends Turn {
   quietAfter?: number
   /** They have had enough after this: what they answer goes, and nothing comes after it. */
   isLast?: true
+  /** What an agent asked was handed to another one in this turn. */
+  isHanded?: true
   /** It failed once, and was asked again. */
   isAgain?: boolean
   /** A question that came with an order, and stands to be answered. */

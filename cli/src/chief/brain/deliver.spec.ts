@@ -133,7 +133,7 @@ describe('an answer says what it is to, and its agent\'s computer holds it to th
   it.each<[string, string, string, boolean]>([
     ['the same choice in other words', "It's still your pick: green or white?", 'Green', true], ['and as a question of its own', 'Which color do you want, green or white?', 'White', true], ['with what it did before it', 'The hinges are on. So, green or white for the door?', 'Green', true],
     ['their choice is not in it any more', "It's still your pick: blue or white?", 'Green', false], ['one way more', "It's still your pick: green, white or blue?", 'Green', false], ['the same two for something else', 'Green or white for the gate?', 'Green', false],
-    ['only theirs, to another end', 'Is the green paint dry?', 'Green', false], ['which of them is to go', 'Which should go, green or white?', 'Green', false], ['what it was', 'Was it green or white?', 'White', false], ['another question behind it', "It's still your pick: green or white? And shall I send the letter out?", 'Green', false],
+    ['only theirs, to another end', 'Is the green paint dry?', 'Green', false], ['which of them is to go', 'Which should go, green or white?', 'Green', false], ['what it was', 'Was it green or white?', 'White', false], ['of something else, named before it', 'Now the gate. Green or white?', 'Green', false], ['another question behind it', "It's still your pick: green or white? And shall I send the letter out?", 'Green', false],
   ])('a choice: %s', async (_, wrote, option, isKnown) => {
     reader.change(docs, { conversation: 's1' })
     const question = 'Should the door be green or white?', { n } = reader.write(docs, 'agent', question), message = reader.said.get(docs.id)!.at(-1)!, tableAt = Date.now()
@@ -150,6 +150,14 @@ describe('an answer says what it is to, and its agent\'s computer holds it to th
     for (const [i, [from, text]] of ([['person', ours], ['agent', wrote[1]!], ['agent', wrote[0]!]] as const).entries()) { reader.write(docs, from, text); Object.assign(reader.said.get(docs.id)!.at(-1)!, { at: new Date(tableAt + 1_000 * (i + 1)).toISOString() }) }
     await delivery.decide(turn('Green', { table: d.id, tableAt }), { decision: d.id, option: 'Green', words: 'Green' })
     expect([ours, ...wrote].map((text) => devices.abouts.at(-1)!.read.includes(digest(text)))).toEqual([true, true, true])
+  })
+  it.each([['Should I skip the old one or the new one?', 'Which one do you want, the old one or the new one?', false], ['Which one should go, the old one or the new one?', 'Which one do you want, the old one or the new one?', false], ['Should I skip the old one or the new one?', "It's still your pick: the old one or the new one?", true]])('a choice, "%s" and then "%s"', async (question, wrote, isKnown) => {
+    reader.change(docs, { conversation: 's1' })
+    const { n } = reader.write(docs, 'agent', question), message = reader.said.get(docs.id)!.at(-1)!, tableAt = Date.now()
+    const d = decisions.add({ kind: 'other', agent: docs.id, message: n, saw: sawOf(message, 's1'), question, options: ['The old one', 'The new one'], facts: [], spoken: question, pick: 0, why: 'x' })
+    reader.write(docs, 'agent', wrote); Object.assign(reader.said.get(docs.id)!.at(-1)!, { at: new Date(tableAt + 1_000).toISOString() })
+    await delivery.decide(turn('The old one', { table: d.id, tableAt }), { decision: d.id, option: 'The old one', words: 'The old one' })
+    expect(devices.abouts.at(-1)!.read.includes(digest(wrote))).toBe(isKnown)
   })
   it('a choice told apart by a letter alone: "Plan B or plan C?" gets no "Plan A"', async () => {
     reader.change(docs, { conversation: 's1' })

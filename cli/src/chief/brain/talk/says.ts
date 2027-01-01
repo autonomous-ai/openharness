@@ -539,10 +539,12 @@ export function openSays(talk: Talking): Says {
   /** They asked, and ordered nothing. */
   const ordersNothing = ({ heard, earlier, isOffered }: Answering): boolean => !isOrder(heard) && earlier === undefined && !isOffered && !whomTold(heard, talk.reader.agents()).length
   const onlyAsks = (turn: Answering): boolean => isQuestion(turn.heard) && ordersNothing(turn)
+  /** "Good question." is no view of it. */
+  const FILLS = /^(?:(?:that s |that is |it s |well )*(?:a )?(?:good|great|fair|nice|interesting|hard|tricky) (?:question|one|to say|to tell)|(?:let me|i ll) (?:see|check|look|think|ask)(?: .*)?|i can (?:find out|ask|check|look)(?: .*)?|(?:that s |that is )?a good one to ask(?: .*)?|i m not sure|i am not sure|i don t know|hard to say|câu (?:này |hỏi )?hay(?: (?:đấy|đó|quá))?|hay đấy|khó nói|để em (?:xem|hỏi|nghĩ)(?: .*)?|em (?:không|chưa) (?:biết|rõ|chắc)(?: .*)?)$/u
   /** They ask which of them would be better, and by [said] Chief told them what it makes of it. Only an agent has measured "Which build works best on the old phone?": there it has nothing to say but that. */
   const gaveView = (heard: string, said: string): boolean => {
     const agents = talk.reader.agents(), names = agents.map(({ id }) => talk.nameOf(id))
-    return asksToWeigh(heard) && !namedIn(agents, heard).length && sentences(untagged(said)).filter((one) => !one.endsWith('?')).flatMap((one) => one.split(/[,;]\s+/u)).some((one) => content(one).length > 0 && !saysUntold(one, names) && !leavesUntold(one, names))
+    return asksToWeigh(heard) && !namedIn(agents, heard).length && sentences(untagged(said)).filter((one) => !one.endsWith('?')).flatMap((one) => one.split(/[,;]\s+/u)).some((one) => content(one).length > 0 && !FILLS.test(plain(one)) && !saysUntold(one, names) && !leavesUntold(one, names))
   }
   /** They ask for a fact, and by [said] nobody has told it, or it asks in words alone whether to ask: the agent that it names there, or the one whose question that is of.
    *  That hangs on no mark of the model's: as its marks did not count for an hour, 0 of 12 such questions went to anybody (2026-12-31). */

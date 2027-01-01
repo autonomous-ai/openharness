@@ -400,10 +400,15 @@ const WHICH_OPEN = (heard: string): string => `"${heard}" says a place or a yes,
 const WAITS_FOR_IT = 'wait waits waiting still need needs pick answer choice call decision reply word hear tell let know want ready go ahead continue once chờ đợi cần câu trả lời chọn quyết định ý kiến cho biết'
 const wordsOfOne = (d: Decision): string => `${d.topic ?? ''} ${d.question} ${d.spoken} ${d.options.join(' ')}`
 const CHOOSES = 'it s its still your you i m we re for on just so and or which what do want would like prefer pick choice call answer decision a an the one way color colour kind type waiting wait please then vẫn đang còn chờ đợi cần em anh chị mình muốn thích chọn màu kiểu loại cái nào là hay hoặc gì vậy thì ạ nhé'.split(' ')
+/** Nothing in it but the words of its question, and those of waiting for an answer. */
+const sameWords = (d: Decision, text: string): boolean => within(text, `${wordsOfOne(d)} ${WAITS_FOR_IT} ${CHOOSES.join(' ')}`)
+const TURNS_IT = /(?:^| )(?:go(?! (?:with|for|ahead|on))|throw|toss|skip|drop|remove|delete|leave out|leave off|avoid|cut|stop|lose|reject|cancel|discard|without|not|bỏ|xóa|xoá|loại|hủy|huỷ|không|tránh)(?= |$)/u
 /** [text] has them choose between the very same as [d] does, in other words: "It's still your pick: green or white?". No way more, and nothing else that it is for. */
 const sameChoice = (d: Decision, text: string): boolean => {
   // To the letter: to "Plan B or plan C?" their "Plan A" is no answer, and "Which should go?" and "Did they run on staging?" ask for something else.
   const ways = d.options.map((one) => plain(bareOption(one)).replace(/^(?:the|an?) /u, '')), words = plain(text).split(' '), known = new Set([...plain(wordsOfOne(d)).split(' '), ...CHOOSES])
+  // Asked which to skip, "which do you want?" is the other way round.
+  if (TURNS_IT.test(plain(d.question)) !== TURNS_IT.test(plain(text)) && !/(?:^| )(?:still|vẫn|waiting|đang chờ)(?= |$)/u.test(plain(text))) return false
   return ways.length > 1 && new Set(ways).size === ways.length && ways.every((way) => way !== '' && !isYesOrNo(way) && ` ${words.join(' ')} `.includes(` ${way} `)) && !/^(?:(?:so|and|ok|okay) )*(?:did|does|do|was|were|is|are|has|have|had|can|could|will) /u.test(words.join(' ')) && words.every((word) => known.has(word))
 }
 const ASKS: ReadonlySet<string | symbol> = new Set<keyof Turn>(['onUnread', 'onEither', 'onUnclear', 'onAsked', 'onSecond', 'onBroke', 'onUnheard', 'onOther', 'onShaky', 'onEnding', 'onCrowd', 'onWhich', 'onWhichOpen', 'onHeld'])
@@ -1110,12 +1115,17 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     const still = Date.parse(decisions.get(d.id)?.still ?? '')
     // "I wait for your pick on the tickets." asks for this very one. Any other question of its own, or a word that is not of this one, is another.
     const isOfIt = (text: string): boolean => !asks(text) || asksSame(d.question, text) || sameChoice(d, text) || (!text.includes('?') && text.split(/[,;:–—]\s+|\s+(?:and|but|so|và|nhưng)\s+/u).every((part) => !asks(part) || within(part, `${wordsOfOne(d)} ${WAITS_FOR_IT}`)))
+    // "Now the gate. Green or white?" names no door: such a choice has to say what it is for, or stand alone.
+    const isStillIts = (text: string): boolean => {
+      const all = sentences(text), ways = new Set(d.options.flatMap((one) => content(one))), its = content(d.question).filter((word) => !ways.has(word)), names = (one: string): boolean => content(one).some((word) => its.includes(word))
+      return all.every((one) => isOfIt(one) && (!asks(one) || asksSame(d.question, one) || !sameChoice(d, one) || names(one) || all.every((other) => other === one || sameWords(d, other))))
+    }
     let until = heardAt
     for (const one of await writtenSince(reader, side.agent, side.message, true)) {
       const at = Date.parse(one.at)
       if (!(at > until)) continue
       if (!(at <= still) && !one.program && !decisions.sentByUs(side.agent, one) && (isLasting || one.from !== 'agent')) break
-      if (one.from === 'agent' && !sentences(one.text).every(isOfIt)) break
+      if (one.from === 'agent' && !isStillIts(one.text)) break
       until = at
     }
     return until
