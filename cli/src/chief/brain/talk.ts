@@ -1235,6 +1235,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     turn.wasSaid = turn.stands.isAgain && turn.stands.offer?.isSaid ? turn.stands.offer.words : undefined
     turn.onWhichOpen = (its) => {
       if (turn.spoken || turn.asking) return
+      // What is left of their words is an order to another: what waits is not put again for that, and the order had been gone.
+      if (turn.orderToOne && its.every(({ agent }) => agent !== turn.orderToOne!.agent)) { turn.code.push('that is an order to another agent, and no answer: nothing is sent for it'); return }
       turn.asking = talk.askWhichOpen(turn, its)
       turn.asking.catch(() => { /* told where it is waited for */ })
     }

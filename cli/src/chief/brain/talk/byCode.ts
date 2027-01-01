@@ -414,7 +414,7 @@ export function openByCode(talk: Talking): ByCode {
       turn.told = turn.sent.length
       talk.begin(turn, became)
     }
-    turn.whole ??= turn.heard
+    turn.whole = turn.orderToOne ? besides : turn.whole ?? turn.heard
     // What they have just answered is before them no more: "Print it. What else?" had it asked again.
     const asked = turn.asked && isOpen(talk.decisions.get(turn.asked.id) ?? turn.asked) ? turn.asked : undefined
     if (turn.rest || (turn.asked && !asked)) turn.goesOn = true
@@ -462,7 +462,7 @@ export function openByCode(talk: Talking): ByCode {
   /** What they said beside their answer, by itself: nothing is before them by then. */
   const restThen = async (turn: Answering): Promise<boolean> => {
     const rest = turn.rest ?? ''
-    Object.assign(turn, { heard: rest, left: rest, rest: '', asked: undefined, stands: onlyCameFor(turn.stands), earlier: undefined }, talk.looksLike(rest, undefined, undefined))
+    Object.assign(turn, { heard: rest, left: rest, rest: '', ...(turn.orderToOne && { whole: rest }), asked: undefined, stands: onlyCameFor(turn.stands), earlier: undefined }, talk.looksLike(rest, undefined, undefined))
     return await byCode(turn)
   }
   /** It is put off, and [text] says so. What they said beside it is heard by itself then. */
@@ -983,6 +983,8 @@ export function openByCode(talk: Talking): ByCode {
     if (parts) {
       looks(parts.first)
       Object.assign(turn, { whole: turn.whole ?? all, rest: parts.then })
+      // "No. I want Lamp to print the map.": whoever weighs the no has that alone. The whole was neither surely an answer nor surely to be sent, and was put to the one that asked (2027-01-01).
+      if (parts.order) Object.assign(turn, { saidAs: turn.saidAs ?? turn.whole, whole: parts.first, orderToOne: parts.order })
     }
     // "Not now. Lamp, draw the map.", to what was read back for Otter: that is off, and Lamp's order comes next. It had been lost with the other (2027-01-01).
     if (it.own && parts?.order) {
@@ -1014,6 +1016,8 @@ export function openByCode(talk: Talking): ByCode {
     const telling = turn.toldNow === undefined && !plainly ? talk.delivery.settled(turn, it.own?.agents ?? [asked!.agent], it.q) : undefined
     const read = plainly ?? await talk.said(turn, it)
     let said = plainly ?? (read && await stated(turn, it.q, read))
+    // Nor does the order wait for a no that nobody is sure of.
+    if (parts?.order && !turn.signal.aborted && said !== 'back' && (!said || said.asks || (typeof said.is !== 'number' && said.is !== 'over'))) return offThen(turn, SAID.sure[talk.tongue], { left: asked?.id }, 'that leaves what was asked open', did)
     // "The soups should stay.", read as no answer: the model asked in its own words what they meant, and their yes to that was asked about once more (2027-01-01).
     // "Yes." is never words of their own for what cannot be taken back: read as such, the agent had been told "yes", and nobody of what goes (2027-01-01).
     if (!it.own && asked?.yes !== undefined && !isIdea(asked) && said !== 'back' && said?.is === 'own' && isPlainYes(spoken) && lastingIn(asked, asked.yes, talk.namesIn(spoken)) !== undefined) { said = { is: asked.yes }; turn.code.push('a bare yes, read as words of their own: it is a yes') }
@@ -1078,7 +1082,6 @@ export function openByCode(talk: Talking): ByCode {
     // Nor is the first of it an answer: the model has it whole.
     if (parts && (!said || (said !== 'back' && (said.is === 'else' || said.is === 'later')))) {
       looks(all); turn.rest = undefined
-      if (parts.order) { turn.orderToOne = parts.order; said = { is: 'else' } }
     }
     if (!said) return undefined
     if (said === 'back') return did('they took it back in the same breath: nothing is sent', () => setAside(turn, SAID.unsaid[talk.tongue]))
