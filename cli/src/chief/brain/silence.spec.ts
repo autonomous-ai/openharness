@@ -396,6 +396,18 @@ describe('they ask for quiet', () => {
   })
 })
 
+it.each(['Delete them.', 'Leave them.', 'Tell Site to stop.'])('"%s" stays theirs where somebody asks something behind it in the same recording', async (own) => {
+  talk.line({ touch: 'talk' }); await pass(100); for (const words of ['How is Site?', 'How is Garden?']) await say(words)
+  const put = decisions.add({ kind: 'delete', agent: shop.id, message: 1, question: 'Delete the 9 old photos?', options: ['Delete them', 'Leave them'], facts: [], spoken: 'Delete the 9 old photos?', pick: 0, why: 'x', yes: 0, no: 1, topic: 'photos' })
+  talk.line({ touch: 'next', decision: put.id }); await pass(3_000); expect(devices.clips.at(-1)!.text).toContain('photos')
+  const all = `${own} Do you want a coffee?`, from = devices.clips.length
+  through = 0.98; gives = '<say>[calm] Always. Black, two sugars.</say>'; judges = (heard) => (heard.includes('coffee') ? -3.9 : 5)
+  talk.line({ speaking: true }); talk.line({ perhaps: { id: 'p1', text: own, loud: -21 } }); await pass(300)
+  talk.line({ perhaps: { id: 'p2', text: all, loud: -21 } }); await pass(200)
+  talk.line({ heard: { id: 'h', text: all, ms: 700, loud: -21 } }); await pass(8_000)
+  const said = devices.clips.slice(from).map(({ text }) => text).join(' ')
+  expect(said).toMatch(/photos|Site/i); expect(said).not.toContain('sugars')
+})
 describe('a talk that goes on', () => {
   const runs = async (): Promise<void> => { talk.line({ touch: 'talk' }); await pass(100); gives = '<say>[calm] Garden is on the last bed.</say>'; await say('How is Garden doing?'); gives = '<say>[calm] Something warm, a soup maybe.</say>' }
   // "Chief, any ideas for tonight's dinner?" met silence, as dinner is what people speak of with each other (2026-12-31).

@@ -1019,7 +1019,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       return true
     }
     // "Ben wanted a copy of the ski trip.", right behind "Delete the 9 old photo folders?": Chief was silent, and two yeses deleted all nine (2027-01-01). With nobody else heard it is said to Chief, where a yes would delete, pay or publish. Elsewhere the judge is heard: people do talk beside a question.
-    if (sure < 0 && voice > FAR && !isMany && !room.hasOthers() && !isToAnother && !isToThem && turn.asked !== undefined && lastingIn(turn.asked, turn.asked.yes) !== undefined && hasAsked(turn.before, turn.stands) && !asksThemAgain(turn.before) && talk.before !== undefined && !room.saidSince(talk.before.at) && (!isYes(yesOrNoIn(turn.heard) ?? '') || limitsOrder(turn.heard)) && !callsSomebody(all, talk.reader.agents()) && namesSomebody(all, talk.reader.agents()) === undefined) {
+    // Where their own words had stood whole at a pause before that, those are heard by themselves: "Delete them. Do you want a coffee?" had lost the order (standsAlone).
+    if (sure < 0 && !(turn.stood ?? []).some((one) => ownOf(all, one)) && voice > FAR && !isMany && !room.hasOthers() && !isToAnother && !isToThem && turn.asked !== undefined && lastingIn(turn.asked, turn.asked.yes) !== undefined && hasAsked(turn.before, turn.stands) && !asksThemAgain(turn.before) && talk.before !== undefined && !room.saidSince(talk.before.at) && (!isYes(yesOrNoIn(turn.heard) ?? '') || limitsOrder(turn.heard)) && !callsSomebody(all, talk.reader.agents()) && namesSomebody(all, talk.reader.agents()) === undefined) {
       turn.code.push(`its words alone speak against it (${odds.toFixed(1)}), and nobody else was heard right behind what Chief asked: it is for Chief`)
       turn.isToChief = turn.isMine = true
       turn.vague = turn.forRoom = turn.isDoubt = turn.isCall = turn.mayBeCall = undefined
