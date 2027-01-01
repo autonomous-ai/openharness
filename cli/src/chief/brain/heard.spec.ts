@@ -623,3 +623,8 @@ describe('a limit alone, with no yes and nothing to do in it', () => {
   it.each(['until six', 'By Friday.', 'only for the kitchen', 'just the first two', 'only Europe', 'only after the test', 'not in Europe', 'but not before nine', 'except the small ones', 'without the pictures', 'if Docs agrees', 'once the prices are in', 'đến sáu giờ', 'chỉ cho bếp thôi', 'trừ mấy cái nhỏ', 'không trước thứ sáu'])('"%s" is one', (words) => expect(isLimitAlone(words)).toBe(true))
   it.each(['yes, until six', 'open it until six', 'only open it for the kitchen', 'chỉ mở cho bếp thôi', 'wait until Monday', 'if it rains, close it', 'by the way', 'after all', 'not at all', 'once more', 'by all means', 'if you like', 'just now', 'just a second', 'until when?', 'without a doubt', 'tomorrow at ten', 'no', 'just so you know, Mia is away', 'only Docs, yes', 'chỉ soạn thư thôi', 'just draft the letter', 'only archive them'])('"%s" is none', (words) => expect(isLimitAlone(words)).toBe(false))
 })
+
+describe('"mấy" at the head is "those", and asks only where the rest asks', () => {
+  it.each(['Mấy tấm đó của Ben.', 'Mấy cái ở biển là của vợ anh.', 'Mấy thư mục của mẹ thì để lại.', 'Mấy tấm của ông nội ở trong.', 'Mấy món chay thì má còn nấu', 'Mấy trang này xong rồi.', 'Mấy ngày qua bận quá.'])('"%s" asks nothing', (text) => { expect(isQuestion(text)).toBe(false) })
+  it.each(['Mấy giờ rồi', 'Mấy giờ phải trả lời.', 'Mấy giờ thì phải chọn', 'Mấy tấm?', 'Mấy tấm', 'Mấy trang vậy', 'Mấy trang vậy.', 'Mấy ngày nữa xong', 'Mấy cái đó của ai', 'Mấy cái đó xong chưa', 'Mấy tấm đó có đẹp không', 'Mấy chuyến vào rồi?', 'Có mấy tấm?'])('"%s" does', (text) => { expect(isQuestion(text)).toBe(true) })
+})

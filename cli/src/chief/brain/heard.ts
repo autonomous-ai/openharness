@@ -139,7 +139,8 @@ export function within(text: string, source: string): boolean {
 /** An answer that only gives back what was heard: "My name is Kim." "Your name is Kim." There was nothing to say to it. */
 export const echoes = (said: string, heard: string): boolean => content(said).length > 0 && within(said, heard)
 
-const ASKS = /^(?:how|what|why(?! not(?= |$))|when|who|whom|where|which|whose|is|are|was|were|does|did|has|have (?:you|they|we)|do (?:you|we|they|i)|can (?:you|we|i|it|they)|could (?:you|we|i|it|they)|will (?:it|they|that|this)|would (?:it|you|they|that)|should (?:we|i|it|they)|tại sao|vì sao|sao|bao nhiêu|mấy|ai|khi nào|bao giờ|ở đâu)(?= |$)/u
+/** "Mấy tấm đó của mẹ." is "those", and asks nothing: taken for a question, it was no limit, and those were deleted with the rest (2027-01-01). "Mấy giờ rồi" and "Mấy trang vậy" ask. */
+const ASKS = /^(?:how|what|why(?! not(?= |$))|when|who|whom|where|which|whose|is|are|was|were|does|did|has|have (?:you|they|we)|do (?:you|we|they|i)|can (?:you|we|i|it|they)|could (?:you|we|i|it|they)|will (?:it|they|that|this)|would (?:it|you|they|that)|should (?:we|i|it|they)|tại sao|vì sao|sao|bao nhiêu|ai|khi nào|bao giờ|ở đâu)(?= |$)|^mấy (?:giờ(?= |$)|(?:phút|ngày|hôm|tuần|tháng|năm|lần) nữa(?= |$)|\S+$|.* (?:vậy|thế|nhỉ|hả|ai)$)/u
 const ENDS_ASKING = / (?:không|chưa|gì|sao|nào|thế nào|bao nhiêu|mấy|đâu|hả|nhỉ)(?: (?:vậy|thế|đấy|đó|nữa|ta|ạ|hả|nhỉ))?$/u
 /** "It is ready, right?", without its mark. "Van is right" and "not right now" ask nothing. */
 const ENDS_RIGHT = /(?<! (?:is|s|are|re|was|were|am|m|be|been|all|looks|sounds|seems|quite|not|just|so|very|exactly)) (?:right|correct)$/u

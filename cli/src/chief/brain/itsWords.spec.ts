@@ -1141,6 +1141,11 @@ describe('a yes or a no alone behind something small they had asked is never met
       const heard: string[] = []; while (!wentNow().length && heard.length < 4) heard.push(await then(yes))
       expect([heard, wentNow()]).toEqual([heard, [expect.stringMatching(part)]]); expect(heard.at(-2)).toMatch(part)
     })
+    it.each(['Mấy món của bà nội ở trong đó.', 'Mấy món bánh là của bà nội.'])('"%s" is no question, and stands too', async (words) => {
+      judge = () => undefined; await asked(CONG_THUC); says = ['Ừm.']; await then(words); says = ['I see.']
+      const heard = [await then('Xóa đi.')]; while (!wentNow().length && heard.length < 4) heard.push(await then('Ừ.'))
+      expect([heard, wentNow()]).toEqual([heard, [expect.stringMatching(/bà nội/)]])
+    })
     it.each([false, undefined])('said and not asked too, the judge says %s', async (is) => {
       judge = () => is; await asked(CONG_THUC); says = ['Vậy giữ lại mấy món chay, còn mấy món kia thì xóa.']; await then('Mấy món chay thì má còn nấu.'); says = ['I see.']
       const heard = [await then('Xóa đi.')]; while (!wentNow().length && heard.length < 4) heard.push(await then('Ừ.'))
