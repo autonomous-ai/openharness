@@ -152,10 +152,12 @@ themselves. In 106 they took an option, in 32 they went a way of their own. Lear
 | **The 9B, taught the letter and the sentence of 152 calls** | 69 | 70 | 1.28 |
 | **The 9B, taught the letter and the sentence of 271 calls** | 68 | 69 | 1.27 |
 | The same, with what they decided before in front, as Chief asks it | 69 | 67 | 1.24 |
+| The 9B, taught the letter and the sentence of 492 calls, of 91 sessions in 63 projects | 67 | 67 | 1.26 |
+| **The same, with what they decided before in front, as Chief asks it** | **70** | 67 | 1.22 |
 | Opus 5.6, all that they decided before and the whole talk beside it | 69 | 72 | |
 
-So many calls do not prove a difference of six in 100: 69 against 62 is 11 to 4 (p 0.12), against recalling 9 to 4 (p 0.27). More do. One that had learned from the oldest 202 alone was asked for all that
-came after, 230 with an option, which had no part in choosing how it is taught:
+So 152 calls teach it as much as 492: what is missing is not more of them. 70 against 62 is 10 to 2 (p 0.04), against recalling 10 to 3 (p 0.09). One that had learned from the oldest 202 alone was asked for
+all that came after, 230 with an option, which had no part in choosing how it is taught:
 
 | | right of the 230 | how far off among the options (log-loss) |
 |---|---|---|
