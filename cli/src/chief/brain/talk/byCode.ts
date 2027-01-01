@@ -2599,7 +2599,13 @@ export function openByCode(talk: Talking): ByCode {
     if (asksAgain(heard) && saidLast && !said_) return did('they want it said again: that is over by now', () => talk.finish(turn, talk.talking?.canceled ? '' : arrived()))
     if (asksAgain(heard) && said_) {
       turn.spoken = true
-      return did('they want it said again', () => talk.speak({ ...talk.before, text: said_, answers: turn.id, from: [turn.step] }))
+      // A question that Chief had begun with, and that was cut: as they hear it now it is before them (cutOff in says.ts).
+      const { opens = [], ...left } = talk.before ?? {}, put = opens[0] === undefined ? undefined : talk.decisions.get(opens[0]), isPut = put !== undefined && plain(said_).endsWith(plain(questionsIn(put.spoken) || put.spoken))
+      return did('they want it said again', async () => {
+        if (isPut) talk.table = { id: put.id, at: talk.now() }
+        const clip = await talk.speak({ ...(isPut ? { ...left, asks: put.id, ...(opens.length > 1 && { cameFor: opens.slice(1) }) } : talk.before), text: said_, answers: turn.id, from: [turn.step] })
+        if (isPut && clip === undefined) talk.table = undefined
+      })
     }
     if (short === 'nothing' || (turn.earlier !== undefined && drops(plain(heard)))) {
       // "Thôi." to what was just asked is a no. It may be to all of it, so that no is said back.
