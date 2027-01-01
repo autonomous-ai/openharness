@@ -33,6 +33,8 @@ import { agrees_, agreesTo, leaving, letsGo, saysDone } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
 import { asksWhereWas, whereWasSaid } from '../whereWas.js'
 import { namedBeside } from '../matter.js'
+import { isLeftOut, veiled, wantsKept, whoHasKept } from '../notAloud.js'
+import { keptSaid } from '../report.js'
 import { handles, type Mention, mentioned, NAMED, named, namedIn, whichOf } from '../names.js'
 import { stamp } from '../page.js'
 import { readRule, type Clarification } from '../rules.js'
@@ -323,8 +325,9 @@ export function openByCode(talk: Talking): ByCode {
     const { one, either } = named(talk.reader.agents(), turn.heard), agent = turn.means?.length === 1 ? talk.reader.agent(turn.means[0]!) : one.length === 1 ? one[0]!.agent : undefined
     // Of the one whose question is before them its question is what there is to say.
     if (!agent || either.length || turn.asked?.agent === agent.id) return undefined
-    const said = (await talk.reader.read(agent.id, { limit: 14 })).findLast((one) => one.from === 'agent')?.text ?? ''
+    const said = veiled(await talk.reader.read(agent.id, { limit: 14 })).findLast((one) => one.from === 'agent')?.text ?? ''
     turn.code.push(`code says what it knows of ${talk.nameOf(agent.id)}`)
+    if (isLeftOut(said)) return keptSaid('says', talk.nameOf(agent.id), talk.tongue)
     return glanceSaid({ name: talk.nameOf(agent.id), state: agent.state, at: agent.at, words: said }, talk.tongue, talk.now())
   }
 
@@ -2462,10 +2465,16 @@ export function openByCode(talk: Talking): ByCode {
     if (sent) return did('they ask whether their words arrived: answered from what the delivery said', () => talk.finish(turn, arrived(sent.of === undefined ? undefined : named.find((one) => one.heard === sent.of)!.agent.id)))
     // Whether an agent has their word, or did what they ordered: from what was sent, and what it wrote since.
     const gone = talk.past.flatMap((one) => (one.sent ?? []).map((to) => ({ agent: to.agent, at: one.t, words: one.heard, ok: to.ok, held: to.held === true && (to.asks === true || !((talk.reader.agent(to.agent)?.personAt ?? '') > one.t)), ...(to.asks && { asks: to.asks }), ...(to.unwanted && { unwanted: to.unwanted }) })))
-    const since = async (whom: string[], isDid: boolean): Promise<void> => talk.finish(turn, sinceSaid(await Promise.all(whom.map(async (id) => {
-      const last = gone.findLast((one) => one.agent === id), wrote = last && (await talk.reader.read(id, { limit: 14 })).findLast((one) => one.from === 'agent' && one.at > last.at)?.text
-      return { who: talk.nameOf(id), state: talk.reader.agent(id)?.state ?? 'gone', ...(last && { sent: { ok: last.ok, held: last.held, ...(last.asks && { asks: last.asks }), ...(last.unwanted && { unwanted: last.unwanted }) } }), ...(wrote && { wrote }) }
-    })), talk.tongue, isDid))
+    const since = async (whom: string[], isDid: boolean): Promise<void> => {
+      const all = await Promise.all(whom.map(async (id) => {
+        const last = gone.findLast((one) => one.agent === id), wrote = last && veiled(await talk.reader.read(id, { limit: 14 })).findLast((one) => one.from === 'agent' && one.at > last.at)?.text
+        return { who: talk.nameOf(id), state: talk.reader.agent(id)?.state ?? 'gone' as const, ...(last && { sent: { ok: last.ok, held: last.held, ...(last.asks && { asks: last.asks }), ...(last.unwanted && { unwanted: last.unwanted }) } }), ...(wrote && { wrote }) }
+      })), isKept = ({ wrote }: { wrote?: string }): boolean => isLeftOut(wrote), rest = all.filter((one) => !isKept(one))
+      return talk.finish(turn, [...all.filter(isKept).map(({ who }) => keptSaid('says', who, talk.tongue)), ...(rest.length ? [sinceSaid(rest, talk.tongue, isDid)] : [])].join(' '))
+    }
+    // "What is the wifi password?": it is there, and nobody says it aloud.
+    const kept = wantsKept(heard, turn.before) ? await whoHasKept(talk.reader, named.filter(({ score }) => score >= NAMED).map(({ agent }) => agent.id), talk.now()) : undefined
+    if (kept) return did('they want to hear a password, a key or a code: only where it is, is said', () => talk.finish(turn, keptSaid('says', talk.nameOf(kept.id), talk.tongue), { knows: true }))
     // "Is the demo ready?": what they asked each agent for, against what it has said since. Where that is what is before them, the model has all of it.
     const what = turn.means ? undefined : asksOfWork(heard, talk.reader.agents())
     if (what !== undefined && !(asked && shares(what, `${asked.topic ?? ''} ${asked.question} ${asked.spoken}`))) {

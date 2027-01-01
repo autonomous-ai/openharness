@@ -8,17 +8,18 @@ import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 
+let given: string[] = []
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, falcon: ChiefAgent, harbor: ChiefAgent, says: string, does: (() => Promise<unknown>) | undefined, wrote: string | undefined, delivery: ReturnType<typeof openDelivery>
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 31, 14, 0) })
   const book = new Book(folder())
-  reader = new FakeReader(); devices = new FakeDevices(); says = ''; does = undefined; wrote = undefined
+  reader = new FakeReader(); devices = new FakeDevices(); says = ''; does = undefined; wrote = undefined; given = []
   falcon = reader.add('Falcon'); harbor = reader.add('Harbor')
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices })
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {},
-    session: { ask: async (text) => { const doing = does; does = undefined; await doing?.(); return { text: written(says, text), tokens: 1 } }, close: async () => {} },
+    session: { ask: async (text) => { given.push(text); const doing = does; does = undefined; await doing?.(); return { text: written(says, text), tokens: 1 } }, close: async () => {} },
     report: async () => ({ text: wrote ?? '{"done":"no","said":""}', ms: 1 }),
   })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
@@ -212,5 +213,42 @@ describe('the answer to what Chief asked for them', () => {
     const from = devices.clips.length
     answers(ROWS[0].answer); await pass(60_000)
     expect(clips(from)).toBe('')
+  })
+})
+
+describe('what opens something, and was asked for', () => {
+  const ROWS_: Array<[string, string, string, string[]]> = [
+    ['What is the guest wifi password?', "Falcon hasn't said.", 'Falcon has it ready, on its screen.', ['What is the password?', 'Read it to me.', 'Tell me the wifi password, please.', "What's the password for the guests?", 'Can you read it out?']],
+    ['Mật khẩu wifi cho khách là gì?', 'Falcon chưa nói.', 'Nó ở trên màn hình của Falcon.', ['Mật khẩu là gì?', 'Đọc nó lên đi.', 'Cho xin mật khẩu wifi.']],
+  ]
+  it.each(ROWS_.flatMap(([asks_, first, kept, again]) => again.map((one) => [one, asks_, first, kept] as const)))('is on its screen, by itself and when they want to hear it: "%s"', async (again, question, first, kept) => {
+    await asks(question, first); await heardAll()
+    const from = devices.clips.length
+    answers('Amber-Kettle-58'); await pass(3_000)
+    expect(clips(from)).toBe(kept)
+    await heardAll(); says = 'It is Amber-Kettle-58.'
+    expect(await say(again)).toBe(kept)
+  })
+  it('and the model that talks is not given it, whatever they say next', async () => {
+    await asks('What is the guest wifi password?', "Falcon hasn't said."); await heardAll()
+    answers('Amber-Kettle-58'); await pass(3_000); await heardAll(); given = []; says = 'It wrote one.'
+    for (const one of ['What did Falcon write?', 'How is Falcon?', 'What did Falcon say about the guests?']) { await say(one); await heardAll() }
+    expect(given.length).toBeGreaterThan(0)
+    expect(given.join('\n')).not.toContain('Kettle')
+    expect(clips(0)).not.toContain('Kettle')
+  })
+  it.each(['What did Falcon write?', 'Did Falcon get it?', 'What did Falcon say?', 'Is Falcon done?'])('nor does code quote it: "%s"', async (then) => {
+    await asks('What is the guest wifi password?', "Falcon hasn't said."); await heardAll()
+    answers('Amber-Kettle-58'); await pass(3_000); await heardAll(); says = 'It wrote one.'
+    expect(await say(then)).not.toContain('Kettle')
+  })
+  it('what an agent writes of anything else is told as it was', async () => {
+    await asks('Which colour has the door of the barn?', "Falcon hasn't said."); await heardAll()
+    answers('The door of the barn is green.'); await pass(3_000)
+    expect(clips(0)).toContain('The door of the barn is green.')
+  })
+  it('a new one is an order as any, and with none there nothing is made up', async () => {
+    says = 'Who should make one?'
+    expect(await say('What is the password?')).toBe('Who should make one?')
   })
 })

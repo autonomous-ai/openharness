@@ -13,6 +13,7 @@ import { factHolds, invented, unsayable, unspeakable } from './check.js'
 import { quoted, withoutOrders } from './describe.js'
 import { content, isBare, plain, shares, tongueOf, wrongTongue, type Tongue } from './heard.js'
 import { handles } from './names.js'
+import { holdsNone, isNotAloud, pointsBack } from './notAloud.js'
 import { countSaid } from './picking.js'
 import { prompt } from './prompts.js'
 import { jsonIn, LookFailed, type Reason } from './reason.js'
@@ -61,6 +62,8 @@ export interface News {
   /** They asked for words. `whole`: these are they, as the agent wrote them. `heart`: what they are about, and there is more of them. `written`: so too, and something at their end may
    *  be the agent's word that not all is done: that the text is there is all that is said. */
   words?: 'whole' | 'heart' | 'written'
+  /** A password, a key or a code is in it, or may be (notAloud.ts): only that it is there is said, and [what] is empty. */
+  isKept?: true
 }
 export const HOW: Record<News['how'], Record<Tongue, string>> = {
   done: { en: 'is done', vi: 'xong rồi' }, part: { en: 'is partly done', vi: 'xong một phần' }, cannot: { en: 'could not do it', vi: 'không làm được' },
@@ -100,6 +103,12 @@ export interface Reports {
 
 /** Behind the heart of what is too long to be said. */
 const MORE: Record<Tongue, string> = { en: 'More on its screen.', vi: 'Phần còn lại ở trên màn hình.' }
+
+/** Of what is never said aloud: that it is there, and where. */
+export function keptSaid(how: News['how'], who: string | undefined, tongue: Tongue): string {
+  if (how === 'part' || how === 'cannot') return `${who === undefined ? NAMELESS[how][tongue].replace(/: $/, '') : `${who} ${HOW[how][tongue]}`}. ${MORE[tongue]}`
+  return tongue === 'vi' ? (who === undefined ? 'Nó ở trên màn hình của agent đó.' : `Nó ở trên màn hình của ${who}.`) : `${who === undefined ? 'It is ready' : `${who} has it ready`}, on its screen.`
+}
 
 /** It says itself that more is to come. That it waits for them is no such thing. */
 const WAITS = /\b(?:(?:is|are|still|now) running(?: in the background)?|in the background|in progress|kicked off|(?:I|we)(?:['’]ll| will) (?:report|update|let you know|check|continue|follow up|come back|keep|wait|be back)|waiting (?:for|on)(?! you)|still (?:building|testing|uploading|going)|(?:once|when|after|until) (?:it|they|that|this|the [\w ]{2,30}) (?:is|are|has|have|finish(?:es)?|completes?|ends?|comes?)\b[^.]{0,40}(?:I|we)(?:['’]ll| will)?)\b|(?:đang chạy|đang (?:đợi|chờ)(?! (?:anh|chị|bạn|em)(?!\p{L}))|còn chạy|sẽ báo|xong sẽ|chờ kết quả)/iu
@@ -204,7 +213,7 @@ export function readReport(written: string, { order, words, after = '', all: eve
 
 /** The first of the agent's words that is about what they asked for and that a person can listen to. */
 export function ownReport({ order, words, tongue }: { order: string; words: string; tongue: Tongue }): News | undefined {
-  if (HEARD.test(words.trim()) && words.length <= HEARD_LETTERS) return undefined
+  if ((HEARD.test(words.trim()) && words.length <= HEARD_LETTERS) || isNotAloud(order ?? '') || (isNotAloud(words) && !holdsNone(words))) return undefined
   const all = words.split(/\n+/).filter((line) => !/^\s*(?:#|\||```|[-*•]\s|\*\*[^*]+\*\*:?\s*$)/.test(line)).flatMap((line) => sentences(sayable(withoutHoles(line.replace(/ ?\([^()]*\)/g, '')), WORDS_LETTERS)))
   const first = all.find((one) => one.length <= OWN_LETTERS && content(one).length > 1 && shares(one, order) && !wrongTongue(one, tongue) && !unsaid(one, order) && !/[…,:]$/u.test(one))
   return first === undefined ? undefined : { how: 'says', what: first.replace(/[.!\s]+$/, '') }
@@ -213,7 +222,7 @@ export function ownReport({ order, words, tongue }: { order: string; words: stri
 /** An answer that is short enough is said as it stands, whole: "It has 40 pages." */
 export function ownAnswer({ order, words, tongue }: { order: string; words: string; tongue: Tongue }): News | undefined {
   const all = words.trim()
-  if (HEARD.test(all) || /[\n`|*#]/.test(all) || all.includes('?') || all.length > OWN_LETTERS || sentences(all).length > 2 || withoutHoles(all) !== all || sayable(all, OWN_LETTERS) !== all || wrongTongue(all, tongue) || unsaid(all, order)) return undefined
+  if (HEARD.test(all) || isNotAloud(order) || (isNotAloud(all) && !holdsNone(all)) || /[\n`|*#]/.test(all) || all.includes('?') || all.length > OWN_LETTERS || sentences(all).length > 2 || withoutHoles(all) !== all || sayable(all, OWN_LETTERS) !== all || wrongTongue(all, tongue) || unsaid(all, order)) return undefined
   return { how: 'says', what: all.replace(/[.!\s]+$/, '') }
 }
 
@@ -233,13 +242,19 @@ export function answerIn(behind: ReadonlyArray<Pick<ChiefMessage, 'from' | 'text
   return { words, after, ...(only && { only }) }
 }
 
+/** The last that they wrote there, and what came of it. */
+export const exchangeIn = (all: ReadonlyArray<Pick<ChiefMessage, 'from' | 'text'>>): string => all.slice(Math.max(0, all.findLastIndex(({ from }) => from === 'person'))).map(({ text }) => text).join('\n')
 /** An order, and what its agent wrote since, the newest last. [given]: the order as the agent got it. */
-export interface Ended { who: string; heard: string; given: string; since: string[]; /** What of it is read: left out, the last of it. */ wrote?: Wrote; tongue: Tongue; /** The other agents that the same words went to: each is judged by its own part. */ others?: string[] }
+export interface Ended { who: string; heard: string; given: string; since: string[]; /** What of it is read: left out, the last of it. */ wrote?: Wrote; /** What was said there right before the order. */ before?: string; tongue: Tongue; /** The other agents that the same words went to: each is judged by its own part. */ others?: string[] }
+const KEPT = 'a password, a key or a code may be in it: only that it is there is said'
+/** With no model to say how it went: the agent has answered, and not that it could not. */
+const keptNews = (words: string): News | undefined => (words.trim() && !HEARD.test(words.trim()) && !LEFT.test(words) ? { how: 'says', what: '', isKept: true } : undefined)
 /** What came of it, by the model or in the agent's own words. [isLater]: neither has any, and the model may have some later. */
-export async function writeReport({ who, heard, given, since, wrote, tongue, others = [] }: Ended, { reason, signal, log, agent, trace = untraced, isAsked }: { reason?: Reason; signal: AbortSignal; log: Log; agent?: string; trace?: Trace; /** They ask for it now, and what it wrote may be of something else (askedFor.ts). */ isAsked?: true }): Promise<{ news?: News; step?: string; isLater?: boolean; /** What it said where there is no sentence that can be said. */ not?: 'not done' | 'nothing' | News['how'] }> {
+export async function writeReport({ who, heard, given, since, wrote, before = '', tongue, others = [] }: Ended, { reason, signal, log, agent, trace = untraced, isAsked }: { reason?: Reason; signal: AbortSignal; log: Log; agent?: string; trace?: Trace; /** They ask for it now, and what it wrote may be of something else (askedFor.ts). */ isAsked?: true }): Promise<{ news?: News; step?: string; isLater?: boolean; /** What it said where there is no sentence that can be said. */ not?: 'not done' | 'nothing' | News['how'] }> {
   const last = since.at(-1) ?? '', about: Parameters<typeof readReport>[1] = { order: /^I said yes to this idea of Chief's: "(.*)"$/u.exec(given.split('\n')[0]!)?.[1] ?? given.split('\n')[0], ...(wrote ?? { words: last }), ...(isAsked && { all: since.join('\n') }), tongue }, name = isAsked ? 'asked-for' : 'report'
   const text = [`They said to ${who}, through you: "${heard}"`, `It was given:\n${quoted(given.slice(0, 1_200))}`, ...(others.length ? [`It went to ${others.join(', ')} too, which ${others.length > 1 ? 'do their' : 'does its'} own part. Only what ${who} was given is judged here.`] : []), `It wrote since:\n\n${since.map((one) => quoted(one.slice(one === last ? -WORDS_LETTERS : -WORDS_LETTERS / MESSAGES))).join('\n\n')}`, `Write "said" in ${tongue === 'vi' ? 'Vietnamese' : 'English'}.`].join('\n\n')
-  const ownOf = (): News | undefined => (about.only ? undefined : ownReport(about))
+  const isKept = isNotAloud(heard, given) || [...since, about.words, about.after ?? ''].some((one) => isNotAloud(one) && !holdsNone(one)) || (pointsBack(given.split('\n')[0]!) && isNotAloud(before))
+  const ownOf = (): News | undefined => (about.only ? undefined : isKept ? keptNews(about.words) : ownReport(about))
   if (!reason) return { news: ownOf() }
   const from = Date.now(), step = trace({ kind: 'check', title: `What came of it: ${heard}`, ...(agent && { agent }), prompt: name, in: text })
   /** Its end, for whoever watches. */
@@ -252,8 +267,9 @@ export async function writeReport({ who, heard, given, since, wrote, tongue, oth
     const written = await Promise.race([reason({ system: prompt(name), text, signal: AbortSignal.any([signal, slow.signal]) }), new Promise<never>((_, no) => { slow.signal.addEventListener('abort', () => no(new LookFailed('timeout')), { once: true }) })])
     const read = readReport(written.text, about)
     const run = { out: written.text, ...(written.thought && { thought: written.thought }), ...(written.tokens && { tokens: written.tokens }) }
-    if ('how' in read) return over(read, 'held to the agent\'s own words', run)
+    if ('how' in read) return isKept ? over({ how: read.how, what: '', isKept }, KEPT, run) : over(read, 'held to the agent\'s own words', run)
     log(`report: ${read.not}`)
+    if (isKept && read.not === 'unsayable') return over({ how: read.is, what: '', isKept }, KEPT, run)
     if (read.not === 'not done' || read.not === 'nothing') return { ...over(undefined, read.why, run), not: read.not }
     if (isAsked) return { ...over(undefined, `${read.why}: its own words may be of something else, so none are said`, run), ...(read.not === 'unsayable' && { not: read.is }) }
     const own = ownOf()
@@ -269,8 +285,8 @@ export async function writeReport({ who, heard, given, since, wrote, tongue, oth
 
 /** What came of the newest of [rows], in words, and of how many more something came. [names]: those that a person can be told by. */
 export function reportSaid(rows: ReadonlyArray<Pick<Report, 'agent' | 'news'>>, names: ReadonlyMap<string, string>, tongue: Tongue): string {
-  const { agent, news: { how, what, words } } = rows.at(-1)!, end = `${words === 'whole' && /[.!?…]["”’)]?$/u.test(what) ? '' : '.'}${words === 'heart' || words === 'written' ? ` ${MORE[tongue]}` : ''}`, who = names.get(agent), more = countSaid(rows.length - 1, tongue)
-  const said = who === undefined ? `${words === 'written' ? NAMELESS_WRITTEN[tongue] : NAMELESS[how][tongue]}${how === 'says' ? what.replace(/^./u, (first) => first.toUpperCase()) : what}${end}` : `${who} ${words === 'written' ? WRITTEN[tongue] : HOW[how][tongue]}: ${what}${end}`
+  const { agent, news: { how, what, words, isKept } } = rows.at(-1)!, end = `${words === 'whole' && /[.!?…]["”’)]?$/u.test(what) ? '' : '.'}${words === 'heart' || words === 'written' ? ` ${MORE[tongue]}` : ''}`, who = names.get(agent), more = countSaid(rows.length - 1, tongue)
+  const said = isKept ? keptSaid(how, who, tongue) : who === undefined ? `${words === 'written' ? NAMELESS_WRITTEN[tongue] : NAMELESS[how][tongue]}${how === 'says' ? what.replace(/^./u, (first) => first.toUpperCase()) : what}${end}` : `${who} ${words === 'written' ? WRITTEN[tongue] : HOW[how][tongue]}: ${what}${end}`
   return rows.length > 1 ? `${said} ${tongue === 'vi' ? `Và ${more} việc nữa` : `And ${more} more`}.` : said
 }
 
@@ -339,15 +355,15 @@ export function openReports({ reader, waits, reason, log, now = Date.now, trace,
     if (!last || last.n === mine.n || (next < 0 && !over(agent))) return
     mine.n = last.n
     const wrote = answerIn(its, (text) => unquoted(withoutOrders(text), all[at]!.text))
-    const own = wrote.only ? undefined : ownAnswer({ order: order.asks!, words: wrote.words, tongue: order.tongue })
-    const { news, step, isLater } = own ? { news: own, step: undefined, isLater: false } : await writeReport({ who: handles(reader.agents()).get(agent) ?? 'It', heard: order.heard, given: all[at]!.text, since: since.map(({ text }) => withoutOrders(text)), wrote, tongue: order.tongue }, { reason, signal, log, agent, trace })
+    const before = exchangeIn(all.slice(0, at)), isKept = isNotAloud(order.heard, order.asks!, wrote.words) || (pointsBack(order.asks!) && isNotAloud(before)), own = wrote.only ? undefined : isKept ? keptNews(wrote.words) : ownAnswer({ order: order.asks!, words: wrote.words, tongue: order.tongue })
+    const { news, step, isLater } = own ? { news: own, step: undefined, isLater: false } : await writeReport({ who: handles(reader.agents()).get(agent) ?? 'It', heard: order.heard, given: all[at]!.text, since: since.map(({ text }) => withoutOrders(text)), wrote, before, tongue: order.tongue }, { reason, signal, log, agent, trace })
     if (signal.aborted) return
     if (!news) {
       if (isLater && ++mine.tries < TRIES) { mine.n = 0; mine.timer = setTimeout(() => { answered(mine) }, LOOK_MS) }
       return
     }
     // It was asked something, and says it: nothing was to be done.
-    mine.row = { id: order.id, agent, order: order.heard, news: { ...news, how: 'says' }, since: last.at, ...(step && { step }) }
+    mine.row = { id: order.id, agent, order: order.heard, news: news.isKept ? news : { ...news, how: 'says' }, since: last.at, ...(step && { step }) }
     changed()
   }
   const answered = (mine: Owed): void => { void lookFor(mine).catch((error) => log(`report: an answer could not be looked at: ${errorKind(error)}`)) }
@@ -378,7 +394,7 @@ export function openReports({ reader, waits, reason, log, now = Date.now, trace,
     if (isNew && (helps(agent) || !await isQuiet(reader, agent))) return again(LOOK_MS)
     if (signal.aborted) return
     const given = asked.text.split('\n')[0]
-    const names = handles(reader.agents()), { news, step, isLater } = await writeReport({ who: names.get(id) ?? 'It', others: order.others.flatMap((one) => names.get(one) ?? []), heard: order.heard, given: asked.text, since: since.map(({ text }) => withoutOrders(text)), wrote, tongue: order.tongue }, { reason, signal, log, agent: id, trace })
+    const names = handles(reader.agents()), { news, step, isLater } = await writeReport({ who: names.get(id) ?? 'It', others: order.others.flatMap((one) => names.get(one) ?? []), heard: order.heard, given: asked.text, since: since.map(({ text }) => withoutOrders(text)), wrote, before: exchangeIn(earlier), tongue: order.tongue }, { reason, signal, log, agent: id, trace })
     if (signal.aborted || isAsking()) return
     if (!news) return isLater && ++mine.tries < TRIES ? again(LOOK_MS) : undefined
     // "Yes" is no order: what it stood for is.

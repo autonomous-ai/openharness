@@ -873,6 +873,11 @@ describe('what is news', () => {
     // The model says all that it is given.
     beforeEach(() => { writes = (text) => text.split('It wrote:\n')[1]!.split('\n\nSpeak')[0]!.replaceAll('\n\n', ' ') })
     const answers = async (): Promise<void> => { await press(site); await tells(site, 'Is the fence done?'); has(site, 'Is the fence done?'); await writesTo(site, 'The fence is done.') }
+    // A password may be any words, and others may be in the room.
+    it('of a password only that it is there', async () => {
+      await press(site); await tells(site, 'What is the guest wifi password?'); has(site, 'What is the guest wifi password?'); await writesTo(site, 'It is Amber-Kettle-58.')
+      expect(await hear(site)).toBe("It's ready, on my screen.")
+    })
     it('is told behind that, where they have not heard that yet, and then all of it is heard', async () => {
       await answers()
       await writesTo(site, 'The brushes are clean too.')

@@ -680,3 +680,43 @@ describe('a made-up day, far busier than a real one', () => {
     expect({ orders, ends: over, news: news.size }).toEqual({ orders: 18, ends: 22, news: 13 })
   })
 })
+
+/** What they asked for is said whole, so a password would have been heard by everybody in the room. */
+describe('what opens something', () => {
+  const VALUE = 'Tulip-Bridge-58', KEPT = 'Lamp has it ready, on its screen.'
+  const whole = (words: string) => () => JSON.stringify({ done: 'yes', words, said: `the new one is ${words}` })
+  it.each([
+    ['tell Lamp to make me a password for the guest wifi', `Here it is: ${VALUE}`, KEPT], ['tell Lamp to pick a door code', 'Here it is: 7314', KEPT], ['tell Lamp to make something for the guests to sign in with', `The password is ready.\n\n${VALUE}`, KEPT],
+    ['bảo Lamp tạo mật khẩu wifi cho khách', `Đây: ${VALUE}`, 'Nó ở trên màn hình của Lamp.'],
+  ])('"%s": only that it is there', async (heard, answer, says) => {
+    const lamp = reader.add('Lamp')
+    order(lamp, heard); mind = whole(answer.split(/[: \n]+/).at(-1)!); ends(lamp, answer); await pass(10_000)
+    expect(said()).toEqual([says])
+  })
+  it.each(['{"done":"yes","words":"long","said":"a password with flowers, Tulip-Bridge-58"}', 'no json at all'])('whatever the model writes: %s', async (written) => {
+    const lamp = reader.add('Lamp')
+    order(lamp, 'tell Lamp to make me a password for the guest wifi'); mind = () => written; ends(lamp, `Here it is: ${VALUE}`); await pass(10_000)
+    expect(said()).toEqual([KEPT])
+  })
+  it('nor in the words of one that could not', async () => {
+    const lamp = reader.add('Lamp')
+    order(lamp, 'tell Lamp to change the guest wifi password'); mind = () => done(`the password is still ${VALUE}`, 'cannot'); ends(lamp, `I could not change it. It is still ${VALUE}.`); await pass(10_000)
+    expect(said()).toEqual(['Lamp could not do it. More on its screen.'])
+  })
+  it('nor as it is made longer, which names it no more', async () => {
+    const lamp = reader.add('Lamp')
+    order(lamp, 'tell Lamp to make me a password for the guest wifi'); mind = whole(VALUE); ends(lamp, `Here it is: ${VALUE}`); await pass(60_000)
+    order(lamp, 'tell Lamp to make it longer'); mind = whole(`${VALUE}-Cloud`); ends(lamp, `Here it is: ${VALUE}-Cloud`); await pass(10_000)
+    expect(said().at(-1)).toBe(KEPT)
+    order(lamp, 'tell Lamp to find a title for the spring story'); mind = whole('Late Tulips'); ends(lamp, 'Here it is: Late Tulips'); await pass(10_000)
+    expect(said().at(-1)).toBe('Lamp is done: Late Tulips.')
+  })
+  it('that one is missing is no secret, and what failed is told', async () => {
+    const lamp = reader.add('Lamp')
+    order(lamp, 'tell Lamp to send the letters'); mind = () => done('the key is missing', 'cannot'); ends(lamp, 'I could not send them: the key is missing.'); await pass(10_000)
+    expect(said()).toEqual(['Lamp could not do it: the key is missing.'])
+  })
+  it('nor in its own words, with no model', () => {
+    expect(ownReport({ order: 'make a password for the guest wifi', words: `The guest wifi has ${VALUE} now.`, tongue: 'en' })).toBeUndefined()
+  })
+})

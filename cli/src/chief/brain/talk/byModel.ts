@@ -11,6 +11,7 @@ import { EVERYDAY, EXCHANGES, LAST_WORDS, LATELY_MS, oneLine, took, type Since, 
 import { alike, isBreach, isIdea } from '../check.js'
 import { clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, promisesEach, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, saysStop, asksHowOneIs, asksWhether, asksNicely } from '../heard.js'
 import { callsChief, asSaid, withJoin } from '../lead.js'
+import { veiled } from '../notAloud.js'
 import { mentioned, NAMED } from '../names.js'
 import { nearAsked } from '../nearName.js'
 import { asksPast, dated, followsPast, missingTime, tellsOfNone, namesPast } from '../back.js'
@@ -438,7 +439,7 @@ export function openByModel(talk: Talking): ByModel {
       const wrote_ = await Promise.all(its.map(async ({ id }) => {
         const from = its.length > 1 ? `${talk.nameOf(id)}: ` : ''
         const all = await talk.reader.read(id, { limit: QUOTED_MESSAGES, by: 'agent' }).catch(() => [])
-        return [...talk.decisions.all().filter((d) => d.agent === id).slice(-QUOTED_ASKS).flatMap((d) => [d.spoken, ...d.facts]), ...all.map(({ text }) => text)].map((one) => `${from}${outward(one, { most: QUOTED_LETTERS, asks: asksIn(one), flat: true })}`)
+        return [...talk.decisions.all().filter((d) => d.agent === id).slice(-QUOTED_ASKS).flatMap((d) => [d.spoken, ...d.facts]), ...veiled(all).map(({ text }) => text)].map((one) => `${from}${outward(one, { most: QUOTED_LETTERS, asks: asksIn(one), flat: true })}`)
       }))
       return [...new Set([...shown.slice(-QUOTED_LINES).map((one) => outward(one, { most: QUOTED_LETTERS, flat: true })), ...wrote_.flat()])]
     }

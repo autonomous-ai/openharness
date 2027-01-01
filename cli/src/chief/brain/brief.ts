@@ -25,6 +25,7 @@ import { asSaid } from './lead.js'
 import { madeBy, mentioned, NAMED, named, namesOf, type Name } from './names.js'
 import { byPlace, inOrderOf, justOf, justThose, whomTheyMean, mayName, saysWhom, talkOfWhom } from './saidWhom.js'
 import { changeOf, givesIt, slipOf } from './slip.js'
+import { veiled } from './notAloud.js'
 import type { Notes } from './notes.js'
 import { isBehind, type Behind } from './speech.js'
 import { makeRoom, sectionsOf, stamp, type Left, type Section } from './page.js'
@@ -296,7 +297,7 @@ const WAITS_FOR = /^(?:(?:and|so|ok|okay) )*what (?:is|s|are|does|do|else (?:is|
 function sinceText({ news, unread }: Since, nameOf: (id: string) => string): string {
   const who = (m: ChiefMessage, agent: ChiefAgent): string => (m.from === 'person' ? 'they wrote to it' : m.from === 'agent' ? nameOf(agent.id) : 'another agent or a program')
   const entries = news.map(({ agent, messages }): [string, string] => [nameOf(agent.id), [`${nameOf(agent.id)}: ${agent.state} since ${stamp(agent.at)}`,
-    ...messages.map((m) => `  ${stamp(m.at)} ${who(m, agent)}: "${outward(m.text, { most: SINCE_LETTERS, asks: m.from === 'agent' && asksIn(m.text), flat: true })}"`)].join('\n')])
+    ...veiled(messages).map((m) => `  ${stamp(m.at)} ${who(m, agent)}: "${outward(m.text, { most: SINCE_LETTERS, asks: m.from === 'agent' && asksIn(m.text), flat: true })}"`)].join('\n')])
   const shown = within(ROOM.since, entries, () => ''), left = [...entries.slice(shown.length - (shown.length < entries.length ? 1 : 0)).map(([name]) => name), ...unread]
   const lines = shown.filter(([key]) => key !== 'the rest').map(([, text]) => text)
   return `<since>\nWhat came after the page was written, the newest last. Where it differs from the page, this counts.\n${lines.join('\n')}${left.length ? `\nNot looked at yet, though they wrote since: ${left.slice(0, UNREAD_NAMED).join(', ')}${left.length > UNREAD_NAMED ? ` and ${left.length - UNREAD_NAMED} more` : ''}. Say that you have not looked at them yet, and never that nothing is wrong.` : ''}\n</since>\n\n`
@@ -312,7 +313,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
     // What was written before Chief ran comes in behind what is new.
     if (wrote && wrote.at >= (theirWords.get(agent)?.at ?? '')) theirWords.set(agent, { text: oneLine(wrote.text, THEIR_WORDS), at: wrote.at })
     if (last && last.at >= (lastWords.get(agent)?.at ?? '')) {
-      const text = itsLine(last.text, LAST_WORDS)
+      const text = itsLine(veiled(messages.slice(0, messages.indexOf(last) + 1), theirWords.get(agent)?.text).at(-1)!.text, LAST_WORDS)
       lastWords.set(agent, { text, at: last.at, n: last.n, whole: !last.cut && text === last.text.trim() })
     }
   }
