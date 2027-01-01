@@ -28,7 +28,7 @@ Plain words, for someone who knows the product and has not read the agents. One 
   Next: the speaker without gaps, tomorrow at 8:00 if the night test holds (29 Dec 14:05)
 How the agents get there is not on it: what they test, count, review, build, push or join, and what they tell each other. Of "all tests pass" say what the person gets by it, or nothing. Of ten small steps say the one thing that is different now.
 What the person ordered or answered, and an agent has not done yet, does not go on it: the part of you that talks to them sees to that. It is no issue, and no agent's fault.
-A project is what the person would call it. Several agents and folders can be one. Use the name that is on the page already. write_page replaces all lines of its project: write again those that still hold, with their own times, and leave out what is over. No lines takes the project off.
+A project is what the person would call it. Several agents and folders can be one. Use the name that is on the page already. write_page replaces all lines of its project. So before you write one, go through each line that stands there and hold it against the news: where the news says nothing of it, write it again as it is, with its own time; where the news makes it other, write what is so now in its place; only what is over is left out. A line the news never touched is never left out for being old. No lines takes the project off.
 
 # When you do open a decision
 
