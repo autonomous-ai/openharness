@@ -31,7 +31,7 @@ import { justOf, saysIt, saysThem, talkOfWhom } from '../saidWhom.js'
 import { isUnnamed, pointsAt, whichThingSaid } from '../thatOne.js'
 import { lowered, REMOVES, staysOf, withLimit, saysWhatStays, behindAnswer, blindSaid, goesOf, goesSaid, hasAll, isHalfLimit, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, yesInItsWords, type Second } from '../second.js'
 import { SessionFailed } from '../session.js'
-import { laterSaid, asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, partOf, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, remindedOf, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid, saidBackTo, toWhomSaid } from '../speech.js'
+import { noThinkingSaid, laterSaid, asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, partOf, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, remindedOf, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid, saidBackTo, toWhomSaid } from '../speech.js'
 import { asksOwnMind } from '../ownMind.js'
 import { unsaidOfIdea } from '../unsaid.js'
 import { BACK_LETTERS, heardFirst, inSay, TABLE_MS, type Talking, type Answering } from './talking.js'
@@ -97,8 +97,8 @@ export interface AsksBack {
    *  asked again; else that with its options. */
   inOwnWords(turn: Answering): Promise<void>
   /** Nothing of what they said went: whose words that is said of. Right behind a sending, a remark that orders nothing is only noted. */
-  /** [isCutOff]: the model was not reached at all. Where it answered, and did nothing, they may well say it again. */
-  notSent(turn: Answering, isCutOff?: boolean): string
+  /** [why]: the model was not reached at all, or refuses for now. Where it answered, and did nothing, they may well say it again. */
+  notSent(turn: Answering, why?: 'offline' | 'limited'): string
 }
 
 /** That nobody has said it, or that Chief has not seen it. */
@@ -608,14 +608,15 @@ export function openAsksBack(talk: Talking): AsksBack {
 
   /** What code says when the model may not: to one in doubt a fact and an offer to wait; to a question a fact and what they were
    *  asked again; else that with its options. */
-  const notSent = (turn: Answering, isCutOff = false): string => {
+  const notSent = (turn: Answering, why?: 'offline' | 'limited'): string => {
     const words = turn.whole ?? turn.heard, last = talk.past.at(-1), hasGone = last?.sent?.some((one) => one.ok) && turn.since - Date.parse(last.t) < CHANGE_MS
     const isOne = turn.acting || isOrder(words) || wishesForWork(words)
     // It is no order, whatever order stands open before it: nobody says a "No." again to have it sent.
     // To one that was read back they hear that nothing went.
-    if (isNo(words) && !isCutOff) return !hasGone && (turn.put || turn.second) ? SAID.unsaid[talk.tongue] : SAID.okay[talk.tongue]
+    if (isNo(words) && why !== 'offline') return !hasGone && (turn.put || turn.second) ? SAID.unsaid[talk.tongue] : SAID.okay[talk.tongue]
     // Right after a sending "nothing was sent" would sound as if that had not gone: what did not is named.
-    if (isCutOff) return !hasGone ? SAID.offlineUnsent[talk.tongue] : isOne ? notSentSaid(words, talk.tongue, true) : SAID.offline[talk.tongue]
+    if (why === 'offline') return !hasGone ? SAID.offlineUnsent[talk.tongue] : isOne ? notSentSaid(words, talk.tongue, why) : SAID.offline[talk.tongue]
+    if (why) return !hasGone ? noThinkingSaid(SAID.unsentAway[talk.tongue], talk.tongue, talk, true) : isOne ? notSentSaid(words, talk.tongue, why) : noThinkingSaid(SAID.down[talk.tongue], talk.tongue, talk)
     return !isOne && (hasGone || reportsOf(words, talk.reader.agents().map(({ id }) => talk.nameOf(id)))) ? SAID.okay[talk.tongue] : notSentSaid(words, talk.tongue)
   }
   const inOwnWords = async (turn: Answering): Promise<void> => {

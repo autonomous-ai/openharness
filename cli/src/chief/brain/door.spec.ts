@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { isCutOff, sawLine, untilFree } from './reason.js'
+import { isCutOff, isLimited, sawLine, untilFree } from './reason.js'
 import { accessOf, openDoor, openMindDoor, openTalkDoor, PASS, type Door } from './door.js'
 
 let model: Server, door: Door, isPlain: boolean, answers: (request: IncomingMessage, response: ServerResponse) => void
@@ -52,11 +52,32 @@ describe('between Talk and the model', () => {
 
   it('tells who watches where the day is used up, and not where it is only busy', async () => {
     let told: number | undefined
-    const one = await openDoor({ baseUrl: `http://127.0.0.1:${(model.address() as AddressInfo).port}`, isPlain: () => false, usedUp: (until) => { told = Math.round((until - Date.now()) / 60_000) }, log: () => {} })
+    const one = await openDoor({ baseUrl: `http://127.0.0.1:${(model.address() as AddressInfo).port}`, isPlain: () => false, usedUp: (until) => { told = until && Math.round((until - Date.now()) / 60_000) }, log: () => {} })
     const asks = async (after: string) => { answers = (_, response) => { response.writeHead(429, { 'retry-after': after }).end('{}') }; const its = await fetch(`${one.url}/v1/messages`, { method: 'POST', headers: { [PASS]: one.pass }, body: JSON.stringify(asked) }); await its.text(); return [its.status, told] }
     expect(await asks('30')).toEqual([429, undefined])
     expect(await asks('47927')).toEqual([429, 799])
     await one.close()
+  })
+
+  // Claude Code tried it again for 20 s, and they heard the truth after 25 (2027-01-01).
+  it.each<[string, Record<string, string>, string, string | null, unknown[], string]>([
+    ['longer than they wait', { 'retry-after': '20' }, 'limit per minute', 'false', [], 'the limit of a minute, 20 s to wait'],
+    ['for a moment', { 'retry-after': '2' }, 'limit per minute', null, [], 'the limit of a minute, 2 s to wait'],
+    ['for its credit', {}, 'insufficient_quota', 'false', ['refused'], 'the credit, no wait named'],
+    ['for the day, by its words alone', {}, 'tokens per day', 'false', ['a day'], 'the limit of a day, no wait named'],
+  ])('a refusal %s is given on so that it is left or tried again, and its kind alone is logged', async (_, headers, words, retry, out, said) => {
+    const told: unknown[] = [], SECRET = 'org-of-somebody'
+    answers = (_request, response) => { response.writeHead(429, headers).end(`{"error":"${words} ${SECRET}"}`) }
+    const at = `http://127.0.0.1:${(model.address() as AddressInfo).port}`, talk = await openTalkDoor({ baseUrl: `${at}/ours`, model: 'our own', key: async () => 'k', keyHelper: 'x', minds: { talk: { baseUrl: `${at}/first`, model: 'another', isOurs: true } } }, { isPlain: () => false, usedUp: (until) => { told.push(until === undefined ? 'refused' : 'a day') }, log: (line) => { logged.push(line) } })
+    const its = await fetch(`${talk.model.baseUrl}/v1/messages`, { method: 'POST', headers: { [PASS]: talk.model.pass }, body: JSON.stringify(asked) })
+    expect([its.status, its.headers.get('x-should-retry'), told, await its.text()]).toEqual([429, retry, out, `{"error":"${words} ${SECRET}"}`])
+    expect([isLimited(), logged.join('\n')]).toEqual([true, expect.stringContaining(`door: the model of the talk does not answer (429: ${said}): ours does`)])
+    expect(logged.join('\n')).toContain(`door: ours refuses (429: ${said})`)
+    expect(logged.join('\n')).not.toMatch(/org-of|127\.0\.0\.1/)
+    answers = (_request, response) => { response.writeHead(200).end('{}') }
+    await (await fetch(`${talk.model.baseUrl}/v1/messages`, { method: 'POST', headers: { [PASS]: talk.model.pass }, body: JSON.stringify(asked) })).text()
+    expect(isLimited()).toBe(false)
+    await talk.close()
   })
 
   // fetch takes x-api-key along a redirect to another host (it drops only authorization): the key would be that host's.
@@ -798,6 +819,9 @@ describe('between Talk and the model', () => {
     const think = await openMindDoor(theirs('/theirs'), 'think', () => {}, { heard: heardOf })
     for (status of [200, 401, 403, 500, 429, 404, 200]) await (await fetch(`${think.model.baseUrl}/v1/messages`, { method: 'POST', headers: { [PASS]: think.model.pass }, body: JSON.stringify(asked) })).text()
     expect(heard).toEqual(['took', 'key', 'key', 'down', 'down', 'down', 'took'])
+    answers = (_, response) => { response.writeHead(429).end('insufficient_quota') }
+    expect((await fetch(`${think.model.baseUrl}/v1/messages`, { method: 'POST', headers: { [PASS]: think.model.pass }, body: JSON.stringify(asked) })).headers.get('x-should-retry')).toBeNull()
+    answers = (request, response) => { if (request.url!.startsWith('/gone')) return void request.socket.destroy(); response.writeHead(status).end('{}') }
     const gone = await openMindDoor(theirs('/gone'), 'think', () => {}, { heard: heardOf })
     expect((await fetch(`${gone.model.baseUrl}/v1/messages`, { method: 'POST', headers: { [PASS]: gone.model.pass }, body: JSON.stringify(asked) })).status).toBe(502)
     expect(heard.at(-1)).toBe('down')

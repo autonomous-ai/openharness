@@ -12,7 +12,7 @@ import { BACK_MS, introSaid, isNear, newsAndSaid, READING_MS, restOfFirst, tells
 import { topicsSaid } from '../picking.js'
 import { byVoice } from '../byVoice.js'
 import { withoutPair } from '../pronouns.js'
-import { aloud, backSaid_, isBehind, lateSaid, SAID, saysUnseen, sayable, sentences } from '../speech.js'
+import { aloud, noThinkingSaid, backSaid_, isBehind, lateSaid, SAID, saysUnseen, sayable, sentences } from '../speech.js'
 import type { Stands } from '../brief.js'
 import type { EngineStatus } from '../../engine.js'
 import { usedUpSaid } from '../../usedUp.js'
@@ -229,7 +229,7 @@ export function openSelf(talk: Talking): Self {
       if (isAsked && (talk.session.setup?.() || waiting.some((one) => one.heard === heard))) keepsWaiting(heard)
       else if (isAsked) { asked = { heard, at: talk.now(), tongue: talk.tongue }; late = undefined }
       turn.code.push('the model server refuses us, so it is not asked, and the talk is over', ...(isAsked ? ['what they asked is kept, and answered once it is back'] : []))
-      const said = turn.sent.length ? '' : until !== undefined ? usedUpSaid(talk.tongue, { until, isUnsent: isOrder }) : (isOrder ? SAID.unsentAway : isAsked ? SAID.away : SAID.down)[talk.tongue]
+      const said = turn.sent.length ? '' : noThinkingSaid(until !== undefined ? usedUpSaid(talk.tongue, { until, isUnsent: isOrder }) : (isOrder ? SAID.unsentAway : isAsked ? SAID.away : SAID.down)[talk.tongue], talk.tongue, talk, isOrder)
       // The devices say nothing more once they are told.
       isSaying = true
       setTimeout(heardIt, HEARD_MS).unref()
