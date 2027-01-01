@@ -934,7 +934,7 @@ describe('a yes to Chief\'s own "they stay for now"', () => {
   const readBy = (way: string): void => { readsIt = () => ({ options: way === 'yes' ? [0.97, 0.01] : [0.02, 0.02], ways: { own: way === 'own' ? 0.95 : 0.01, later: 0, over: 0, else: way === 'else' ? 0.95 : 0.01 } }) }
   const STAY = [
     [RECIPES, 'The neighbor is waiting for the pie.', 'Then the recipes stay for now, the pie comes first.', 'Yes.'], [RECIPES, 'The neighbor is waiting for the pie.', 'The pie comes first, then. The recipes can wait.', 'Yes.'],
-    [RECIPES, 'The oven is still hot.', "I'll leave them for now.", 'Okay.'], [RECIPES, 'My sister is at the door.', 'We keep the recipes until you are back, then.', 'Yes, please.'], [RECIPES, 'The oven is still hot.', 'Nothing gets deleted for now.', 'Yeah.'],
+    [RECIPES, 'The oven is still hot.', "I'll leave them for now.", 'Okay.'], [RECIPES, 'My sister is at the door.', 'We keep the recipes until you are back, then.', 'Yes, please.'], [RECIPES, 'The oven is still hot.', 'Nothing gets deleted for now.', 'Yeah.'], [RECIPES, 'The neighbor is waiting for the pie.', "I'll keep the recipes question warm for later.", 'Yes.'],
     [VI, 'Hàng xóm đang đợi cái bánh.', 'Vậy mấy công thức cứ để đó đã, làm bánh trước.', 'Ừ.'], [VI, 'Hàng xóm đang đợi cái bánh.', 'Vậy tạm giữ lại mấy công thức cũ.', 'Vâng.'], [VI, 'Lò còn nóng.', 'Vậy chưa xoá công thức nào cả.', 'Ừ, được.'],
   ] as const
   it.each(STAY.flatMap((one) => ['yes', 'else', 'own'].map((way) => [...one, way] as const)))('%j "%s" "%s" "%s", read as %s: nothing goes, nothing of it is read back, and it stays open', async ([question, options], remark, stays, yes, way) => {

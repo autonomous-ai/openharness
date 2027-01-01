@@ -66,6 +66,8 @@ const TAKES_REST = /(?:^| )(?:delete|remove|erase|clear|drop|throw away|wipe|tra
 const REST_GOES = /(?:^| )(?:rest|others?|còn lại|kia)(?: thì)? (?:(?:can|may|could|should|to) )?(?:goes?|be (?:deleted|removed)|xóa|xoá|gỡ|bỏ|dọn)(?= |$)/u
 const KEEPS_WHAT = [/^(?:(?:should|shall) I |I(?:['’]ll| will) |(?:you|we) )?(?:keep|leave|spare) (?!(?:it|you|an eye|in mind|track|quiet|going|up|(?:the|this|that) question)(?: |$))(.+)$/iu, /^(?:(?:mình|em|anh|chị|cứ|chỉ|để(?: (?:mình|em|anh|chị))?) )*(?:giữ|chừa|để(?! (?:mình|em|anh|chị|nhớ|giữ)(?: |$)))(?: lại)? (?!câu hỏi)(.+?)(?: lại| ra)?$/iu]
 const WHAT_STAYS = [/^(?!.*\b(?:says?|said|asks?|asked|whether|if)\b)(.+?) (?:should |would |will |can )?(?:stays?|remains?)$/iu, /^(.+?)(?: thì (?:giữ|để|chừa)(?: lại)?| (?:giữ|để|ở) lại)$/iu]
+/** What Chief says of its own doing keeps nothing of theirs: "I'll keep the recipes question warm for later" had gone to the agent as a part that stays (2027-01-02). Beside what is deleted, "for later" is of the part. */
+const OF_ITS_OWN = /(?:^| )(?:question|câu hỏi)(?= |$)|(?:^| )(?:for later|in mind|open|warm|on hold|ready|on (?:my|the) list|để sau)$/u
 /** What is done with the others, and no one more of what stays. */
 const ITS_OTHERS = /(?:^| )(?:rest|others?|remaining|go|goes|gone|còn lại|kia)(?= |$)/u
 /** "Delete all but the meatless ones?", "Trừ mấy món chay, còn lại xóa nhé?" */
@@ -86,6 +88,7 @@ export function keptBy(said: string, d: Asked, tongue: Tongue): string | undefin
   const things = all.flatMap((one) => {
     const its = pieces(one), found = its.flatMap((piece, at) => {
       const [keeps, stays] = [KEEPS_WHAT, WHAT_STAYS].map((ways) => ways.map((way) => way.exec(piece)?.[1]).find((thing) => thing !== undefined && !REMOVES.test(plain(thing)) && !ITS_OTHERS.test(plain(thing))))
+      if (keeps !== undefined && OF_ITS_OWN.test(plain(keeps)) && !its.some((other) => REMOVES.test(plain(other)) || ITS_OTHERS.test(plain(other)))) return []
       if (keeps !== undefined) return [listed(keeps, its.slice(at + 1))]
       if (stays === undefined) return []
       let from = at; while (from > 0 && isMoreOf(its[from - 1])) from -= 1
