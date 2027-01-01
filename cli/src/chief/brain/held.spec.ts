@@ -23,7 +23,7 @@ beforeEach(async () => {
   ;[docs] = ['Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
   delivery = openDelivery({ reader, decisions, devices, lasts: async ({ isNamed }) => isNamed === true || isWeighty, settles: async () => 'send' })
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => { await model?.(); return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now, whom: async () => odds, reads: async ({ d }) => (reads === undefined ? undefined : { options: d.options.map((_, i) => (i === reads ? 0.97 : 0.01)), ways: { own: reads === 'own' ? 0.97 : 0.005, later: reads === 'later' ? 0.97 : 0.005, over: reads === 'over' ? 0.97 : 0.005, else: 0.005 } }), bears: async () => [] })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => { await model?.(); return { text: reply && `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now, whom: async () => odds, reads: async ({ d }) => (reads === undefined ? undefined : { options: d.options.map((_, i) => (i === reads ? 0.97 : 0.01)), ways: { own: reads === 'own' ? 0.97 : 0.005, later: reads === 'later' ? 0.97 : 0.005, over: reads === 'over' ? 0.97 : 0.005, else: 0.005 } }), bears: async () => [] })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
   for (let n = 0; n < 6; n++) await say('how is Docs')
 })
@@ -726,5 +726,44 @@ describe('"it" behind the question of one, once others came up', () => {
     expect(await say('Tell it to stop.')).not.toMatch(/tell it/u)
     expect(devices.sends.slice(from)).toEqual([])
     expect(decisions.get(d.id)!.how).toBeUndefined()
+  })
+})
+
+// "Hỏi Sóng mở két thế nào." has the form of a question: where the model wrote nothing twice, Chief told what it last knew of that agent, and the order was lost (2027-01-01).
+describe('an order to ask an agent, where the model writes nothing', () => {
+  const goes = (from: number): string[] => devices.sends.slice(from).map(({ agentId, text }) => `${reader.agent(agentId)!.name}: ${text.split('\n')[0]}`)
+  it.each([
+    ['Ask Shop how the safe opens.', /^Nothing went to Shop yet\. Should I tell Shop .*how the safe opens\?$/u], ['Hỏi Shop mở két thế nào.', /^Chưa gửi gì cho Shop\. Bảo Shop .*mở két thế nào.*\?$/u],
+    ['Hỏi Shop cái đèn ở đâu.', /^Chưa gửi gì cho Shop\. Bảo Shop .*cái đèn ở đâu.*\?$/u], ['Hỏi Shop mấy giờ xong.', /^Chưa gửi gì cho Shop\. Bảo Shop .*mấy giờ xong.*\?$/u],
+  ] as const)('is not lost, and they hear that it did not go: "%s"', async (words, hears) => {
+    reader.write(reader.agents().find(({ name }) => name === 'Shop')!, 'agent', 'The front page is done, and the prices are on it.')
+    const from = devices.sends.length; reply = ''
+    expect(await say(words)).toMatch(hears)
+    expect(goes(from)).toEqual([])
+    await say(words.startsWith('Ask') ? 'Yes.' : 'Ừ.')
+    expect(goes(from)).toEqual([expect.stringMatching(/^Shop: .*(?:how the safe opens|mở két thế nào|cái đèn ở đâu|mấy giờ xong)/iu)])
+  })
+  // "Shop is at the front page." was all they heard of an order that the model had let lie twice.
+  it.each([
+    ['Ask Shop how the safe opens.', 'Shop is at the front page.'], ['Ask Shop how the safe opens.', 'Shop has not said. Should I ask Shop?'], ['Tell Shop to open the safe.', 'Shop is at the front page.'],
+    ['Hỏi Shop mở két thế nào.', 'Shop đang làm trang đầu.'], ['Hỏi Shop mở két thế nào.', 'Shop chưa nói. Hỏi Shop nhé?'], ['Hỏi Shop mấy giờ xong.', 'Shop chưa nói. Hỏi Shop nhé?'], ['Bảo Shop mở két.', 'Shop chưa mở. Bảo Shop nhé?'],
+  ])('nor where it only tells how things are: "%s" "%s"', async (words, wrote) => {
+    const from = devices.sends.length; reply = wrote
+    expect(await say(words)).toMatch(/(?:Should I (?:tell|ask)|Bảo|Hỏi) Shop.*\?$/u)
+    expect(goes(from)).toEqual([]); reply = ''
+    await say(/^(?:Ask|Tell)/u.test(words) ? 'Yes.' : 'Ừ.')
+    expect(goes(from)).toHaveLength(1)
+  })
+  it.each([
+    ['Ask Shop how it is going.', 'Shop is at the front page.'], ["Ask Shop what it's doing.", 'Shop is at the front page.'], ['Ask Shop for an update.', 'Shop is at the front page.'],
+    ['Hỏi Shop tới đâu rồi.', 'Shop đang làm trang đầu.'], ['Hỏi Shop xong chưa.', 'Shop đang làm trang đầu.'], ['Hỏi Shop đang làm gì.', 'Shop đang làm trang đầu.'],
+  ])('and how things are is the answer where they ask for just that: "%s"', async (words, wrote) => {
+    reply = wrote
+    expect(await say(words)).toBe(wrote)
+  })
+  it.each(['How is Shop?', 'Hỏi Shop chưa?', 'Hỏi Shop rồi à?', 'Đã hỏi Shop chưa?'])('and what they ask Chief is no order: "%s"', async (words) => {
+    const from = devices.sends.length; reply = ''
+    expect(await say(words)).not.toMatch(/Nothing went|Chưa gửi gì/u)
+    expect(goes(from)).toEqual([])
   })
 })

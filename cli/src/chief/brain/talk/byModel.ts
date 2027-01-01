@@ -9,7 +9,7 @@ import { asksIn, OTHERS_LETTERS, outward } from '../outward.js'
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LAST_WORDS, LATELY_MS, oneLine, took, type Since, type Stands, type Talked } from '../brief.js'
 import { alike, isBreach, isIdea } from '../check.js'
-import { clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, promisesEach, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, asksHowOneIs, asksWhether, asksNicely } from '../heard.js'
+import { asksNamed, clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, promisesEach, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, asksHowOneIs, asksWhether, asksNicely } from '../heard.js'
 import { callsChief, asSaid, withJoin } from '../lead.js'
 import { hasLeftOut, saysKept, veiled } from '../notAloud.js'
 import { mentioned, NAMED } from '../names.js'
@@ -148,6 +148,8 @@ const EITHER = /(?:^|\s)(?:or|hay|hoặc)\s/iu
 const asksOwn = (one: string): boolean => asksMeaning(one) && (!namesTwoWays(one) || /\bmean\b|(?:^|[^\p{L}])ý (?:là|bạn|anh|chị|em)(?=$|[^\p{L}])/iu.test(one))
 const asksOfQuestion = (heard: string, d: Decision): boolean => { const its = new Set(content(`${d.question} ${d.topic ?? ''} ${d.options.join(' ')}`)), said = content(heard); return isQuestion(heard) && said.length > 0 && said.every((word) => its.has(word)) }
 
+/** They want to know how an agent's work stands, and Chief may know. */
+const ASKS_HOW_IT_STANDS = /(?:^| )(?:how|what|where|when|if|whether) (?:it|they|things|everything)(?= |$)|(?:^| )(?:updates?|status|news|sao rồi|tới đâu|đến đâu|xong|đang làm|tình hình)(?= |$)/u
 export function openByModel(talk: Talking): ByModel {
   /** One turn of the model for [turn]: what of it is meant to be heard, and the rest for whoever watches. */
   const hearRun = (turn: Pick<Answering, 'runs'> | undefined, run: Run | undefined): { said?: string; run?: Run } => {
@@ -729,6 +731,10 @@ export function openByModel(talk: Talking): ByModel {
     }
     /** Whom they told something by name: that goes, whatever question stands. */
     const told_ = !isYesOrNo(heard) && isOrder(heard) ? whomTold(heard, talk.reader.agents()) : []
+    /** "Hỏi Sóng mở két thế nào." has a question's form, and is an order: with nothing from the model it was lost (2027-01-01). */
+    const isToAsk = !told_.length && asksNamed(heard, mentioned(talk.reader.agents(), heard).map((one) => one.heard))
+    /** [text] only tells how things are, and nothing of what they ordered. To "ask Shop how it is going" that is the answer. */
+    const isBesideIt = (text: string): boolean => !questionsIn(text) && !ASKS_HOW_IT_STANDS.test(plain(heard)) && !shares(text, mentioned(talk.reader.agents(), heard).reduce((words, one) => words.replaceAll(one.heard, ' '), plain(heard)))
     /** [text] asks about that order. What waits for them is no answer to it: they gave one to Shop, heard the question of Bakery once more, and Shop got nothing (2026-12-31). */
     const asksOfOrder = (text: string): boolean => { const asks = questionsIn(text); return asks !== '' && !asksTheirs(text) && talk.decisions.open().every((d) => !talk.isItsQuestion(d, asks) && !nearTo([d], asks, 2).length) && asks !== questionsIn(turn.before) }
     /** Those of [says] that are so by what it was told. */
@@ -746,7 +752,7 @@ export function openByModel(talk: Talking): ByModel {
     /** Nothing carried it, or it was refused: they hear so, and are asked for just that order. False: whom it is for is not plain, or they were asked for it already.
      *  [answer]: to what they asked in the same breath. */
     const asksOrder = async (answer = ''): Promise<boolean> => {
-      if (!told_.length || did() || turn.spoken || turn.mayBeCall) return false
+      if ((!told_.length && !isToAsk) || did() || turn.spoken || turn.mayBeCall) return false
       // A question that was answered is no part of it.
       const said = answer ? ordered() : heard, from = clauses(said).find((one) => said.includes(one) && whomTold(one, talk.reader.agents()).length), whole = from === undefined ? said : said.slice(said.indexOf(from))
       // "Tell Shop to send the sign to Docs" is for Shop, though it names both.
@@ -792,6 +798,7 @@ export function openByModel(talk: Talking): ByModel {
       code.push('it only thought: it is asked once more, with no tool to choose')
       reply = await askPlain(`They heard nothing of that, and they are waiting. Answer what they said now, in one short sentence. Where you do not know it, say so. Answer ${inSay(talk.tongue)}`)
     }
+    if (isToAsk && !did() && !reply.claimed && !turn.isRefused && !turn.words && isBesideIt(reply.text) && await asksOrder((await bearsOut(sentences(reply.text))).join(' '))) return
     if (turn.left && did() && !turn.spoken && !turn.words && !reply.text) {
       code.push('it did what they ordered, and said nothing to what they asked with it: it is asked for that')
       reply = await askMore(`They also said: "${turn.left}" Answer that now, from what you know, in one short sentence. Answer ${inSay(talk.tongue)}`)
@@ -848,13 +855,20 @@ export function openByModel(talk: Talking): ByModel {
         const isSo = reply.text, { claimed, struck } = reply, isOfReminder = reply.isReminder
         reply = await askMore((verdict && hasBoth ? 'There is an order for an agent in what they said, beside their question: it goes with tell now, and then you answer the question. ' : isFrom && (verdict || acting) ? 'They want to have something from that agent, or from each of them: it is an order to make it and send it, and how it stands is no answer. Call tell now. Only where that very thing stands in what you were given, say it whole. ' : '') + 'You sent nothing just now: you called no tool. If they decided or gave one of their agents an order, call decide or tell now, also where it seems done already. If they asked about something that went before, say that again, and when it was. If it is for somebody you cannot reach, say so. If you cannot tell what they want, ask them one short question. If it was neither, answer it, and say nothing of sending or doing. Whatever they are to hear is written as <say>…</say>.')
         if (await asksLeft()) return
-        if (told_.length && !did() && questionsIn(reply.text) && !asksOfOrder(reply.text)) reply.text = sentences(reply.text).filter((one) => !one.endsWith('?')).join(' ')
+        const isLeft = told_.length > 0 && questionsIn(reply.text) !== '' && !asksOfOrder(reply.text)
+        if (!did() && isLeft) reply.text = sentences(reply.text).filter((one) => !one.endsWith('?')).join(' ')
         if (!did()) {
           // Of an order they would never hear that it did not go, behind the answer to their question: both are said.
           let answer = ''
           if (hasBoth && (verdict ?? sentences(heard).some(isOrder)) && !reply.text.trimEnd().endsWith('?')) {
             answer = (await bearsOut(reply.text ? sentences(reply.text) : answered)).filter((one) => !echoes(one, heard)).join(' ')
             if (answer) code.push(`what it says to their question is so by what it was told, and is said before what did not go: "${answer}"`)
+            reply.text = ''
+          }
+          // How things are is no answer to an order that an agent is named in: that it did not go is said behind what of it is so, and they are asked for it (2027-01-01).
+          if (told_.length && verdict !== false && !answer && reply.text && (isLeft || isBesideIt(reply.text))) {
+            code.push('it only told how things are, and the order did not go: they hear that')
+            answer = (await bearsOut(sentences(reply.text))).filter((one) => !echoes(one, heard)).join(' ')
             reply.text = ''
           }
           // "So Shop starts at nine." to "Shop starts at eight, I mean nine." only gives their order back, and sounds as if it was done.
