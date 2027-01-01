@@ -20,6 +20,7 @@ import { isIdea } from './check.js'
 import type { Decisions } from './decisions.js'
 import type { Again } from './deliver.js'
 import type { Turn } from './deliver.js'
+import { answerAskedWhy } from './thatOne.js'
 import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhy, content, doubts, isOrder, isQuestion, leavesIt, plain, wantsMore, type PutOf, type Tongue, type Advice } from './heard.js'
 import { asSaid } from './lead.js'
 import { madeBy, mentioned, NAMED, named, namesOf, type Name } from './names.js'
@@ -477,7 +478,9 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       if (quietUntil !== undefined) text += `You are quiet${quietUntil ? ` until ${stamp(quietUntil)}` : ''}, as they asked.\n`
       else if (turn.speaksUp) text += 'You were quiet, as they asked, and with this that is over.\n'
       // What this turn needs stands right before what they said, where a small model heeds it.
-      if (turn.points === 'last') text += `With this they point at what you said last, and at nothing else: "${turn.before}" Answer of that alone, in one short sentence, and not in the words that they have heard. It is about no other question that waits, and about nothing that they chose before. Where nothing more is known of it, say that, and do not ask what they mean. No tool.\n`
+      // Of an answer that Chief gave to what they asked of an open question: the reason is its own, and what its agent wrote is there for it.
+      if (turn.points === 'last' && asked && answerAskedWhy(turn.heard, past) !== undefined) text += `Open before them is ${asked.id}: "${asked.spoken}"\n${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}They asked you something about it, and you answered: "${turn.before}" With this they ask why that is so. In one short sentence give the reason that you had for your answer, and say it in other words where you gave it already: from what is known, or from plain sense. Where it was your own view, the reason is yours as well: never say then that nobody has said why. Where you told how something stands or what an agent did, give only a reason that stands in what is known, and with none say that no reason was given. Where you answered that something is not known, say what is missing. Never why it is theirs to decide. Do not put the question to them again, and offer nothing. No tool.\n`
+      else if (turn.points === 'last') text += `With this they point at what you said last, and at nothing else: "${turn.before}" Answer of that alone, in one short sentence, and not in the words that they have heard. It is about no other question that waits, and about nothing that they chose before. Where nothing more is known of it, say that, and do not ask what they mean. No tool.\n`
       // It sang of the beta, with the question of the beta right in front of what they said: 5 songs of 9 (2027-01-01).
       else if (asked && isAside) text += 'They want a moment off from work. Sing or joke of anything else in the world: the sea, a cat, the coffee. No word of their work, of their agents, or of what waits.\n'
       else if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${asked.advice ? `Behind it you said what you would do: "${asked.advice.said}" A bare yes is to that, and takes "${asked.options[asked.advice.option]}".\n` : ''}${isIdea(asked) ? 'That is your own idea: nobody asked for it, and nobody waits for it.\n' : ''}${asked.about ? `What it is: ${asked.about}\n` : ''}${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`

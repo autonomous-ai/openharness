@@ -22,10 +22,10 @@ import { limitNow } from '../limitNow.js'
 import { STANDS } from '../refused.js'
 import { narrows, wantsAll } from '../narrows.js'
 import { askedIn, asksNow, asTold, isRemark, yesSaid, yesTo, yesWords } from '../ownOffer.js'
-import { lastingOf } from '../lasting.js'
+import { lastingIn, lastingOf } from '../lasting.js'
 import { justOf, saysIt, saysThem, talkOfWhom } from '../saidWhom.js'
 import { isUnnamed, whichThingSaid } from '../thatOne.js'
-import { behindAnswer, blindSaid, goesOf, goesSaid, hasAll, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, yesInItsWords, type Second } from '../second.js'
+import { saysWhatStays, behindAnswer, blindSaid, goesOf, goesSaid, hasAll, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, yesInItsWords, type Second } from '../second.js'
 import { SessionFailed } from '../session.js'
 import { laterSaid, asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, partOf, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, remindedOf, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid, saidBackTo, toWhomSaid } from '../speech.js'
 import { asksOwnMind } from '../ownMind.js'
@@ -541,6 +541,9 @@ export function openAsksBack(talk: Talking): AsksBack {
     if (turn.meant !== undefined && !isAll) return sayBack(turn, d, { option: turn.meant, sure: false })
     // They said not to something, and the thing itself is not offered again: what they said is.
     if (saysNot(turn.heard) && !isYesOrNo(turn.heard) && !isAll) return await askWhether(turn, d)
+    // "The soups should stay.", to what would take them away: which of the two would be asked without a word of the soups, and the next "delete them" would take them too.
+    const words = turn.whole ?? turn.heard
+    if (!isAll && saysWhatStays(words, wordsOf(d)) && d.options.some((_, at) => lastingIn(d, at, talk.namesIn(words)) !== undefined)) return await askSecond(turn, { key: keyOf([d.agent], words, d.id), agents: [d.agent], words, decision: d.id })
     const isTheirs = d.options.every((one) => tongueOf(one) === talk.tongue), all = d.options.map(bareOption).join()
     const both = !isTheirs ? undefined : d.options.length === 2 ? bothSaid(d.options, talk.tongue) : all.length <= 2 * BACK_LETTERS ? optionsSaid(d.options, talk.tongue) : undefined
     const text = both ?? (d.options.length === 2 && tongueOf(d.spoken) === talk.tongue ? undefined

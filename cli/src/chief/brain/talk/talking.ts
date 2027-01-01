@@ -536,6 +536,8 @@ export interface Turns {
   whichFor(turn: Answering, agents?: string[]): Decision | Decision[] | undefined
   /** Nothing goes, and they are asked which of these. */
   askWhichOpen(turn: Answering, its: Decision[]): Promise<void>
+  /** Whom an order has gone to since that was asked, where nothing in their words is of the question: it may change the order. */
+  ofOrder(turn: Answering, d: Decision): string[] | undefined
   stayOn(): void
   iso(at: number): string
   /** What came of this order they were not told, or not when it was said to an empty room: that once more (opening.ts). */

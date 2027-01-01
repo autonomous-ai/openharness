@@ -19,6 +19,15 @@ export const pointsAt = (heard: string): 'that' | 'other' | undefined => {
 /** They point at what was said last, or ask why of it, and say no more. */
 export const isOfLast = (heard: string): boolean => pointsAt(heard) !== undefined || asksWhy(heard)
 
+/** "Okay, and why?" asks the reason of whatever was said last. "Why now?", "Why me?" and "Why do you ask?" are of the question that was put to them. */
+const WHY_THAT = new RegExp(`^${FIRST}(?:chief )?(?:why(?: (?:is (?:that|this|it)(?: so)?|that|this|so))?|how come|what s the reason|(?:tại |vì )?sao(?: (?:vậy|thế|lại))*)${LAST}$`, 'u')
+/** What of [past], the talk so far, they ask the reason of: an answer of Chief's to a question of theirs. They may ask so more than once. Undefined: Chief asked them something, or told what it would do. */
+export function answerAskedWhy(heard: string, past: readonly { heard: string; said: string; stands?: { put?: unknown } }[]): string | undefined {
+  if (!WHY_THAT.test(plain(heard))) return undefined
+  const of = past.findLast((one) => !WHY_THAT.test(plain(one.heard))), last = past.at(-1)
+  return of && last && isQuestion(of.heard) && !of.stands?.put && ![of, last].some(({ said }) => said.includes('?')) ? of.said : undefined
+}
+
 /** What an option is told by: its words that no other has. The name of who asks it, [name], says nothing of it: Garden asked about a wide garden view. */
 function ownWords(options: readonly string[], name: string): string[][] {
   const words = options.map((one) => content(one)), its = content(name)
@@ -37,13 +46,16 @@ export function isAllTold(d: Pick<Decision, 'options'>, text: string, name: stri
 
 /** Chief says itself which it would take: "I'd say the close-up." */
 const PICKS = /^(?:(?:and|so|but|then|well|to me|for me) )*(?:i (?:d|would)(?: (?:say|go|pick|take|choose|use|suggest|recommend|lean|keep|have))|i (?:suggest|recommend|prefer|like|lean)|my (?:pick|choice|vote)|(?:chief|em|mình) (?:chọn|nghiêng|thích)|nên)(?= )/u
+/** "I'd load them after the rain.", of "Load them after the rain": put forward in the option's own verb, which no list has. */
+const WOULD = /^(?:(?:and|so|but|then|well|to me|for me|honestly|personally) )*(?:i (?:d|would|ll)|(?:chief|em|mình)(?: (?:thì|sẽ))*)(?: (?:just|rather|probably|simply|still|first|cứ))* (\S+)(?= |$)/u
+const putsForward = (one: string, options: readonly string[]): boolean => { const said = plain(one), verb = WOULD.exec(said)?.[1]; return PICKS.test(said) || (verb !== undefined && options.some((its) => plain(bareOption(its)).split(' ')[0] === verb)) }
 /** Which option they point at. [last]: what Chief said last, and what they had said before that. 'which': it may be either. Undefined: none was spoken of. */
 export function pointedAt(d: Pick<Decision, 'options'>, points: 'that' | 'other', last: { said: string; heard: string }, name: string, advice?: { option: number; said: string }): number | 'which' | undefined {
   // "I'd say the close-up", behind the question: that is the one.
   if (advice && last.said.includes(advice.said)) return ofTwo(d, points, advice.option)
   // "The wide view shows all four, which the close-up does not", to what they asked of the wide view: the other one is the close-up.
   const said = toldIn(d.options, last.said, name), heard = toldIn(d.options, last.heard, name)
-  const own = sentences(last.said).map((one) => one.replace(/^\[\w+\]\s*/u, '')).findLast((one) => PICKS.test(plain(one))), put = own ? toldIn(d.options, own, name) : []
+  const own = sentences(last.said).map((one) => one.replace(/^\[\w+\]\s*/u, '')).findLast((one) => putsForward(one, d.options)), put = own ? toldIn(d.options, own, name) : []
   if (put.length === 1 && (points === 'that' || heard.length !== 1)) return ofTwo(d, points, put[0]!)
   const [first, then] = points === 'other' ? [heard, said] : [said, heard], some = first.length === 1 ? first : then.length === 1 ? then : [...first, ...then]
   if (points === 'that' && said.length === 1 && heard.length === 1 && said[0] !== heard[0]) return 'which'
@@ -51,6 +63,18 @@ export function pointedAt(d: Pick<Decision, 'options'>, points: 'that' | 'other'
 }
 const ofTwo = (d: Pick<Decision, 'options'>, points: 'that' | 'other', one: number): number | 'which' => (points === 'that' ? one : d.options.length === 2 ? 1 - one : 'which')
 
+/** "Okay, let's load them after the rain.", "Go with the wide one.", "Then the second.", to "Do you mean the one, or the other?": that chooses. "The second", and "okay, the second", may only say
+ *  which they mean: behind "okay", "please" or "just" it is the option's own verb that chooses, "Please load them after the rain.". */
+const SOFTLY = /^(?:(?:um|oh|well|right|yes|yeah|and|but|chief) )*((?:(?:ok|okay|oke|alright|all right|fine|sure|great|good|please|just|i ll|i will|we ll|we will|i d|i would|we|cứ|thôi) )*)/u
+const CHOOSES = /^(?:so|then|let s|lets|let us|(go with|go for|take|pick|choose|use|do|chọn|lấy|dùng|chốt|làm|xài)|(?:i|we) (?:choose|go with|go for|want)|vậy|thế|thì)(?= )/u
+const NAMES_ONLY = /(?:^| )(?:mean|means|meant|meaning|sorry|not|no|never|don|nor|wait|hold|see|hear|look|talk|tell|show|about|explain|know|more|understand|ý|nghĩa|xin lỗi|không|đừng|khoan|xem|nghe|kể|về|biết|hiểu)(?= |$)/u
+export function choosesIt(heard: string, options: readonly string[]): boolean {
+  const said = plain(heard), lead = SOFTLY.exec(said)!, rest = said.slice(lead[0].length), is = CHOOSES.exec(rest), starts = (verb: string): boolean => options.some((one) => plain(bareOption(one)).split(' ')[0] === verb)
+  if (isQuestion(heard) || /\?\s*$/u.test(heard) || NAMES_ONLY.test(said)) return false
+  // "Use the blue one", of "Use the blue sign": that is its name.
+  if (lead[1] !== '' && starts(rest.split(' ')[0]!)) return true
+  return is !== null && !(is[1] && starts(is[1].split(' ')[0]!))
+}
 /** Asked which of them they mean, they name one, and nothing beside it: that chooses nothing yet. */
 export function meantOf(d: Pick<Decision, 'options'>, heard: string, name: string): number | undefined {
   const told = toldIn(d.options, heard, name)
@@ -60,8 +84,9 @@ export function meantOf(d: Pick<Decision, 'options'>, heard: string, name: strin
 export function takesOne(options: string[], heard: string, name: string): number | undefined {
   const takes = new RegExp(`^(?:(?:ok|okay|yes|so|please|ừ) )*(?:(?:tell|ask|have|get|let|bảo|nhờ|nói|nhắn|kêu|để)(?: (?:với|cho))? )?${plain(name).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')} (?:(?:to|should|please|nên|cứ) )*(?:take|use|pick|choose|go (?:with|for)|lấy|dùng|chọn|xài) `, 'u')
   const all = plain(heard), words = all.replace(takes, '').replace(/ (?:please|then|đi|nhé|nha)$/u, ''), bare = (text: string): string => text.replace(/^(?:the|a|an) /u, '')
-  // "The paper cones", of "Paper cones, 12 cents each": what stands behind the comma is told of it. Of "Skip the harbor" nobody takes the harbor.
-  const its = options.flatMap((one, n) => ([one, one.split(/[,;:(–—]/u)[0]!].some((own) => bare(plain(own).replace(/^(?:take|use|pick|choose|go (?:with|for)|lấy|dùng|chọn) /u, '')) === bare(words)) ? [n] : []))
+  // "The family ticket", of "A: one family ticket covering five guests": what stands behind it, or behind a comma, is told of it. Of "Skip the harbor" and "The harbor goes" nobody takes the harbor.
+  const own = (one: string): string => plain(one.replace(/^(?:\p{Lu}|\d{1,2})[.:)]\s+/u, '')).replace(/^(?:take|use|pick|choose|go (?:with|for)|lấy|dùng|chọn) /u, '').replace(/^(?:the|an?|one|một) /u, ''), told = /^ (?:for|with|of|at|from|in|on|that|which|covering|including|costing|cho|với|có|gồm|giá) /u
+  const its = options.flatMap((one, n) => { const has = own(one), is = bare(words); return has === is || own(one.replace(/^(?:\p{Lu}|\d{1,2})[.:)]\s+/u, '').split(/[,;:(–—]/u)[0]!) === is || (is !== '' && has.startsWith(is) && told.test(`${has.slice(is.length)} `)) ? [n] : [] })
   return takes.test(all) && !isQuestion(heard) && its.length === 1 ? its[0] : undefined
 }
 /** "And the flat one?", "What about flat?", to "Folded or flat?": they ask of that option, and choose nothing. "Flat?" alone may choose. */
@@ -85,6 +110,8 @@ const MOST_SIDE = 4
 /** Two are possible, and both are named. */
 export function whichOneSaid(options: readonly string[], tongue: Tongue): string {
   const each = options.map((one) => bareOption(one).replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase()))
+  // "Do you mean the shrink the tiles?" (2027-01-01): what is done takes no "the".
+  if (tongue !== 'vi' && options.some((one) => /^\S+ (?:.* )?(?:the|a|an|it|them|this|that|these|those|my|our|your) /u.test(`${plain(one)} `))) return `[curious] Do you mean ${each.slice(0, -1).join(', ')}, or ${each.at(-1)}?`
   return tongue === 'vi' ? `[curious] Ý là ${each.slice(0, -1).join(', ')}, hay ${each.at(-1)}?` : `[curious] Do you mean the ${each.slice(0, -1).join(', the ')}, or the ${each.at(-1)}?`
 }
 /** "Why?", behind an order that went: nobody but they wanted it. */

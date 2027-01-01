@@ -20,7 +20,7 @@ beforeEach(async () => {
   ;[bakery, garden, shop] = ['bakery', 'garden', 'shop'].map((name) => reader.add(name)) as [ChiefAgent, ChiefAgent, ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   talk = openTalk({
-    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: delivery = openDelivery({ reader, decisions, devices }), devices, log: () => {}, reads: async ({ d, heard }) => { const at = d.options.findIndex((one) => heard.toLowerCase().includes(one.toLowerCase())); return { options: d.options.map((_, i) => (i === at ? 0.95 : 0.01)), ways: { own: 0.01, later: 0.01, over: 0.01, else: at < 0 ? 0.95 : 0.01 } } },
+    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: delivery = openDelivery({ reader, decisions, devices }), devices, log: () => {}, reads: async ({ d, heard }) => { const at = / second(?: one)?\./.test(heard) ? 1 : d.options.findIndex((one) => heard.toLowerCase().includes(one.toLowerCase())); return { options: d.options.map((_, i) => (i === at ? 0.95 : 0.01)), ways: { own: 0.01, later: 0.01, over: 0.01, else: at < 0 ? 0.95 : 0.01 } } },
     session: { ask: async (text) => { asks.push(text); const turn = talk.turn(), order = ORDERS.exec(turn?.heard ?? ''); if (order && !turn!.sent.length) await delivery.tell(turn!, { agents: ['shop'], message: order[1]!, words: turn!.heard }); return { text: gives, tokens: 1 } }, close: async () => {} },
   })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
@@ -92,6 +92,36 @@ describe('what they point at is what Chief said last, beside an old choice and o
     await say('What does garden need from me?', CARD); await say('Why that one?')
     await say(words, '[calm] It shows all four ponds.')
     expect(devices.sends.map(({ agentId, text }) => `${reader.agent(agentId)!.name}: ${text.split('\n')[0]}`)).toEqual(n ? ['garden: Wide garden view'] : [])
+  })
+  // Chief had said "I'd load them after the rain.", did not know which the other one was, and the choice behind its own question was told of and lost (2027-01-01).
+  const tiles = async (said: string): Promise<Decision> => {
+    const d = asked(garden, 'Should I shrink the background tiles, or load them after the rain?', ['Shrink the tiles', 'Load them after the rain'], 'Should I shrink the background tiles, or load them after the rain?', 'rain map', { pick: 1 })
+    talk.changed(); talk.line({ touch: 'next', decision: d.id }); await pass(3_000); heardAll(); await pass(500)
+    await say('Which is quicker?', `[calm] ${said}`)
+    return d
+  }
+  it.each([["I'd load them after the rain.", 'Shrink the tiles'], ["I'd just shrink the tiles.", 'Load them after the rain'], ['I would rather load them after the rain.', 'Shrink the tiles']])('what it would do is what it would take: "%s"', async (pick, other) => {
+    await tiles(pick)
+    expect(await say('And why not the other one?', '[calm] It is more work.')).toBe('It is more work.')
+    expect(asks.at(-1)).toMatch(new RegExp(`With this they mean "${other}", of d`))
+    expect(devices.sends).toEqual([])
+  })
+  it.each(["I'd not load them after the rain, and shrink the tiles is no better.", "I'd hate to shrink the tiles, and the rain is slow to load."])('but not what it would rather not: "%s"', async (one) => {
+    await tiles(one)
+    expect(await say('Why that one?')).toBe('Do you mean shrink the tiles, or load them after the rain?')
+  })
+  it.each([
+    ["Okay, let's load them after the rain.", 'Load them after the rain'], ['Okay, let us load them after the rain.', 'Load them after the rain'], ["Let's shrink the tiles.", 'Shrink the tiles'], ['Go with shrink the tiles.', 'Shrink the tiles'],
+    ['Then the second.', 'Load them after the rain'], ['Okay, load them after the rain.', 'Load them after the rain'], ["I'll take the second one.", 'Load them after the rain'], ['Alright, we shrink the tiles then.', 'Shrink the tiles'],
+    ['Please load them after the rain.', 'Load them after the rain'], ["Chief, let's load them after the rain.", 'Load them after the rain'], ['Yes please, shrink the tiles.', 'Shrink the tiles'], ['Just load them after the rain.', 'Load them after the rain'], ["I'd go with the second one.", 'Load them after the rain'],
+    ['Fine, the rain one.', undefined], ['I would say load them after the rain.', undefined], ['I want to know more of load them after the rain.', undefined],
+    ['I mean load them after the rain.', undefined], ['Load them after the rain.', undefined], ['Sorry, load them after the rain.', undefined], ["Okay, let's load them after the rain?", undefined], ['Yes, load them after the rain.', undefined], ["Let's not shrink the tiles.", undefined],
+  ])('and asked which they mean, "%s" sends: %s', async (words, sent) => {
+    const d = await tiles('To shrink the tiles is less work, and to load them after the rain shows it sooner.')
+    await say('Why that one?')
+    await say(words, '[calm] The rain is there in under a second.')
+    expect(devices.sends.map(({ text }) => text.split('\n')[0])).toEqual(sent ? [sent] : [])
+    expect(decisions.get(d.id)?.how === undefined).toBe(sent === undefined)
   })
   it('of the one it has just spoken of the other is known, and nothing is asked', async () => {
     await scene()
@@ -262,6 +292,8 @@ describe('how something was done is not how it stands now', () => {
 })
 it.each([
   ['Tell Shop to use the paper cones.', ['Paper cones, 12 cents each', 'Waffle cones, 30 cents each'], 0], ['Tell Shop to use the paper cones.', ['Waffle cones (30 cents)', 'Paper cones (12 cents)'], 1], ['Tell Shop to take the harbor.', ['The lighthouse', 'The harbor'], 1],
+  ['Tell Shop to use the family ticket.', ['A: one family ticket covering five guests', 'B: five single tickets'], 0], ['Tell Shop to use the single tickets.', ['1. The family ticket for five guests', '2. Single tickets for each guest'], 1], ['Bảo Shop lấy vé gia đình.', ['Vé gia đình cho năm khách', 'Năm vé lẻ'], 0],
+  ['Tell Shop to use the paper cones.', ['Paper cones with nuts', 'Paper cones with sprinkles'], undefined],
   ['Tell Shop to use the cones.', ['Paper cones, 12 cents each', 'Waffle cones, 30 cents each'], undefined], ['Tell Shop to use the harbor.', ['Skip the harbor', 'Keep both'], undefined], ['Tell Shop to use the old ones.', ['Delete the old ones', 'Keep them'], undefined],
   ['Tell Shop to use the harbor.', ['The harbor goes', 'The harbor stays'], undefined], ['Tell Shop to take it.', ['It can wait', 'Now'], undefined], ['Tell Shop not to use the paper cones.', ['Paper cones, 12 cents each', 'Waffle cones'], undefined],
 ])('an order to take one of its options: "%s" of %j is %s', (said, options, one) => { expect(takesOne(options, said, 'Shop')).toBe(one) })
