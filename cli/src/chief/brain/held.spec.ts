@@ -18,7 +18,7 @@ let reads: number | 'over' | 'later' | 'own' | undefined
 /** What the model does with their words, and what it says. */
 let model: (() => Promise<unknown>) | undefined, reply: string
 /** What the judge of telling says: now, or that it is to wait. */
-let settles: 'send' | 'hold' | 'later' | 'open'
+let settles: 'send' | 'hold' | 'later' | 'open' | 'unsure'
 const now = (): number => clock
 beforeEach(async () => {
   clock = Date.now(); voices = 0; odds = 4; isWeighty = isPuzzled = isBorne = false; isAnswered = true; judged = []; model = undefined; reply = 'I see.'; reads = undefined; settles = 'send'
@@ -990,6 +990,25 @@ describe('an order to ask an agent, where the model writes nothing', () => {
     expect(await say('Ask Shop when the next show starts.')).toMatch(/Should I tell Shop .*[?]$/u)
     // What it wrote the same again is judged once.
     expect([asks, judged.length]).toEqual([2, 1])
+  })
+  // To "Ask Docs when the show starts.", right behind its news, a judge found nothing decided, and they were asked whether to ask.
+  it.each(['Ask Shop when the show starts.', 'Please ask Shop how many pages there are.', 'Chief, ask Shop if the bell has come.', 'Hỏi Shop có mấy trang.'].flatMap((one) => (['open', 'unsure'] as const).map((how) => [one, how] as const)))('and one to ask goes at once where a judge finds nothing decided in it, or cannot say: "%s" %s', async (words, how) => {
+    const from = devices.sends.length, message = words.replace(/^.*?Shop /u, '').replace(/^./u, (one) => one.toUpperCase())
+    settles = how; reply = ''; model = async () => { const turn = talk.turn(); if (turn) await delivery.tell(turn, { agents: ['Shop'], message, words: turn.heard }) }
+    await say(words)
+    expect(goes(from)).toEqual([`Shop: ${message}`])
+  })
+  it.each(['Maybe ask Shop when the show starts.', 'I could ask Shop when the show starts.', 'Should I ask Shop when the show starts?', 'Ask Shop when the show starts, or maybe not.', 'Ask Shop when the show starts, I think.', 'Tell Shop to close the window.'])('but not where they only lean to it, or order something done: "%s"', async (words) => {
+    const from = devices.sends.length
+    settles = 'open'; reply = ''; model = async () => { const turn = talk.turn(); if (turn) await delivery.tell(turn, { agents: ['Shop'], message: /window/u.test(words) ? 'Close the window.' : 'When does the show start?', words: turn.heard }) }
+    await say(words)
+    expect(goes(from)).toEqual([])
+  })
+  it.each(['hold', 'later'] as const)('nor where the judge says %s', async (how) => {
+    const from = devices.sends.length
+    settles = how; reply = ''; model = async () => { const turn = talk.turn(); if (turn) await delivery.tell(turn, { agents: ['Shop'], message: 'When does the show start?', words: turn.heard }) }
+    await say('Ask Shop when the show starts.')
+    expect(goes(from)).toEqual([])
   })
   it('and what nothing bears out settles nothing', async () => {
     reply = 'There are nine pages.'

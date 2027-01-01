@@ -875,6 +875,9 @@ export function isToAskOf(words: string, names: string[]): boolean {
   const said = plain(words), name = names.map(plain).filter(Boolean).join('|')
   return name !== '' && !/(?:^| )(?:again|once more|lại|lần nữa)(?= |$)/u.test(said) && new RegExp(`(?:^| )(?:ask (?:the |my )?(?:${name}) (?!(?:please |kindly |not )*(?:to|for) )|hỏi (?:con |bên )?(?:${name}) )`, 'u').test(said) && !hasMoreBehind(words, names)
 }
+/** That, and nothing before or behind it that only leans to it: "Ask Shop when it opens." is decided, and "Maybe ask Shop …", "I could ask Shop …" are not. */
+export const ordersToAsk = (words: string, names: string[]): boolean => isToAskOf(words, names) && /^(?:(?:please|ok|okay|yes|hey|and|so|now|then|just|chief|can you|could you|will you|ơi|à|ừ|rồi|giúp|làm ơn|em) )*(?:ask|hỏi) /u.test(plain(words))
+  && !/(?:^| )(?:maybe|perhaps|or not|i think|i guess|should i|later|có lẽ|chắc|hay thôi|để sau)(?= |$)/u.test(plain(words))
 /** Something stands behind the ask: "… how many pages there are, and print the map". An answer to the one settles nothing of the other. */
 const hasMoreBehind = (words: string, names: string[]): boolean => {
   const low = words.normalize('NFC').toLowerCase(), at = Math.min(...names.map((one) => low.indexOf(one.normalize('NFC').toLowerCase())).filter((one) => one >= 0)), behind = words.normalize('NFC').slice(Number.isFinite(at) ? at : 0)
