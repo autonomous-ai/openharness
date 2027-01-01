@@ -2177,7 +2177,7 @@ has it until a release.
   drawn out over more than 0.6 s can be, for its few letters. Somebody who talks on beside them within 10 dB of their voice
   counts as they do, and a plain "Yes." is asked back. A tap that ends it in no pause is not looked at.
 - **A limit alone is no yes** (`isOnlyLimit` in `cli/src/chief/brain/deliver.ts`): "until six", "only for the kitchen" or "not in Europe", to a question that wants a yes
-  or a no, is read back ("Shall I tell Docs: until six?") and goes with the next yes. An option's own words are that option, and no limit.
+  or a no, is read back ("Shall I tell Docs: until six?") and goes with the next yes. An option's own words are that option, and no limit. So is "without seeds then" to "with seeds, or without?" (`isInOption` in `cli/src/chief/brain/second.ts`): it goes at once.
 - **Nor does a yes with a limit go as a yes alone** ("but", "only", "except", "unless", "until", "nhưng", "chỉ", "trừ"): "Yes, but not today." was
   made out as "Yes. But Yes.", and the yes went. To what Chief had said back it is said back once more, with the limit in it: "Shall I tell
   Docs: stop, but only on Friday?" To an agent's own question it goes whole where it was said in one breath, and is asked back behind a full
