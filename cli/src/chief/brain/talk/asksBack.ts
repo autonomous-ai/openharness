@@ -314,7 +314,9 @@ export function openAsksBack(talk: Talking): AsksBack {
     const isVi = talk.tongue === 'vi', idea = d && isIdea(d) ? d : undefined
     // Given to another, it is asked with that one's name in it.
     const asksIt = d && (questionsIn(d.spoken) || d.question).replaceAll(talk.nameOf(d.agent), idea ? who : talk.nameOf(d.agent))
-    const read = (heard: string, option?: number): string => wholeSaid(who, { ...(d && !idea && { d }), ...(option !== undefined && { option }), heard }, talk.tongue)
+    const one = (heard: string, option?: number): string => wholeSaid(who, { ...(d && !idea && { d }), ...(option !== undefined && { option }), heard }, talk.tongue)
+    // Another one gets what the first told of the money with the order (second.ts insteadOf): both are said.
+    const read = (heard: string, option?: number): string => { const all = instead === undefined ? [] : sentences(heard), order = all.pop(); return order === undefined || !all.length ? one(heard, option) : `${all.map((each) => each.trim()).join(' ')} ${one(order.trim(), option)}` }
     // Of an idea they hear once more what it asks, as what they said to it goes with it anyway.
     const quote = turn.stands.quote, whole_ = idea ? sureSaid(asksIt!, talk.tongue) : quote && agents.length === 1 && agents[0] === quote.agent && words_ === yesWords(quote.words, talk.tongue) ? yesSaid(who, quote.words, talk.tongue) : read(words_, option_)
     // One short sentence, with what cannot be taken back in it: nobody listens to a page of it, and what goes are their own words.
@@ -336,8 +338,8 @@ export function openAsksBack(talk: Talking): AsksBack {
     return { text, stands: all }
   }
   const matterOf_ = (d: Decision): string => `${d.question} ${d.spoken} ${d.options.join(' ')}`
-  /** To [d]'s own agent. What was read back for another, and went there, had come again at the next yes, and gone twice (2027-01-01). */
-  const isToIts = (stands: NonNullable<Exchange['stands']>, d: Decision): boolean => { const to = stands.second?.agents ?? (stands.offer ? [stands.offer.agent] : stands.crowd?.agents); return to === undefined || to.includes(d.agent) || d.also?.some(({ agent }) => to.includes(agent)) === true }
+  /** To [d]'s own agent, or for one that is to do it instead, and has not got it: [d] is over once it has. What was read back for another, and went there, had come again at the next yes, and gone twice (2027-01-01). */
+  const isToIts = (stands: NonNullable<Exchange['stands']>, d: Decision): boolean => { if (stands.offer?.instead === d.id) return true; const to = stands.second?.agents ?? (stands.offer ? [stands.offer.agent] : stands.crowd?.agents); return to === undefined || to.includes(d.agent) || d.also?.some(({ agent }) => to.includes(agent)) === true }
   const isReadBack = ({ stands }: Exchange, d: Decision): boolean => stands !== undefined && isToIts(stands, d) && ((stands.asks === d.id || stands.put?.of === d.id || stands.offer?.decision === d.id) && (stands.second ?? stands.offer ?? stands.crowd) !== undefined || (stands.put?.of === d.id && stands.put.how !== 'view'))
   /** Where [d] was first put to them: what they said before that is none of it, and neither is what it was put behind. An order for another agent, minutes before, had counted as a limit (2027-01-01). */
   const askedAt = (d: Decision): number => {
@@ -362,8 +364,8 @@ export function openAsksBack(talk: Talking): AsksBack {
     const all = saidOf(d)
     for (const [at, one] of all.entries()) {
       if (isReadBack(one, d)) {
-        const after = all.slice(0, at).reverse().find(({ heard }) => heard !== '')
-        return after && isNo(after.heard) ? undefined : one
+        const since = all.slice(0, at).filter(({ heard }) => heard !== '')
+        return (since.length > 0 && isNo(since.at(-1)!.heard)) || since.some(({ heard }) => isNo(heard) && isYesOrNo(heard)) ? undefined : one
       }
       // They want it otherwise since, or all of it.
       if (wantsAll(one.heard) || changes(one, d, all[at + 1])) return undefined
@@ -430,15 +432,17 @@ export function openAsksBack(talk: Talking): AsksBack {
       return talk.finish(turn, held.said, { ...held.stands, heardBySession: true })
     })
   }
-  const askSecond: AsksBack['askSecond'] = (turn, second) => {
+  const askSecond: AsksBack['askSecond'] = (turn, second_) => {
+    // "Yes, but only 40.": it is still done instead of the one that asked.
+    const { offer } = turn.stands, second = second_.decision === undefined && offer?.instead && second_.agents.length === 1 && second_.agents[0] === offer.agent ? { instead: offer.instead, ...second_ } : second_
     const act = second.agents.reduce((left, id) => partOf(left, talk.nameOf(id)), second.words)
     if (second.decision === undefined && isUnnamed(act) && lastingOf(act) !== undefined) {
       turn.code.push('what cannot be taken back has no name yet: they are asked what it is, and nothing goes')
       return talk.finish(turn, whichThingSaid(act), { heardBySession: true })
     }
     const { agents, words: words_, decision } = second, d = decision === undefined ? undefined : talk.decisions.get(decision), held = d && !turn.second && !turn.put ? heldOf(d) : undefined
-    // Right behind it their yes is to it, and this is its second.
-    if (d && !turn.second && !turn.put && (!held || held !== talk.past.at(-1)) && addsNothing(turn.heard, d, held) && addsNothing(words_, d, held)) {
+    // Right behind it their yes is to it, and this is its second. "Yes, Docs." is none to what was read back for Shop instead.
+    if (d && !(held?.stands?.offer?.instead && turn.isByName) && !turn.second && !turn.put && (!held || held !== talk.past.at(-1)) && addsNothing(turn.heard, d, held) && addsNothing(words_, d, held)) {
       const again = asBefore(turn, d, words_)
       if (again) return again()
     }

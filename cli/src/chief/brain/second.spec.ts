@@ -855,3 +855,72 @@ describe('an option that says only what is done has its thing from the question'
     expect(back('Delete the blurred photos?', 'Delete the blurred photos?', 'Yes, delete', 'en')).toBe('Should I ask Lamp to delete the blurred photos?')
   })
 })
+
+describe('a payment is read back with its sum, and to whom it goes where that was said', () => {
+  const back = (spoken: string, option: string, heard?: string, question = spoken): string => {
+    const isVi = / (?:nhé|không)\?$/u.test(spoken)
+    return wholeSaid('Lamp', { d: { question, spoken, options: [option, isVi ? 'Chưa' : 'Not yet'], yes: 0, no: 1 } as never, option: 0, heard: heard ?? (isVi ? 'Ừ.' : 'Yes.') }, isVi ? 'vi' : 'en')
+  }
+  // "Bảo Mực đóng cọc, đúng không?" said nothing of the 200 euro (2027-01-01).
+  it.each([
+    ['Đóng tiền cọc phòng 200 euro nhé?', 'Đóng cọc', 'Bảo Lamp đóng tiền cọc phòng 200 euro, đúng không?'],
+    ['Đóng tiền cọc phòng 200 euro nhé?', 'Có, đóng cọc', 'Bảo Lamp đóng tiền cọc phòng 200 euro, đúng không?'],
+    ['Pay the room deposit of 200 euros?', 'Pay the deposit', 'Should I ask Lamp to pay the room deposit of 200 euros?'],
+    ['Khách sạn Biển cần cọc 200 euro. Đóng cọc nhé?', 'Đóng cọc', 'Khách sạn Biển cần cọc 200 euro. Bảo Lamp đóng cọc, đúng không?'],
+    ['Hóa đơn in là 80 đô. Trả nhé?', 'Trả hóa đơn', 'Hóa đơn in là 80 đô. Bảo Lamp trả hóa đơn, đúng không?'],
+    ['Hóa đơn in là 80 đô. Thanh toán nhé?', 'Thanh toán', 'Hóa đơn in là 80 đô. Bảo Lamp thanh toán, đúng không?'],
+    ['The printer sent a bill of 80 dollars. Settle it?', 'Settle the bill', 'The printer sent a bill of 80 dollars. Should I ask Lamp to settle the bill?'],
+    ['The printer sent a bill of 80 dollars. Pay it?', 'Pay the bill', 'The printer sent a bill of 80 dollars. Should I ask Lamp to pay the bill?'],
+    ['The printer wants €80. Pay it?', 'Pay the printer', 'The printer wants €80. Should I ask Lamp to pay the printer?'],
+    ['The larger plan is 30 dollars a month. Buy it?', 'Buy the larger plan', 'The larger plan is 30 dollars a month. Should I ask Lamp to buy the larger plan?'],
+    ['Lamp can pay the two open bills now, 80 and 200 dollars. Pay them?', 'Pay the two open bills.', 'Lamp can pay the two open bills now, 80 and 200 dollars. Should I ask Lamp to pay the two open bills?'],
+    // No sum is picked out of what the agent said: the first one was the balance, and was read back as the price.
+    ['Lamp has 2,400 dollars left on the card. Pay the rent?', 'Pay the rent', 'Lamp has 2,400 dollars left on the card. Should I ask Lamp to pay the rent?'],
+    ['Lamp thấy gói tăng từ 80 nghìn lên 120 nghìn mỗi tháng. Gia hạn nhé?', 'Gia hạn gói', 'Lamp thấy gói tăng từ 80 nghìn lên 120 nghìn mỗi tháng. Bảo Lamp gia hạn gói, đúng không?'],
+    ['The rent is 900 dollars. The account has 2,400 dollars. Pay it?', 'Pay the rent', 'The rent is 900 dollars. The account has 2,400 dollars. Should I ask Lamp to pay the rent?'],
+    ['Tiền nhà 9 triệu. Tài khoản còn 20 triệu. Trả nhé?', 'Trả tiền nhà', 'Tiền nhà 9 triệu. Tài khoản còn 20 triệu. Bảo Lamp trả tiền nhà, đúng không?'],
+    ['The bill is 80 dollars. Pay it?', 'Pay half of the bill', 'The bill is 80 dollars. Should I ask Lamp to pay half of the bill?'],
+    ['Hóa đơn 1.200.000đ. Trả nhé?', 'Trả hóa đơn', 'Hóa đơn 1.200.000đ. Bảo Lamp trả hóa đơn, đúng không?'],
+    ['The ticket is eighteen dollars. Buy it?', 'Buy the ticket', 'The ticket is eighteen dollars. Should I ask Lamp to buy the ticket?'],
+    ['The plan is 30 a month. Renew it?', 'Renew the plan', 'The plan is 30 a month. Should I ask Lamp to renew the plan?'],
+    // With no word for the money.
+    ['Rent is 900 and due today. Pay it?', 'Pay the rent', 'Rent is 900 and due today. Should I ask Lamp to pay the rent?'],
+    ['The tickets are 45 each. Buy two?', 'Buy two tickets', 'The tickets are 45 each. Should I ask Lamp to buy two tickets?'],
+    ['Hết 450 cả thảy. Trả nhé?', 'Trả tiền ăn', 'Hết 450 cả thảy. Bảo Lamp trả tiền ăn, đúng không?'],
+    ['The guide did well, 15 dollars is usual. Tip him?', 'Tip the guide', 'The guide did well, 15 dollars is usual. Should I ask Lamp to tip the guide?'],
+    ['The hotel wants USD 80. Pay it?', 'Pay the hotel', 'The hotel wants USD 80. Should I ask Lamp to pay the hotel?'],
+  ])('"%s" "%s"', (spoken, option, said) => {
+    expect(back(spoken, option)).toBe(said)
+    const short = spoken.split(/(?<=[.!?])\s+/u).at(-1)!
+    expect(back(spoken, option, undefined, short)).toBe(said)
+  })
+  it('it is said once, and a sum of their own or of the option stands alone', () => {
+    expect(back('Pay the 200 euro deposit?', 'Pay 100 euros first')).toBe('Should I ask Lamp to pay 100 euros first?')
+    expect(back('The printer sent a bill of 80 dollars. Settle it?', 'Yes').match(/80 dollars/gu)).toHaveLength(1)
+    expect(back('The printer sent a bill of 80 dollars. Pay it?', 'Pay the bill', 'Yes, but only 40 dollars.')).not.toContain('80 dollars')
+  })
+  // 260 letters are 17 seconds of voice.
+  const LONG = 'The account at the bank by the station has 2,400 dollars in it today, after the wages, the power, the water and the phone went out of it this morning.'
+  it.each([
+    // Of two sums the one that fits may be the wrong one: "your savings stand at 5,100 dollars" was said, and not the price.
+    ['none of two, where both are too long', `The rent is 900 dollars. ${LONG} Pay it?`, 'Pay the rent', 'Should I ask Lamp to pay the rent?'],
+    ['the money alone, and not all that was told', `The printer wrote twice this week and is waiting for an answer from us by Friday noon. The bill is 80 dollars. The cards look good and are on the shelf by the door. Pay it?`, 'Pay it', 'The bill is 80 dollars. Should I ask Lamp to pay it?'],
+    ['the same for a yes', `The printer wrote twice this week and is waiting for an answer from us by Friday noon. The bill is 80 dollars. The cards look good and are on the shelf by the door. Settle it?`, 'Yes', 'The bill is 80 dollars. Should I ask Lamp to settle it?'],
+    ['the question alone', `${LONG} Pay the printer?`, 'Pay the printer', 'Should I ask Lamp to pay the printer?'],
+  ])('at most 140 letters stand before the question: %s', (_, spoken, option, said) => {
+    expect(back(spoken, option)).toBe(said)
+  })
+  it('and what they add to their yes is never cut off with it', () => {
+    for (const option of ['Yes', 'Pay it', 'Pay the bill']) expect(back(`${LONG} The bill is 80 dollars. The cards look good and are on the shelf by the door. Pay it?`, option, 'Yes, but only 40.')).toContain('only 40')
+    expect(back(`${LONG} The bill is 80 dollars. The cards look good and are on the shelf by the door. Settle it?`, 'Yes', 'Yes, but only 40.')).toContain('only 40')
+  })
+  it('a second act or a condition of the question is not read back as if it went along', () => {
+    expect(back('Đóng tiền cọc phòng 200 euro rồi đăng bài nhé?', 'Đóng cọc')).toBe('Đóng tiền cọc phòng 200 euro rồi đăng bài: bảo Lamp đóng cọc, đúng không?')
+    expect(back('Pay the 200 euro deposit and publish the page?', 'Pay the deposit')).toBe('Pay the 200 euro deposit and publish the page: should I ask Lamp to pay the deposit?')
+  })
+  it('and what is no payment has no sum behind it', () => {
+    expect(back('The ad for the 200 euro bike is written. Publish it?', 'Publish the ad')).toBe('Should I ask Lamp to publish the ad?')
+    expect(back('Khách hỏi chiếc xe 200 euro. Trả lời nhé?', 'Trả lời khách')).toBe('Bảo Lamp trả lời khách, đúng không?')
+    expect(back('Đã có 200 dòng trùng. Xóa nhé?', 'Xóa dòng trùng')).toBe('Bảo Lamp xóa dòng trùng, đúng không?')
+  })
+})

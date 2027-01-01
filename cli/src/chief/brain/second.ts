@@ -180,7 +180,7 @@ const isBareAct = (words: string): boolean => { const rest = plain(words).split(
 /** "Xóa đi", "trả luôn đi", "xóa chúng đi": as bare as "delete them". */
 const onlyDoes = (words: string): boolean => /^\S+(?: (?:nó|chúng nó|chúng|hết|luôn|ngay|giúp|đi|nhé|nha|ạ|(?:cái|mấy cái|những cái) (?:đó|này)))+$/u.test(plain(words))
 /** A time, a limit, a choice or a second act: the agent is given the option alone, and never hears it. */
-const HAS_MORE = / (?:khi|lúc|sau|trước|đến|tới|nếu|trừ|chừa|ngoại trừ|chỉ|rồi|và|hay|hoặc|nhưng|mà) /u
+const HAS_MORE = / (?:khi|lúc|sau|trước|đến|tới|nếu|trừ|chừa|ngoại trừ|chỉ|rồi|và|hay|hoặc|nhưng|mà|and|then|or|when|once|after|before|until|if|except|only|but) /u
 /** The first word, however its tone is put: "xoá" and "xóa" are one. */
 const doesWhat = (words: string): string => plain(words).split(' ')[0]!.normalize('NFD').replace(/[\u0300\u0301\u0303\u0309\u0323]/gu, '')
 /** What a question read back may take of what is said in one breath: behind it may stand how to confirm it, with the name, and what is longer loses its end, the question itself. */
@@ -201,9 +201,49 @@ function endOf(asked: string, words: string, who: string, tongue: Tongue): strin
   while (its.length > 1 && ends(its.join(' ')).length > ROOM) its.shift()
   return its.length ? ends(its.join(' ')) : undefined
 }
+/** That a sum of money is in it. None is ever picked out of it: "2,400 dollars left on the card" was read back as the price of the rent (2027-01-01). */
+const HAS_SUM = new RegExp(`[$€£₫] ?\\d|\\d ?(?:[$€£₫]|[đk](?!\\p{L}))|(?<!\\p{L})(?:usd|eur|vnd|gbp) ?\\d|\\d (?:a|per|mỗi|một) (?:day|week|month|year|ngày|tuần|tháng|năm)(?!\\p{L})|(?<!\\p{L})(?:\\d[\\d.,]*|\\p{L}+(?:teen|ty)|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|hundred|thousand|million|half|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|mươi|mốt|tư|lăm|trăm|nghìn|ngàn|triệu|rưỡi)[ -]?(?:dollars?|euros?|pounds?|francs?|bucks|quid|usd|eur|vnd|dong|cents|đồng|đô|nghìn|ngàn|triệu|tỷ|tỉ)(?!\\p{L})`, 'iu')
+const PAYS = /^(?:pay|tip|settle|buy|book|order|purchase|renew|transfer|đóng|trả(?! lời)|thanh toán|mua|đặt|cọc|chuyển|nạp|ứng|gia hạn)(?= |$)/u
+/** So much stands before the question at most, in letters: 260 were 17 seconds of voice. */
+const MOST_BEFORE = 140
+/** The payment that [option] of [d] is: [does] as the option has it, [all] as the question does where the sum is in that, and [told], what the agent said of the money, all of it: of two sums the one that fits may be the wrong one. */
+function paymentOf(d: Pick<Decision, 'question' | 'spoken' | 'options' | 'yes'>, option: number): { does: string; all?: string; told?: string } | undefined {
+  const said = inside(bareOption(d.options[option]!)), act = actOf(d), asks = sentences(d.spoken).filter((one) => /\?\s*$/u.test(one)).at(-1)?.trim().replace(/\?+$/u, '') ?? '', does = isYesOrNo(said) ? act ?? inside(asks.replace(ENDS_VI, '')) : said
+  if (option !== (d.yes ?? option) || !does || saysNot(does) || !(PAYS.test(plain(does)) || lastingOf(does) === 'pay')) return undefined
+  if (HAS_SUM.test(does)) return { does }
+  if (act !== undefined && HAS_SUM.test(act)) return { does, all: act }
+  // With no word for the money a number is it: "Rent is 900 and due today."
+  const tells = sentences(d.spoken).filter((one) => !/\?\s*$/u.test(one)).map((one) => one.trim()), sums = tells.filter((one) => HAS_SUM.test(one)), money = sums.length ? sums : tells.filter((one) => /\d{2}/u.test(one))
+  const told = money.join(' ')
+  return { does, ...(told !== '' && told.length <= MOST_BEFORE && { told }) }
+}
+const isAllOf = (does: string, all: string): boolean => { const had = content(all); return !HAS_MORE.test(` ${plain(all)} `) && content(does.replace(/ (?:money|sum|amount|payment|tiền|khoản(?: tiền)?)(?= |$)/giu, '')).every((word) => had.includes(word)) }
+/** What another agent is given of that instead of [who], in the words that are read back: the sum is in both, and so is the thing where the option has none ("Có, trả đi", "Yes"). */
+export function insteadOf(d: Pick<Decision, 'question' | 'spoken' | 'options' | 'yes'>, option: number, who: string, tongue: Tongue): string {
+  const pays = paymentOf(d, option), said = inside(bareOption(d.options[option]!)), its = sentences(d.spoken), does = !isYesOrNo(said) ? said : actOf(d) ?? inside((its.at(-1) ?? '').replace(ENDS_VI, '')), order = (words: string): string => `${words.replace(/^\p{Ll}/u, (one) => one.toUpperCase())}.`
+  if (pays?.all && isAllOf(pays.does, pays.all)) return order(pays.all)
+  const all = its.filter((one) => !/\?\s*$/u.test(one)).join(' ').trim(), told = pays?.told ?? ((IT.test(does) || onlyDoes(does)) && all.length <= MOST_BEFORE ? all : '')
+  if (!told) return order(does)
+  // To the other one "I" is the person.
+  return `${/(?<!\p{L})(?:I|my|mine|we|our|em|mình|tôi|tụi em)(?!\p{L})/iu.test(told) ? `${who} ${tongue === 'vi' ? 'nói' : 'says'}: ` : ''}${told} ${order(does)}`
+}
+/** All of it, as they are asked once more. A payment has its sum in that: "Bảo Mực đóng cọc, đúng không?" said nothing of the 200 euro (2027-01-01). */
+export function wholeSaid(who: string, whole: Whole, tongue: Tongue): string {
+  const back = allSaid(who, whole, tongue), { d, option } = whole, pays = d && option !== undefined ? paymentOf(d, option) : undefined
+  if (!pays) return back
+  const isVi = tongue === 'vi', { all, does, told } = pays, asks = (words: string): string => (isVi ? `Bảo ${who} ${words}, đúng không?` : `Should I ask ${who} to ${words}?`)
+  if (all && back === asks(does)) return isAllOf(does, all) ? asks(all) : `${all.replace(/^\p{Ll}/u, (one) => one.toUpperCase())}: ${back.replace(/^\p{Lu}/u, (one) => one.toLowerCase())}`
+  const last = sentences(back).at(-1)!.trim(), before = back.slice(0, back.length - last.length).trim()
+  // "The question is long, and ends: …" says less than the money and the question. What they add to their yes stays in it.
+  const isEnd = /^(?:The question is long|Câu hỏi dài)/u.test(back)
+  if (isEnd && !isYesOrNo(whole.heard)) return back
+  if (before.length <= MOST_BEFORE && !isEnd && (all || HAS_SUM.test(back))) return back
+  const question = /^(?:Should I ask|Bảo) /u.test(last) ? last : asks(does)
+  return told === undefined || HAS_SUM.test(question) ? (before.length > MOST_BEFORE && !isEnd ? question : back) : `${told} ${question}`
+}
 /** All that would be done, and by whom, as one question. Where that names nothing grave, only what the agent told before it says what their answer does, and that stands before it:
  *  "Should I ask Docs to start?" had written to 240 people (2026-12-31). */
-export function wholeSaid(who: string, whole: Whole, tongue: Tongue): string {
+function allSaid(who: string, whole: Whole, tongue: Tongue): string {
   const { d, option } = whole, back = backSaid(who, whole, tongue), its = d ? sentences(d.spoken) : [], told = its.filter((one) => !/\?\s*$/u.test(one)), asks = its.filter((one) => /\?\s*$/u.test(one)).at(-1)?.trim()
   if (!d || !asks || !told.length) return back
   const heard = partOf(whole.heard, who), said = option === undefined ? '' : inside(bareOption(d.options[option]!)), more = unsaidIn(beside(heard, said), [said, asks]), words = content(said), known = content(asks), hasTold = hasAll(back, told.at(-1)!)
