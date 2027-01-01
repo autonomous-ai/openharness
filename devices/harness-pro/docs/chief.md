@@ -106,7 +106,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    is put to them again.
 11. What they ordered and nobody did is Chief's own open work, and no news of an agent's failure: that agent is told
    again, once, and they hear so (`brain/undone.ts`). Of what cannot be taken back they are asked.
-12. An answer that rests on a word the recognizer itself doubts (`unsure`) is asked back in a few words, and not sent. A sure
+12. An answer that rests on a word the recognizer itself doubts (`unsure`) is asked back in a few words, and not sent. A doubt about an agent's name alone stops no order, but where another that is open sounds near it: "Shall I tell Otter: print the menu?", with one called Order beside it (`hasNear` in `brain/nearName.ts`). "No, Order." to that is asked for that one (`onlyOther` in `brain/other.ts`). A sure
    yes stays one ([Heard right](#heard-right)).
 13. What is for Chief never ends in silence. Where code is sure whose the words are, or the model that is asked says that they are
    for Chief (`brain/toWhom.ts`), the talk's model is asked once more when it gave nothing to be heard, and with no tool to choose
@@ -118,7 +118,10 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    In a talk with nobody else heard, words that name an agent of theirs or steer Chief are never met with silence for the words alone: they are for Chief, and what they would send is asked first.
    A voice 9 dB or more under the one Chief had talked with in the last 30 seconds, since the last touch, is the room's whatever its words are taken for, but where it names Chief or an
    agent, steers Chief, begins with a yes or a no, or says the same once more. Behind another Chief's words an order to an agent of theirs that stands whole is as sure as the
-   recognizer is of it; anything else that is left there is doubted, and the step says why (`doubtedBeside` in `brain/room.ts`).
+   recognizer is of it; anything else that is left there is doubted, and the step says why (`doubtedBeside` in `brain/room.ts`). What stands whole goes six
+   seconds behind it, or behind the last farther words that Chief told to be theirs, and after fifteen at most, however long others talk on
+   (`STOOD_MS` in `cable/chiefPro.ts`). Farther words that nobody could tell are not theirs by then; those that were taken for theirs
+   and made a half of it are left out, and the order is read back first. Once they speak on near the Pro, nothing of that holds.
    One word right behind Chief's last, not much softer than theirs are, is theirs whatever the judge makes of it, with others about too: "Why?" is
    made out as "Wow." or "Mom.". They are asked for it once more, once, and nothing goes by it. An answer ends there: a question they
    heard within the last ten minutes is not read whole again behind it, by the model or by code, and stands before them all the same.

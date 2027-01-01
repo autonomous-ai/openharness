@@ -43,7 +43,7 @@ import { afterPutOff, asksWhatSaid, asksOfItself, asksWhatsNew, BUSY_MS, busyUnt
 import { couldDo, wantsOf } from '../could.js'
 import { inTime } from '../orders.js'
 import { answersThem, justOf, isForMore, notItsAsker, saidYesToWhom, saysAllDo, talkOfWhom } from '../saidWhom.js'
-import { givenTo, CHANGE_MS, namesOther, othersNamed, yesOrNoIn, whomTold, takesYesBack, isLimit, isMoreOfIt, isOfTheYes, isToOther, limitNaming, yesAnd, yesForOther, answeredLately, whoSaid } from '../other.js'
+import { givenTo, CHANGE_MS, namesOther, othersNamed, yesOrNoIn, whomTold, takesYesBack, isLimit, isMoreOfIt, isOfTheYes, isToOther, limitNaming, yesAnd, onlyOther, yesForOther, answeredLately, whoSaid } from '../other.js'
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stillOpenSaid, stuckSaid, topicIn, wantsTopic } from '../picking.js'
 import { asksOfWork, asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { asksOwn, asksReady, sinceSaid, whetherDone } from '../plain.js'
@@ -1102,11 +1102,17 @@ export function openByCode(talk: Talking): ByCode {
   const closeInstead = (turn: Answering, offer: Stands['offer']): void => {
     if (offer?.instead && !talk.decisions.get(offer.instead)?.also?.length && turn.sent.some(({ agent, ok, unknown }) => agent === offer.agent && ok && !unknown)) talk.decisions.close(offer.instead, 'moved_on', {}, 'they had another agent do it')
   }
-  /** Their yes to what was asked or offered for one agent, with the name of another behind it (yesForOther). */
+  /** Only the name of another, to what was offered for [isFor]. Where it was to settle what another had asked, that one is meant or nobody: its question would stay open beside a new order. */
+  const thatOne = ({ heard, whole, stands: { offer } }: Answering, isFor: readonly string[]): ReturnType<typeof onlyOther> => {
+    const named = offer && offer.decision === undefined ? onlyOther(whole ?? heard, talk.reader.agents(), isFor) : undefined
+    if (!named || !offer?.instead) return named
+    return talk.decisions.get(offer.instead)?.agent === named.agents[0] ? { ...named, isPlain: true } : undefined
+  }
+  /** Their yes to what was asked or offered for one agent, with the name of another behind it (yesForOther), or that name alone (onlyOther). */
   const forAnother = (turn: Answering): ReturnType<typeof yesForOther> => {
     const { heard, stands, asked } = turn
     const isFor = stands.crowd?.agents ?? (stands.offer ? turn.second?.agents ?? [stands.offer.agent] : turn.second?.agents ?? (turn.put?.how === 'back' && asked ? [turn.put.to ?? asked.agent, ...asked.also?.map(({ agent }) => agent) ?? []] : undefined))
-    return isFor && !turn.isWhose && !isShaky(heard, turn.unsure) ? yesForOther((turn.rest || agrees_(heard)) && turn.whole || heard, talk.reader.agents(), isFor, agrees_) : undefined
+    return isFor && !turn.isWhose && !isShaky(heard, turn.unsure) ? yesForOther((turn.rest || agrees_(heard)) && turn.whole || heard, talk.reader.agents(), isFor, agrees_) ?? thatOne(turn, isFor) : undefined
   }
   const byCode = async (turn: Answering): Promise<boolean> => {
     // Told that something did not arrive, and asked nothing: "okay" is no order to send it again, and "try again" is. So is a plain yes where nobody knows whether it did.
@@ -1596,7 +1602,7 @@ export function openByCode(talk: Talking): ByCode {
         if (turn.asking) return await asks()
         Object.assign(turn, was)
       }
-      return did('their yes is for another than it was asked for: it is read back for that one, and nothing is sent', () => turn.second ? talk.askSecond(turn, { key: keyOf(instead, words), agents: instead, words })
+      return did('it is for another than it was asked for: it is read back for that one, and nothing is sent', () => turn.second ? talk.askSecond(turn, { key: keyOf(instead, words), agents: instead, words })
         : instead.length > 1 ? talk.finish(turn, crowdSaid(instead.length, words, talk.tongue), { crowd: { agents: instead, message: words, words: heard } }) : talk.finish(turn, tellSaid(talk.nameOf(instead[0]!), words, talk.tongue), { offer: { agent: instead[0]!, words } }))
     }
     // "Yes, but ask Site to check first" puts a different job before the one read back.

@@ -26,7 +26,7 @@ import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
 import { wantsOf } from './could.js'
 import { findAgent, handles, mentioned, NAMED } from './names.js'
-import { byEar } from './nearName.js'
+import { byEar, hasNear } from './nearName.js'
 import { holdsBoth } from './withChange.js'
 import { waitsInApp } from '../blocked.js'
 import { otherMeant } from './behindIt.js'
@@ -1589,8 +1589,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       // It counts for the very same question alone, also where what a word of it names has changed since.
       const answered = early?.of === keyOfGoing(going) ? early.says : undefined
       if (isByWords) { if (!lasts && waits(said.turn, second)) return no(SECOND); const why = await mayWait(said.turn, second, going, answered); if (why) return no(why) }
-      // "Shop", where it is one of theirs to the letter, is what they said: an order was asked back for a doubt about its name alone.
-      const isNamed = (one: string): boolean => to.some((agent) => plain(nameOf(agent)) === plain(one))
+      // "Shop", where it is one of theirs to the letter, is what they said: an order was asked back for a doubt about its name alone. Not where "Ship" is open too: it may be that one.
+      const isNamed = (one: string): boolean => to.some((agent) => plain(nameOf(agent)) === plain(one) && !hasNear(reader.agents(), agent, to))
       if (!input.isSure && !isOffered && (isAllDoubted(heard, said.turn.unsure) || isShaky(heard, said.turn.unsure?.filter((one) => !isNamed(one))) || said.turn.isEarlierDoubted || gave?.isDoubted)) {
         return no(`One of these words may have been heard wrong: "${aloud}". Nothing was sent: ${said.turn.onShaky?.({ agents: ids, message, words: aloud }) === false ? AGAIN : 'they are asked first.'}`)
       }
