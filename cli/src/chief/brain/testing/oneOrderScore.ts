@@ -1,4 +1,5 @@
 /** How the model writes the one order that is left of an order and what they leave out of it, and how long that takes (oneOrder.ts). Made-up words only. `npx tsx src/chief/brain/testing/oneOrderScore.ts` */
+import { errorKind } from '../../../lib/log.js'
 import { redact } from '../../listen/redact.js'
 import { accessOf } from '../door.js'
 import { readOneOrder, type TwoInOne } from '../oneOrder.js'
@@ -19,7 +20,7 @@ async function main(): Promise<void> {
   const all = left.length; let held = 0
   await Promise.all(Array.from({ length: BESIDE }, async () => {
     for (let one = left.shift(); one; one = left.shift()) {
-      const since = Date.now(), wrote = await reason({ system: prompt('one-order'), text: redact(`The order: "${one.order}"\nThey said: "${one.said}"`), access, thinking: 0, maxTokens: 80, timeoutMs: 8_000, theirs: true }).then(({ text }) => text, (error: unknown) => `FAILED ${String(error)}`)
+      const since = Date.now(), wrote = await reason({ system: prompt('one-order'), text: redact(`The order: "${one.order}"\nThey said: "${one.said}"`), access, thinking: 0, maxTokens: 80, timeoutMs: 8_000, theirs: true }).then(({ text }) => text, (error: unknown) => `FAILED ${errorKind(error)}`)
       const ms = Date.now() - since, holds = readOneOrder(wrote, one) !== undefined
       took.push(ms); if (holds) held++
       console.log(`${holds ? 'holds' : 'ASKED'} ${ms} ms  "${one.order}" + "${one.said}" -> ${wrote}`)
