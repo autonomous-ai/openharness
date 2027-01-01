@@ -433,6 +433,10 @@ bool config_save_muted(bool muted) { g_muted = muted; return true; }
 void config_load_voicelang(char *out, size_t cap) { snprintf(out, cap, "%s", g_voicelang); }
 bool config_save_voicelang(const char *lang) { snprintf(g_voicelang, sizeof g_voicelang, "%s", lang); return true; }
 void config_store_tick(void) {}
+static char g_pins[CFG_PINS_MAX][CFG_PIN_BYTES];   // as the Pro keeps them: `pins=` at its start
+static int g_pin_count;
+int config_load_pins(char ids[CFG_PINS_MAX][CFG_PIN_BYTES]) { memcpy(ids, g_pins, sizeof g_pins); return g_pin_count; }
+void config_save_pins(const char (*ids)[CFG_PIN_BYTES], int n) { memcpy(g_pins, ids, (size_t)n * sizeof *ids); g_pin_count = n; }
 
 // An image is counted and not written (fw_update.c has its own test): a Pro that has a version takes one, slice by slice, and two seconds after
 // the last its answer says which version to start it again with. One without refuses, with the error the receiver sends for what it cannot take.
@@ -796,6 +800,11 @@ static void put_screen(void)
         if (i) fputc(',', g_out);
         put_str(m->news[i], ID_MAX);
     }
+    fputs("],\"pins\":[", g_out);   // as they are kept
+    for (int i = 0; i < g_pin_count; i++) {
+        if (i) fputc(',', g_out);
+        put_str(g_pins[i], sizeof g_pins[i]);
+    }
     fputc(']', g_out);
     put_keys(u);
     fputs(",\"app\":", g_out);   // the one chosen in the line over Live
@@ -1070,7 +1079,8 @@ int main(int argc, char **argv)
         else if (!strncmp(argv[i], "version=", 8)) g_version = argv[i] + 8;
         else if (!strcmp(argv[i], "updated")) g_updated = true;
         else if (!strncmp(argv[i], "sends=", 6)) g_send_ms = atoi(argv[i] + 6);
-        else fail("pro_sim [dark] [greet=<base64>] [random=<n>] [sends=<ms>] [version=<x.y.z> [updated]]");
+        else if (!strncmp(argv[i], "pins=", 5)) for (char *id = strtok(argv[i] + 5, ","); id && g_pin_count < CFG_PINS_MAX; id = strtok(NULL, ",")) snprintf(g_pins[g_pin_count++], CFG_PIN_BYTES, "%s", id);
+        else fail("pro_sim [dark] [greet=<base64>] [random=<n>] [sends=<ms>] [version=<x.y.z> [updated]] [pins=<id,id>]");
     }
     g_host = g_greeting != NULL;
     g_booting = true;

@@ -87,6 +87,8 @@ void last_words_rx(uint32_t ms) { (void)ms; }
 size_t heap_caps_get_free_size(unsigned c) { (void)c; return 0; }
 size_t heap_caps_get_largest_free_block(unsigned c) { (void)c; return 0; }
 uint8_t config_load_brightness(void) { return 220; }
+int config_load_pins(char ids[CFG_PINS_MAX][CFG_PIN_BYTES]) { (void)ids; return 0; }
+void config_save_pins(const char (*ids)[CFG_PIN_BYTES], int n) { (void)ids; (void)n; }
 bool config_load_muted(void) { return true; }
 bool pro_settings_muted(void) { return true; }
 bool audio_speak(const int16_t *samples, uint32_t count, bool whole) { (void)whole; return samples && count; }

@@ -83,6 +83,8 @@ size_t heap_caps_get_largest_free_block(unsigned c) { (void)c; return 0; }
 uint8_t config_load_columns(void) { return 3; }
 bool config_save_columns(uint8_t n) { return n >= 1 && n <= 3; }
 uint8_t config_load_brightness(void) { return 220; }
+int config_load_pins(char ids[CFG_PINS_MAX][CFG_PIN_BYTES]) { (void)ids; return 0; }
+void config_save_pins(const char (*ids)[CFG_PIN_BYTES], int n) { (void)ids; (void)n; }
 void config_load_voicelang(char *out, size_t cap) { snprintf(out, cap, "en"); }
 bool pro_settings_muted(void) { return false; }
 void ram_telemetry_periodic(const char *tag, const field_measures_t *m) { (void)tag; (void)m; }

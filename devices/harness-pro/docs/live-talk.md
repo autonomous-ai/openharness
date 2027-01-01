@@ -31,10 +31,18 @@ It takes the place of the open line, on which they talked with an agent turn by 
 - Whom a note is for is the key they pressed, always. No name in it changes that.
 - Chief begins nothing while they are on LIVE and touched it or spoke in the last ten minutes. What waits stays on DECISIONS.
 
+- **Hold a key for 0.6 s, and its agent is pinned** to the front; hold it again, and it is not. The key moves at once, under the finger, and as that leaves nothing more happens: a hold records
+  nothing, plays nothing and sends nothing. While a note, a clip, Chief's words or a pet that sends is on, a press of any length is a press.
+
 ## How the keys stand
 
-Green ones first: who asks them something, then the newest. Then the rest by when they last had to do with each: a note to it, something of its that they heard, or words they typed to it, on any of
-their computers. A note counts the moment it goes. Who only works, or only asks at the computer, stands nowhere special (`brain/line/line.ts` `orders`).
+Pinned ones first, in the order in which they were pinned: a new one stands behind those before it, and turns green where it stands. Then green ones: who asks them something, then the newest. Then the
+rest by when they last had to do with each: a note to it, something of its that they heard, or words they typed to it, on any of their computers. A note counts the moment it goes. Who only works, or only
+asks at the computer, stands nowhere special (`brain/line/line.ts` `orders`).
+
+The pins are the Pro's own (`pod_pin`): it keeps them over a start, and the computer hears nothing of them. Under an app's filter the pinned ones of that app stand first. An agent that is closed, or
+whose computer is away, leaves no gap, and has its place again as it comes back. 32 are kept; then the oldest whose agent is not there makes room, and where all are there the Pro says "Unpin one first".
+On a computer that knows no voice notes a hold is a press, and the keys stand as if none were pinned. The round dial has no pins.
 
 ## How it looks
 
@@ -47,6 +55,7 @@ glass, and of green glass where they have something new; they come up again whil
 - **The figure** works or stands still, as its agent does, and for nothing else: not for words that are on their way. An engine without a figure has its mark, which nods as it works: all marks
   on one and the same dark rounded square, and none of them a bright one, which would call as a green key does (the lead, 2026-12-30).
 - **A press**: the key is all the way down in the same picture, and stays down while its note or its clip is on. A finger that goes on, to stroke or to swipe, lets it up and has pressed nothing.
+- **A pinned key** has a white bar under its name. It goes down with the face, and away with the name while the key records or plays.
 - **A stroke** moves the keys with the finger, and as it leaves they go on as fast as it was, slow down as by friction, and come to rest on a whole row: a stroke goes a row on, a quick flick up
   to six. A finger on them while they move holds them and presses none; 12 px before its place a key can be pressed. Past the first and the last row they give way by 14 px and come back.
   The line of apps does the same, and rests anywhere.
@@ -60,7 +69,8 @@ glass, and of green glass where they have something new; they come up again whil
 - **A green key that they pressed** blinks no more and stays lit until its clip begins. Then its green goes, and only then its ring comes: never is there both. With no clip within 10 s
   it is at rest, and green where it still has something.
 - **Keys that take other places** glide there, each straight and all at once: those that come up over those that go down, in their own shape, and under the edges of the plate. A finger
-  presses none meanwhile. Where more than twenty would be in sight at once they stand at their new places in one picture.
+  presses none meanwhile. To a new pin whose place is out of sight the list goes with them, as far as it must; unpinning moves no list. Where more than twenty would be in sight at once they stand at their
+  new places in one picture.
 - **A name** has one row, or two, and ends without dots. One stands in the middle of the place of two, and over two the figure stands 3 px higher.
 - An agent whose computer is away has no key. While the Pro itself has no computer all of them are dim and still, and the line above them is as dim.
 - **At the top** stand All and then a word for each app they have agents in: Tim, and behind him the others in the order in which they got their first agent. A tap there shows the
@@ -73,6 +83,7 @@ glass, and of green glass where they have something new; they come up again whil
 | The middle of a key's face | 116 from the left of its place, 88 from its top. What follows is from there |
 | The figure | its feet at +12, at +9 over two rows, 64 to 84 high by engine, so that all are of one size to the eye |
 | The name | Inter semibold 24, white, at least 4.5 to 1 on either colour, its rows 176 wide at most, the baseline of one at +49, of two at +33 and +59 |
+| The bar of a pinned one | 48 x 5, round ends, white, its top at +68: 3 px under the lowest letters of two rows |
 | The pet that listens or sends | its middle at -10, 124 x 124, Claude's 168 x 168: it is wide |
 | The ring | its middle at -10, .36 of the large one: 127 x 119 at its widest |
 | The apps | Inter semibold 25, from x 30, baseline 47, 38 apart. The chosen one white, the others 42 % of it |
