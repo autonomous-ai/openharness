@@ -4,7 +4,7 @@
  * that begin with ">": code speaks them, and the model that talks reads them.
  */
 import { redact } from '../listen/redact.js'
-import type { Tongue } from './heard.js'
+import { content, type Tongue } from './heard.js'
 
 /** Of the points. What is said aloud comes on top. */
 export const PAGE_BYTES = 8 * 1024
@@ -62,8 +62,6 @@ const aloud = (passing: Passing): string[] => (['en', 'vi'] as const).flatMap((t
 const textOf = ({ project, lines, passing }: Section, isWhole: boolean): string => [`## ${project}`, ...(isWhole ? aloud(passing) : []), ...lines].join('\n')
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
-/** The projects on the page, as they are called there. */
-export const projects = (page: string): string[] => parse(page).map((s) => s.project)
 /** What the page says of the work of whoever goes by [names]: the projects that share a word with them. */
 export function sectionsOn(page: string, names: string): string {
   const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])
@@ -176,18 +174,21 @@ export const fitted = (sections: Section[], now: number): string => whole(sectio
 export const freshPage = (page: string, now: number): string => joined(sectionsOf(page, now), false)
 
 /** The lines a model means: a list of them, a text of several, or a list written as a text. */
-function linesOf(said: string | string[]): string[] {
+export function linesOf(said: string | string[]): string[] {
   let list = said
   if (typeof list === 'string' && /^\s*\[\s*["\]]/.test(list)) try { list = JSON.parse(list) as string[] } catch { /* a line that starts so */ }
   return [list].flat().flatMap((l) => String(l).split('\n')).map((l) => l.trim().replace(/^[-*•]\s*/, '')).filter((l) => l && !l.startsWith('#'))
 }
+
+/** The name of [project] as the page has it. */
+export const nameIn = (project: string): string => project.replace(/[#\n]/g, ' ').trim().slice(0, 60).trim()
 
 /**
  * The page with one project's lines replaced; no lines takes the project off. Refused when a line has no time, or one
  * that has not come yet: Talk would tell old news as new.
  */
 export function writeSection(page: string, project: string, said: string | string[], now: number): { ok: true; page: string } | { ok: false; why: string } {
-  const name = project.replace(/[#\n]/g, ' ').trim().slice(0, 60)
+  const name = nameIn(project)
   if (!name) return { ok: false, why: 'Name the project.' }
   const lines = linesOf(said)
   if (lines.length > SECTION_LINES) return { ok: false, why: `At most ${SECTION_LINES} lines a project: keep what matters now.` }
@@ -204,6 +205,20 @@ export function writeSection(page: string, project: string, said: string | strin
   const next = lines.length ? [{ project: name, lines: lines.map((l) => `- ${l}`), passing: isSame ? had.passing : {} }, ...others] : others
   return { ok: true, page: fitted(next, now) }
 }
+
+/** Those of the points that stood there ([had]) of which none of [now] tells, where there is room for one more. A point tells of one that stood there: of the one
+ *  most like it, with at least half of its words. */
+export function noMoreIn(had: readonly string[], now: readonly string[]): string[] {
+  if (now.length >= SECTION_LINES) return []
+  const gone = new Map(had.map((line) => [bare(line), line])), free = now.filter((line) => !gone.delete(bare(line))).map((line) => new Set(content(bare(line))))
+  const pairs = [...gone].flatMap(([said, line]) => { const its = content(said); return free.map((words) => ({ said, line, words, like: its.filter((word) => words.has(word)).length / (its.length || 1) })) })
+  for (const { said, words, like } of pairs.sort((a, b) => b.like - a.like)) if (like >= 0.5 && gone.has(said) && free.includes(words)) { gone.delete(said); free.splice(free.indexOf(words), 1) }
+  return [...gone.values()]
+}
+
+/** The first of [lines] that stands in one of [sections] word for word, with the time of its fact, and the project there. */
+export const standsIn = (sections: readonly Section[], lines: readonly string[]): { project: string; line: string } | undefined =>
+  sections.flatMap(({ project, lines: there }) => lines.filter((line) => there.includes(`- ${line}`)).map((line) => ({ project, line })))[0]
 
 /** The page with what is said of a project beside the points it was made from. Undefined once these are others. */
 export function withPassing(page: string, { project, lines }: Pick<Section, 'project' | 'lines'>, said: Passing, now: number): string | undefined {

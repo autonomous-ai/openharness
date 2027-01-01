@@ -12,6 +12,7 @@ import type { AddressInfo } from 'node:net'
 import { errorKind } from '../../lib/log.js'
 import type { ChiefAgent, ChiefMessage, Log, Reader, Trace } from '../types.js'
 import { oneByOne } from './bring.js'
+import type { Round } from './think.js'
 import { checkClose, checkOpen, isOpen, type CloseInput, type OpenInput } from './check.js'
 import { LATER_MS, type Decisions } from './decisions.js'
 import { looksNoMore, type Delivery, type Turn } from './deliver.js'
@@ -23,9 +24,9 @@ import { around } from './outward.js'
 import { withoutOrders } from './describe.js'
 import { withoutTags } from './offerMark.js'
 import { findAgent, handles, madeBy } from './names.js'
-import { veiled, veiledFound, VEILED_BY } from './notAloud.js'
+import { foundWithoutKept, veiled, veiledFound, VEILED_BY, withoutKept } from './notAloud.js'
 import type { Notes } from './notes.js'
-import { sectionsOf, stamp, writeSection, type Section } from './page.js'
+import { linesOf, nameIn, noMoreIn, sectionsOf, stamp, standsIn, writeSection, type Section } from './page.js'
 import { readRule } from './rules.js'
 import { untraced } from './steps.js'
 import type { Mind } from './session.js'
@@ -96,7 +97,7 @@ const LEFT = 16
 /** Beside so many that have every word, what has only some of them is not shown. */
 const ENOUGH = 3
 
-export async function openTools({ reader, decisions, notes, talk, log, now = Date.now, trace = untraced }: {
+export async function openTools({ reader, decisions, notes, talk, log, now = Date.now, trace = untraced, round = () => undefined }: {
   reader: Reader
   decisions: Decisions
   notes: Notes
@@ -105,6 +106,8 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
   log: Log
   now?: () => number
   trace?: Trace
+  /** The round of Think that runs. */
+  round?: () => Round | undefined
 }): Promise<ToolServer> {
   const agentOf = (said: unknown): ChiefAgent => {
     const found = findAgent(reader.agents(), said)
@@ -130,7 +133,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const limit = count(input.limit, 1, 60, session === 'talk' ? 12 : 20)
         const before = count(input.before, 1, Number.MAX_SAFE_INTEGER, 0)
         // With what stood before them: that tells what of its words is never said aloud.
-        const read = await reader.read(agent.id, { limit: session === 'think' ? limit : limit + VEILED_BY, ...(before && { before }) }), lines = (session === 'think' ? read : veiled(read).slice(-limit)).map((message) => messageLine(message, nameOf(agent), session !== 'think'))
+        const read = await reader.read(agent.id, { limit: limit + VEILED_BY, ...(before && { before }) }), lines = (session === 'think' ? withoutKept(read) : veiled(read)).slice(-limit).map((message) => messageLine(message, nameOf(agent), session !== 'think'))
         let letters = 0
         let from = lines.length
         while (from > 0 && letters + lines[from - 1].length <= LETTERS[session]) letters += lines[--from].length
@@ -157,7 +160,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
         const said = await reader.search(words, { ...where, by: WRITERS }), seen = new Set<string>()
         // What was written twice is told once.
         const hits = said.length ? said : await reader.search(words, where)
-        const found = (session === 'think' ? hits : await veiledFound(reader, hits)).flatMap(({ agent, message, part }) => {
+        const found = (await (session === 'think' ? foundWithoutKept : veiledFound)(reader, hits)).flatMap(({ agent, message, part }) => {
           // Masked before it is cut: half a key is no key to the mask. For a model of others the code goes too, before the cut (outward.ts).
           const said = message.from === 'person' ? message.text : withoutOrders(message.text)
           const shown = session === 'think' ? around(redact(said), words) : outward(said, { near: words })
@@ -212,17 +215,27 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       },
       required: ['project', 'text'],
       async run(input) {
-        const all = text(input.text).split('\n'), kept = all.filter((line) => !tellsUndone(line)), isCut = kept.length < all.length
+        const all = linesOf(Array.isArray(input.text) ? input.text.map(text) : text(input.text)), kept = all.filter((line) => !tellsUndone(line)), isCut = kept.length < all.length
         const cut = 'What the person ordered and nobody did is no news, and no fault of an agent\'s: the part of you that talks to them sees to it.'
-        if (isCut && !kept.some((line) => line.trim())) return `Not written. ${cut}`
-        const its = (one: Section): boolean => one.project.toLowerCase() === text(input.project).trim().toLowerCase(), other = notes.unread().find(its)
+        if (isCut && !kept.length) return `Not written. ${cut}`
+        const its = (one: Section): boolean => one.project.toLowerCase() === nameIn(text(input.project)).toLowerCase(), other = notes.unread().find(its)
         // It came from another computer since this session was given the page: written over, that computer's lines were gone and Think knew nothing of them.
         if (other) { notes.give([other]); return `Not written: another computer wrote it too. There it says:\n${other.lines.join('\n')}\nWrite it again with what holds of both.` }
+        const stands = sectionsOf(notes.page(), now()), had = stands.find(its), twice = had ? undefined : standsIn(stands, kept)
+        // Named by the agent that told of it, a project got a second place with all its lines, and the first stood still (2027-01-01).
+        if (twice) throw new Refused(`Not written: "${twice.line}" stands under ${twice.project}. Where this is the same work, write all of it there. Where it is another, leave out what stands there. To give it another name, take ${twice.project} off first.`)
         const page = writeSection(notes.page(), text(input.project), kept.join('\n'), now())
         if (!page.ok) throw new Refused(page.why)
         notes.writePage(page.page)
-        notes.give(sectionsOf(page.page, now()).filter(its))
-        return isCut ? `Written, but for ${all.length - kept.length} of its lines. ${cut}` : 'Written.'
+        // As it stands there: masked.
+        notes.give(sectionsOf(notes.page(), now()).filter(its))
+        // It keeps nothing of the rounds before but the page: what it leaves out by writing of other news is known to nobody any more. Once a round, or it would
+        // give now these and now those.
+        const { over, named } = round() ?? { over: [], named: new Set<string>() }
+        const gone = kept.length ? noMoreIn(had?.lines ?? [], kept).filter((line) => !named.has(line) && !over.some((one) => one.line === line)) : []
+        for (const line of gone) named.add(line)
+        const left = gone.length ? ` This stood there and is given no more:\n${gone.join('\n')}\nWhere it still holds, write the project again with it beside the others.` : ''
+        return `${isCut ? `Written, but for ${all.length - kept.length} of its lines. ${cut}` : 'Written.'}${left}`
       },
     },
     {

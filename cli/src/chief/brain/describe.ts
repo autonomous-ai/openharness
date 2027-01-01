@@ -1,5 +1,6 @@
 /** An agent in words, as a look and Think's session read it: who it is, what it was asked, what it wrote. */
 import type { ChiefAgent, ChiefMessage, Decision } from '../types.js'
+import { withoutKept } from './notAloud.js'
 import { stamp } from './page.js'
 
 const MINUTE = 60_000
@@ -64,10 +65,12 @@ function heardFrom(all: ChiefMessage[], judge: number | undefined, personAt: str
  * One agent. [told]: what it was asked before [news] began, oldest first. [asked]: what the person asked it for in the last day, before that.
  * [waits]: the decisions already open for it. [judge]: the number of the message a look is about.
  */
-export function describe(agent: ChiefAgent, name: string, { news, told, asked = [], waits = [], judge, now, included, oldestFirst }: {
+export function describe(agent: ChiefAgent, name: string, { asked = [], waits = [], judge, now, included, oldestFirst, ...given }: {
   news: ChiefMessage[]; told: ChiefMessage[]; asked?: ChiefMessage[]; waits?: Decision[]; judge?: number; now: number
   included?: Set<number>; oldestFirst?: boolean
 }): string {
+  // What opens something is no news: that it is there is.
+  const all = withoutKept([...given.told, ...given.news].sort((a, b) => a.n - b.n)), its = (some: ChiefMessage[]): ChiefMessage[] => some.map((m) => all.find(({ n }) => n === m.n) ?? m), told = its(given.told), news = its(given.news)
   const folder = agent.folder.split(/[\\/]/).filter(Boolean).at(-1) ?? 'none'
   const head = [`=== ${name} · ${agent.engine} on ${agent.machineName}, folder ${folder}`, `${STATE[agent.state]}, ${since(agent.at, now)}`]
   if (agent.startedBy) head.push(`Started by the agent ${flat(agent.startedBy, 80)}, which reads its answers.`)

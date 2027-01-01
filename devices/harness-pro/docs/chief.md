@@ -932,7 +932,9 @@ Chief to devices:
 - **Behind.** Think knows how many agents stopped and are not looked at yet, and since when no look gets an answer. "Nothing
   needs you" is said only when none is behind. At a start those that ask are looked at first, then those the person wrote to
   last.
-- **Think.** A Claude Code session on Qwen4, which reasons too. All that happened reaches it as news, at most every 30 s: also
+- **Think.** A Claude Code session on Qwen4, which reasons too, and a conversation of its own each round: it is told the page, the
+  rules, what is open, the last each agent wrote within two hours, and the news. A line it leaves out of a project is named to
+  it once a round; what a round that was cut off had taken off is told to the next. All that happened reaches it as news, at most every 30 s: also
   what opened, and what one look of three would have brought. It keeps one page, closes what was settled, writes down what
   came of a decision, and opens one itself only for what lies between two agents that both write of it, neither having started
   the other: code refuses all else. An agent that nobody answered for half an hour is looked at once more: then all three must
@@ -1546,7 +1548,8 @@ What reasoning is worth, on 99 real moments labelled by hand (2026-12-29):
 | `decide` (records the call and sends it), `tell`, `later`, `quiet`, `remember` | | yes | |
 
 All three run on a configuration folder of Chief's own, so the person's Claude Code settings, plugins and history are
-neither read nor changed. A session is replaced by a fresh one once it holds 150,000 tokens, Talk's at 30,000; the page carries over. Talk's is never replaced in the middle of a talk, where a new one would be
+neither read nor changed. Think's is a fresh one for each round, as a conversation that is held over 30 s is read anew by the model's server and paid for whole;
+Ideas' is replaced once it holds 150,000 tokens, Talk's at 30,000; the page carries over. Talk's is never replaced in the middle of a talk, where a new one would be
 slow to its first word: past 30,000 it is replaced as the talk is over, or at the next turn out of a talk. Within a talk a short one is made ready beside it from
 15,000 on (`ahead` in `session.ts`): behind an answer, while nobody is being answered, no order is on its way, and no read-back, offer or question waits for their word. It is told the page, the lists,
 what they told Chief today and the last sixteen exchanges word for word, writes one word, and takes over at once. Where they ask something before that, or something waits for their word by then, it is let

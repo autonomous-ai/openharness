@@ -13,7 +13,8 @@ import { openNotes, type Notes } from './notes.js'
 import { LookFailed, type Answer, type LookOptions, type Looks as Taken, type Run } from './look.js'
 import { holdLooks } from './reason.js'
 import { SessionFailed, type Session } from './session.js'
-import { BATCH_TOKENS, CHECK_WAIT_MS, NEWS_MS, openThink, STARTING_MS, type ThinkOptions } from './think.js'
+import { sectionsOf } from './page.js'
+import { BATCH_TOKENS, CHECK_WAIT_MS, NEWS_MS, openThink, STARTING_MS, type Think, type ThinkOptions } from './think.js'
 import type { Told, ToldChief } from './toldChief.js'
 
 const START = new Date(2026, 11, 29, 14, 0).getTime()
@@ -1870,18 +1871,121 @@ describe('what the session is told', () => {
     expect(batch.match(/asked it for in the last day/g)).toHaveLength(1)
   })
 
-  it('names the page and the rules once, and the rules again when they change', async () => {
+  // Each round is a conversation of its own (brain.ts): what it is not told it does not know.
+  it('tells each round the whole page and the rules as they are then', async () => {
     const { turn, rules, notes } = open(kept({ ada: [[0, 'agent', 'One.'], [1, 'person', 'Go on'], [2, 'agent', 'Two.'], [3, 'person', 'Go on'], [4, 'agent', 'Three.'], [5, 'person', 'Go on'], [6, 'agent', 'Four.']] }))
     rules.push('Never ask me about branches')
     notes.writePage('## Shop\n- It sells (29 Dec 13:00)\n')
     expect((await turn(0))!.batch).toMatch(/- Never ask me about branches[^]*The page as it stands:\n## Shop\n- It sells/)
     const second = (await turn(2))!.batch
-    expect(second).toContain('Projects on the page: Shop')
-    expect(second).not.toMatch(/Never ask|It sells/)
+    expect(second).toMatch(/- Never ask me about branches[^]*The page as it stands:\n## Shop\n- It sells/)
     rules.push('Releases go out on Mondays')
-    expect((await turn(4))!.batch).toContain('- Never ask me about branches\n- Releases go out on Mondays')
-    think!.fresh()
-    expect((await turn(6))!.batch).toMatch(/Releases go out[^]*It sells/)
+    notes.writePage('## Shop\n- It is shut (29 Dec 14:00)\n')
+    const third = (await turn(4))!.batch
+    expect(third).toMatch(/- Never ask me about branches\n- Releases go out on Mondays[^]*The page as it stands:\n## Shop\n- It is shut/)
+    // Of what was said before it has the last of each agent, and no more.
+    expect(third).not.toMatch(/It sells|One\./)
+  })
+
+  // Two agents that undo each other seldom write in the same half minute, and only Think can see what lies between them.
+  it('has the last word of each agent of the rounds before beside what is new, by its number, for two hours', async () => {
+    const { turn } = open(kept({
+      shop: [[-9, 'person', 'Make the sign-in page simple'], [0, 'agent', 'I rebuilt the sign-in page with one field, and took the old one out.']],
+      docs: [[-9, 'person', 'Make the sign-in page fit phones'], [2, 'agent', 'I put the old sign-in page back.'], [120, 'person', 'Good'], [121, 'agent', 'Thanks.']],
+    }))
+    expect((await turn(0))!.batch).not.toContain('ROUNDS BEFORE')
+    const second = (await turn(2))!.batch
+    expect(agents(second)).toEqual(['docs'])
+    expect(second).toMatch(/ROUNDS BEFORE[^]*\nshop, #2 · [^\n]*the agent:\n\| I rebuilt the sign-in page with one field, and took the old one out\.[^]*WHAT IS NEW/)
+    // Its own is there too: "those" of what it writes now may be of that.
+    const third = (await turn(121))!.batch
+    expect(third).toMatch(/ROUNDS BEFORE[^]*\ndocs, #2 · [^\n]*:\n\| I put the old sign-in page back\.[^]*WHAT IS NEW[^]*Thanks/)
+    expect(third).not.toContain('one field')
+  })
+
+  it('has nothing of a round that gave no answer as said before, and no more than twelve agents', async () => {
+    let fails = true
+    const all = Object.fromEntries(Array.from({ length: 14 }, (_, i) => [`a${i}`, [[-9, 'person', 'Go'], [i, 'agent', `Part ${i} is done. ${'words '.repeat(300)}`]] as Said[]]))
+    const { turn } = open(kept({ ...all, last: [[-9, 'person', 'Go'], [20, 'agent', 'The last is done.']] }), { answer: () => { if (fails) throw new SessionFailed('timeout'); return 'ok' } })
+    await expect(turn(0)).rejects.toThrow()
+    fails = false
+    expect((await turn(1))!.batch).not.toContain('ROUNDS BEFORE')
+    for (let i = 2; i < 14; i++) await turn(i)
+    const before = /ROUNDS BEFORE([^]*)WHAT IS NEW/.exec((await turn(20))!.batch)![1]!
+    expect([...before.matchAll(/^a(\d+), #/gm)].map(([, n]) => Number(n))).toEqual(Array.from({ length: 12 }, (_, i) => i + 2))
+    expect(tokens(before)).toBeLessThan(3_000)
+  })
+
+  describe('has as the last word of an agent', () => {
+    const before = (text: string): string => /ROUNDS BEFORE([^]*)WHAT IS NEW/.exec(text)?.[1] ?? ''
+    const docs: Said[] = [[-9, 'person', 'Go'], [2, 'agent', 'Docs are done.'], [5, 'person', 'Good'], [6, 'agent', 'More docs.'], [7, 'person', 'Good'], [8, 'agent', 'All docs.']]
+    it('the newest that was told, also while what came before that is still read up', async () => {
+      const shop: Said[] = [[-60, 'person', 'Do the sign-in page'], [-59, 'agent', 'I take the old page out.'], ...Array.from({ length: 40 }, (_, i): Said => [-50 + i, 'agent', `Step ${i} ${'words '.repeat(400)}`]), [0, 'agent', 'I put the old page back after all.']]
+      const { turn, asked } = open(kept({ shop, docs }))
+      await turn(0)
+      expect(asked[0]).toContain('I put the old page back after all.')
+      for (const minute of [2, 6, 8]) await turn(minute)
+      expect(asked.length).toBeGreaterThan(2)
+      for (const one of asked.slice(1)) expect(before(one)).toMatch(/shop, #43 · [^\n]*\n\| I put the old page back after all\./)
+    })
+    it('no step on the way', async () => {
+      const all = kept({ shop: [[-9, 'person', 'Go'], [0, 'agent', 'The old page is out.'], [0.1, 'agent', 'Reading a file']], docs })
+      all.messages.get('shop')![2]!.update = true
+      const { turn, asked } = open(all)
+      await turn(1); await turn(2)
+      expect(before(asked.at(-1)!)).toMatch(/shop, #2 · [^\n]*\n\| The old page is out\./)
+    })
+    it('with that it had an answer since', async () => {
+      const { turn, asked } = open(kept({ shop: [[-9, 'person', 'Go'], [0, 'agent', 'Shall I take the old page out?'], [1, 'person', 'No, leave it']], docs }))
+      await turn(0); await turn(2)
+      expect(before(asked.at(-1)!)).toMatch(/shop, #2 · [^\n]*, answered since:\n\| Shall I take the old page out\?/)
+    })
+  })
+
+  describe('asks which option an answer at the keyboard was', () => {
+    const shop: Said[] = [[-9, 'person', 'Go'], [0, 'agent', 'Live tonight?'], [20, 'person', 'yes'], [22, 'agent', 'It is live.'], [40, 'person', 'Good'], [41, 'agent', 'Thanks.']]
+    const which = (asked: string[]): boolean[] => asked.map((one) => one.includes('Which was it'))
+    it('again where the round gave no answer, and not after that', async () => {
+      let n = 0
+      const { turn, made, asked } = open(kept({ shop }), { answer: () => { if (++n === 2) throw new SessionFailed('timeout'); return 'ok' } })
+      await turn(0)
+      made.push(decision({ how: 'typed', words: 'yes' }))
+      await expect(turn(22)).rejects.toThrow()
+      await turn(23)
+      await turn(41)
+      expect(which(asked)).toEqual([false, true, true, false])
+    })
+    it('again where the round was stopped for a talk', async () => {
+      vi.useFakeTimers({ now: START })
+      let n = 0
+      const { go, made, asked } = open(kept({ shop: shop.slice(0, 4) }), { ...live, answer: () => (++n === 1 ? new Promise<string>(() => {}) : 'ok') })
+      made.push(decision({ how: 'typed', words: 'yes' }))
+      go(22)
+      await vi.advanceTimersByTimeAsync(NEWS_MS)
+      const release = holdLooks()
+      await vi.advanceTimersByTimeAsync(10)
+      release()
+      await vi.advanceTimersByTimeAsync(2 * NEWS_MS)
+      expect(which(asked)).toEqual([true, true])
+    })
+    it('once it is among those that are shown', async () => {
+      const { turn, made, asked } = open(kept({ shop }))
+      made.push(decision({ id: 'd1', how: 'typed', words: 'yes' }), ...Array.from({ length: 12 }, (_, i) => decision({ id: `d${i + 2}`, how: 'said', call: 0, words: 'yes' })))
+      await turn(0)
+      for (const d of made.slice(1)) d.outcome = 'Done.'
+      await turn(22)
+      expect(which(asked)).toEqual([false, true])
+    })
+    it('with the words of its agent, where the first round had no room for them', async () => {
+      const big: Said[] = Array.from({ length: 25 }, (_, i) => [-30 + i, 'agent', 'words '.repeat(250)])
+      const { turn, made, asked } = open(kept({ ...Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`a${i}`, big])), shop: [[-60, 'person', 'Go'], [-50, 'agent', 'Live tonight?'], [-45, 'person', 'yes'], [-40, 'agent', `It is live. ${'words '.repeat(900)}`]] }))
+      made.push(decision({ how: 'typed', words: 'yes' }))
+      await turn(0)
+      await turn(1)
+      const its = asked.find((one) => agents(one).includes('shop'))!
+      expect(asked.indexOf(its)).toBe(1)
+      expect(which([its])).toEqual([true])
+    })
   })
 
   it('names what is open beside the agent it is for, and what was decided until its outcome is known', async () => {
@@ -1957,7 +2061,8 @@ describe('for whoever watches', () => {
       'They hear, cheerful: "The checkout is ready. Put it live tonight?"', 'It is called "Checkout" in the list.', 'They can answer: Yes, tonight / No, after the sale', 'If they ask why it is theirs: "It\'s your call, and the work depends on it."', 'Chief would choose "No, after the sale": "The sale matters more."',
     ])
     expect(story(steps, decision.id)).toEqual(expect.arrayContaining([message.title, look.title, check.title]))
-    expect(thinks).toMatchObject({ title: 'Thought about shop and lead', from: [look.id, of('look', 'lead').id], in: asked[0], prompt: 'think', runs: [{ out: 'ok' }], code: ['Its session is new, so it was told the page and the rules again.'] })
+    expect(thinks).toMatchObject({ title: 'Thought about shop and lead', from: [look.id, of('look', 'lead').id], in: asked[0], prompt: 'think', runs: [{ out: 'ok' }] })
+    expect(thinks.code ?? []).toEqual([])
     await think_page(run)
   })
 
@@ -2168,9 +2273,7 @@ describe('by itself', () => {
     release()
     await vi.advanceTimersByTimeAsync(NEWS_MS)
     expect(asked).toHaveLength(2)
-    expect(asked[1]).toContain('The last message was cut off. This one takes its place.')
     expect(agents(asked[1])).toEqual(['b', 'ada'])
-    // It was the first of its conversation, so the page goes with it again.
     expect(asked[1]).toContain('The page as it stands')
     await think!.close()
 
@@ -2669,25 +2772,25 @@ describe('what the person told Chief', () => {
 
 describe('a page that two computers wrote', () => {
   const page = (projects: Record<string, string>): string => Object.entries(projects).map(([name, line]) => `## ${name}\n- ${line} (29 Dec 13:00)\n`).join('\n')
-  const two = async (more: Parameters<typeof open>[1] = {}) => {
+  const two = async (more: Parameters<typeof open>[1] = {}, later: Said[] = []) => {
     const book = new Book(mkdtempSync(join(folder, 'here-')), () => START), there = new Book(mkdtempSync(join(folder, 'there-')), () => START)
     const notes = await openNotes({ book, log: () => {}, now: () => START })
     notes.writePage(page({ Shop: 'It sells', Docs: 'They wait' }))
     there.takePage(book.page()!)
-    const at = open(kept({ shop: [[-5, 'person', 'Build it'], [0, 'agent', 'Built.'], [3, 'person', 'And the cart'], [5, 'agent', 'The cart too.']] }), { notes, ...more })
+    const at = open(kept({ shop: [[-5, 'person', 'Build it'], [0, 'agent', 'Built.'], [3, 'person', 'And the cart'], [5, 'agent', 'The cart too.'], ...later] }), { notes, ...more })
     /** What the other computer wrote comes. */
     const comes = (projects: Record<string, string>): void => { there.page(); there.writePage(page(projects)); book.takePage(there.page()!) }
     return { ...at, notes, comes }
   }
-  it('is told where the other wrote, with the next that is new, and once', async () => {
+  it('is told as it is by then, with the next that is new, and is no news by itself', async () => {
     const { turn, asked, comes } = await two()
     await turn(1)
     comes({ Shop: 'It sells', Docs: 'They are out' })
     expect(await turn(2)).toBeUndefined()
     await turn(6)
     expect(asked).toHaveLength(2)
-    expect(asked[1]).toMatch(/WRITTEN ON ANOTHER COMPUTER meanwhile[^]*Docs\n- They are out/)
-    expect(asked[1]).not.toContain('It sells')
+    expect(asked[1]).toMatch(/The page as it stands:[^]*## Docs\n- They are out/)
+    expect(asked[1]).not.toContain('They wait')
   })
   it('is written as one at once where both wrote the same project, and asked for again only where the model gave no answer', async () => {
     let fails = 1
@@ -2701,9 +2804,68 @@ describe('a page that two computers wrote', () => {
     const told = asked.slice(1)
     expect(told).toHaveLength(2)
     for (const one of told) expect(one).toMatch(/WRITTEN ON TWO COMPUTERS[^]*Shop\n- It (?:is shut|sells well) [^]*- It (?:is shut|sells well)/)
-    expect(told[1]).not.toContain('- They wait')
+    for (const one of told) expect(one.split('WRITTEN ON TWO COMPUTERS')[1]).not.toContain('- They wait')
     expect(await turn(3)).toBeUndefined()
+    // Beside what is new it is asked for until it is written: this round knows nothing of the one before.
+    expect((await turn(6))!.batch).toContain('WRITTEN ON TWO COMPUTERS')
     notes.writePage(page({ Shop: 'It sells, and is shut at night', Docs: 'They wait' }))
     expect(notes.apart()).toEqual([])
+  })
+  // Both lines hold, and written back as they stand the page is what it was: every round from then on asked for them again.
+  it('is one again once Think has written it, also with the lines it had, and no more once others came', async () => {
+    const writes = { out: 'ok', ms: 1, tools: [{ name: 'mcp__chief__write_page', in: '{"project":"shop","text":"as it stands"}', out: 'Written.', ms: 1 }] }
+    const session: Session = { ask: async () => ({ text: 'ok', tokens: 1, run: writes }), close: async () => {} }
+    const { turn, comes, notes } = await two({ session }, [[6.5, 'person', 'A picture'], [7, 'agent', 'The cart has a picture.'], [8.5, 'person', 'Two'], [9, 'agent', 'The cart has two.']])
+    await turn(1)
+    notes.page()
+    notes.writePage(page({ Shop: 'It sells well', Docs: 'They wait' }))
+    comes({ Shop: 'It is shut', Docs: 'They wait' })
+    expect((await turn(6))!.batch).toContain('WRITTEN ON TWO COMPUTERS')
+    expect(notes.apart()).toHaveLength(1)
+    expect((await turn(8))!.batch).not.toContain('WRITTEN ON TWO COMPUTERS')
+    notes.writePage(page({ Shop: 'It sells very well', Docs: 'They wait' }))
+    comes({ Shop: 'It moves to the harbour', Docs: 'They wait' })
+    expect((await turn(10))!.batch).toMatch(/WRITTEN ON TWO COMPUTERS[^]*harbour/)
+  })
+  it('is not one yet where the other computer wrote it again before the round was over', async () => {
+    const writes = { out: 'ok', ms: 1, tools: [{ name: 'mcp__chief__write_page', in: '{"project":"Shop","text":"as one"}', out: 'Written.', ms: 1 }] }
+    let meanwhile = (): void => {}
+    const session: Session = { ask: async () => { meanwhile(); return { text: 'ok', tokens: 1, run: writes } }, close: async () => {} }
+    const { turn, comes, notes } = await two({ session })
+    await turn(1)
+    meanwhile = () => {
+      meanwhile = () => {}
+      notes.writePage(page({ Shop: 'It sells well', Docs: 'They wait' })); notes.give(sectionsOf(notes.page(), START), true)
+      comes({ Shop: 'It is shut', Docs: 'They wait' })
+    }
+    const { batch } = (await turn(6))!
+    expect([notes.apart().length, batch.includes('WRITTEN ON TWO COMPUTERS')]).toEqual([1, true])
+  })
+  it('tells also of a line that was taken off right after the round was cut off', async () => {
+    let fails = true
+    const { turn, asked, notes } = await two({ answer: async () => { if (!fails) return 'ok'; fails = false; throw new SessionFailed('timeout') } })
+    await turn(1).catch(() => {})
+    notes.writePage(page({ Shop: 'A boat came', Docs: 'They wait' }))
+    await turn(2)
+    expect(asked[1]).toMatch(/LEFT OUT [^]*\nShop\n- It sells/)
+  })
+  // The round begins anew and has the page alone: what the one before had left out of it, and would have put back, was known to nobody.
+  it('tells what a round that was cut off had taken off the page, until one is over', async () => {
+    let fails = 2
+    const rounds: Array<ReturnType<Think['round']>> = []
+    const { turn, asked, notes } = await two({ answer: async () => {
+      rounds.push(think!.round())
+      if (fails-- > 0) { notes.writePage(page(fails ? { Shop: 'The cart is there', Docs: 'They wait' } : { Shop: 'A boat came', Docs: 'They wait' })); throw new SessionFailed('timeout') }
+      return 'ok'
+    } })
+    for (const minute of [1, 2]) await turn(minute).catch(() => {})
+    await turn(3); await turn(6)
+    // Its tools know of the round only while it runs, and each has its own.
+    expect([new Set(rounds).size, rounds.every((one) => one?.over.length === 0), think!.round()]).toEqual([4, true, undefined])
+    const cut = asked.map((one) => /LEFT OUT [^]*?\n\n[^]*?(?=\n\n)/.exec(one)?.[0])
+    expect([cut[0], cut[3]]).toEqual([undefined, undefined])
+    expect(cut[1]).toMatch(/^LEFT OUT [^]*\nShop\n- It sells \(29 Dec 13:00\)$/)
+    // What the first of them wrote itself is with the news, which is told again.
+    expect(cut[2]).toBe(cut[1])
   })
 })

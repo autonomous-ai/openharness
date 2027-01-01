@@ -74,3 +74,14 @@ describe('the day\'s allowance is used up', () => {
     for (const tongue of ['en', 'vi'] as const) for (const until of [undefined, Math.ceil(Date.now() / DAY) * DAY, NOW + 3_600_000]) expect(STANDBY[tongue]).toContain(listenedOutSaid(tongue, until))
   })
 })
+
+describe('a 400', () => {
+  const isDown = async (message: string): Promise<boolean | undefined> => (await limitOf(new Response(JSON.stringify({ error: { message } }), { status: 400 }))).isDown
+  it.each(["The input is longer than this model's limit of 1 tokens.", 'The limit is 0 tokens.'])('of a server that has no room at all refuses everything: %s', async (words) => { expect(await isDown(words)).toBe(true) })
+
+  it.each([
+    'prompt is too long: 210000 tokens > 200000 maximum', "This model's maximum context length is 65,536 tokens. However, you requested 70000 tokens", "The input is longer than this model's limit of 65536 tokens.",
+    'messages.3: `tool_use` ids were found without `tool_result` blocks immediately after: toolu_1', 'Content Exists Risk', 'The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).',
+    'Please reduce the length of the messages or completion.', 'the request exceeds the available context size, try increasing it', 'max_tokens must be at least 1, got -1234', 'too many images: the limit is 4 images', '',
+  ])('of what was asked says nothing of the next question: %s', async (words) => { expect(await isDown(words)).toBeUndefined() })
+})

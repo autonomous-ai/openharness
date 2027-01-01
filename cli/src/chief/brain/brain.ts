@@ -59,7 +59,7 @@ import { whose } from './line/whose.js'
 import { touchesIt } from './touchesIt.js'
 import { isCalled, toWhom } from './toWhom.js'
 import { lastsBy } from './effect.js'
-import { openThink, THINKS, type Think } from './think.js'
+import { openThink, THINK_HOLDS, THINKS, type Think } from './think.js'
 import { openToldChief } from './toldChief.js'
 import { openTools } from './tools.js'
 import { accessOf, openMindDoor, openTalkDoor } from './door.js'
@@ -110,7 +110,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   /** Who talks with them is not who looks, so neither waits for the other. */
   const isApart = (model.minds?.talk ?? model).baseUrl !== accessFor('think').baseUrl
   /** What the talk asks for one word: whom words were for, whether they are through, what they answer, whether what Chief says is so, whether a message is what they want an agent to get, what cannot be taken back. On a model of theirs it is that one. */
-  const word = model.minds?.word ? { ...model, ...model.minds.word, instead: { baseUrl: model.baseUrl, model: model.model, away: openAway({ gone: () => log('reason: the model of the small questions does not answer: ours is asked beside it') }) } } : accessFor('talk')
+  const word = model.minds?.word ? { ...model, ...model.minds.word, instead: { baseUrl: model.baseUrl, model: model.model, away: openAway({ gone: (why) => log(`reason: the model of the small questions does not answer (${why}): ours is asked beside it`) }), rests: openAway({ gone: (why) => log(`reason: ours refuses whatever it is asked (${why}): it is not asked a small question for a minute`) }) } } : accessFor('talk')
   const lasts = lastsBy(word, () => reader.agents().map(({ name }) => name))
   const theirs = openInTheirs(decisions, { ask: (of, tongue, signal) => writeTheirs(of, tongue, accessFor('think'), signal), tongue: () => talk?.tongue() })
   const delivery = openDelivery({ reader, decisions: theirs.decisions, asWritten: theirs.asWritten, devices, trace: inTalk, lasts, fits: (written, signal) => fitOf(written, word, signal), settles: (wanting, signal) => settledOf(wanting, word, signal), isOpen: (picked, signal) => isOpenWhich(picked, word, signal), needs: needsBy(word, log), picks: picksBy(word) })
@@ -138,7 +138,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     limits.set(kind!, Date.now())
     log(`reason: a model refuses (${said})`)
   })
-  const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
+  const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, round: () => think?.think.round(), log, trace: inTalk })
   const usedUp = (until?: number): void => took(false, until)
   const door = await openTalkDoor(model, { isPlain: () => session.isAhead?.() === true || talk?.turn()?.isPlain === true, writes: () => { const turn = session.isAhead?.() ? undefined : talk?.turn(); if (turn) turn.isWriting = true }, heard: heardOf('talk'), usedUp, log })
   const ideasDoor = await openMindDoor(model, 'ideas', log, { heard: heardOf('ideas'), usedUp }), thinkDoor = await openMindDoor(model, 'think', log, { heard: heardOf('think'), usedUp })
@@ -167,7 +167,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         await Promise.all([was?.think.close(), was?.session.close(), was?.past.close(), was?.trainer?.close(), was?.ideas.close()])
         return
       }
-      const own = openSession({ name: 'think', engine, system: prompt('think'), tools: tools.access('think'), model: thinkDoor.model, folder, log, onFresh: () => think?.think.fresh(), thinks: THINKS, waits: () => engine.file() ? untilFree() : engine.ready, trace, took: (is) => { if (!isTheirs('think')) took(is) } })
+      const own = openSession({ name: 'think', engine, system: prompt('think'), tools: tools.access('think'), model: thinkDoor.model, folder, log, holds: THINK_HOLDS, thinks: THINKS, waits: () => engine.file() ? untilFree() : engine.ready, trace, took: (is) => { if (!isTheirs('think')) took(is) } })
       const trained = model.decide && openOwn(model.decide)
       const past = openPast({ book, reader, decisions, access: accessFor('think'), checks: model, log, trace, pace: write.pace, told: () => think?.trainer?.look() })
       think = {

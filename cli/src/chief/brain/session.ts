@@ -44,7 +44,7 @@ export interface SessionOptions {
   engine?: { file(): string | undefined; status(): EngineStatus; absent?: Promise<void>; ready?: Promise<void>; using?(file: string): { answered(): void; close(): void } }
   /** A new session has taken the place of one that was full or died: the next `ask` is the first thing it hears. */
   onFresh?: () => void
-  /** Once its conversation is longer than this many tokens, a new one takes its place. */
+  /** Once its conversation is longer than this many tokens, a new one takes its place. With 0 each turn has one of its own. */
   holds?: number
   /** Longer than this, and a shorter one is made ready beside it (`ahead`). */
   renews?: number
@@ -145,7 +145,7 @@ export interface Session {
   close(): Promise<void>
 }
 
-/** The model holds 262,144 tokens, and one batch of Think's is up to 60,000. */
+/** The model holds 262,144 tokens, and the longest that is told at once is 60,000. */
 const HOLDS = 150_000
 const ASK_MS = 60_000
 /** A conversation that is made ready beside another has so long to read what it is told, and after each one the next is made no sooner than that. */
@@ -160,7 +160,7 @@ const DEATHS = 5
 const DEATHS_MS = 5 * 60_000
 /** Failures in a row that a new conversation may mend: one the model cannot read stays broken. */
 const FAILURES = 2
-const KEEP_MS = 7 * 24 * 60 * 60_000
+const DAY_MS = 24 * 60 * 60_000, KEEP_MS = 7 * DAY_MS
 /** Past the devices' own bound on a delivery, so `decide` hears what became of it. */
 const TOOL_MS = 130_000
 
@@ -330,6 +330,7 @@ export function openSession(options: SessionOptions): Session {
   let missing = false
   /** It grew past what it holds in the middle of a talk. */
   let full = false
+  let forgotAt = -Infinity
 
   /** Those told to end that have not yet. One that is stuck hears no SIGTERM. */
   const ending = new Set<Promise<void>>()
@@ -397,7 +398,7 @@ export function openSession(options: SessionOptions): Session {
         return undefined
       }
       missing = false
-      forgetOld(home)
+      if (Date.now() - forgotAt > DAY_MS) { forgotAt = Date.now(); forgetOld(home) }
       // One that Windows blocks is thrown here, and is no `error` of the child's.
       child = spawnTied(program.file, program.args, { cwd: home, env: program.env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     } catch (error) {

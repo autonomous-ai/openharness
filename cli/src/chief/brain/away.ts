@@ -27,15 +27,15 @@ export interface Away {
   back(): void
   /** It had no word in time for its [nth]. True: it is away from now on. */
   silent(nth: number): boolean
-  /** It refused, or broke off. */
-  failed(): void
+  /** It refused, or broke off. [why]: for a log. */
+  failed(why?: string): void
 }
 
-/** [gone]: told each time it is away. */
-export function openAway({ now = Date.now, gone = () => {} }: { now?: () => number; gone?: () => void } = {}): Away {
+/** [gone]: told each time it is away, and why. */
+export function openAway({ now = Date.now, gone = () => {} }: { now?: () => number; gone?: (why: string) => void } = {}): Away {
   let downAt = -Infinity, times = 0, last = 0, counted = 0
   const is = (): boolean => now() - downAt < REST_MS
-  const rests = (): void => { const isNew = !is(); times = 0; counted = last; downAt = now(); if (isNew) gone() }
+  const rests = (why = 'no word in time'): void => { const isNew = !is(); times = 0; counted = last; downAt = now(); if (isNew) gone(why) }
   return {
     is,
     asked: () => ++last,

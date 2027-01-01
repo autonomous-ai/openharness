@@ -174,6 +174,8 @@ export function redact(text: string): string {
       return secret ? `${head}${quote(value)}${MASK}${quote(value)}` : all
     })
     .replace(NAMED, (all, name: string, sign: string, given: string, at: number, whole: string) => {
+      // "**two words**": half of it is none.
+      if (/^\*\*[^*]*$/.test(given) && /^[^*\n]{1,60}\*\*/.test(whole.slice(at + all.length))) return all
       const before = whole.slice(Math.max(0, at - 80), at)
       // In an address the next part begins at `&`.
       const value = /[?&][\w.-]*$/.test(before) ? given.split('&', 1)[0] : given, rest = given.slice(value.length)

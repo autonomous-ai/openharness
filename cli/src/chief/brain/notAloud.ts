@@ -3,7 +3,8 @@
  * room. Its value may be any words ("Sunflower Mill"), and no mask tells these from a title. So it goes by what was asked for and by what the agent wrote
  * round it: where one of the two speaks of such a thing, they hear only that it is there. In doubt it is taken for one: to look at a screen is a small thing.
  */
-import { redact } from '../listen/redact.js'
+import { MASK, redact } from '../listen/redact.js'
+import { isOfWork } from '../listen/saidSecret.js'
 import type { ChiefAgent, ChiefMessage, Reader } from '../types.js'
 import { content, isYes, isYesOrNo, plain } from './heard.js'
 
@@ -83,7 +84,7 @@ export const isJustDone = (text: string): boolean => text.trim() !== '' && conte
 const ASKS_HOW = /(?<=^|[.!?\n]\s*)(?:(?:and|so|ok|okay) )?(?:how (?:long|many|strong|often)|which|what|who|whom|when|where)(?![\p{L}])[^.!?\n]*\?|(?<=^|[.!?\n]\s*)[^.!?\n]*(?:bao nhiêu|mấy|gì|nào)[^.!?\n]*\?/giu
 /** Where nobody had asked for one, what stands behind its name tells: "The new password is marble otter." gives it, "All tested with the test key." and "The key is in place again." do not. */
 const SAYS_IT = new RegExp(String.raw`(?<![\p{L}\p{N}])${NOUN}(?![\p{L}\p{N}])(?:(?: (?:of|for|to|cho|của) (?:\p{L}+ ){0,3}?\p{L}+)?(?: now| đã)? ?(?:[:=]|(?:is|are|was|be|to|as|là|thành)(?= )) ?(?! ?(?:missing|needed|required|wrong|right|correct|invalid|expired|ready|set|there|here|in|on|off|up|at|not|still|gone|hidden|safe|stored|kept|saved|changed|updated|fine|ok|okay|too|never|only|now|the|a|an|no|work|be|được|sai|xong)(?!\p{L}))|(?! (?:of|for|to|in|on|at|and|or|but|so|is|are|was|were|be|has|have|had|now|works?|expired?s?|changed|that|from|again|with|too|before|after|by|as|which|when|where|if|will|would|can|could|should|must|needs?|cho|của|và|là|đã|sẽ|thì|mới|sai|hết|xong|rồi|khi|ở|trên|để|cũ|api|pin|wi-?fi|cửa|nên|này|đó)(?!\p{L})) \p{L}+)|(?<!\p{L})(?:you (?:need|want|use|type|enter)|type|enter) (?:the |a )?(?!to |${KIND}${NOUN}(?!\p{L}))(?:\p{L}+ ){1,4}${NOUN}(?!\p{L})`, 'iu')
-const NEW_IS = /(?<!\p{L})(?:(?:new|other|right|current) one(?: is|['’]s)|it['’]?s (?:now )?|it is (?:now )?|changed (?:it )?to|set (?:it )?to|là)(?! ?(?:missing|needed|wrong|right|ready|there|here|in|on|off|up|at|not|still|gone|safe|fine|ok|okay|done|changed|updated|set|reset|saved|sent|for|the|a|an|no)(?!\p{L}))/iu
+const NEW_IS = /(?<!\p{L})(?:(?:new|other|right|current) one(?: is|['’]s)|(?:it['’]s|it is) (?:now )?|changed (?:it )?to|set (?:it )?to|là(?!\p{L}))(?! ?(?:missing|needed|wrong|right|ready|there|here|in|on|off|up|at|not|still|gone|safe|fine|ok|okay|done|changed|updated|set|reset|saved|sent|for|the|a|an|no)(?!\p{L}))/iu
 /** Whether [text], of an agent, gives no such thing: "The key is missing", "I don't know", "How long should it be?". [isAsked]: it answers one who wants one, and whatever else stands there may be the thing itself. In doubt it gives one. */
 export function holdsNone(text: string, isAsked = false): boolean {
   const all = text.normalize('NFC')
@@ -206,7 +207,60 @@ export function veiled<M extends Said>(messages: readonly M[]): M[] {
   })
 }
 
+/** What stands before the thing itself in an answer: "Done: …", "Here it is: …", "I picked …", "The new one is …". */
+const GAVE = /^\s*(?:[-*>]\s+)?(?:dạ,? )?(?:(?:done|sure|ok|okay|yes|got it|generated|new|here (?:it is|you go|['’]s one)|xong|đây)(?: ạ)?\s?[:,]\s*(?:it is |it['’]s )?|(?:i|we)(?:['’]ve| have)? (?:picked|chose|made|took|used|went with) (?:it |you )?|(?:tôi|em|mình) (?:chọn|lấy|đặt)(?: là)? |nó là )/iu
+const WENT = /(?:ed|ing)\s*$/iu
+/** Whether [said], of an answer to one who wants it, is the thing itself and no word of what was done, or of how things are ("Router down.", "Anna said no."). */
+const isIt = (said: string, /** What stands before it says that it was chosen. */ isChosen = false): boolean => {
+  const all = said.replace(/[*_"“”`]/g, '').trim(), bare = all.replace(/^dạ,? /iu, '').replace(LEAD, '').replace(/ (?:now|nhé|ạ)$/iu, '')
+  if (bare === '' || WENT.test(bare) || isJustDone(bare)) return false
+  if (IN_DIGITS.test(bare) || IN_WORDS.test(bare)) return isOdd(bare) || !TELLS.test(bare)
+  return !/^no \p{L}/iu.test(all) && !(isChosen ? isOfWork(bare.split(/\s/, 1)[0]!, true) : isOfWork(bare)) && isOdd(bare)
+}
+/** Three digits and more, or their words, with which it begins: "7419 from now on", "seven four one nine". */
+const IN_DIGITS = /^\d(?:[ -]?\d){2,}(?![\d%]| ?(?:tests?|files?|lines?|cards?|rows?|ms|px|kb|mb|gb)(?!\p{L}))/iu
+const IN_WORDS = /^(?:(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|không|một|hai|ba|bốn|năm|sáu|bảy|tám|chín)(?!\p{L})[ ,-]*){3,}/iu
+/** "New code 7419, old one is off.": digits behind what they are, or what is done with them. */
+const CODE_IN = /(?<=(?<!\p{L})(?:(?<!(?:error|exit|status) )code|pin|mã|mã mới|press|dial|enter|type|bấm|nhập|gõ) )\d(?:[ -]?\d){2,7}(?![\d%])/giu
+const CHOSEN = /(?:picked|chose|used|went with|new one|right one|chọn|đặt)/iu
+/** "It is on the card." is of what stands before it. */
+const OF_THAT = /^\s*(?:it|nó)(?!\p{L})/iu
+/** [messages], oldest first, for a model that thinks over all that agents write: it has to hear what was done, so only what is the thing itself goes. What names it is
+ *  masked already, wherever it stands (listen/saidSecret.ts). An answer names nothing ("Here it is: marble otter"), so what was asked before it tells. */
+export function withoutKept<M extends Said>(messages: readonly M[]): M[] {
+  const open = veiled(messages)
+  // Two at most behind what they said last: "Flyer draft." looks like one, and what comes after it is the news of hours.
+  let left = 0
+  return messages.map((message, i) => {
+    if (message.from === 'person') { left = 2; return message }
+    if (message.from !== 'agent' || !left || !isLeftOut(open[i]!.text) || STARTS.test(message.text.trim())) return message
+    // First what its name tells: "Username anna, password marble otter" without "anna" had nothing left to know the password by.
+    const named = redact(message.text), said = named.split(/(?<=[.!?])(?=\s)|(?=\n)/u), isAlone = said.filter((one) => one.trim() && !one.trim().endsWith('?') && !isJustDone(one) && !OF_THAT.test(one)).length === 1
+    const text = said.map((one) => {
+      // What it asks is no answer.
+      if (one.trim().endsWith('?') || one.includes(MASK)) return one
+      const inDigits = one.replace(CODE_IN, MASK)
+      if (inDigits !== one) return inDigits
+      const by = (GAVE.exec(one) ?? NEW_IS.exec(one)), from = by ? by.index + by[0].length : isAlone ? 0 : -1
+      if (from < 0) return one
+      const [, space = '', its = ''] = /^([\s*_"“`]*)([^,;.!?\n]*)/u.exec(one.slice(from)) ?? []
+      // "Updated: router, guest card, door sign."
+      const isList = /^,(?!\s*(?:and|it|so|but|which|on|in|at|as|for|và|đã|ở|trên)(?!\p{L}))[^,.!?\n]*,/iu.test(one.slice(from + space.length + its.length))
+      return isIt(its, by !== null && CHOSEN.test(by[0])) && !isList ? `${one.slice(0, from)}${space}${MASK}${one.slice(from + space.length + its.length)}` : one
+    }).join('')
+    if (text !== message.text) left--
+    return text === message.text ? message : { ...message, text }
+  })
+}
+
 export const isLeftOut = (text: string | undefined): boolean => text === LEFT_OUT
+/** As withoutKept, of what a search found. */
+export async function foundWithoutKept<F extends { agent: ChiefAgent; message: ChiefMessage }>(reader: Reader, found: readonly F[]): Promise<F[]> {
+  return await Promise.all(found.map(async (one) => {
+    const { agent: { id }, message } = one, its = withoutKept(await reader.read(id, { before: message.n + 1, limit: VEILED_BY })).find(({ n }) => n === message.n)
+    return its ? { ...one, message: { ...message, text: its.text } } : one
+  }))
+}
 /** As veiled, of what a search found: each stands alone there, and "Here it is: Early Rain" is told by what they had asked. */
 export async function veiledFound<F extends { agent: ChiefAgent; message: ChiefMessage }>(reader: Reader, found: readonly F[]): Promise<F[]> {
   const ids = [...new Set(found.flatMap(({ agent, message }) => (message.from === 'agent' ? [agent.id] : [])))]

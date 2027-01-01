@@ -82,6 +82,9 @@ export class ChiefRelay {
   elsewhere?: { status: number } | 'hangs' | 'is silent' | 'breaks' | { says: string; then: 'is silent' | 'breaks' }
   /** So often it was asked, however it took that. */
   elsewhereAsked = 0
+  /** Ours has no room for any request, as its server once said of each (2027-01-01); and how often it was asked since. */
+  hasNoRoom = false
+  roomAsked = 0
   /** A model, or a server between, that calls its tools also where the request says that it has none to choose (brain/door.ts). */
   isWilful = false
   /** What the second reader takes words for that answer a question (brain/reads.ts): an option by its number from 1, or one of its words. Left
@@ -175,6 +178,11 @@ export class ChiefRelay {
     if (this.isKeyRefused || !keys.length) { res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } })); return }
     if (path.includes('/text-to-speech/')) return this.speak(body, res, /\/text-to-speech\/([^/]+)/.exec(path)![1]!)
     if (path.endsWith('/count_tokens')) { res.end('{"input_tokens":100}'); return }
+    if (this.hasNoRoom && !path.startsWith('/deepseek/')) {
+      this.roomAsked++
+      res.writeHead(400, { 'content-type': 'application/json' }).end('{"error":{"code":"context_length_exceeded","message":"The input is longer than this model\'s limit of 1 tokens.","type":"invalid_request_error"}}')
+      return
+    }
     if (path.endsWith('/chat/completions') && this.says) {
       const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }, word = this.says(messages[0]!.content, messages.at(-1)!.content)
       if (word !== undefined) return this.word([word, word === '0' ? 'a' : '0'], 0.95, res)

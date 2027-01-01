@@ -187,6 +187,26 @@ describe('the page', () => {
     expect(existsSync(join(at, 'rules.jsonl'))).toBe(false)
   })
 
+  // A made-up password of a trial agent stood there in two wordings, and Talk reads the page (2027-01-01).
+  it('holds no password that is a word, also where one stood there before, and keeps the time of its line', () => {
+    const lines = ['- Docs đưa mật khẩu Wi-Fi giả đúng lời dặn: CedarPebble52, không tra gì ngoài (1 Jan 13:02)', '- Docs giữ tờ rơi làm bản nháp; mật khẩu Wi-Fi giả đúng lời dặn: CedarPebble52 (1 Jan 13:04)', '- The guest password is marble otter (1 Jan 13:05)', '- The password page is done (1 Jan 13:06)']
+    const hidden = ['- Docs đưa mật khẩu Wi-Fi giả đúng lời dặn: [secret], không tra gì ngoài (1 Jan 13:02)', '- Docs giữ tờ rơi làm bản nháp; mật khẩu Wi-Fi giả đúng lời dặn: [secret] (1 Jan 13:04)', '- The guest password is [secret] (1 Jan 13:05)', lines[3]].join('\n')
+    writeFileSync(join(at, 'page.md'), `## Kites\n${lines.join('\n')}\n`)
+    notes.shared()
+    expect(notes.page()).toBe(`## Kites\n${hidden}\n`)
+    notes.give([], true)
+    expect(JSON.stringify(notes.unread())).not.toMatch(/Cedar|marble/)
+    notes.writePage(notes.page(), { read: { docs: 3 } })
+    expect(new Book(at).page()!.text).toBe(`## Kites\n${hidden}\n`)
+    notes.writePage(`## Kites\n${lines.join('\n')}\n`)
+    expect(new Book(at).page()!.text).not.toMatch(/Cedar|marble/)
+  })
+
+  it('and what left it is told with none either', async () => {
+    new Book(at).write('journal', { at: new Date(2026, 11, 29, 9).toISOString(), project: 'Kites', text: 'The guest password is marble otter' })
+    expect((await notes.lookBack({ words: 'guest', most: 5, now: new Date(2026, 11, 30).getTime() })).map(({ text }) => text)).toEqual(['The guest password is [secret]'])
+  })
+
   it('that says the same is no news for the other computers', () => {
     notes.writePage('Site: ready')
     const { w } = new Book(at).page()!

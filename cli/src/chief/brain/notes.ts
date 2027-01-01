@@ -119,7 +119,10 @@ export async function openNotes({ book, log, now = () => Date.now() }: { book: B
   hearAll()
 
   const marks = (): PageMarks => { const { read, of, told } = book.page() ?? {}; return { ...(read && { read }), ...(of && { of }), ...(told && { told }) } }
-  const sections = (): Section[] => sectionsOf(book.page()?.text ?? '', now())
+  /** The page with no key in it, also where it was written by a Chief that did not know that one. */
+  let masked = { was: '', is: '' }
+  const page = (): string => { const was = book.page()?.text ?? ''; if (was !== masked.was) masked = { was, is: redact(was) }; return masked.is }
+  const sections = (): Section[] => sectionsOf(page(), now())
   const keyFor = ({ project }: Section): string => project.toLowerCase()
   let given: ReadonlyMap<string, readonly string[]> | undefined
   return {
@@ -130,9 +133,9 @@ export async function openNotes({ book, log, now = () => Date.now() }: { book: B
       given = new Map([...(isAll ? [] : given ?? []), ...some.map((one) => [keyFor(one), one.lines] as const)])
       return () => { given = before }
     },
-    page: () => book.page()?.text ?? '',
+    page,
     marks,
-    lookBack: (asked) => lookBack(book, asked),
+    lookBack: async (asked) => (await lookBack(book, asked)).map((one) => ({ ...one, text: redact(one.text) })),
     writePage(next, given) {
       const kept = redact(next)
       if (Buffer.byteLength(kept) > PAGE_MOST) throw new Error('the page is too long')

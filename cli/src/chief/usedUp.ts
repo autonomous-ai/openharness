@@ -35,10 +35,17 @@ export function limitIn(status: number, retryAfter: string | null | undefined, w
 /** For a log: no word of the server's, which may name whose key it is. */
 export const kindSaid = ({ kind, waitMs }: Limit): string => `${kind === 'credit' ? 'the credit' : kind ? `the limit of a ${kind}` : 'no kind named'}, ${waitMs === undefined ? 'no wait named' : `${Math.ceil(waitMs / 1_000)} s to wait`}`
 
+/** The room that a server names, and so little as no model has: that one has none at all now, and refuses whatever it is asked ("this model's limit of 1 tokens", 2027-01-01). Any other 400
+ *  is of what was asked, and says nothing of the next question. */
+const ROOM = /(?:limit|maximum|length) (?:of|is) (\d[\d,]*) tokens?\b/i, LEAST_ROOM = 1_000
+const isServers = (status: number, words: string): boolean => status === 400 && Number(ROOM.exec(words)?.[1]!.replaceAll(',', '') ?? LEAST_ROOM) < LEAST_ROOM
+/** How a call was refused, in one word for a log: none of the server's. */
+export const refusedAs = (status: number, { limit, isDown }: { limit?: Limit; isDown?: true }): string => `${status}${limit?.kind ? `:${limit.kind}` : isDown ? ':server' : status === 400 || status === 413 ? ':asked' : ''}`
+
 const WORDS_BYTES = 8_192, WORDS_MS = 300
-/** The same of [answer], whose words are read for it, as far as they are there at once; and that answer, to be given on. */
-export async function limitOf(answer: Response, now = Date.now()): Promise<{ response: Response; limit?: Limit }> {
-  if (answer.status !== 429 && answer.status !== 402) return { response: answer }
+/** The same of [answer], whose words are read for it, as far as they are there at once; and that answer, to be given on. [isDown]: it refuses whatever it is asked (`isServers`). */
+export async function limitOf(answer: Response, now = Date.now()): Promise<{ response: Response; limit?: Limit; isDown?: true }> {
+  if (answer.status !== 429 && answer.status !== 402 && answer.status !== 400) return { response: answer }
   const parts: Uint8Array[] = [], reader = answer.body?.getReader(), late = setTimeout(() => { void reader?.cancel().catch(() => {}) }, WORDS_MS)
   try {
     for (let size = 0; reader && size < WORDS_BYTES;) {
@@ -48,8 +55,8 @@ export async function limitOf(answer: Response, now = Date.now()): Promise<{ res
       size += value.length
     }
   } catch { /* what came is enough */ } finally { clearTimeout(late); void reader?.cancel().catch(() => {}) }
-  const words = Buffer.concat(parts)
-  return { response: new Response(words, { status: answer.status, headers: answer.headers }), limit: limitIn(answer.status, answer.headers.get('retry-after'), words.toString('utf8'), now) }
+  const words = Buffer.concat(parts), its = words.toString('utf8')
+  return { response: new Response(words, { status: answer.status, headers: answer.headers }), limit: limitIn(answer.status, answer.headers.get('retry-after'), its, now), ...(isServers(answer.status, its) && { isDown: true }) }
 }
 
 /** That it is used up. [until]: from when it can answer, said where that is midnight UTC: no other hour has a sound that is kept. [isUnsent]: they gave an order. */
