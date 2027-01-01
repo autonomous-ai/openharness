@@ -15,7 +15,7 @@ import { CHANGE_MS, onlyNames, othersNamed, yesOrNoIn } from '../other.js'
 import { isSame, type Way } from '../reads.js'
 import { isAsking } from './standing.js'
 import type { Marked } from '../offerMark.js'
-import { askWhatSaid, itTold, whichSaid } from '../speech.js'
+import { askWhatSaid, asksWhichOf, itTold, whichSaid } from '../speech.js'
 import { passesOn as isPassedOn, saysStop } from '../heard.js'
 import { limitNow } from '../limitNow.js'
 import { STANDS } from '../refused.js'
@@ -149,6 +149,9 @@ export function openAsksBack(talk: Talking): AsksBack {
   const whoToTell = (message: string, near: ReturnType<typeof itAs>): string => SAID[saysStop(message) || saysStop((near && actOf(near)) ?? '') ? 'whichStops' : 'whichOne'][talk.tongue]
   const offerOf: AsksBack['offerOf'] = async (turn, text, mark, mayAsk) => {
     const agents = talk.reader.agents().filter(({ state }) => state !== 'gone' && state !== 'stopped'), names = agents.map(({ id }) => talk.nameOf(id)), { asked } = turn
+    // "Garden or Shop?" of the model's own, to "Tell it to stop.": "Yes." had sent it to both, or had answered what was open before.
+    const whichOf = mark === undefined && !turn.sent.length ? sentences(text).at(-1) : undefined, among = whichOf !== undefined && asksWhichOf(whichOf, names) ? itAs(turn.heard, namedIn(agents, whichOf).map(({ id }) => id)) : undefined
+    if (among) return { text, near: among }
     // "Should I tell it to stop?" names nobody, and the "Yes." to it went to the one whose question was open (2027-01-01): it is asked with the name, or whom they mean is.
     const bare = mark === undefined && !turn.sent.length && !namedIn(agents, text).length ? sentences(text).findLast((one) => itTold(one) !== undefined && !(asked && isItsQuestion(asked, one))) : undefined
     if (bare !== undefined) {

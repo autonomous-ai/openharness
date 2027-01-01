@@ -873,9 +873,6 @@ export function openByCode(talk: Talking): ByCode {
       if (given.over) return isOver(given.over)
       return did('it could not go: it is put to them', () => talk.finish(turn, ofIts.d.spoken, { asks: ofIts.d.id }))
     }
-    // "Which one, Garden or Shop?" "Yes." had answered what Docs had asked before that.
-    const { near } = turn.stands
-    if (near?.isIt && isYesOrNo(turn.heard)) return isNo(turn.heard) ? did('a no to which one that is: none, and nothing is sent', () => talk.finish(turn, SAID.okay[talk.tongue], turn.asked && { asks: turn.asked.id })) : did('a yes says not which one that is: they are asked once more', () => talk.finish(turn, turn.before, { near }))
     const it = talk.isOut() ? undefined : talk.putTo(turn)
     if (!it) return undefined
     // What was before them no more is asked anew at their yes, whatever a reader makes of it: taken for no answer, the order was gone from what was asked, and the next yes sent nothing.
@@ -1132,6 +1129,9 @@ export function openByCode(talk: Talking): ByCode {
       await doing()
       return true
     }
+    // "Which one, Garden or Shop?" "Yes." had answered what Docs had asked before that, or went to both.
+    const which = turn.stands.near
+    if (which?.isIt && isYesOrNo(heard)) return isNo(heard) ? did('a no to which one that is: none, and nothing is sent', () => talk.finish(turn, SAID.okay[talk.tongue], asked && { asks: asked.id })) : did('a yes says not which one that is: they are asked once more', () => talk.finish(turn, turn.before, { near: which }))
     // "Tell them the second one.", with Shop just spoken of and a question of Docs' before them: that had been taken for the answer to Docs. Shop's is put, and an answer to that goes.
     const them = answersThem(heard) && !turn.second ? justOf(talk.reader.agents(), { heard: 'ask them', before: turn.before, talk: turn.talk ?? [] }) : undefined
     const theirs_ = them !== undefined && (asked?.agent !== them || !talk.put.has(asked.id)) ? talk.decisions.open().find((d) => !isIdea(d) && d.agent === them) : undefined
