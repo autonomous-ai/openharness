@@ -8,7 +8,7 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { withoutYes, thinksAloud } from './heard.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
-import { isUnnamed, withoutWhatBefore, withWhatBefore, withWhatOf } from './thatOne.js'
+import { isUnnamed, justBefore, withoutWhatBefore, withWhatBefore, withWhatOf } from './thatOne.js'
 import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, falcon: ChiefAgent, says: string, asked: number, delivery: Delivery, order: string | undefined
@@ -430,6 +430,43 @@ describe('an order that only points goes with what Chief had just told them', ()
     ['Say that we open at six.', 'Thursday has the most orders.', 'it has its own what'], ['Make it shorter.', 'Thursday has the most orders.', 'and this is of what it works on'], ['Add the total.', 'Thursday has the most orders.', 'and this points at nothing'],
     ['Is that done?', 'Thursday has the most orders.', 'and a question is no order'],
   ])('"%s" behind "%s" goes as it is: %s', (words, before) => { expect(withWhatBefore(words, before)).toBe(words) })
+  // "How much is a ticket for a child?", "Five euros.", "Have Tickets make it six.": Tickets got "Make it six." and no word of what, 2 of 3 (2027-01-01).
+  it.each([
+    ['How much is a ticket for a child?', '[calm] Five euros.', 'Have Falcon make it six.', 'Make it six.', 'Told Falcon: make it six.'],
+    ['What colour are the doors?', 'The doors are dark green. Want to hear more?', 'Tell Falcon to use the same green.', 'Use the same green.', 'Told Falcon: use the same green.'],
+    ['Vé trẻ em bao nhiêu?', 'Năm đồng.', 'Bảo Falcon để nó sáu đồng.', 'Để nó sáu đồng.', undefined],
+  ])('"%s" "%s" "%s": what was said just before stands below it', async (asks, told, words, message, hears) => {
+    says = told; await say(asks)
+    says = 'Okay.'; order = message
+    const heard = await say(words)
+    expect(sent()).toEqual([`Falcon: ${message}`]); if (hears) expect(heard).toBe(hears); else expect(heard).not.toContain('Chief')
+    expect(devices.sends[0]!.text).toContain(`\n\nJust before that I said to Chief: "${asks}" It said: "${told.replace(/^\[\w+\] | Want .*$/gu, '')}"`)
+  })
+  it.each([
+    ['Make the child ticket six euros.', 'How much is a ticket for a child?', 'Five euros.', 'it has its thing'], ['Take the old menu and delete it.', 'What is on the page?', 'The old menu.', 'so has this'], ['Is it done?', 'How much is it for a child?', 'Five euros.', 'a question'],
+    ['Make it six.', 'Yes.', 'Five euros.', 'behind a yes'], ['Cut it to 200 words.', 'What did the clinic say?', 'They want you back on 5 May.', 'it has a thing of its own'], ['Make it ten pages.', 'What is the weather like today?', 'Six degrees.', 'so has this'],
+    ['Tell me when it is done.', 'What is new?', 'The tests are done.', 'a word of anything'], ['Cut it to two pages.', 'Tell Harbor to write three lines about my blood test.', 'Told Harbor: write three lines about the blood test.', 'an order that another agent had'], ['Make it shorter.', 'What did the clinic say?', 'Your blood test is fine.', 'nothing says that it is of that'], ['Run it again.', 'What is the weather like today?', 'Cold and dry.', 'nor this'],
+    ['Keep it simple.', 'How much is a ticket for a child?', 'Five euros.', 'nor this'], ['Make it six.', 'I like the blue one.', 'Me too.', 'they had asked nothing'], ['Make it six.', 'How much is a ticket for a child?', 'Should I ask Harbor?', 'Chief had only asked them'],
+  ])('"%s", behind "%s" "%s", goes alone: %s', (order, heard, said) => { expect(justBefore(order, { heard, said })).toBeUndefined() })
+  it.each([['Make them blue.', 'What colour are the doors?', 'Dark green.'], ['Move it to Friday.', 'When is the meeting with Anna?', 'On Thursday.'], ['Make it six.', 'Tell me what a ticket for a child costs.', 'Five euros.'], ['Make it six euros.', 'How much is a ticket for a child?', 'Five.']])(
+    '"%s", behind "%s" "%s", does not go alone', (order, heard, said) => { expect(justBefore(order, { heard, said })).toContain(heard) })
+  it('nor does what another agent was asked about, nor what was said a while ago', async () => {
+    says = 'Harbor sells them for five euros.'; await say('How much does Harbor want for a ticket?')
+    says = 'Okay.'; order = 'Make it six.'; await say('Have Falcon make it six.'); expect(devices.sends.at(-1)!.text).not.toContain('Just before')
+    says = 'Five euros.'; order = undefined; await say('How much is a ticket for a child?'); await pass(4 * 60_000)
+    says = 'Okay.'; order = 'Make it seven.'; talk.line({ touch: 'talk' }); await pass(100); await say('Have Falcon make it seven.'); expect(devices.sends.at(-1)!.text).not.toContain('Just before')
+  })
+  it('"the same" as another agent was told is said with that order, and the agent that had it reads nothing twice', async () => {
+    order = undefined; const tells = async (who: string, words: string, message: string): Promise<void> => {
+      const was = delivery.tell; order = 'x'; delivery.tell = async (turn) => await was(turn, { agents: [who], message, words })
+      try { await say(words) } finally { delivery.tell = was }
+    }
+    await tells('Harbor', 'Tell Harbor to paint the doors dark green.', 'Paint the doors dark green.')
+    await tells('Falcon', 'Tell Falcon to use the same green.', 'Use the same green.')
+    await tells('Falcon', 'Tell Falcon to make it darker.', 'Make it darker.')
+    const [, second, third] = devices.sends.map(({ text }) => text)
+    expect(second).toContain('I said to Chief: "Tell Harbor to paint the doors dark green." It said: "'); expect(third).not.toContain('Just before')
+  })
   it('behind an order that went nothing is quoted: that was no telling', async () => {
     order = 'Use the old font again.'; await say('Tell Falcon to use the old font again.')
     order = 'Do that today.'; await say('Tell Falcon to do that today.')
