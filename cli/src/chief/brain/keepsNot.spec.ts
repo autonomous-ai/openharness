@@ -101,7 +101,33 @@ describe('and the reader is sure that it is a yes', () => {
   it.each(['Yes, no videos.', 'Yes. No emails.', 'Okay, no copies.', 'Yes no extras.', 'Yes, no do-overs.', 'Yes, no exceptions.', 'Yes, no hurry.', 'Yes, not the big ones.', 'Yes, go ahead, no videos.', 'Ừ, không lấy video.', 'Ừ không phải hôm nay.', 'Ừ, không kèm video.'])('"%s": nothing goes before they heard it whole', async (heard) => {
     expect((await back(heard)).toLowerCase()).toContain(heard.replace(/^\S+ /u, '').replace('.', '').toLowerCase().trim()); expect(went()).toEqual([])
   })
-  it.each(['Yes, no problem.', 'Yes, no worries.', 'Ừ, không sao.', 'Yes, please.'])('"%s" goes at once, and nothing is said of the rest', async (heard) => {
+  it.each(['Yes. The videos stay.', 'Yes, the videos stay.', 'Yes. Keep the videos.', 'Yes, leave the big ones.', 'Yes. I still need the May ones.', 'Yes, we need the videos.', 'Yes. Mia needs the big ones.', 'Yes, the May ones are to stay.', 'Ừ, giữ video lại.', 'Ừ, video thì để lại.', 'Ừ. Anh còn cần ảnh tháng Năm.', 'Ừ, chừa ảnh tháng Năm ra.'])('"%s", what is to stay: nothing goes before they heard it whole', async (heard) => {
+    const said = await back(heard), what = heard.replace(/^\S+ (?:Anh )?/u, '').replace('.', '').toLowerCase().trim(); expect(went()).toEqual([]); expect(said.toLowerCase()).toContain(what)
+    await say(heard.startsWith('Yes') ? 'Yes.' : 'Ừ.'); expect(went()).toHaveLength(1); expect(went()[0]!.toLowerCase()).toMatch(/(?:delete the old drafts|xóa mấy bản nháp cũ), /); expect(went()[0]!.toLowerCase()).toContain(what)
+  })
+  it.each(["Yes, we don't need them.", "Yes, I don't need the drafts any more.", 'Yes, they only take up space.', 'Yes, nobody needs the drafts now.', 'Yes, I checked them.', 'Yes, keep going.', 'Ừ, mấy bản đó không ai cần.', 'Ừ, để em ấy làm.', 'Yes, we need the space.', 'Yes, leave it to Shop.', 'Yes, I want them gone.', 'Yes, no one needs them.', 'Yes, not needed any more.'])('"%s" is why, and no limit: it goes at once', async (heard) => {
+    await back(heard); expect(went()).toHaveLength(1)
+  })
+  it.each(['Yes, no problem.', 'Yes, no worries.', "Yes, don't worry.", 'Ừ, không sao.', 'Ừ, đừng lo.', 'Yes, please.', 'Yes, just do it.', 'Yes, go ahead.'])('"%s" goes at once, and nothing is said of the rest', async (heard) => {
     expect(await back(heard)).not.toMatch(/with “|kèm “/); expect(went()).toHaveLength(1)
   })
+})
+/** And where the reader takes it for words of their own, or for nothing: what was read back stays in it. */
+describe('whatever the reader takes it for', () => {
+  const READ: Array<[string, () => void]> = [['their own words', () => { takes = undefined; ways = { own: 0.95 } }], ['nothing', () => { takes = undefined; ways = { own: 0 } }], ['a yes', () => { takes = 0; sure = 0.95 }], ['half a yes', () => { takes = 0; sure = 0.5; ways = { own: 0.4 } }]]
+  it.each(READ.flatMap(([name, set]) => ['Ừ, không lấy video.', 'Ừ không lấy video.', 'Ừ, không kèm video.', 'Ừ, đừng lấy video.', 'Ừ, không xóa video.', 'Yes, no videos.', "Yes, don't take the videos.", 'Yes, not the videos.', 'Yes, just no videos.', 'Yes, just not the videos.', 'Yes, with no videos.', 'Yes, definitely no videos.', 'Yes, I said no videos.', 'Yes, go ahead without the videos.', 'Yes, without the videos.', 'Ừ, mà không lấy video.'].map((heard) => [name, heard, set] as const)))('%s: "%s"', async (_, heard, set) => {
+    isWeighty = true; model = orders; await say(heard.startsWith('Yes') ? 'Tell Shop to delete the old drafts.' : 'Bảo Shop xóa mấy bản nháp cũ.')
+    const what = heard.replace(/^\S+ /u, '').replace('.', '').toLowerCase(); set()
+    // The model takes what stands behind their yes for an order of its own.
+    model = acts(async (turn) => { if (turn.heard === heard) await delivery.tell(turn, { agents: ['Shop'], message: `${what.charAt(0).toUpperCase()}${what.slice(1)}.`, words: turn.heard }) })
+    const back = (await say(heard)).toLowerCase(); expect(went()).toEqual([]); expect(back).toContain(what); expect(back).toMatch(/old drafts|bản nháp cũ/)
+    takes = 0; sure = 0.99; ways = undefined
+    await say(heard.startsWith('Yes') ? 'Yes.' : 'Ừ.'); expect(went()).toHaveLength(1)
+    for (const one of went()) { expect(one.toLowerCase()).toMatch(/delete the old drafts|xóa mấy bản nháp cũ/); expect(one.toLowerCase()).toContain(what) }
+  })
+})
+it('"Yes, to Mina, not Maya." puts one in the place of the other, and is no limit beside it', async () => {
+  isWeighty = true; model = acts(async (turn) => { if (/^Tell Shop/.test(turn.heard)) await delivery.tell(turn, { agents: ['Shop'], message: 'Send the old drafts to Maya.', words: turn.heard }) })
+  await say('Tell Shop to send the old drafts to Maya.'); takes = 0; sure = 0.99
+  const back = await say('Yes, to Mina, not Maya.'); expect(went()).toEqual([]); expect(back).toMatch(/drafts to Mina/)
 })

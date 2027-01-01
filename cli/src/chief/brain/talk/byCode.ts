@@ -58,7 +58,7 @@ import { BYES } from '../../standby.js'
 import { otherThing, thingChosen, twoSaid } from '../otherThing.js'
 import { withChange } from '../withChange.js'
 import { yesWords } from '../ownOffer.js'
-import { insteadOf, insteadWith, goesOf, hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, keyOf, limitOf, limitsIt, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst, yesInItsWords, yesWithMore, sendsIt } from '../second.js'
+import { insteadOf, insteadWith, goesOf, hasAll, insteadSaid, isHalfLimit, isWrongOne, isOnlyNo, keyOf, limitOf, limitsIt, limitsNot, saysWhatStays, limitToIdea, namesSaid, repeatsLimit, saysWhole, withLimit, otherAct, yesFirst, yesInItsWords, yesWithMore, sendsIt } from '../second.js'
 import { dueSaid, asksDeadline, asksOnly, asksWho, deadlineSaid, namesDue, saidTimeOf, spokeOfTime, tooLateSaid } from '../deadline.js'
 import { againAt, offersToKeep, wantsTime } from '../time.js'
 import { questionOf } from '../sound.js'
@@ -121,6 +121,11 @@ const BARE_YES = /^(?:(?:oh|ah|well|ok|okay|yes|yeah|yep|yup|sure|right|fine|goo
 const ONLY_URGES = /^(?:why not|what the (?:heck|hell)|what are you waiting for|(?:can|could|will|would) you(?: (?:please|just))*(?: (?:do|send|start|get|go)(?: |$).*)?)$/u
 /** Words that say nothing new behind what was asked. */
 const FILLS = new Set('thing yes ok okay right please now then will you can đi nhé nha được không hả à ạ luôn'.split(' '))
+/** What is not to be, or is to stay, behind a yes to what was read back: "no videos" of "yes, no videos". Nobody has to read that as an answer: taken for an order of its own it went without what it limits. "To Mina, not Maya." puts one in the place of the other. */
+const notIn = (heard: string, { second, before, stands: { offer, crowd } }: Answering): string | undefined => {
+  const limit = second && !(offer?.words ?? crowd?.message)?.includes(', ') && isLedByAnswer(heard) && !beginsNo(heard) && !isQuestion(heard) ? limitOf(heard) : undefined
+  return limit !== undefined && (limitsNot(heard) || saysWhatStays(heard, before)) && !hasAll(before, limit) && !amends(heard, before) ? limit : undefined
+}
 /** The question behind a yes to [before], without what joins it: "but which ones are they?" "Có ai dùng không?" has no yes in it, "yes, delete them?" asks nothing new. With a limit or a choice beside it, it is more than a question. */
 const questionBehind = (heard: string, before: string): string | undefined => {
   const parts = /^\s*([^.,;!?…]+)[.,;!…]+\s+(\S[^]*)$/u.exec(heard), behind = afterYes(heard), first = parts && BARE_YES.test(plain(parts[1]!)) ? parts[1]! : behind === heard ? '' : heard.slice(0, heard.length - behind.length)
@@ -1207,11 +1212,11 @@ export function openByCode(talk: Talking): ByCode {
         return false
       }
       const isLastingYes = turn.second !== undefined || (isItsOwn && !turn.put && lasts(asked!.yes))
-      const limit = isLastingYes && !behindYes && !turn.also && turn.rest === undefined && !turn.isWhose && !turn.forRoom && !takenBack(heard, asked, turn.before) ? limitNaming(heard, talk.reader.agents(), its) : undefined
+      const limit = isLastingYes && !behindYes && !turn.also && turn.rest === undefined && !turn.isWhose && !turn.forRoom && !takenBack(heard, asked, turn.before) ? limitNaming(heard, talk.reader.agents(), its) ?? notIn(heard, turn) : undefined
       // "Okay, the one of Docs." to a question of its own may choose, and limits nothing.
       if (limit !== undefined && (turn.second || !/^(?:the ones?|cái|mấy cái) (?:of|from|của) \S+$/u.test(plain(limit)))) {
         const { offer, crowd } = turn.stands, agents = turn.second?.agents ?? [asked!.agent], lead = (crowd?.message ?? offer?.words)?.replace(/[.!…]+$/u, '') ?? asked?.options[turn.put?.option ?? asked.yes ?? -1], decision = offer ? offer.decision : crowd ? undefined : asked?.id
-        if (lead) return did('what limits their yes names another agent: it is read back with that', () => { const words = withLimit(lead, limit.replace(/^(?:Not|Only|Just|Except|Keep|Leave|Skip|The|Everything|Giữ|Chừa|Trừ|Chỉ|Đừng|Cái|Mấy)(?=\s)/u, (one) => one.toLowerCase())); return talk.askSecond(turn, { key: keyOf(agents, words, decision), agents, words, ...(decision !== undefined && { decision }) }) })
+        if (lead) return did('what limits their yes: it is read back with that', () => { const words = withLimit(lead, limit.replace(/^(?:Not|Only|Just|Except|Keep|Leave|Skip|The|Everything|Giữ|Chừa|Trừ|Chỉ|Đừng|Cái|Mấy)(?=\s)/u, (one) => one.toLowerCase())); return talk.askSecond(turn, { key: keyOf(agents, words, decision), agents, words, ...(decision !== undefined && { decision }) }) })
       }
       const time = turn.forRoom || turn.isWhose ? undefined : ofDeadline(turn)
       if (time) return did("they ask how long they have, or who moved that: the time is its agent's, and nothing is put off", () => talk.finish(turn, time.said, turn.asked?.id === time.d.id ? { asks: time.d.id } : {}))
@@ -1695,7 +1700,7 @@ export function openByCode(talk: Talking): ByCode {
       const agents = turn.second?.agents ?? [turn.put?.to ?? asked!.agent]
       // "No, with the video", to "without the video": the two together would say both.
       if (limit !== undefined && !(beginsNo_ && limitOf(was) !== undefined) && !(beginsNo_ && was.includes(', '))) {
-        const two = turn.second && !beginsNo_ && lastingOf(was) ? otherThing(was, limit, talk.tongue) : undefined, of = offer?.decision
+        const two = turn.second && !beginsNo_ && lastingOf(was) && !saysWhatStays(heard, was) ? otherThing(was, limit, talk.tongue) : undefined, of = offer?.decision
         if (two) return did('another thing than what was read back, and it cannot be taken back: which of the two is asked', () => talk.finish(turn, twoSaid(two.names, talk.tongue), { things: { agents, ...two, ...(of !== undefined && { decision: of }) }, ...(of !== undefined && { asks: of }) }))
         const decision = offer ? offer.decision : crowd ? undefined : asked?.id, words = isYesOrNo(was) ? withLimit(was, limit) : withChange(was, limit)
         // Their words alone give no order, and the old one is not what they want.

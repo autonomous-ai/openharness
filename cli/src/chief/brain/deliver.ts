@@ -8,7 +8,7 @@ import { yesTo } from '../decide/yesTo.js'
 import type { About, ChiefAgent, Decision, Devices, Over, Reader, Trace } from '../types.js'
 import { aboutOf, askedDigest } from '../shared/saw.js'
 import { isIdea, isOpen } from './check.js'
-import { isUnnamed, whichThingSaid, withWhatBefore, withWhatOf } from './thatOne.js'
+import { isUnnamed, takesOne, whichThingSaid, withWhatBefore, withWhatOf } from './thatOne.js'
 import { ideaText, saysToIdea, sinceSaid } from './initiative.js'
 import { goesAhead } from './choice.js'
 import { withoutWish } from './confirmFirst.js'
@@ -20,7 +20,7 @@ import { endingIn, endsUnasked } from './ending.js'
 import type { Going, Lasts } from './effect.js'
 import { isFree, isNotAdded, isResting, lastingIn, lastingOf, lastingOfIdea, toAgents } from './lasting.js'
 import { isSameOrder } from './sameOrder.js'
-import { isCondition, forgets, hasAll, holdsLimit, isHeardWhole, isNoToIt, namesSaid, wholeSaid, isYesAlone, leavesOut, otherAct, repeatsLimit, stands, keyOf, type ReadBack, type Second, limitOf, limitsIt, withLimit } from './second.js'
+import { isCondition, forgets, hasAll, holdsLimit, isHeardWhole, isNoToIt, namesSaid, wholeSaid, isYesAlone, leavesOut, otherAct, repeatsLimit, stands, keyOf, type ReadBack, type Second, limitOf, saysWhatStays, limitsIt, withLimit } from './second.js'
 import { withoutYes, afterYes, against, agrees, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, asSpoken, beforeDoubt, beginsNo, chooses, clauses, content, handsOver, leavesIt, doubts, endsAsking, isAbout, isAllDoubted, isBare, isHalf, isLimitAlone, isNo, isOrder, isQuestion, isRetry, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, plain, type PutOf, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysNot, saysThere, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen, saysTheOther } from './heard.js'
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
@@ -488,7 +488,7 @@ export const amends = (words: string, question: string): boolean => MAKES_IT.tes
 /** Their answer to what was read back in [question] is more than a yes or a no: a limit to it, another time, or another act beside it or in its place. */
 export const changesIt = (words: string, question = ''): boolean => {
   const rest = limitOf(words) ?? '', [, behind, before] = BESIDE.exec(plain(rest)) ?? [], beside = behind ?? before ?? ''
-  return limitsIt(words) || amends(words, question) || (saysWhen(words) && !isBareYes(words) && !hasAll(question, afterYes(words))) || otherAct(words, question) || (beside !== '' && !NOT_BESIDE.test(beside) && !hasAll(question, beside))
+  return limitsIt(words) || saysWhatStays(words, question) || amends(words, question) || (saysWhen(words) && !isBareYes(words) && !hasAll(question, afterYes(words))) || otherAct(words, question) || (beside !== '' && !NOT_BESIDE.test(beside) && !hasAll(question, beside))
 }
 /** Whether [words] are a yes that nobody can doubt, to what was read back to them in [question] and cannot be taken back: nothing else sends that. [chance]: how sure the reader is that they are one. */
 export const isSureYes = (words: string, question = '', chance = 0): boolean => !isUnsure(words) && !changesIt(words, question) && (isBareYes(words) || chance >= (isYes(words.split(/[\s,.!]/u)[0]!) || lastingOf(words) !== undefined ? SURE_SAID : SURE))
@@ -1091,7 +1091,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     async handOver(turn, decision) {
       const d = decisions.get(decision)
       if (turn.signal.aborted || !d || !isOpen(d) || isUntold(d)) return no('It is not open any more. Nothing was sent.')
-      return give(turn, d, null, { first: turn.heard, heard: turn.heard, words: turn.heard })
+      // "Tell Shop to take the lighthouse.", to "The lighthouse, or the harbor?", is that option, and not words of theirs to be read back.
+      const takes = turn.isOffered || isIdea(d) ? undefined : takesOne(d.options, turn.heard, reader.agent(d.agent)?.name ?? '')
+      return give(turn, d, takes ?? null, { first: takes === undefined ? turn.heard : d.options[takes]!, heard: turn.heard, words: turn.heard })
     },
     async entrust(turn, decision, agent) {
       const d = decisions.get(decision)
@@ -1139,6 +1141,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       // "Tell Shop to use squares for the guest passes." names the agent and what it is told: it goes, whatever came in between, and also where they were not asked. What was said last is for a yes and a bare answer.
       const whole_ = said.turn.heard, called_ = isOrder(whole_) && !saysMany(whole_) ? mentioned(reader.agents(), whole_).filter(({ agent }) => namesIn(reader.agents(), whole_).named.includes(agent.id)) : []
       const ordered = !said.turn.isOffered && called_.length === 1 && called_[0]!.agent.id === d.agent ? partOf(whole_, called_[0]!.heard) : undefined
+      if (!said.turn.isOffered && !isUntold(d) && !isIdea(d) && takesOne(d.options, whole_, name) !== undefined) return delivery.handOver(said.turn, d.id)
       const order = ordered === undefined || ordered === whole_ || !saysWhat(ordered) ? undefined : (): Promise<Delivered> => delivery.tell(said.turn, { agents: [d.agent], message: ordered.replace(/^\p{Ll}/u, (first) => first.toUpperCase()), words: whole_ })
       if (isUntold(d) && order) return order()
       if (isUntold(d)) return no(`They have not heard what ${d.id} is about: they were only asked whether they want to hear it, so nothing they say is its answer yet. Nothing was sent. Ask them again whether they want to hear it.`)
@@ -1338,6 +1341,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         const all = running.includes(found.agent) ? to : resting
         if (!all.includes(found.agent)) all.push(found.agent)
       }
+      // "Tell Shop to take the lighthouse." is Shop's own question answered, also where the model tells it on.
+      const [one] = [...to, ...resting], chosen = said.turn.isOffered || !one || to.length + resting.length > 1 ? [] : decisions.open().filter((d) => d.agent === one.id && !isIdea(d) && !isUntold(d) && takesOne(d.options, heard, one.name) !== undefined)
+      if (chosen.length === 1) return delivery.handOver(said.turn, chosen[0]!.id)
       // A no with its reason, told on as an order, is their answer to what was asked.
       const on = said.turn.table === undefined ? undefined : decisions.get(said.turn.table)
       if (on && isOpen(on) && !said.turn.isOffered && plain(input.words) === plain(heard) && (isRefusal(on, heard) || isWanted(on, heard))) return delivery.decide(said.turn, { decision: on.id, words: input.words })

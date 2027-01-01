@@ -770,6 +770,30 @@ describe('a yes, and in the same breath an order for another', () => {
   })
 })
 
+/** "Tell Shop to take the lighthouse.", to Shop's "The lighthouse, or the harbor?", chooses: it was read back first, and Shop had "Tell Shop to take the lighthouse." for its answer (2027-01-01). */
+describe('an order to the one that asks, to take one of its options', () => {
+  const COVER = ['The lighthouse', 'The harbor']
+  it.each(['Tell Shop to take the lighthouse.', 'Tell Shop to use the lighthouse.', 'Ask Shop to go with the lighthouse.', 'Shop should take the lighthouse.', 'Tell Shop to take the lighthouse, please.', 'Bảo Shop lấy the lighthouse đi.', 'Bảo Shop dùng the lighthouse nhé.'])('is its choice, and goes at once: "%s"', async (words) => {
+    await reads(asks(shop, 'Two covers are ready. The lighthouse, or the harbor?', COVER, { yes: undefined, no: undefined })); takes = undefined as unknown as number; sure = 0
+    model = acts(async (turn) => { await delivery.decide(turn, { decision: decisions.open()[0]!.id, words: turn.heard }) })
+    await say(words); expect(went()).toEqual(['Shop: The lighthouse'])
+  })
+  it.each(['Tell Shop to take the lighthouse.', 'Bảo Shop lấy the lighthouse đi.'])('and so where the model tells it, for an order: "%s"', async (words) => {
+    await reads(asks(shop, 'Two covers are ready. The lighthouse, or the harbor?', COVER, { yes: undefined, no: undefined })); isWeighty = false; takes = undefined as unknown as number; sure = 0
+    model = acts(async (turn) => { await delivery.tell(turn, { agents: ['Shop'], message: 'Take the lighthouse.', words: turn.heard }) })
+    await say(words); expect(went()).toEqual(['Shop: The lighthouse'])
+  })
+  it.each(['Tell Shop to take the lighthouse.', 'Bảo Shop lấy the lighthouse đi.'])('and so where the reader takes it for words of their own: "%s"', async (words) => {
+    await reads(asks(shop, 'Two covers are ready. The lighthouse, or the harbor?', COVER, { yes: undefined, no: undefined })); isWeighty = false; takes = undefined as unknown as number; ways = { own: 0.97 }
+    model = acts(async () => {}); await say(words); expect(went()).toEqual(['Shop: The lighthouse'])
+  })
+  it.each(['Tell Shop to take the lighthouse, but in blue.', 'Tell Shop to take neither.', 'Tell Shop not to take the lighthouse.', 'Tell Shop to take the lighthouse down.', 'Should Shop take the lighthouse?'])('and with more in it it is not just that: "%s"', async (words) => {
+    await reads(asks(shop, 'Two covers are ready. The lighthouse, or the harbor?', COVER, { yes: undefined, no: undefined })); isWeighty = false; takes = undefined as unknown as number; sure = 0
+    model = acts(async (turn) => { await delivery.decide(turn, { decision: decisions.open()[0]!.id, words: turn.heard }) })
+    await say(words); expect(went()).not.toContain('Shop: The lighthouse')
+  })
+})
+
 /** What they said beside the yes went as well: they hear that it did. */
 describe('what stood beside a yes is said with what went', () => {
   const model_ = (send: (turn: NonNullable<ReturnType<Talk['turn']>>) => Promise<unknown>) => (model = async () => { const turn = talk.turn(); if (turn) await send(turn) })

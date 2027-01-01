@@ -745,7 +745,7 @@ export function clauses(words: string): string[] {
   return own.length ? own : all
 }
 /** Words of a limit that limit nothing, where nothing follows them: the yes beside them is a plain one. */
-export const NO_LIMIT = /(?<!\p{L})(?:not (?:a |any )?(?:problem|issue|trouble)|(?:that['’]?s|that is|it['’]?s|it is|this is) the only (?:way|thing|choice|option)|but of course|without (?:a |any )?(?:doubt|question|hesitation)|after all(?:,? why not)?|once and for all|if you (?:don['’]?t|do not) mind|if (?:it|that) helps|before it['’]?s too late|(?<=[,.!] ?)(?:no (?:problem|worries|doubt|question)|không (?:sao|(?:có )?vấn đề gì|có gì))(?: (?:đâu|cả))?)(?=\s*(?:[,.!;…]|$))/giu
+export const NO_LIMIT = /(?<!\p{L})(?:not (?:a |any )?(?:problem|issue|trouble)|(?:that['’]?s|that is|it['’]?s|it is|this is) the only (?:way|thing|choice|option)|but of course|without (?:a |any )?(?:doubt|question|hesitation)|after all(?:,? why not)?|once and for all|if you (?:don['’]?t|do not) mind|if (?:it|that) helps|before it['’]?s too late|(?<=[,.!] ?)(?:no (?:problem|worries|doubt|question)|(?:don['’]?t|do not) worry|đừng lo|không (?:sao|(?:có )?vấn đề gì|có gì))(?: (?:đâu|cả))?)(?=\s*(?:[,.!;…]|$))/giu
 /** A yes or a no stands before what they say, and so it is an answer first: "yes, Docs can do it". "Không phải Docs" has none. */
 export const isLedByAnswer = (words: string): boolean => afterYes(words) !== words && !/^\s*(?:no|không) (?=\S)/iu.test(words)
 /** What comes after a yes or a no: "tell Porch to wait" of "yes, tell Porch to wait". A "no" or "không" right behind a yes that runs on into what they say is a word
