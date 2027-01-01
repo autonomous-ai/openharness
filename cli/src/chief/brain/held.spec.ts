@@ -673,6 +673,18 @@ describe('"it" behind the question of one, once others came up', () => {
     await say('Shop.')
     expect(told).toBe(order.replace(/ (?:it|them|nó) /u, ' Shop '))
   })
+  // The model's own question as well: "Yes." to it had sent the stop to both of them, or an answer to what was open before.
+  it.each(['Which one, Shop or Garden?', 'Do you mean Shop or Garden?', 'Which one should stop, Shop or Garden?', 'Which one do you want to stop?'].flatMap((own) => [true, false].map((isOpen) => [own, isOpen] as const)))('and a yes to "%s" is to nothing, with a question open: %s', async (own, isOpen) => {
+    reader.add('Garden')
+    const d = isOpen ? await ask('The lamps are drawn. Should they be round?', 'Round', 'Square') : undefined, from = devices.sends.length
+    reply = 'Both are at their work.'; await say('How are the other two?')
+    reply = own; const back = await say('Tell it to stop.')
+    reads = 0; model = async () => { const turn = talk.turn(); if (turn) await delivery.tell(turn, { agents: turn.heard.includes('Shop') ? ['Shop'] : ['Garden', 'Shop'], message: 'Stop.', words: turn.heard }) }
+    expect(await say('Yes.')).toBe(back)
+    expect([devices.sends.slice(from), d && decisions.get(d.id)!.how]).toEqual([[], undefined])
+    reads = undefined; await say('Shop.')
+    expect(devices.sends.slice(from).map(({ agentId, text }) => `${reader.agent(agentId)!.name}: ${text.split('\n')[0]}`)).toEqual(['Shop: Stop.'])
+  })
   it('and a no to which one it is lets all be as it is', async () => {
     const d = await ask('The lamps are drawn. Should they be round?', 'Round', 'Square'), from = devices.sends.length
     reply = 'Both are at their work.'; await say('How are the other two?'); reads = 'own'
