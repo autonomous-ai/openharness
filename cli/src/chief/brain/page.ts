@@ -10,7 +10,7 @@ import { content, type Tongue } from './heard.js'
 export const PAGE_BYTES = 8 * 1024
 /** Of the page, whole. */
 export const PAGE_MOST = 2 * PAGE_BYTES
-const SECTION_LINES = 6
+export const SECTION_LINES = 6
 export const LINE_CHARS = 240
 /** A line this old says nothing about now. Three days, so Monday morning still knows of Friday. */
 export const OLD_MS = 72 * 60 * 60_000
@@ -191,14 +191,15 @@ export function writeSection(page: string, project: string, said: string | strin
   const name = nameIn(project)
   if (!name) return { ok: false, why: 'Name the project.' }
   const lines = linesOf(said)
+  const all = parse(page, now), had = all.find((s) => same(s.project, name)), others = all.filter((s) => !same(s.project, name)), stood = had?.lines.map((line) => line.slice(2)) ?? []
   if (lines.length > SECTION_LINES) return { ok: false, why: `At most ${SECTION_LINES} lines a project: keep what matters now.` }
   for (const line of lines) {
-    if (line.length > LINE_CHARS) return { ok: false, why: `Too long, at most ${LINE_CHARS} letters: "${line.slice(0, 60)}…"` }
+    // One that stands there may have grown by its mask.
+    if (isLong(line, stood)) return { ok: false, why: `Too long, at most ${LINE_CHARS} letters: "${line.slice(0, 60)}…"` }
     const at = lineTime(line, now)
     if (at === undefined) return { ok: false, why: `End each line with the time of the message it is from, such as (${stamp(now)}): "${line.slice(0, 60)}"` }
     if (at > now + AHEAD_MS) return { ok: false, why: `That time has not come yet: "${line.slice(-40)}"` }
   }
-  const all = parse(page, now), had = all.find((s) => same(s.project, name)), others = all.filter((s) => !same(s.project, name))
   // With the same points, written at another time of that day, what is said of them is still so. On another day their "tomorrow" is another.
   const asWritten = (all: string[]): string => all.map((line) => `${new Date(lineTime(line, now) ?? 0).toDateString()} ${bare(line)}`).join('\n')
   const isSame = had !== undefined && asWritten(had.lines) === asWritten(lines)
@@ -206,15 +207,52 @@ export function writeSection(page: string, project: string, said: string | strin
   return { ok: true, page: fitted(next, now) }
 }
 
-/** Those of the points that stood there ([had]) of which none of [now] tells, where there is room for one more. A point tells of one that stood there: of the one
- *  most like it, with at least half of its words. */
-export const noMoreIn = (had: readonly string[], now: readonly string[]): string[] => (now.length >= SECTION_LINES ? [] : stoodFor(had, now).gone)
+/** Those of the points that stood there ([had]) of which none of [now] tells, where there is room for one more beside the [many] that are written. A point tells
+ *  of one that stood there: of the one most like it, with at least half of its words. */
+export const noMoreIn = (had: readonly string[], now: readonly string[], many = now.length): string[] => (many >= SECTION_LINES ? [] : stoodFor(had, now).gone)
 /** In place of which point of [had] each of [now] stands ([was]), and the points for which none does. */
 export function stoodFor(had: readonly string[], now: readonly string[]): { gone: string[]; was: Map<string, string> } {
   const was = new Map<string, string>(), gone = new Map(had.map((line) => [bare(line), line])), free = now.filter((line) => !gone.delete(bare(line))).map((line) => ({ line, words: new Set(content(bare(line))) }))
   const pairs = [...gone].flatMap(([said, line]) => { const its = content(said); return free.map((one) => ({ said, line, one, like: its.filter((word) => one.words.has(word)).length / (its.length || 1) })) })
   for (const { said, line, one, like } of pairs.sort((a, b) => b.like - a.like)) if (like >= 0.5 && gone.has(said) && free.includes(one)) { gone.delete(said); was.set(one.line, line); free.splice(free.indexOf(one), 1) }
   return { gone: [...gone.values()], was }
+}
+
+/** What is to come yet of a project: a line that was too long, or one that was left out ([text]), with what stood in its place, or else the line it stands behind: none for the first. */
+export interface Wait { text: string; was?: string; after?: string | null; isLong?: true }
+const isLong = (line: string, had: readonly string[]): boolean => line.length > LINE_CHARS && !had.includes(line)
+
+/** [said] without what is too long. What stood in the place of that stays. */
+export function withoutLong(had: readonly string[], said: readonly string[]): { lines: string[]; waits: Wait[] } {
+  const { was } = stoodFor(had, said), lines: string[] = [], waits: Wait[] = []
+  for (const line of said) {
+    if (!isLong(line, had)) { lines.push(line); continue }
+    const its = was.get(line)
+    waits.push({ text: line, after: lines.at(-1) ?? null, ...(its !== undefined && { was: its }), isLong: true })
+    if (its !== undefined) lines.push(its)
+  }
+  return { lines, waits }
+}
+
+/** The lines that stand there ([had]) with [said] in the places that wait for it, one or more for each: undefined where [said] is not that but the project anew, as a line of it stands
+ *  there already, or is like none that waits. A shorter one has other words too: a third of its own are enough, and two at least. */
+export function withRest(had: readonly string[], waits: readonly Wait[], said: readonly string[]): { lines: string[]; waits: Wait[] } | undefined {
+  if (!waits.length || !said.length || said.some((line) => had.includes(line))) return undefined
+  const all = waits.map((wait) => ({ wait, words: new Set(content(bare(wait.text))), its: [] as string[] }))
+  for (const line of said) {
+    const own = content(bare(line)), [best] = all.map((one) => ({ one, like: own.filter((word) => one.words.has(word)).length })).sort((a, b) => b.like - a.like)
+    if (best!.like < Math.max(2, own.length / 3)) return undefined
+    best!.one.its.push(line)
+  }
+  const lines = [...had], open: Wait[] = []
+  for (const { wait, its } of all) {
+    const long = its.find((line) => isLong(line, had))
+    if (!its.length || long !== undefined) { open.push({ ...wait, ...(long !== undefined && { text: long }) }); continue }
+    const at = wait.was === undefined ? -1 : lines.indexOf(wait.was), behind = wait.after ? lines.indexOf(wait.after) : -1
+    if (at >= 0) lines.splice(at, 1, ...its)
+    else lines.splice(wait.after === null ? 0 : behind < 0 ? lines.length : behind + 1, 0, ...its)
+  }
+  return { lines, waits: open }
 }
 
 /** The first of [lines] that stands in one of [sections] word for word, with the time of its fact, and the project there. */
