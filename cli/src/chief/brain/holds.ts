@@ -33,7 +33,9 @@ const AGENTS = 12
 /** A line that is over, and the message that ended it. */
 export interface Over { project: string; line: string; agent: ChiefAgent; message: ChiefMessage }
 /** Something that was said, with the words in it that carry a meaning. */
-export interface Said { agent: ChiefAgent; message: ChiefMessage; at: number; words: ReadonlySet<string> }
+export interface Said { agent: ChiefAgent; message: ChiefMessage; at: number; words: Words }
+/** Which of the words that are looked for a message has, and how many it has in all. */
+export interface Words { its: ReadonlySet<string>; size: number }
 
 export interface HoldsOptions {
   reader: Pick<Reader, 'agent' | 'read'>
@@ -65,15 +67,22 @@ export interface Holds {
 
 const isSaid = (m: ChiefMessage): boolean => m.from === 'agent' || m.from === 'person' || m.from === 'other'
 const textOf = (m: ChiefMessage): string => (m.from === 'person' ? m.text : withoutOrders(m.text))
+/** The words that `nearest` looks for with [line]. */
+export const wordsOf = (line: string): string[] => content(bare(line))
+/** All the words of some days' messages were tens of MB beside the messages. */
+export function wordsIn(text: string, own: ReadonlySet<string>): Words {
+  const all = new Set(content(text))
+  return { its: new Set([...own].filter((word) => all.has(word))), size: all.size }
+}
 const keyOf = (project: string, line: string): string => `${plain(project)}\n${line}`
 
 /** What was said from [after] on that is most like [line], [most] of it, oldest first. A word tells more the fewer messages have it, and one of a long
- *  message, which has many, tells less. */
+ *  message, which has many, tells less. The words of [all] are those of [line] at least (`wordsIn`). */
 export function nearest(line: string, after: number, all: readonly Said[], most = SHOWN): Said[] {
   const count = new Map<string, number>()
-  for (const { words } of all) for (const word of words) count.set(word, (count.get(word) ?? 0) + 1)
-  const own = [...new Set(content(bare(line)))]
-  const alike = ({ words }: Said): number => own.reduce((sum, word) => sum + (words.has(word) ? Math.log((1 + all.length) / count.get(word)!) : 0), 0) / (0.5 + words.size / 60)
+  for (const { words } of all) for (const word of words.its) count.set(word, (count.get(word) ?? 0) + 1)
+  const own = [...new Set(wordsOf(line))]
+  const alike = ({ words }: Said): number => own.reduce((sum, word) => sum + (words.its.has(word) ? Math.log((1 + all.length) / count.get(word)!) : 0), 0) / (0.5 + words.size / 60)
   return all.filter((one) => one.at >= after).map((one) => ({ one, like: alike(one) })).filter(({ like }) => like > 0)
     .sort((a, b) => b.like - a.like).slice(0, most).map(({ one }) => one).sort((a, b) => a.at - b.at)
 }
@@ -124,8 +133,9 @@ export function openHolds({ reader, notes, ask, waits, nameOf, of, found, trace,
 
   const project = async ({ project, lines }: Section, cause: string | undefined): Promise<boolean> => {
     const agents = of[plain(project)]!.flatMap((id) => reader.agent(id) ?? [])
+    const own = new Set(lines.flatMap(wordsOf))
     const all = (await Promise.all(agents.map(async (agent) => (await reader.read(agent.id, { limit: READ })).filter(isSaid)
-      .map((message): Said => ({ agent, message, at: Date.parse(message.at), words: new Set(content(message.text.slice(0, 2 * NAMED_CHARS))) }))))).flat()
+      .map((message): Said => ({ agent, message, at: Date.parse(message.at), words: wordsIn(message.text.slice(0, 2 * NAMED_CHARS), own) }))))).flat()
     const isWaiting = (line: string): boolean => (line.match(/\bd\d+(?:-\w+)?\b/g) ?? []).some(waits)
     return (await Promise.all(lines.filter((line) => !isWaiting(line)).map((line) => hold(project, line, all, cause)))).every(Boolean)
   }

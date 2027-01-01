@@ -10,8 +10,8 @@ import { content, type Tongue } from './heard.js'
 export const PAGE_BYTES = 8 * 1024
 /** Of the page, whole. */
 export const PAGE_MOST = 2 * PAGE_BYTES
-const SECTION_LINES = 6
-const LINE_CHARS = 240
+export const SECTION_LINES = 6
+export const LINE_CHARS = 240
 /** A line this old says nothing about now. Three days, so Monday morning still knows of Friday. */
 export const OLD_MS = 72 * 60 * 60_000
 /** A clock read a little ahead of ours. */
@@ -191,14 +191,15 @@ export function writeSection(page: string, project: string, said: string | strin
   const name = nameIn(project)
   if (!name) return { ok: false, why: 'Name the project.' }
   const lines = linesOf(said)
+  const all = parse(page, now), had = all.find((s) => same(s.project, name)), others = all.filter((s) => !same(s.project, name)), stood = had?.lines.map((line) => line.slice(2)) ?? []
   if (lines.length > SECTION_LINES) return { ok: false, why: `At most ${SECTION_LINES} lines a project: keep what matters now.` }
   for (const line of lines) {
-    if (line.length > LINE_CHARS) return { ok: false, why: `Too long, at most ${LINE_CHARS} letters: "${line.slice(0, 60)}…"` }
+    // One that stands there may have grown by its mask.
+    if (isLong(line, stood)) return { ok: false, why: `Too long, at most ${LINE_CHARS} letters: "${line.slice(0, 60)}…"` }
     const at = lineTime(line, now)
     if (at === undefined) return { ok: false, why: `End each line with the time of the message it is from, such as (${stamp(now)}): "${line.slice(0, 60)}"` }
     if (at > now + AHEAD_MS) return { ok: false, why: `That time has not come yet: "${line.slice(-40)}"` }
   }
-  const all = parse(page, now), had = all.find((s) => same(s.project, name)), others = all.filter((s) => !same(s.project, name))
   // With the same points, written at another time of that day, what is said of them is still so. On another day their "tomorrow" is another.
   const asWritten = (all: string[]): string => all.map((line) => `${new Date(lineTime(line, now) ?? 0).toDateString()} ${bare(line)}`).join('\n')
   const isSame = had !== undefined && asWritten(had.lines) === asWritten(lines)
@@ -208,12 +209,43 @@ export function writeSection(page: string, project: string, said: string | strin
 
 /** Those of the points that stood there ([had]) of which none of [now] tells, where there is room for one more. A point tells of one that stood there: of the one
  *  most like it, with at least half of its words. */
-export function noMoreIn(had: readonly string[], now: readonly string[]): string[] {
-  if (now.length >= SECTION_LINES) return []
-  const gone = new Map(had.map((line) => [bare(line), line])), free = now.filter((line) => !gone.delete(bare(line))).map((line) => new Set(content(bare(line))))
-  const pairs = [...gone].flatMap(([said, line]) => { const its = content(said); return free.map((words) => ({ said, line, words, like: its.filter((word) => words.has(word)).length / (its.length || 1) })) })
-  for (const { said, words, like } of pairs.sort((a, b) => b.like - a.like)) if (like >= 0.5 && gone.has(said) && free.includes(words)) { gone.delete(said); free.splice(free.indexOf(words), 1) }
-  return [...gone.values()]
+export const noMoreIn = (had: readonly string[], now: readonly string[]): string[] => (now.length >= SECTION_LINES ? [] : stoodFor(had, now).gone)
+/** What one line says beside each other: not cut at "Mrs. Harper" or "approx. 3 days". */
+const PARTS = /;\s+|(?<!\b(?:Mrs?|Ms|Dr|St|No|approx|e\.g|i\.e))[.!?]\s+(?=\p{Lu})|\s+[—–]\s+|,\s+(?:and|but|while|nhưng|còn)\s+/u
+/** One of [lines] has half of the words of [part]. */
+export const tells = (lines: readonly string[], part: string): boolean => { const its = content(bare(part)); return lines.map((line) => new Set(content(bare(line)))).some((words) => its.filter((word) => words.has(word)).length >= its.length / 2) }
+/** Of a point of [had] of which [now] tells one part, the others that it tells no more: of three words at least, each with the time of its point. One is told by
+ *  a line with half of its words. */
+export function partsNoMoreIn(had: readonly string[], now: readonly string[]): string[] {
+  return had.flatMap((line) => {
+    const said = bare(line), parts = said.split(PARTS).map((part) => ({ part, its: content(part) })).filter(({ its }) => its.length)
+    const gone = parts.filter(({ part }) => !tells(now, part))
+    return gone.length < parts.length ? gone.filter(({ its }) => its.length >= 3).map(({ part }) => `${part}${line.slice(line.indexOf(said) + said.length)}`) : []
+  })
+}
+/** In place of which point of [had] each of [now] stands ([was]), and the points for which none does. */
+export function stoodFor(had: readonly string[], now: readonly string[]): { gone: string[]; was: Map<string, string> } {
+  const was = new Map<string, string>(), gone = new Map(had.map((line) => [bare(line), line])), free = now.filter((line) => !gone.delete(bare(line))).map((line) => ({ line, words: new Set(content(bare(line))) }))
+  const pairs = [...gone].flatMap(([said, line]) => { const its = content(said); return free.map((one) => ({ said, line, one, like: its.filter((word) => one.words.has(word)).length / (its.length || 1) })) })
+  for (const { said, line, one, like } of pairs.sort((a, b) => b.like - a.like)) if (like >= 0.5 && gone.has(said) && free.includes(one)) { gone.delete(said); was.set(one.line, line); free.splice(free.indexOf(one), 1) }
+  return { gone: [...gone.values()], was }
+}
+
+/** A line that was too long: its number among those it came with, and what stood in its place. */
+export interface Wait { at: number; text: string; was?: string }
+export const isLong = (line: string, had: readonly string[]): boolean => line.length > LINE_CHARS && !had.includes(line)
+
+/** [said] without what is too long. What stood in the place of that stays. */
+export function withoutLong(had: readonly string[], said: readonly string[]): { lines: string[]; waits: Wait[] } {
+  const { was } = stoodFor(had, said), waits = said.flatMap((text, i) => (isLong(text, had) ? { at: i + 1, text, ...(was.has(text) && { was: was.get(text)! }) } : []))
+  return { lines: said.flatMap((line) => (isLong(line, had) ? was.get(line) ?? [] : line)), waits }
+}
+
+/** The lines that stand there ([had]), and [line] in the place that waits for it. */
+export function withLine(had: readonly string[], wait: Wait, line: string): string[] {
+  const lines = [...had], at = wait.was === undefined ? -1 : lines.indexOf(wait.was)
+  lines.splice(at >= 0 ? at : wait.at - 1, at >= 0 ? 1 : 0, line)
+  return [...new Set(lines)]
 }
 
 /** The first of [lines] that stands in one of [sections] word for word, with the time of its fact, and the project there. */

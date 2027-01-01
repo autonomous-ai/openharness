@@ -82,6 +82,15 @@ describe('an agent\'s file', () => {
     expect(kept.read('m', 'a', { by: 'person', before: 606, limit: 1 }).map(({ n }) => n)).toEqual([306])
   })
 
+  it('is read from a time on, with nothing of the file behind it', () => {
+    const kept = new Kept(folder), at = (n: number): number => NOW + n * 60_000
+    kept.append('m', 'a', Array.from({ length: 900 }, (_, i) => line(`message ${i + 1}`, at(i + 1), i === 897 ? { at: new Date(at(1)).toISOString(), aside: true } : {})))
+    const parse = vi.spyOn(JSON, 'parse')
+    expect(kept.read('m', 'a', { since: new Date(at(896)).toISOString(), limit: 4_000 }).map(({ n }) => n)).toEqual([896, 897, 899, 900])
+    expect(parse.mock.calls.length).toBeLessThan(10)
+    parse.mockRestore()
+  })
+
   it('tells the others a message alone', () => {
     const kept = new Kept(folder)
     kept.append('m', 'a', [line('x', NOW, { aside: true, program: true, cut: true, from: 'other' })])

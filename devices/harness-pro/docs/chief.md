@@ -934,7 +934,8 @@ Chief to devices:
   last.
 - **Think.** A Claude Code session on Qwen4, which reasons too, and a conversation of its own each round: it is told the page, the
   rules, what is open, the last each agent wrote within two hours, and the news. A line it leaves out of a project is named to
-  it once a round; what a round that was cut off had taken off is told to the next. All that happened reaches it as news, at most every 30 s: also
+  it once a round; what a round that was cut off had taken off is told to the next. A line of more than 240 letters is
+  not written and comes back alone: the others are, and what stood in its place stays until it is given shorter. All that happened reaches it as news, at most every 30 s: also
   what opened, and what one look of three would have brought. It keeps one page, closes what was settled, writes down what
   came of a decision, and opens one itself only for what lies between two agents that both write of it, neither having started
   the other: code refuses all else. An agent that nobody answered for half an hour is looked at once more: then all three must

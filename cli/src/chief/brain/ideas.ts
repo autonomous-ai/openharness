@@ -23,7 +23,7 @@ import { invented, isOpen, unspeakable } from './check.js'
 import type { Decisions } from './decisions.js'
 import { flat, since, today, tokens, withoutOrders } from './describe.js'
 import { content, plain, wrongTongue, type Tongue } from './heard.js'
-import { nearest, type Said } from './holds.js'
+import { nearest, wordsIn, wordsOf, type Said } from './holds.js'
 import type { Ideas } from './initiative.js'
 import { IDEA_PROMPT, type Asking } from './look.js'
 import { handles } from './names.js'
@@ -215,14 +215,22 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
     ].join('\n\n'))
   }
 
-  /** What the person said, and what every agent did, over some days. */
-  const allSaid = async (): Promise<Said[]> => (await Promise.all(reader.agents().filter((agent) => agent.state !== 'gone' && now() - Date.parse(agent.at) < NEAR_MS).map(async (agent) =>
-    (await reader.read(agent.id, { limit: 4_000 })).filter((m) => (m.from === 'person' || m.from === 'agent' || m.from === 'other') && now() - Date.parse(m.at) < NEAR_MS).map((message): Said => ({ agent, message, at: Date.parse(message.at), words: new Set(content(message.text.slice(0, 5_000))) }))))).flat()
+  const aboutOf = (idea: Idea): string => [idea.topic, idea.spoken, idea.seen, idea.order].join(' ')
+  /** What the person said, and what every agent did, over some days, to hold [ideas] against. One agent after the other, and nothing from before: read
+   *  at once and whole, it was 100 MB each time (2027-01-01). */
+  const allSaid = async (ideas: readonly Idea[]): Promise<Said[]> => {
+    const own = new Set(ideas.flatMap((idea) => wordsOf(aboutOf(idea)))), since = new Date(now() - NEAR_MS).toISOString(), all: Said[] = []
+    for (const agent of reader.agents().filter((one) => one.state !== 'gone' && now() - Date.parse(one.at) < NEAR_MS)) {
+      for (const message of await reader.read(agent.id, { limit: 4_000, since })) if (message.from === 'person' || message.from === 'agent' || message.from === 'other') all.push({ agent, message, at: Date.parse(message.at), words: wordsIn(message.text.slice(0, 5_000), own) })
+      if (signal.aborted) break
+    }
+    return all
+  }
 
   /** Whether it is so, and in nobody's hands ([no]: why not), and what its agent is asked for that they do not hear ([more]): undefined when the model
    *  gave no answer. */
   const hold = async (idea: Idea, said: readonly Said[], names: Map<string, string>, cause: string | undefined): Promise<{ is: string; no?: string; more?: string } | undefined> => {
-    const about = [idea.topic, idea.spoken, idea.seen, idea.order].join(' '), who = ({ agent, message }: Said): string => { const name = names.get(agent.id) ?? agent.name; return message.from === 'agent' ? name : `${message.from === 'person' ? 'THE PERSON' : 'another agent'} to ${name}` }
+    const about = aboutOf(idea), who = ({ agent, message }: Said): string => { const name = names.get(agent.id) ?? agent.name; return message.from === 'agent' ? name : `${message.from === 'person' ? 'THE PERSON' : 'another agent'} to ${name}` }
     const quotes = idea.quotes.map((quote) => plain(quote).slice(0, QUOTE_LETTERS)).filter((quote) => quote.length > 12)
     const seen = quotes.flatMap((quote) => said.findLast(({ message }) => plain(message.text).includes(quote)) ?? [])
     const after = seen.flatMap((one) => said.filter(({ agent, message, at }) => agent.id === one.agent.id && at > one.at && message.from !== 'other' && !message.update).slice(0, AFTER))
@@ -252,7 +260,7 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
 
   /** Of [some] those that hold are ready, in the order they came. One that the model could not judge now is judged the next time it looks. */
   const sift = async (some: Idea[], cause?: string): Promise<void> => {
-    const names = handles(reader.agents()), said = await allSaid(), good: Good[] = [], later: Good[] = [], at = new Date(now()).toISOString()
+    const names = handles(reader.agents()), said = await allSaid(some), good: Good[] = [], later: Good[] = [], at = new Date(now()).toISOString()
     for (let from = 0; from < some.length && good.length < READY && !signal.aborted; from += AT_ONCE) {
       const few = some.slice(from, from + AT_ONCE), answers = await Promise.all(few.map((idea) => hold(idea, said, names, cause)))
       few.forEach((idea, i) => {
@@ -341,7 +349,8 @@ export function openIdeas({ folder, reader, decisions, notes, open: openMind, lo
     if (now() - Date.parse(d.t) > DAY) { decisions.close(d.id, 'moved_on', {}, 'nobody took it up for a day'); return }
     if (now() - (held.get(d.id) ?? 0) < AGAIN_MS) return
     held.set(d.id, now())
-    const its = await hold({ kind: 'trouble', agent: d.agent, seen: d.facts[0]?.replace(/^What did you see\? /, '') ?? '', quotes: [], order: d.order!, topic: d.topic ?? '', spoken: d.spoken }, await allSaid(), handles(reader.agents()), undefined)
+    const idea: Idea = { kind: 'trouble', agent: d.agent, seen: d.facts[0]?.replace(/^What did you see\? /, '') ?? '', quotes: [], order: d.order!, topic: d.topic ?? '', spoken: d.spoken }
+    const its = await hold(idea, await allSaid([idea]), handles(reader.agents()), undefined)
     if (its?.no && !decisions.busy(d.id)) decisions.close(d.id, 'moved_on', { outcome: flat(its.no, 400) }, its.no)
   }
 

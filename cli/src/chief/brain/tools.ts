@@ -26,7 +26,7 @@ import { withoutTags } from './offerMark.js'
 import { findAgent, handles, madeBy } from './names.js'
 import { foundWithoutKept, veiled, veiledFound, VEILED_BY, withoutKept } from './notAloud.js'
 import type { Notes } from './notes.js'
-import { linesOf, nameIn, noMoreIn, sectionsOf, stamp, standsIn, writeSection, type Section } from './page.js'
+import { isLong, LINE_CHARS, linesOf, nameIn, noMoreIn, partsNoMoreIn, SECTION_LINES, sectionsOf, stamp, standsIn, tells, type Wait, withLine, withoutLong, writeSection, type Section } from './page.js'
 import { readRule } from './rules.js'
 import { untraced } from './steps.js'
 import type { Mind } from './session.js'
@@ -205,37 +205,59 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     },
   })
 
+  /** What of a project came too long in this round of Think, by its name: the other lines are written, and it waits to come shorter. */
+  let waits = { of: undefined as Round | undefined, by: new Map<string, Wait[]>() }
+
   const think: Tool[] = [
     {
       name: 'write_page',
       description: 'Replace one project\'s lines on the page. Give all of its lines each time; none takes the project off.',
       properties: {
         project: { type: 'string', description: 'The project\'s name.' },
-        text: { type: 'string', description: 'Its lines, at most 6, one fact each, ending with the time of the message it is from, such as (29 Dec 14:05).' },
+        text: { type: 'string', description: 'Its lines, at most 6, one fact each in at most 200 letters, ending with the time of the message it is from, such as (29 Dec 14:05).' },
+        line: { type: 'integer', description: 'Only for a line that came back too long: its number. The text is then that line alone.' },
       },
       required: ['project', 'text'],
       async run(input) {
-        const all = linesOf(Array.isArray(input.text) ? input.text.map(text) : text(input.text)), kept = all.filter((line) => !tellsUndone(line)), isCut = kept.length < all.length
+        const all = [...new Set(linesOf(Array.isArray(input.text) ? input.text.map(text) : text(input.text)))], said = all.filter((line) => !tellsUndone(line)), isCut = said.length < all.length
         const cut = 'What the person ordered and nobody did is no news, and no fault of an agent\'s: the part of you that talks to them sees to it.'
-        if (isCut && !kept.length) return `Not written. ${cut}`
+        if (isCut && !said.length) return `Not written. ${cut}`
         const its = (one: Section): boolean => one.project.toLowerCase() === nameIn(text(input.project)).toLowerCase(), other = notes.unread().find(its)
         // It came from another computer since this session was given the page: written over, that computer's lines were gone and Think knew nothing of them.
         if (other) { notes.give([other]); return `Not written: another computer wrote it too. There it says:\n${other.lines.join('\n')}\nWrite it again with what holds of both.` }
-        const stands = sectionsOf(notes.page(), now()), had = stands.find(its), twice = had ? undefined : standsIn(stands, kept)
+        const stands = sectionsOf(notes.page(), now()), had = stands.find(its), stood = (had?.lines ?? []).map((line) => line.slice(2)), twice = had ? undefined : standsIn(stands, said)
         // Named by the agent that told of it, a project got a second place with all its lines, and the first stood still (2027-01-01).
         if (twice) throw new Refused(`Not written: "${twice.line}" stands under ${twice.project}. Where this is the same work, write all of it there. Where it is another, leave out what stands there. To give it another name, take ${twice.project} off first.`)
-        const page = writeSection(notes.page(), text(input.project), kept.join('\n'), now())
+        const run = round(), { over, named } = run ?? { over: [], named: new Set<string>() }, key = nameIn(text(input.project)).toLowerCase(), isOver = (line: string): boolean => over.some((one) => one.line === `- ${line}`)
+        if (waits.of !== run) waits = { of: run, by: new Map() }
+        const waiting = waits.by.get(key) ?? [], it = waiting.find(({ at }) => at === Number(input.line))
+        if (input.line && !it) throw new Refused('Not written: no line of this project waits under that number. Leave line out, and give all of its lines.')
+        if (it && said.length !== 1) throw new Refused('Not written: with line goes that one line alone. Leave line out to give all of them.')
+        const isStill = it && isLong(said[0]!, stood), next = !it ? withoutLong(stood.filter((line) => !isOver(line)), said)
+          : { lines: isStill ? stood : withLine(stood, it, said[0]!), waits: waiting.flatMap((one) => (one !== it ? one : isStill ? { ...one, text: said[0]! } : [])) }
+        // Nothing of it can stay: it is refused for what it is.
+        const page = writeSection(notes.page(), text(input.project), (said.length <= SECTION_LINES && (next.lines.length || !next.waits.length) ? next.lines : said).join('\n'), now())
         if (!page.ok) throw new Refused(page.why)
         notes.writePage(page.page)
         // As it stands there: masked.
         notes.give(sectionsOf(notes.page(), now()).filter(its))
         // It keeps nothing of the rounds before but the page: what it leaves out by writing of other news is known to nobody any more. Once a round, or it would
         // give now these and now those.
-        const { over, named } = round() ?? { over: [], named: new Set<string>() }
-        const gone = kept.length ? noMoreIn(had?.lines ?? [], kept).filter((line) => !named.has(line) && !over.some((one) => one.line === line)) : []
-        for (const line of gone) named.add(line)
-        const left = gone.length ? ` This stood there and is given no more:\n${gone.join('\n')}\nWhere it still holds, write the project again with it beside the others.` : ''
-        return `${isCut ? `Written, but for ${all.length - kept.length} of its lines. ${cut}` : 'Written.'}${left}`
+        // Of a line that is told in part, what went of it, and not the whole of it. One that came shorter may have lost again what was put back into it.
+        const whole = it ? [] : noMoreIn(stood, said), told = it ? next.lines : said, mark = (line: string): string => (it ? `${line} #` : line)
+        const gone = said.length ? stood.filter((line) => !next.lines.includes(line) && !isOver(line)).flatMap((line) => { const parts = partsNoMoreIn([line], told); return parts.length || !whole.includes(line) ? parts : line })
+          // Named before, and put back into the one that was too long alone.
+          .concat(it && !isStill ? [...named].filter((line) => tells([it.text], line) && !tells(next.lines, line)) : []).filter((line, i, all) => !named.has(mark(line)) && all.indexOf(line) === i) : []
+        for (const line of gone) named.add(mark(line))
+        // Numbered as it was given, with the lines that were left out of it.
+        if (!it) next.waits = next.waits.map((one) => ({ ...one, at: all.indexOf(one.text) + 1 }))
+        waits.by.set(key, next.waits)
+        const done = isCut ? `Written, but for ${all.length - said.length} of its lines. ${cut}` : 'Written.', left = gone.map((line) => `\n- ${line}`).join('')
+        if (!next.waits.length) return gone.length ? `${done} This stood there and is given no more:${left}\nWhere it still holds, write the project again with it beside the others or in the line it was of, at most ${SECTION_LINES} in all.` : done
+        const long = `${done} Only what is longer than ${LINE_CHARS} letters is not: ${next.waits.map(({ at, text: line }) => `line ${at} of ${line.length} letters, "${line.slice(0, 60)}…"`).join(', ')}.${next.waits.some(({ was }) => was) ? ' What stood in its place stands there still.' : ''}`
+        // One thing to do, not two.
+        if (gone.length) return `${long} This stood there too and is given no more:${left}\nWrite the project again: the others as they are, what was too long in fewer words, and that where it still holds, at most ${SECTION_LINES} in all.`
+        return `${long} Give ${next.waits.length === 1 ? 'it' : 'each'} alone, in fewer words, with its number as line: the others stay as they are.`
       },
     },
     {

@@ -273,14 +273,16 @@ export class Kept {
     atomicWriteFile(this.path(machine, agent), lines.map((line) => `${JSON.stringify(line)}\n`).join(''), 'cache')
   }
 
-  /** Its messages, oldest first: the newest [limit], those before a number, or the first ones after one. [by]: only what that one wrote. */
-  read(machine: string, agent: string, { before, after, limit = 50, by }: { before?: number; after?: number; limit?: number; by?: ChiefMessage['from'] } = {}): ChiefMessage[] {
+  /** Its messages, oldest first: the newest [limit], those before a number, or the first ones after one. [by]: only what that one wrote. [since]: none
+   *  from before that time, and nothing of the file is read that lies behind it (as in `findAll`). */
+  read(machine: string, agent: string, { before, after, limit = 50, by, since = '' }: { before?: number; after?: number; limit?: number; by?: ChiefMessage['from']; since?: string } = {}): ChiefMessage[] {
     const found: ChiefMessage[] = []
     for (const line of newestFirst(this.path(machine, agent))) {
       if (by && !line.includes(`"from":"${by}"`)) continue
       const kept = messageOf(line)
       if (!kept || (by && kept.from !== by) || (before !== undefined && kept.n >= before)) continue
       if (after !== undefined && kept.n <= after) break
+      if (kept.at < since) { if (kept.aside) continue; break }
       found.push(shared(kept))
       if (after === undefined && found.length >= limit) break
     }

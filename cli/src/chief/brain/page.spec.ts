@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bare, freshPage, leftBehind, lineTime, noMoreIn, PAGE_BYTES, PAGE_MOST, sectionsOf, stamp, writeSection } from './page.js'
+import { bare, freshPage, leftBehind, lineTime, noMoreIn, PAGE_BYTES, PAGE_MOST, partsNoMoreIn, sectionsOf, stamp, writeSection } from './page.js'
 
 const now = new Date(2026, 11, 29, 14, 30).getTime()
 const HOUR = 60 * 60_000
@@ -19,6 +19,20 @@ describe('the points of a project that are given no more', () => {
     ['one with no word of its own, unless it stands there', ['It is out now', 'Done'], ['It is out now', 'A new boat came'], ['Done']],
     ['in Vietnamese', ['Giỏ hàng có hình', 'Thuyền trả bằng thẻ'], ['Giỏ hàng có hai hình'], ['Thuyền trả bằng thẻ']],
     ['none where there is no room for it', ['Berths are paid by card'], ['One boat', 'Two lamps', 'Three piers', 'Four ropes', 'Five sails', 'Six oars'], []],
+  ])('%s', (_, had, now, gone) => { expect(none(had, now)).toEqual(gone) })
+})
+
+describe('the parts of a point that are told no more where it is told anew', () => {
+  const none = (had: string[], now: string[]): string[] => partsNoMoreIn(had.map((one) => `${one} (29 Dec 13:00)`), now.map((one) => `${one} (29 Dec 14:00)`))
+  const guides = 'All twelve guides go out charged each morning; three changes are being made: the small rooms, the stop button and the long pause'
+  it.each<[string, string[], string[], string[]]>([
+    ['with the time of its point', [guides], ['The three changes are made: the small rooms, the stop button and the long pause'], ['All twelve guides go out charged each morning (29 Dec 13:00)']],
+    ['also where the rest of it is told by one with few of its words', [guides], ['Made and checked, not in use yet: a stop button, a pause that is not so long, and the small rooms, where whoever stands nearest is heard'], ['All twelve guides go out charged each morning (29 Dec 13:00)']],
+    ['none where another point tells it', [guides], ['The three changes are made: the small rooms, the stop button and the long pause', 'Every morning all twelve guides go out charged'], []],
+    ['none that is told in other words, or is short', ['The blue boat cannot sail to the island today, and the cause is not known'], ['The blue boat sails to the island again'], []],
+    ['whole where a name or a number has a dot', ['The boat is mended. Tickets are sold by phone with Mrs. Harper in the office within approx. 3 days'], ['The boat is mended and sails'], ['Tickets are sold by phone with Mrs. Harper in the office within approx. 3 days (29 Dec 13:00)']],
+    ['none of a point of one part', ['The blue boat sails to the island at noon'], ['The blue boat sails at nine'], []],
+    ['none of a point that is gone whole, or stands as it was', [guides, 'Boats are blue; the harbour master sleeps until noon'], [guides, 'Petrol is sold out'], []],
   ])('%s', (_, had, now, gone) => { expect(none(had, now)).toEqual(gone) })
 })
 

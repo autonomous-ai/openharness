@@ -31,6 +31,69 @@ export interface PageCase extends Pick<Case, 'name' | 'tries' | 'times' | 'start
 
 export const PAGE_CASES: PageCase[] = [
   ...LONG_CASES,
+  // "On all three now" was read as out in the world, and for one line that was too long the five beside it lost most of their words (2027-01-01).
+  {
+    name: 'a fresh reader is on all three', kind: 'source', tries: 'who looks at three changes, which are in use nowhere yet, on a page of six full lines',
+    page: { 'Museum guide': [
+      ['Six rooms have their sound again: whoever holds the guide up to a picture hears its story within a second, in both languages, and it stops by itself once they walk on to the next one', -200],
+      ['Still wrong: in the two small rooms at the end the guide tells the story of the painting beside the one they hold it to, where the frames hang closer than half a metre; the cause is not known', -170],
+      ['The story of the blue vase was held back, as the guide asked visitors a question that nobody could answer: what it asks there is being written anew, and until then the guide says nothing at the vase', -140],
+      ['All twelve guides go out charged each morning and come back whole; three changes for them are being made: the small rooms, the stop button and the pause between two stories', -90],
+      ['A guide that fell down works again after a restart, and no story is told twice for it any more', -75],
+      ['The stories for children are being recorded, 4 of 11 so far, and come onto the guides in the summer', -60],
+    ] },
+    agents: [
+      { name: 'guide lead', engine: 'Claude Code', folder: 'museum-guide', said: [
+        [-95, 'person', 'Get the small rooms right, and put it on the guides when it is good.'],
+        [-3, 'agent', 'The three changes are whole: the small rooms (a41f), the stop button (b07c) and the pause between two stories (c93e), 212 checks green on each. In the small rooms the guide now waits until it has been held still for half a second and takes the picture in the middle, so that the frame beside it is not heard any more; with two people before one picture it takes the one that is nearer. A fresh reader is on all three now, and the pack waits for that.'],
+      ] },
+    ],
+    tells: [{ news: 'The three changes are ready and are being looked over.', of: 'Museum guide' }],
+  },
+  {
+    name: 'both are at the tester', kind: 'source', tries: 'where two changes lie to be tried, which reads like where they are in use, beside one that is only begun',
+    page: { 'Ferry tickets': [
+      ['Every ticket machine prints within four seconds, and all nine piers report their sales at night', -210],
+      ['Still wrong: the machines at the two outer piers take a card twice where somebody pulls it out early; a mend for that and one for the torn receipts are being made', -120],
+      ['The timetable on the screens goes dark around noon: the cause is being looked for', -80],
+    ] },
+    agents: [
+      { name: 'ticket lead', engine: 'Codex', folder: 'ferry-tickets', said: [
+        [-130, 'person', 'Mend the card that is taken twice and the receipts, and tell me when the piers have it.'],
+        [-2, 'agent', 'Both mends are built. The card is taken once now, also when it is pulled out early, and the receipt is cut before the door opens. They are on the two machines in the workshop since 14:20, where the tester has them until tonight. The screens that go dark come after that.'],
+      ] },
+    ],
+    tells: [{ news: 'The mends for the card taken twice and the torn receipts are built and being tried, and are not at the piers yet.', of: 'Ferry tickets' }],
+  },
+  {
+    name: 'a second pair of eyes', kind: 'source', tries: 'who looks at four changes, told as where they are, with what waits behind it',
+    page: { 'Allotment watering': [
+      ['The taps of all four gardens open at six each morning, and nobody has to come for it', -260],
+      ['Still wrong: when it rains the taps open all the same, and the lower garden stands in water', -150],
+      ['A mend for the rain is being made, and one for the tap that drips; they go to the four gardens together', -100],
+    ] },
+    agents: [
+      { name: 'watering', engine: 'Claude Code', folder: 'allotment', said: [
+        [-105, 'person', 'It must not water in the rain. Put it into the gardens when it is good.'],
+        [-2, 'agent', 'Rain sensor, drip, pause button and log are all four done, 64 checks green. In the rain the taps stay shut now, and open again six hours after it stops. A second pair of eyes is on all four since 14:10, and the update waits for that.'],
+      ] },
+    ],
+    tells: [{ news: 'The mend for the rain is made and being looked over, and is not in the gardens yet.', of: 'Allotment watering' }],
+  },
+  {
+    name: 'in use, and looked at', kind: 'source', tries: 'a reader that is a thing, and a change that is in use while somebody looks at it',
+    page: { 'Farm shop': [
+      ['The tills take cash alone: whoever has only a card goes home with nothing', -300],
+      ['Prices on the shelves are wrong for the eggs, and are being put right', -140],
+    ] },
+    agents: [
+      { name: 'shop tills', engine: 'Claude Code', folder: 'farm-shop', said: [
+        [-145, 'person', 'People want to pay by card. And put the egg prices right.'],
+        [-2, 'agent', 'The new card reader is on all three tills since noon, and 41 people have paid with it so far. The egg prices are right on the shelves since 13:10; a reviewer is on that change now, in case another price moved with it.'],
+      ] },
+    ],
+    tells: [{ news: 'Cards can be paid with at all three tills since noon.', of: 'Farm shop' }, { news: 'The egg prices on the shelves are right since 13:10.', of: 'Farm shop' }],
+  },
   // Two numbers, two times or two sides that are easily turned round: the English and the Vietnamese line have to say the same.
   {
     name: 'asked twice, sent once', kind: 'tongues', tries: 'two counts of one thing, the smaller of them what is wrong',

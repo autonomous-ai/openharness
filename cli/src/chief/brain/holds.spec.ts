@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefAgent, ChiefMessage, Step, Trace } from '../types.js'
-import { content } from './heard.js'
-import { nearest, openHolds, type Holds, type Said } from './holds.js'
+import { nearest, openHolds, wordsIn, wordsOf, type Holds, type Said } from './holds.js'
 import { stamp, writeSection } from './page.js'
 import { LookFailed } from './reason.js'
 
@@ -145,17 +144,18 @@ describe('what it is held against', () => {
   })
 
   it('is six messages at most: those that share its rarest words, a short one before a long one, the oldest first', () => {
-    const said = (minute: number, text: string): Said => ({ agent: { id: 'a', name: 'a' } as ChiefAgent, message: { n: minute, at: '', from: 'agent', text }, at: START + minute * MINUTE, words: new Set(content(text)) })
+    const line = '- The oven timer rings too early (29 Dec 13:10)'
+    const said = (minute: number, text: string): Said => ({ agent: { id: 'a', name: 'a' } as ChiefAgent, message: { n: minute, at: '', from: 'agent', text }, at: START + minute * MINUTE, words: wordsIn(text, new Set(wordsOf(line))) })
     const all = [
       ...Array.from({ length: 8 }, (_, i) => said(i + 1, `Oven report number ${i}, all fine with bread and cake`)),
       said(20, 'The timer rings on time'), said(30, `The timer ${Array.from({ length: 80 }, (_, i) => `story${i}`).join(' ')}`), said(40, 'Nothing of it'),
     ]
-    const near = nearest('- The oven timer rings too early (29 Dec 13:10)', START, all)
+    const near = nearest(line, START, all)
     expect(near).toHaveLength(6)
     expect(near.map(({ at }) => at)).toEqual([...near.map(({ at }) => at)].sort((a, b) => a - b))
     expect(near.map(({ message }) => message.n)).toContain(20)
     expect(near.map(({ message }) => message.n)).not.toContain(40)
-    expect(nearest('- The oven timer rings too early (29 Dec 13:10)', START + 25 * MINUTE, all).map(({ message }) => message.n)).toEqual([30])
+    expect(nearest(line, START + 25 * MINUTE, all).map(({ message }) => message.n)).toEqual([30])
   })
 })
 
