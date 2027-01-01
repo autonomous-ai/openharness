@@ -616,7 +616,7 @@ mod tests {
     }
 
     #[test]
-    fn the_webview_may_close_itself_and_call_three_commands() {
+    fn the_webview_may_close_itself_and_call_four_commands() {
         let capability: Value = serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
         assert_eq!(
             capability["permissions"],
@@ -626,11 +626,12 @@ mod tests {
                 "core:window:allow-close",
                 "allow-view",
                 "allow-act",
-                "allow-chief-models"
+                "allow-chief-models",
+                "allow-chief-held"
             ])
         );
         // Each command is one the binary registers (build.rs), and no other.
-        assert!(include_str!("../build.rs").contains(r#".commands(&["view", "act", "chief_models"])"#));
+        assert!(include_str!("../build.rs").contains(r#".commands(&["view", "act", "chief_models", "chief_held"])"#));
         // The updater is registered in Rust only: the capability above grants the webview none of it.
         let plugins: Vec<&str> =
             include_str!("../Cargo.toml").lines().filter(|line| line.contains("tauri-plugin")).collect();
