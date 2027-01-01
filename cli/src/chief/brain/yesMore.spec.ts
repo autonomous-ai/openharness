@@ -5,6 +5,7 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
+import { plain } from './heard.js'
 import { openNotes } from './notes.js'
 import type { Calls } from './session.js'
 import { openTalk, type Talk } from './talk.js'
@@ -587,6 +588,25 @@ describe('a yes, and in the same breath an order for another', () => {
   it.each(['Yes, I already told Garden to fix the footer.', "Yes, I'll tell Garden to fix the footer.", 'Yes, Garden is fixing the footer.', 'Ừ, tôi bảo Garden rồi.'])('what was so, or is theirs to do, is no order: "%s"', async (words) => {
     isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9; isWeighty = false; const heard: string[] = []
     model = acts(async (turn) => { heard.push(turn.heard) }); await say(words); expect(heard.filter((one) => /^(?:I already|I'll|Garden|Tôi)/.test(one))).toEqual([])
+  })
+  const LIMITS_OF_IT = ['Not the ones from Garden.', "Garden's stay.", 'Skip what Garden made.', 'Only the ones from Garden.', 'Keep what Garden wrote.', 'Garden still needs two of them.', "Leave Garden's list.", 'Giữ cái của Garden lại.', 'Chừa bản của Garden ra.']
+  it.each(LIMITS_OF_IT.flatMap((one) => [[`Yes. ${one}`, one], [`Yes, ${one.charAt(0).toLowerCase()}${one.slice(1)}`, one]]))('another agent named in what limits the yes to a delete: it is asked again with that, and never goes without: "%s"', async (words, limit) => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9; model = acts(async () => {})
+    const said = plain(limit)
+    expect(plain(await say(words))).toContain(said); expect(went()).toEqual([])
+    await say('Yes.'); expect(went().map(plain)).toEqual([expect.stringContaining(said)])
+  })
+  it('it is said as one sentence', async () => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9; model = acts(async () => {})
+    expect(await say('Yes. Not the ones from Garden.')).toBe('Should I ask Shop to delete the old drafts, not the ones from Garden?')
+  })
+  it.each(['Yes. Not the ones from Garden.', "Yes. Garden's stay.", 'Yes. Keep what Garden wrote.'])('and so to what an agent itself asked: "%s"', async (words) => {
+    isWeighty = true; await reads(asks(shop, 'There are forty old drafts. Delete them?', ['Yes, delete them', 'No, keep them'])); takes = 0; sure = 0.9; model = acts(async () => {})
+    expect(plain(await say(words))).toContain(plain(words.slice(5))); expect(went()).toEqual([])
+  })
+  it.each(['Yes, Garden told me.', 'Yes, as Garden said.', 'Yes, Garden already asked me that.', 'Yes, I asked Garden about it this morning.', 'Ừ, Garden nói với tôi rồi.'])('what another one told them limits nothing: "%s"', async (words) => {
+    isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9; model = acts(async () => {})
+    await say(words); expect(went()).toEqual(['Shop: Delete the old drafts.'])
   })
   it('"Ừ, để tối hẵng làm." limits it', async () => {
     isWeighty = true; await say('Tell Shop to delete the old drafts.'); takes = 0; sure = 0.9; isWeighty = false
