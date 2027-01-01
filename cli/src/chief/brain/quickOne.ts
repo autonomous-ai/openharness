@@ -13,10 +13,13 @@ const WORDS: Record<Tongue, number> = { en: 15, vi: 25 }
 /** Money of their own, their health, and what is between them and others: nobody near is to hear of it. In doubt it is private, as they are only asked for a minute then. */
 const PRIVATE = new RegExp(`(?:^| )(?:${[
   'salar(?:y|ies)|wages?|payroll|bonus(?:es)?|raises? for|debts?|loans?|mortgages?|rent|tax(?:es)?|bank|accounts?|balances?|savings|invest(?:ment|ments|ors?)|insurance|credit cards?|income|invoices?|budgets?',
-  'health|medical|medicines?|medication|doctors?|dentists?|clinics?|hospitals?|therap(?:y|ist|ists)|diagnos(?:is|es)|sick|sickness|ill|illness|pills?|surgery|pregnan(?:t|cy)|symptoms?|blood|cancer',
-  'fire (?:him|her|them)|firing|lay ?offs?|laid off|divorce|lawyers?|lawsuits?|police|court|affair|personal|private|confidential|secrets?',
+  'money|cash|dollars?|euros?|pounds|wir(?:e|ing)|overdraft|credit|pensions?|paid|cheaper|sell(?:ing)?|book(?:ing)?|donat(?:e|ion|ions)|tiền|đô|bán|đặt (?:vé|phòng|chỗ)|lương hưu',
+  // What goes out to others, or takes the place of something.
+  'go(?:es|ing)? live|live (?:now|today|tonight)|roll(?:s|ed|ing)? out|rollout|submit|reply|replies|answer (?:him|her|them)|customers?|clients?|replac(?:e|es|ing)|swap(?:s|ping)?|thay|trả lời|khách|nộp|lên sóng',
+  'health|medical|medicines?|medication|doctors?|dentists?|clinics?|hospitals?|therap(?:y|ist|ists)|diagnos(?:is|es)|sick|sickness|ill|illness|pills?|surgery|pregnan(?:t|cy)|symptoms?|blood|cancer|hiv|surgeons?|nurses?|depress(?:ion|ed)|anxiety|anxious|weight|diet|diabetes|allerg(?:y|ies)|tests? results?',
+  'hir(?:e|es|ing)|quit|resign|fired?|ex|wife|husband|girlfriend|boyfriend|dump|break up|fire (?:him|her|them)|firing|lay ?offs?|laid off|divorce|lawyers?|lawsuits?|police|court|affair|personal|private|confidential|secrets?',
   'lương|thưởng|nợ|vay|thế chấp|tiền thuê|thuế|ngân hàng|tài khoản|số dư|tiết kiệm|đầu tư|bảo hiểm|thẻ tín dụng|thu nhập|hoá đơn|hóa đơn|ngân sách',
-  'sức khỏe|sức khoẻ|y tế|thuốc|bác sĩ|nha sĩ|phòng khám|bệnh|bệnh viện|ốm|phẫu thuật|mang thai|có thai|sa thải|đuổi việc|ly hôn|luật sư|kiện|công an|riêng tư|bí mật',
+  'sức khỏe|sức khoẻ|trầm cảm|lo âu|cân nặng|giảm cân|y tá|xét nghiệm|tuyển|nghỉ việc|vợ|chồng|chia tay|y tế|thuốc|bác sĩ|nha sĩ|phòng khám|bệnh|bệnh viện|ốm|phẫu thuật|mang thai|có thai|sa thải|đuổi việc|ly hôn|luật sư|kiện|công an|riêng tư|bí mật',
 ].join('|')})(?= |$)`, 'u')
 /** What a plain no says of itself. */
 const NOTHING_DONE = new Set(content('leave keep wait skip take do'))

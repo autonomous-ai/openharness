@@ -74,6 +74,24 @@ describe('a question that is put at once', () => {
     expect(devices.sends).toEqual([])
     expect(decisions.open()).toHaveLength(1)
   })
+  // What was not heard is answered by nothing: a yes had gone to the agent (the review, 2027-01-01).
+  it.each([0, 300, 1_200].flatMap((ms) => ['Yes.', 'Okay.', 'No.'].map((words) => [ms, words] as const)))('cut after %s ms, "%s" answers nothing that they had not heard', async (ms, words) => {
+    await opens({ topic: 'Round logo', question: 'Take the round logo?', spoken: 'Shall we take the round logo?', options: ['Yes, take it', 'No, leave it'], yes: 0, no: 1 })
+    expect(last()).toBe('Quick one from Shop: shall we take the round logo?')
+    const { id } = devices.clips.at(-1)!
+    if (ms) talk.line({ speaks: { id, voice: 1, began: 1 } })
+    await pass(ms)
+    talk.line({ said: { id, ok: false, ...(ms && { ms }) } })
+    const from = devices.clips.length
+    await say(words); await pass(5_000)
+    expect(devices.sends).toEqual([])
+    if (words !== 'No.') expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).toMatch(/shall we take the round logo\?/i)
+  })
+  it('a bare yes to go on or to stop sends nothing', async () => {
+    await opens({ topic: 'Music', question: 'Keep the music on, or stop?', spoken: 'Keep the music on, or stop?', options: ['Keep the music on', 'Stop'] })
+    expect(await say('Yes.')).toMatch(/\?$/)
+    expect(devices.sends).toEqual([])
+  })
   it('"What?" has it once more, and "Not now." leaves it', async () => {
     await opens()
     expect(await say('What?')).toMatch(/keep the old prices, or raise them\?/i)
@@ -105,6 +123,22 @@ describe('a question that is put at once', () => {
 })
 
 describe('and "Got a minute?" stays', () => {
+  // Their yes to "First up, ..." was to the news by then, and opened nothing (the review, 2027-01-01).
+  it('what an order brought waits while they are told that two need them', async () => {
+    await pass(MINUTE); talk.line({ touch: 'talk' }); await pass(50)
+    await say('Tell Docs to check the poster.')
+    const told = devices.clips.at(-1)!.id
+    talk.line({ speaks: { id: told, voice: 1, began: 1 } }); talk.line({ said: { id: told, ok: true } }); await pass(50); talk.line({ over: 'end' }); await pass(MINUTE)
+    reader.write(agents[1]!, 'person', devices.sends[0]!.text, { state: 'working' })
+    await pass(10 * MINUTE)
+    asks(); asks({ topic: 'Camp list', question: 'The torch, or the sleeping bag?', spoken: 'The torch, or the sleeping bag?', options: ['The torch', 'The sleeping bag'] }, 3); await pass(25_000)
+    expect(last()).toBe("Two things need your attention. First up, Shop's question about phone prices.")
+    const { id } = devices.clips.at(-1)!
+    talk.line({ speaks: { id, voice: 1, began: 1 } }); talk.line({ said: { id, ok: true } })
+    reader.write(agents[1]!, 'agent', 'The poster is checked and ready.', { state: 'idle' }); await pass(15_000)
+    expect(last()).toMatch(/First up/)
+    expect(await say('Yes.')).toBe(PRICES.spoken)
+  })
   it('where two wait', async () => {
     await pass(10 * MINUTE); asks(); asks({ topic: 'Box colour', question: 'A red box, or a blue one?', spoken: 'A red box, or a blue one?', options: ['A red box', 'A blue one'] }, 1); await pass(25_000)
     expect(last()).toBe("Two things need your attention. First up, Shop's question about phone prices.")
@@ -142,6 +176,11 @@ describe('what of a question is heard at once', () => {
     ['more than fifteen words', { spoken: 'Keep the old prices for all of the phones that we have on the first page, or raise them?' }], ['no question', { spoken: 'Keep the old prices, or raise them.' }],
     ['something deleted', { question: 'Delete the old page, or keep it?', spoken: 'Delete the old page, or keep it?', options: ['Delete the old page', 'Keep it'] }],
     ['something published', { question: 'Publish the page, or wait?', spoken: 'Publish the page, or wait?', options: ['Publish the page', 'Wait'] }], ['what costs', { kind: 'spend' }], ['a sum', { question: 'Keep $40, or raise it?', spoken: 'Keep $40, or raise it?', options: ['Keep $40', 'Raise it'] }],
+    ...[['what goes live', 'Go live', 'wait'], ['a roll-out', 'Roll out tonight', 'wait'], ['a form sent in', 'Submit the form', 'wait'], ['an answer to somebody outside', 'Reply to the customer', 'wait'], ['money', 'Wire the money', 'wait'],
+      ['a sum in words', 'Forty dollars', 'fifty dollars'], ['a pension', 'Move the pension', 'keep it'], ['what is sold', 'Sell the car', 'keep it'], ['what is booked', 'Book the flight', 'wait'], ['what is in the way of another', 'Replace the old file', 'keep both'],
+      ['health', 'Weight loss plan', 'sleep plan'], ['a surgeon', 'Ask the surgeon', 'ask the nurse'], ['how they feel', 'Depression page', 'anxiety page'], ['who is hired', 'Hire Anna', 'hire Ben'], ['their job', 'Quit the job', 'stay'], ['who they live with', 'Settle with the ex wife', 'wait'],
+    ].map(([name, one, other]) => [name, { question: `${one}, or ${other}?`, spoken: `${one}, or ${other}?`, options: [one, other] }] as [string, Partial<Decision>]),
+    ['a test of their blood in its topic', { topic: 'HIV test' }],
     ['a password', { question: 'Keep the wifi password, or a new one?', spoken: 'Keep the wifi password, or a new one?', options: ['Keep the wifi password', 'A new one'] }],
     ['a salary', { question: 'Keep the salary as it is, or raise it?', spoken: 'Keep the salary as it is, or raise it?', options: ['Keep the salary', 'Raise it'] }], ['a debt in its topic', { topic: 'Bank loan' }],
     ['a doctor', { question: 'The doctor on Monday, or on Tuesday?', spoken: 'The doctor on Monday, or on Tuesday?', options: ['Monday', 'Tuesday'] }], ['another language', { question: 'Giữ giá cũ, hay tăng giá?', spoken: 'Giữ giá cũ, hay tăng giá?', options: ['Giữ giá cũ', 'Tăng giá'] }],

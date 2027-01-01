@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BLOCKED } from '../blocked.js'
-import { answerSaid, bareOption, askedOf, crowdSaid, tellSaid, aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, saysWaits, waitsSaid, waitsYet, passesOn, few, FEW, wentSaid, saidBackTo, hasAnswerSaid } from './speech.js'
+import { answerSaid, bareOption, askedOf, crowdSaid, tellSaid, aloud, type Behind, behindSaid, canceledSaid, countSaid, isAnswerAlone, leaveSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, takesYes, viewSaid, whySaid, withoutAnswer, saysWaits, waitsSaid, waitsYet, passesOn, few, FEW, wentSaid, saidBackTo, hasAnswerSaid, unlabelled } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
   for (const question of ['For the US only?', 'Drop the label?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhãn đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
@@ -16,10 +16,11 @@ describe('the label of an option is not said', () => {
     expect(wentSaid(went, ['Shop'], 'en')).toBe(`Told Shop: ${said}.`)
     expect(bareOption(went).toLowerCase()).toBe(said.replace('yes, ', ''))
   })
-  it.each(['Gate A: open at noon', 'A family ticket', 'A4: both sides', 'B', 'A:', '2.5 metres', '10:30 works', 'Plan B'])('"%s" keeps what belongs to it', (went) => {
+  it.each(['Gate A: open at noon', 'A family ticket', 'A4: both sides', 'B', 'A:', '2.5 metres', 'C: drive', 'C: is full, use D', '10:30 works', 'Plan B'])('"%s" keeps what belongs to it', (went) => {
     expect(wentSaid(went, ['Shop'], 'en')!.toLowerCase()).toBe(`told shop: ${went.toLowerCase().replace(/[.:]$/, '')}.`)
     expect(bareOption(went)).toBe(went)
   })
+  it.each(['E. coli first', '1. check the poster 2. check the shop'])('"%s" begins with no label', (went) => { expect(unlabelled(went)).toBe(went) })
   it('a first name cut to its letter is no label', () => { expect(bareOption('A. Keller gets the ticket')).toBe('A. Keller gets the ticket') })
   it('in Vietnamese as well', () => { expect(wentSaid('Phương án B: dùng màu navy.', ['Shop'], 'vi')).toBe('Đã nhắn Shop: dùng màu navy.') })
 })

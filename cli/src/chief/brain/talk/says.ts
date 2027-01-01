@@ -200,7 +200,13 @@ export function openSays(talk: Talking): Says {
       return
     }
     if (asking.has(step)) { if (takeOff(step)) broke.isOff = true }
-    else if (talk.before?.step === step) { talk.lapse(); talk.before = undefined }
+    else if (talk.before?.step === step) {
+      const { asks, cameFor = [], text: said, at: then } = talk.before, isPut = asks !== undefined && asks === talk.table?.id
+      talk.lapse()
+      // A question that Chief began a talk with, and that they did not hear, is not before them: a yes had gone to its agent (2027-01-01). They were only asked for a minute.
+      if (isPut) talk.table = undefined
+      talk.before = isPut ? { opens: [asks, ...cameFor], text: said, at: then, step } : undefined
+    }
   }
   /** What was begun in this turn, and waits for its rest: what waits had come in a clip of its own behind "Sent!", and the Pro took none (2026-12-30). */
   const openClip = (): Clip | undefined => { const { clip, signal } = talk.current ?? {}; return clip && !signal!.aborted && !clip.isOver && !clip.isWhole ? clip : undefined }
