@@ -70,7 +70,7 @@ describe('what was read back waits for their yes, whatever they ask in between',
     expect([await say('Send it through, then.'), sent()]).toEqual([expect.stringMatching(/keep them.*give them away/i), []])
   })
   it('while a question of sending has its answer', async () => {
-    await ask('The letter is ready. Send it to the choir?', { options: ['Send it', 'Not yet'] }); await say('Send it.')
+    await ask('The poster is ready. Send it to print?', { options: ['Send it', 'Not yet'] }); await say('Send it.')
     expect(sent()).toEqual([expect.stringMatching(/^Send it/)])
   })
 })
