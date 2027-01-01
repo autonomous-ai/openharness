@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
+import { isOpen } from './check.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
@@ -9,7 +10,7 @@ import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 /** The reader finds an answer in their own words. */
-const OWN = -1
+const OWN = -1, ELSE = -2
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, mill: ChiefAgent, oven: ChiefAgent, model: (() => Promise<unknown>) | undefined, takes: ((d: { question: string }) => number | undefined) | undefined, voices: number, clock: number, reply: string, silent: boolean
 beforeEach(async () => {
   clock = Date.now(); voices = 0; model = undefined; takes = undefined; reply = 'I see.'; silent = false
@@ -20,7 +21,7 @@ beforeEach(async () => {
   delivery = openDelivery({ reader, decisions, devices })
   talk = openTalk({
     book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {}, now, whom: async () => (silent ? -4 : 4), session: { ask: async () => { const does = model; model = undefined; await does?.(); return { text: does || silent ? '<say></say>' : `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} },
-    reads: async ({ d }) => { const is = takes?.(d); return is === undefined ? undefined : { options: d.options.map((_, at) => (at === is ? 0.95 : 0)), ways: { own: is === OWN ? 0.95 : 0, later: 0, over: 0, else: 0 } } },
+    reads: async ({ d }) => { const is = takes?.(d); return is === undefined ? undefined : { options: d.options.map((_, at) => (at === is ? 0.95 : 0)), ways: { own: is === OWN ? 0.95 : 0, later: 0, over: 0, else: is === ELSE ? 0.95 : 0 } } },
   })
   talk.line({ touch: 'talk' })
 })
@@ -236,5 +237,43 @@ describe('and what is theirs goes as ever', () => {
   it.each(['Ginger.', 'Oven, ginger.', 'Yes, Oven, ginger.', 'Ginger, for Oven.', 'Mill can wait. Ginger.'])('"%s" goes to Oven', async (heard) => {
     add(SHELF, mill); await read(add(CAKE, oven)); takes = () => 0; const says = await say(heard)
     expect([says, went()]).toEqual([expect.anything(), ['Oven: Ginger']])
+  })
+})
+
+/** Mill's question is open, Oven has just got an order of theirs, and the next words change that order. The reader, which has only Mill's question, takes them for an answer to it: Mill got them,
+ *  its question was closed, and Oven kept the old order (2027-01-01). */
+describe('what changes the order that has just gone', () => {
+  const order = async (heard = 'Tell Oven to bake two trays of rolls.', message = 'Bake two trays of rolls.'): Promise<Decision> => {
+    const d = add(SHELF, mill); await read(d)
+    model = () => delivery.tell(talk.turn(), { agents: [oven.id], message, words: talk.turn()!.heard }); await say(heard)
+    expect(went()).toEqual([expect.stringMatching(/^Oven: /)])
+    return d
+  }
+  const FORMS = ['Actually, make it all the loaves on the list.', 'Only the big ones.', 'Make it three.', 'No, for all of them.', 'And add a few raisins.', 'Not that one, the blue.', 'Only for the morning.', 'À mà làm ba khay đi.', 'Không, cho tất cả luôn.', 'Thêm ít nho khô nữa.', 'Không phải cái đó, cái xanh.']
+  it.each(FORMS.flatMap((heard) => [[heard, OWN], [heard, 0], [heard, 1], [heard, undefined]] as const))('"%s", read as an answer (%s): nothing goes to Mill, and its question stays open', async (heard, is) => {
+    const d = await order(); takes = () => is
+    model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: heard, words: talk.turn()!.heard }); await say(heard)
+    expect([went().filter((one) => one.startsWith('Mill')), isOpen(decisions.get(d.id)!)]).toEqual([[], true])
+  })
+  it.each(['Actually, make it all the loaves on the list.', 'And add a few raisins.', 'Thêm ít nho khô nữa.'])('"%s": they are asked whether that is for Oven, and the yes brings it there', async (heard) => {
+    await order(); takes = () => OWN
+    expect(await say(heard)).toMatch(/Oven.*\?$/); expect(went()).toHaveLength(1)
+    takes = undefined; await say('Yes.')
+    expect(went().slice(1)).toEqual([expect.stringMatching(/^Oven: /)])
+  })
+  it.each(['No, for all of them.', 'Không, cho tất cả luôn.'])('"%s", which the model itself gives to Mill: they are asked whether it is for Oven, and not once more what Mill asks', async (heard) => {
+    const d = await order(); takes = () => ELSE; model = () => delivery.decide(talk.turn(), { decision: d.id, words: talk.turn()!.heard })
+    expect(await say(heard)).toMatch(/Oven.*\?$/); expect(went()).toHaveLength(1)
+    takes = undefined; await say('Yes.')
+    expect(went().slice(1)).toEqual([expect.stringMatching(/^Oven: /)])
+  })
+  it('nor does a change that comes one turn later go to Mill', async () => {
+    const d = await order(); await say('What is the weather like?'); takes = () => OWN
+    model = () => delivery.tell(talk.turn(), { agents: [oven.id], message: 'Make it three.', words: talk.turn()!.heard }); await say('Actually, make it three.')
+    expect([went().filter((one) => one.startsWith('Mill')), isOpen(decisions.get(d.id)!)]).toEqual([[], true])
+  })
+  it.each([['A toy boat.', 1], ['The boat.', 1], ['Put the boat there.', 1], ['Mill, something green.', OWN], ['Neither the jug nor the boat.', OWN], ['The second one.', 1], ['Something soft for the shelf.', OWN]])('"%s", which is of what Mill asks, goes to Mill as it did', async (heard, is) => {
+    await order(); takes = () => is; await say(heard)
+    expect(went().slice(1)).toEqual([expect.stringMatching(/^Mill: /)])
   })
 })

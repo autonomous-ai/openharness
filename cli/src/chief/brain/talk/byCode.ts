@@ -162,6 +162,7 @@ const NOT_YET = /(?:^| )(?:yet|now|just now|chưa|vội|bây giờ)(?= |$)/u
 const OR_ONE = /,? (?:or|hay|hoặc) (?:just|only|chỉ) (?:one|một)[^?]*\?/iu
 const TELLS_NONE = /^(?:(?:no|oh|wait|actually|please|không|khoan|thôi) )*(?:don t|do not|never|đừng)(?: (?:tell|send|ask|say|bảo|nhắn|gửi|nói))?(?: (?:it|that|this|to|cho|với|nữa|nhé|nha|please|anyone|anybody|ai))*$/u
 export interface ByCode {
+  ofOrder: Talking['ofOrder']
   /** What of Chief's last words they point at (thatOne.ts). */
   pointsOf(turn: Answering): number[] | 'last' | 'which' | 'went' | undefined
   /** Of two recordings: whether what they said in the [first] of them counts by itself, whatever the other asks. */
@@ -860,6 +861,15 @@ export function openByCode(talk: Talking): ByCode {
     const option = typeof plainly === 'object' ? plainly.option : read && !read.asks && typeof read.is === 'number' ? read.is : undefined
     return option !== undefined && its(option) ? { d, option } : undefined
   }
+  /** "Tell Almanac to write the morning texts too." "Actually, make it all the towns on the coast.", with a question of Radar's open: Radar got that as its answer, and Almanac kept the old
+   *  order (2027-01-01). Since something else went, only what is of the question is an answer to it: a word of it that the order has not, its agent's name, or one of its options by its place. */
+  const ofOrder: Talking['ofOrder'] = ({ heard }, d) => {
+    // Put to them again since, it is what Chief asked last.
+    const asks_ = plain(questionsIn(d.spoken) || d.spoken), last = talk.past.findLast((line) => Date.parse(line.t) >= (talk.talking?.at ?? 0) && (line.sent?.some(({ ok }) => ok) || plain(line.said ?? '').includes(asks_))), sent = last?.sent?.filter(({ ok, decision }) => ok && decision !== d.id) ?? []
+    if (!sent.length || isYesOrNo(heard) || mentioned(talk.reader.agents(), heard).some(({ agent, score }) => score >= NAMED && agent.id === d.agent)) return undefined
+    const option = understood(d, heard), went = new Set(sent.flatMap((one) => content(one.went ?? ''))), its = new Set(content([d.topic ?? '', d.question, d.spoken, ...d.options].join(' ')).filter((word) => !went.has(word)))
+    return (typeof option === 'object' && option.sure) || content(heard).some((word) => its.has(word)) ? undefined : [...new Set(sent.map(({ agent }) => agent))]
+  }
   const answered = async (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>, isOver: (over: 'elsewhere' | 'changed') => Promise<true>): Promise<boolean | undefined> => {
     // "No?" may ask: the reader took it for the no, and it went. It is asked back below, as "Circles?" is.
     if (turn.read?.of === turn.heard || (endsAsking(turn.heard) && isYesOrNo(unasked(turn.heard)) && !asksByNo(turn.heard))) return undefined
@@ -914,6 +924,11 @@ export function openByCode(talk: Talking): ByCode {
       // "Forget it." there had told site that its question is not needed any more: of what just went it may be, and code knows that by itself (walk 2212).
       if (read && read.is !== 'else' && (drops(plain(turn.heard)) || (onlyNo(turn.heard) && !isYesOrNo(turn.heard)))) { turn.code.push('they turn down what Chief said last: nothing older is let go of by that'); return undefined }
       if (read && read.is !== 'else' && isYesOrNo(turn.heard)) return did('a yes or a no behind something else that went: what was asked before is put again', () => talk.askWhether(turn, asked!, true))
+    }
+    // Whoever reads it has that question alone, and not the order: the model knows of both.
+    if (!it.own && asked && word === undefined && read && (typeof read.is === 'number' || read.is === 'own') && !turn.signal.aborted && ofOrder(turn, asked)) {
+      turn.code.push('an order has gone since that was asked, and nothing in this is of the question: it may change the order, and is no answer')
+      return undefined
     }
     // "Are Site and Docs still working?" "Both are." "Tell it to stop.", read as an answer, had gone to Shop, whose question was open still, and closed that (2027-01-01).
     const over = !it.own && asked && turn.passed === asked.agent && !/^(?:it|nó|this one|that one) /u.test(plain(turn.heard)) ? notItsAsker(talk.reader.agents(), { heard: turn.heard, passed: turn.passed, ...talkOfWhom(turn) }) : undefined
@@ -2676,5 +2691,5 @@ export function openByCode(talk: Talking): ByCode {
     return text === undefined ? undefined : { text }
   }
 
-  return { likely, isTheirAnswer, apart, answersBehind, known, isAt, pointsOf, saidOfOne, thenElse, pageSays, freshOf, whoWaits, whatDecided, wantsMode, whoseWish, byCode }
+  return { likely, isTheirAnswer, apart, answersBehind, known, isAt, pointsOf, saidOfOne, thenElse, pageSays, freshOf, whoWaits, whatDecided, wantsMode, whoseWish, ofOrder, byCode }
 }
