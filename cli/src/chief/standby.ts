@@ -28,6 +28,9 @@ export const AWAY = {
   /** The model's server is not reached at all. No word of saying it again: that would come to nothing as well. */
   offline: { en: "[concerned] I'm offline just now.", vi: '[concerned] Chief đang mất mạng.' },
   offlineUnsent: { en: "[concerned] I'm offline just now. Nothing was sent.", vi: '[concerned] Chief đang mất mạng. Chưa gửi gì cả.' },
+  /** Again, where that was the last they heard. */
+  still: { en: "[sorry] I still can't think.", vi: '[sorry] Vẫn chưa trả lời được.' },
+  stillUnsent: { en: '[sorry] That is not sent either.', vi: '[sorry] Câu này cũng chưa gửi được.' },
   unsentAway: { en: "[sorry] That is not sent. [concerned] I can't think right now.", vi: '[sorry] Chưa gửi được. Giờ chưa nghĩ được gì.' },
 } as const satisfies Record<string, Said>
 
@@ -91,7 +94,8 @@ export function inPlaceOf(text: string): string | undefined {
  *  it. By itself it tells of no other Chief, until one was heard there (brain/room.ts). */
 export const ANYBODYS: readonly string[] = [
   "I'm passing that on.", "They'll have it in a second.", "I'll get that to them.", 'Let me look that up.', "I'll find that out.", 'One moment, please.', 'Just a second.', 'That was the last one.', 'That one has its answer.',
-  "I couldn't make that out. Once more?", "I can't think right now. Ask me again in a minute.", "I can't think right now. I'll tell you once I'm back.", "Take your time, I'm here.", "I'm here when you're ready.", "I'm here if you need me.", 'Talk to you later.', "That's all for now.",
+  "I couldn't make that out. Once more?", "I can't think right now. Ask me again in a minute.", "I can't think right now. I'll tell you once I'm back.", "I still can't think.", "Take your time, I'm here.", "I'm here when you're ready.", "I'm here if you need me.", 'Talk to you later.', "That's all for now.",
   'Để chuyển lời ngay.', 'Đang chuyển lời đây.', 'Để báo ngay cho.', 'Chờ chút nhé.', 'Đợi một chút nhé.', 'Đang tìm giúp đây.', 'Đang kiểm tra giúp đây.', 'Rất sẵn lòng.', 'Ghi nhận rồi.', 'Việc đó có câu trả lời rồi.',
+  'That is not sent either.', 'Câu này cũng chưa gửi được.', 'Vẫn chưa trả lời được.',
   'Chưa nghe ra câu đó. Nói lại giúp nhé?', 'Giờ chưa trả lời được. Một phút nữa hỏi lại nhé.', 'Giờ chưa trả lời được. Có lại là báo ngay nhé.', 'Mất kết nối rồi. Có lại là báo ngay nhé.', 'Cứ từ từ nghĩ nhé, không vội.', 'Cứ thong thả nhé.', 'Hẹn gặp lại nhé.',
 ]

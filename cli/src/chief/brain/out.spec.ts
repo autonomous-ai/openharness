@@ -155,7 +155,8 @@ it('says nothing in the morning of ten minutes at night, whoever was there then'
 it('an order, which only the model can read, is told as not sent', async () => {
   isOut = true
   went(true)
-  for (const words of ['tell Docs to stop', 'ask the one with the pages whether the second one could be a little shorter']) expect(await say(words)).toMatch(/^That is not sent\. I can't think right now\.$|^I can't think right now\./)
+  expect(await say('tell Docs to stop')).toBe("That is not sent. I can't think right now.")
+  expect(await say('ask the one with the pages whether the second one could be a little shorter')).toMatch(/^That is not sent either\.$|^I still can't think\.$/)
   expect(devices.sends).toEqual([])
   expect(asked).toEqual([])
 })

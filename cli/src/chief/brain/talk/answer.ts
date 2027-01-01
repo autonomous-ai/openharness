@@ -9,6 +9,7 @@ import { yesToDrop } from '../gone.js'
 import { isUntold, questionsIn, sentences } from '../speech.js'
 import { mentioned, NAMED } from '../names.js'
 import { isOfThem, isOfTheYes, isToOther, theirPart, whomTold, yesAnd } from '../other.js'
+import { matterOf, noAhead, othersThan } from '../orderToOne.js'
 import { isSame, mostly, type Heard, type Way } from '../reads.js'
 import type { Answering, Talking } from './talking.js'
 
@@ -26,7 +27,7 @@ export interface Answers {
   /** What was said since that question was first put to them, in this talk. */
   since(turn: Answering, q: Heard['d'] & { id: string }): Since[]
   /** The first part of their words, where behind it they ask something or tell another agent: that is heard by itself afterwards. */
-  parted(turn: Answering, it: Standing): { first: string; then: string } | undefined
+  parted(turn: Answering, it: Standing): { first: string; then: string; order?: { agent: string; words: string } } | undefined
   /** Their words need a reader: they are no plain answer to that. */
   isToRead(turn: Answering, it: Standing): boolean
   /** Undefined: nobody has to read it, or nobody could. */
@@ -35,6 +36,10 @@ export interface Answers {
 
 /** The option of what they were asked just before that they said word for word, with nothing beside it: code knows it, and no model reads it. "Tulips?" asks. */
 export const optionSaid = ({ asked, before, heard, unsure }: Answering, { own }: Standing): number | undefined => (!own && asked && /\?\s*$/u.test(before) && plain(before).endsWith(plain(questionsIn(asked.spoken) || asked.spoken)) && !isIdea(asked) && !isYesOrNo(heard) && !isQuestion(heard) && !isShaky(heard, unsure) && !/(?:[?…]|\.{2,})\s*$/u.test(heard) ? optionOf(asked.options, heard) : undefined)
+
+/** "Leave them.", to "should I ask Otter to leave them?", is no no. */
+const KEEPS = /(?:^| )(?:leave|keep|để|giữ)(?= |$)/u
+const keepsIt = ({ heard, before }: Answering): boolean => KEEPS.test(plain(sentences(heard)[0] ?? '').split(' ').slice(0, 2).join(' ')) && KEEPS.test(plain(before))
 
 export function openAnswers(talk: Talking): Answers {
   /** What they were asked back already, in the talk that is on: the same is not asked twice. */
@@ -68,6 +73,8 @@ export function openAnswers(talk: Talking): Answers {
       const ofIt = both.besides.filter((one) => both.ahead.includes(one) || isOfTheYes(one, { before, isOver: both.isOver, isOthers }))
       return { first: [both.first, ...ofIt].map((one) => one.replace(/[\s.!,;…]*$/u, '.')).join(' '), then: [...both.orders, ...both.besides.filter((one) => !both.ahead.includes(one) && !isOfThem(one, before) && !(both.isOver && ofIt.includes(one)) && !both.orders.some((order) => order.includes(one)))].join(' ') }
     }
+    const no = both || isBack || turn.rest !== undefined ? undefined : own ? keepsIt(turn) ? undefined : noAhead(turn.heard, agents.filter(({ id }) => !its.includes(id)), turn.before) : noAhead(turn.heard, othersThan(agents, turn.asked!), matterOf(turn.asked!))
+    if (no) return no
     const [first, ...more] = two ? [two.first, two.then] : sentences(turn.heard)
     // "Yes. Tell Garden to stop, scratch that.": the first of it is no yes by itself.
     if (!first || turn.rest !== undefined || (isBack && isYes(first))) return undefined

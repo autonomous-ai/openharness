@@ -6,6 +6,7 @@ import type { ChiefState, Decision, Over, Reader } from '../types.js'
 import { FEELINGS } from './feeling.js'
 import { blockedSaid, inApp } from '../blocked.js'
 import { AWAY, SHORT } from '../standby.js'
+import { usedUpTexts } from '../usedUp.js'
 import { isNo, isYes, isGladYes, afterYes, NO_LIMIT, buildersWords, content, isYesOrNo, plain, tongueOf, onlyWhen, wrongTongue, type Tongue, isQuestion, shares } from './heard.js'
 import { MASK, redact } from '../listen/redact.js'
 import { DOES_VI } from './words.js'
@@ -272,12 +273,23 @@ export function besideSaid(line: string, text: string, went: string, tongue: Ton
 }
 /** What was asked for in [words] did not go, and nobody knows what else to do with it. It says whose words it means: "That is not sent yet", behind an order
  *  that had just gone, was heard of that one, and who says it again sends it twice. */
-export function notSentSaid(words: string, tongue: Tongue, isCutOff = false): string {
+export function notSentSaid(words: string, tongue: Tongue, why?: 'offline' | 'limited'): string {
   const all = sayable(words, 1_000).replace(/["“”.!…]+/gu, ' ').replace(/\s+/g, ' ').trim(), some = all.split(' ').slice(0, 12).join(' ')
-  if (!all) return SAID[isCutOff ? 'offlineUnsent' : 'unsent'][tongue]
+  if (!all) return SAID[why === 'offline' ? 'offlineUnsent' : why ? 'unsentAway' : 'unsent'][tongue]
   const said = `${tongue === 'vi' ? 'Chưa gửi lời nhắn' : "I didn't send"} "${some}${some === all ? '' : '…'}".`
-  return isCutOff ? `${SAID.offline[tongue]} ${said}` : `[sorry] ${said} ${questionsIn(SAID.unsent[tongue])}`
+  return why === 'offline' ? `${SAID.offline[tongue]} ${said}` : why ? `[sorry] ${said} ${sentences(SAID.unsentAway[tongue])[1]}` : `[sorry] ${said} ${questionsIn(SAID.unsent[tongue])}`
 }
+/** That Chief cannot think ([first]), of an order that it is not sent: in a few words where that was the last they heard of it, a moment ago. Another hour is told whole, and so is the
+ *  first order that is not sent: "either" would be heard of one before it that had gone. */
+export function noThinkingSaid(first: string, tongue: Tongue, { past, now }: { past: ReadonlyArray<{ t: string; said: string }>; now(): number }, isUnsent = false): string {
+  const again = [SAID.still, SAID.stillUnsent].flatMap((one) => Object.values(one)), told = past.findLast(({ said }) => !endsIn(said, again))
+  const days = [...usedUpTexts('en', now()), ...usedUpTexts('vi', now())], all = [...days, ...(days.includes(first) ? [] : [SAID.away, SAID.down, SAID.unsentAway].flatMap((one) => Object.values(one)))]
+  const isAgain = told !== undefined && now() - Date.parse(told.t) < STILL_MS && endsIn(told.said, all) && (!isUnsent || past.slice(past.indexOf(told)).some(({ said }) => saysUnsent(said)))
+  return isAgain ? SAID[isUnsent ? 'stillUnsent' : 'still'][tongue] : first
+}
+const endsIn = (said: string, these: readonly string[]): boolean => these.some((one) => untagged(said).endsWith(untagged(one)))
+const STILL_MS = 5 * 60_000
+const untagged = (said: string): string => said.replace(/\[\w+\] /g, '')
 /** What became of a sending. `gone`: its agent has it. `busy`: its own program holds it for it. `waits`: that agent asks something first. `going`: typed,
  *  and nothing confirmed. `not gone`: it was let go of. */
 export type Sending = 'gone' | 'busy' | 'waits' | 'going' | 'unknown' | 'not gone' | 'taken back' | 'failed'
@@ -362,9 +374,10 @@ export function hasThatSaid(who: string[], went: string, tongue: Tongue): string
 export const wentElsewhereSaid = (to: string[], who: string, tongue: Tongue): string => tongue === 'vi' ? `Lời đó gửi cho ${list(to, 'và')}, chưa gửi cho ${who}.` : `That went to ${list(to, 'and')}, not to ${who}.`
 /** They ask whether [who] has what went nowhere. Behind it comes [asks], whether it goes now. With no "Not yet." in front: another Chief in the room takes that for its own person's (withoutAnswer). */
 export const notYetThat = (who: string | undefined, asks: string, tongue: Tongue): string => `${tongue === 'vi' ? (who ? `${who} chưa nhận được lời đó.` : 'Lời đó chưa gửi.') : who ? `${who} doesn't have that yet.` : "That hasn't gone yet."} ${asks.replace(/^\[\p{L}+\] /u, '')}`
-export const neverWentSaid = (who: string | undefined, tongue: Tongue): string => tongue === 'vi' ? `Lời đó chưa gửi được${who ? ` cho ${who}` : ''}. Nói lại là gửi ngay.` : `That did not go${who ? ` to ${who}` : ''}. Say it again, and I will send it.`
+/** [isAble]: what they say again can go by now. */
+export const neverWentSaid = (who: string | undefined, isAble: boolean, tongue: Tongue): string => tongue === 'vi' ? `Lời đó chưa gửi được${who ? ` cho ${who}` : ''}.${isAble ? ' Nói lại là gửi ngay.' : ''}` : `That did not go${who ? ` to ${who}` : ''}.${isAble ? ' Say it again, and I will send it.' : ''}`
 /** Whether [said] told them that what they wanted sent did not go. */
-export const saysUnsent = (said: string): boolean => /(?:I didn't send|Chưa gửi lời nhắn) "/u.test(said) || Object.values(SAID.unsent).some((one) => said.includes(sentences(one)[0]!.replace(/^\[\w+\] /u, '')))
+export const saysUnsent = (said: string): boolean => /(?:I didn't send|Chưa gửi lời nhắn) "/u.test(said) || [SAID.unsent, SAID.unsentAway, SAID.stillUnsent].flatMap((one) => Object.values(one)).some((one) => untagged(said).includes(untagged(sentences(one)[0]!)))
 /** An order waits until what these agents ask on their screens is over. [isBrought]: that question comes right after this. [before]: what is said
  *  ahead of it in the same breath, which tells already that there is a message. */
 export function waitsSaid(who: string[], tongue: Tongue, isBrought = false, before = ''): string {

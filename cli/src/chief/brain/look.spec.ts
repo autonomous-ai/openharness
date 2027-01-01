@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AT_ONCE, lookAt, LOOKS, readAnswer, type LookAccess } from './look.js'
-import { takesKey, whenAsked } from './reason.js'
+import { takesKey, whenAsked, whenLimited } from './reason.js'
 
 const yes = {
   asks: 'when it goes live', if_silent: 'it waits', need: 'choice' as const, forbidden_by: '', bring: true, why: 'a release', question: 'Live tonight?', options: ['Tonight', 'After the sale'], pick: 1, pick_why: 'the sale matters more', kind: 'ship' as const,
@@ -26,7 +26,7 @@ async function model(say: (asked: Asked, n: number) => string | number | undefin
       asked.push(one)
       void Promise.resolve(say(one, asked.length)).then((said) => {
         if (said === undefined) return
-        if (typeof said === 'number') return response.writeHead(said, headers).end('{"error":"secret words"}')
+        if (typeof said === 'number') return response.writeHead(said, headers).end(headers['x-words'] ?? '{"error":"secret words"}')
         response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ content: [{ type: 'thinking', thinking: '{"bring": false}' }, { type: 'text', text: said }] }))
       })
     })
@@ -81,6 +81,30 @@ describe('a look', () => {
     const over = await model(() => 429, { 'x-should-retry': 'false' })
     expect((await lookAt('x', over.access)).failed).toEqual(['used up', 'used up', 'used up'])
     expect(over.asked).toHaveLength(LOOKS)
+  })
+
+  it('leaves one that names more than half a minute, and knows by the words of a day or of the credit that it is out', async () => {
+    const told: unknown[] = [], limits: string[] = [], untold = whenAsked((took, until) => { told.push([took, until !== undefined]) }), unheard = whenLimited((said) => { limits.push(said) })
+    const long = await model(() => 429, { 'retry-after': '40' })
+    expect([(await lookAt('x', long.access)).failed, long.asked.length, told]).toEqual([['used up', 'used up', 'used up'], LOOKS, []])
+    await new Promise((done) => server!.close(done))
+    for (const [words, kind, until] of [['tokens per day exceeded', 'used up', true], ['insufficient_quota', 'refused', false]] as const) {
+      told.length = 0
+      const gone = await model(() => 429, { 'x-words': words })
+      expect([(await lookAt('x', gone.access)).failed, gone.asked.length, told]).toEqual([[kind, kind, kind], LOOKS, Array(LOOKS).fill([false, until])])
+      await new Promise((done) => server!.close(done))
+    }
+    untold(); unheard()
+    expect([...new Set(limits)]).toEqual(['no kind named, 40 s to wait', 'the limit of a day, no wait named', 'the credit, no wait named'])
+  })
+
+  it('a model of their own is read by its status alone, as ever: no word of a credit makes its key a wrong one', async () => {
+    for (const [status, kind] of [[429, 'used up'], [402, 'model']] as const) {
+      const heard: string[] = [], theirs = await model(() => status, { 'x-words': 'insufficient_quota', 'x-should-retry': 'false' })
+      expect((await lookAt('x', { ...theirs.access, isTheirs: true, heard: (how) => { heard.push(how) } })).failed).toEqual([kind, kind, kind])
+      expect([...new Set(heard)]).toEqual(['down'])
+      await new Promise((done) => server!.close(done))
+    }
   })
 
   // Each was put again every ten seconds until its time was up, as the server said only when it is over (2026-12-31).

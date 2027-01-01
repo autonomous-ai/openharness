@@ -81,7 +81,12 @@ cable/hosts/scannedApp.spec.ts
 cable/hosts/vscodeTerminals.spec.ts
 cable/hosts/zellij.spec.ts
 cable/paneDelivery.spec.ts
+chief/brain/net.en.spec.ts
+chief/brain/net.vi.spec.ts
+chief/brain/session.spec.ts
+chief/keysLeave.spec.ts
 chief/listen/own/files.spec.ts
+chief/listen/own/firstRead.spec.ts
 chief/listen/own/harness.spec.ts
 chief/listen/own/own.spec.ts
 chief/listen/own/ownStores.spec.ts
@@ -91,6 +96,7 @@ chief/listen/own/whose.spec.ts
 chief/listen/roster.spec.ts
 chief/model.spec.ts
 chief/shared/book.spec.ts
+chief/shared/outsideFile.spec.ts
 cliCommand.spec.ts
 cliSecretDelete.spec.ts
 cloud/bridge.socket.spec.ts

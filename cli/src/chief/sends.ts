@@ -30,7 +30,7 @@ export interface KeptSend {
 export const SEND_MARK = 'send:'
 
 /** What Chief adds to their words by itself (brain/deliver.ts). */
-const FRAME = /Just before that I said to Chief: "[^"]*" It said: "[^"]*"|(?:That is my answer to|What I said aloud to Chief:|Đây là câu trả lời cho) "[^]*?"(?=\s|$)/gu
+const FRAME = /Just before that I said to Chief: "[^"]*" It said: "[^"]*"|The same as I told [^"\n]+: "[^"]*"|(?:That is my answer to|What I said aloud to Chief:|Đây là câu trả lời cho) "[^]*?"(?=\s|$)/gu
 
 /** Each send of [rows], the oldest first. [landed]: the end of one that was held, by its id. [marks]: what the person said of each, by its id. */
 export function keptSends(rows: readonly TalkRow[], landed: ReadonlyMap<string, boolean>, marks: ReadonlyMap<string, boolean>): KeptSend[] {

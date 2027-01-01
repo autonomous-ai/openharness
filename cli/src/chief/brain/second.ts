@@ -3,7 +3,7 @@
  */
 import type { Decision } from '../types.js'
 import { figures } from './when.js'
-import { within, afterYes, NO_LIMIT, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, saysWhen, stopsShort, type Tongue, isLedByAnswer } from './heard.js'
+import { within, afterYes, NO_LIMIT, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, saysWhen, stopsShort, type Tongue, isLedByAnswer, shares } from './heard.js'
 import { saysInstead } from './instead.js'
 import { lastingOf } from './lasting.js'
 import { ALL_OF_IT, otherThing } from './otherThing.js'
@@ -12,9 +12,9 @@ import { A_NUMBER } from './withChange.js'
 import { bareOption, INSIDE, MOST_LETTERS, MOST_WHOLE, ORDERS, sayable, sentences, SAID, sendingSaid, startsDoing, partOf } from './speech.js'
 
 /** What waits for that yes. [key]: just this, to just these. */
-export interface Second { key: string; agents: string[]; /** In their words, or Chief's own order. */ words: string; decision?: string; option?: number; /** Whom they gave an idea to. */ to?: string; /** The question of another that this one does it for: it is over once this has gone. */ instead?: string; /** Those of [agents] that say themselves that they cannot see what the yes is to. [isAll]: nothing else has to be said of it. */ blind?: { who: string[]; isAll: boolean }; }
+export interface Second { key: string; agents: string[]; /** In their words, or Chief's own order. */ words: string; /** What code put into it, as the model had left it out (lostLimit.ts). */ left?: string; decision?: string; option?: number; /** Whom they gave an idea to. */ to?: string; /** The question of another that this one does it for: it is over once this has gone. */ instead?: string; /** Those of [agents] that say themselves that they cannot see what the yes is to. [isAll]: nothing else has to be said of it. */ blind?: { who: string[]; isAll: boolean }; }
 /** What was read back to them, with whom it goes to. [at]: when they had heard the question it answers. */
-export interface ReadBack { key: string; agents: string[]; at?: number; /** What comes of it, said behind the question (comes.ts): what they answer is the question. */ comes?: string; /** Of more whom it was read back for some have it, and these wait still. Chief asked nothing with that. */ isRest?: true }
+export interface ReadBack { key: string; agents: string[]; at?: number; /** What comes of it, said behind the question (comes.ts): what they answer is the question. */ comes?: string; /** Of more whom it was read back for some have it, and these wait still. Chief asked nothing with that. */ isRest?: true; /** What code put into the order: with a word of theirs it goes out again. What the model wrote never does. */ left?: string }
 export interface Whole { d?: Pick<Decision, 'question' | 'spoken' | 'options' | 'yes'>; option?: number; heard: string }
 
 const LEADS = /^(?:(?:so|and|then|now|please|vậy|thế),? )*(?:(?:shall|should|may|can|do|must) (?:i|we)|(?:do you )?want me to|(?:do|would) you (?:want|like) (?:me |us )?to|is it (?:ok|okay|all right|alright|fine) (?:if (?:i|we)|to)|(?:(?:em|mình|tôi|anh|chị|bạn) )?(?:có )?(?:nên|cần|muốn)(?: (?:em|mình|tôi))?|(?:(?:em|mình|tôi) )?có(?= (?:trả|đóng|chuyển|thanh toán|mua|đặt|xóa|xoá|gửi|đăng|xuất bản|tắt) )|(?:em|mình|tôi)(?: (?:có|nên|sẽ|muốn))*)(?= )\s*/iu
@@ -117,6 +117,12 @@ export function isNoToIt(heard: string, before: string, other = ''): boolean {
   if (said === rest || NOT_IT.test(plain(before).replace(/^.*(?:[.?] )/u, ''))) return false
   const words = said.split(' ').filter((word) => word !== '' && !THAT.test(word)), elses = new Set(plain(other).split(' '))
   return words.every((word) => known.has(word)) && !words.some((word) => elses.has(word))
+}
+/** "Not the ski trip.", "Don't delete Christmas.", to [of], "Delete the 9 old photo folders?": a no with words of its own in it is none to the whole, and names what stays. "Not the right time." and "Never mind." name nothing. */
+export function notThose(heard: string, of: string): boolean {
+  const all = plain(heard).replace(/^(?:(?:but|and|nhưng|mà) )+/u, ''), said = all.replace(NOES, '').replace(NOT_IT, ''), no = all.slice(0, all.length - said.length), known = new Set(plain(of).split(' '))
+  if (!/\?/.test(heard) && (/(?:^| )(?:don t|do not|dont|never|not|đừng)(?= |$)/u.test(no) || (/(?:^| )không /u.test(no) && REMOVES.test(said)))) return !/^(?:(?:the|a|my) )?(?:right |best |good )?(?:time|moment|day|point|problem|case|mind|worry|rush|lo|vội)(?= |$)/u.test(said) && (/^(?:all|every|tất cả|hết)(?= |$)/u.test(said) && !REMOVES.test(all) || said.split(' ').some((word) => word !== '' && !THAT.test(word) && !known.has(word)))
+  return false
 }
 /** What they say to an idea beside giving it on: "on Monday" of "do it on Monday", "but only the big ones" of "give it to Docs, but only the big ones". */
 export function limitToIdea(heard: string, names: string[]): string | undefined {
@@ -252,6 +258,8 @@ export function insteadOf(d: Pick<Decision, 'question' | 'spoken' | 'options' | 
   const pays = paymentOf(d, option), said = inside(bareOption(d.options[option]!)), its = sentences(d.spoken), does = !isYesOrNo(said) ? said : actOf(d) ?? inside((its.at(-1) ?? '').replace(ENDS_VI, '')), order = (words: string): string => `${words.replace(/^\p{Ll}/u, (one) => one.toUpperCase())}.`
   const isAll = pays?.all !== undefined && isAllOf(pays.does, pays.all), goes = isAll ? pays!.all! : does
   const all = its.filter((one) => !/\?\s*$/u.test(one)).join(' ').trim(), told = pays?.told ?? (!isAll && (IT.test(does) || onlyDoes(does)) && all.length <= MOST_BEFORE ? all : '')
+  // "Delete the 9 old folders?", "Delete them": what is meant stands in the question alone. Without it nobody else could be told, and the one they named never was (2027-01-01).
+  if (!told && !isAll && (IT.test(does) || onlyDoes(does))) return order(actOf(d) ?? does)
   if (!told) return order(goes)
   // To the other one "I" is the person.
   return `${/(?<!\p{L})(?:I|my|mine|we|our|em|mình|tôi|tụi em)(?!\p{L})/iu.test(told) ? `${who} ${tongue === 'vi' ? 'nói' : 'says'}: ` : ''}${told} ${order(goes)}`
@@ -441,6 +449,9 @@ export const sendsIt = (heard: string): boolean => SENDS_IT.test(heard.trim())
 export function yesInItsWords(heard: string, goes: string, whom: readonly string[]): boolean {
   const rest = afterYes(heard), names = new Set(whom.flatMap((name) => plain(name).split(' ')))
   if (rest === heard || isNo(heard) || isQuestion(heard) || !isYes(heard.split(/[\s,.!]/u)[0]!)) return false
+  // "Yes, keep the map.", to "…, but keep the map?": the limit that stands there, once more.
+  const bare = (words: string): string => plain(words).replace(/^(?:(?:but|and|nhưng|và|mà) )+/u, '').replace(/(?: (?:please|though|nhé|nha|ạ))+$/u, '')
+  if (goes.split(/[,;]\s+|\s(?=(?:but|nhưng)\s)/u).slice(1).some((one) => bare(one) !== '' && bare(one) === bare(rest))) return true
   // "Not the ones from May": all of that, to the end of it, is what does not go.
   const pieces = (text: string): Array<{ isNot: boolean; words: string[] }> => text.split(/[,;.!?…]+(?=\s|$)/u).flatMap((part) => {
     const all = plain(part).split(' ').filter(Boolean), at = all.findIndex((word) => LEAVES_OUT.test(word)), kept = (words: string[]): string[] => words.filter((word) => !LEAVES_OUT.test(word) && !SMALL_WORDS.test(word) && !names.has(word))
@@ -492,13 +503,26 @@ const WANTS_KEPT = /(?:^| )(?:(?:wants?|needs?|like|ought|have|has|prefers?) to|
 const NEEDS = /(?:^| )(?:needs?|wants?|uses?|cần|dùng|xài) (?!(?:(?:it|them|that|this|these|those|nó|chúng)(?: |$)|(?:to|more|the|some|thêm) ?(?:space|room|chỗ)|space|room|chỗ|to ))\S/u, NO_NEED = /(?:^| )(?:don t|do not|doesn t|does not|not|nobody|no one|never|không|chẳng|chả|hết)(?= )/u
 export const REMOVES = /(?:^| )(?:delete|remove|erase|clear|drop|throw|wipe|trash|clean|xóa|xoá|gỡ|bỏ|dọn)(?= |$)/u
 /** Behind a yes to what was read back in [question], what is to be left out of it. */
-export const saysWhatStays = (words: string, question: string): boolean => (limitOf(words) ?? words).split(/[,.;!?…]+/u).some((one) => { const said = plain(one); return STAYS.test(said) || (WANTS_KEPT.test(said) && !NO_NEED.test(said)) || (REMOVES.test(plain(question)) && NEEDS.test(said) && !NO_NEED.test(said)) })
+export const saysWhatStays = (words: string, question: string): boolean => (limitOf(words) ?? words).split(/[,.;!?…]+/u).some((one) => { const said = plain(one); return STAYS.test(said) || (WANTS_KEPT.test(said) && !NO_NEED.test(said)) || (REMOVES.test(plain(question)) && ((NEEDS.test(said) && !NO_NEED.test(said) && needsIts(said, question)) || isToHave(said, question) || (HAS_USE.test(said) && !NO_NEED.test(said) && !/ (?:gone|away|deleted|out)$/u.test(said)))) })
+/** "The girl still needs the beach folder", "Nora wants a copy first", "Ben needs Christmas": of what is there, as far as anybody can tell, and it is read back. Only what is plainly of their own day is not: "The dog needs a walk", "We need milk". */
+const needsIts = (said: string, question: string): boolean => {
+  const at = NEEDS.exec(said)!, all = said.slice(at.index).trim().split(' ').slice(1).join(' ')
+  return OF_THINGS.test(all) || shares(all, question) || !OWN_DAY.test(all)
+}
+/** What one eats, drinks or does, and what they carry. A closed list: by any other word it may be what is there, and a silly word too many is heard in the read-back, where a part that is missing is not. */
+const OWN_DAY = new RegExp(String.raw`^(?:(?:(?:an?|some|more|another|one more) )?(?:(?:hot|cold|warm|little|quick|short|glass of|cup of|bit of|bottle of) )*(?:walk|nap|rest|sleep|break|bath|shower|ride|lift|hug|haircut|doctor|dentist|vet|hand|help|time|minute|moment|second|air|milk|coffee|tea|water|juice|beer|wine|bread|food|sugar|ice cream|snack|breakfast|lunch|dinner|supper|pizza|money|gas|petrol|(?:new )?(?:shoes|clothes)|operation|surgery)|(?:my|his|her|their) (?:glasses|keys|pills|medicine|phone|coat|jacket|shoes|breakfast|lunch|dinner))(?: (?:now|too|today|tonight|soon|again|(?:and|for|before|after) .+|at (?:noon|home|work|night|\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)))?$|^(?:phải )?(?:đi (?:dạo|chợ|ngủ|tắm|vệ sinh|làm|học|về|khám|nha sĩ|bác sĩ)|uống|ăn|ngủ|nghỉ|tắm|mổ|đổ xăng|tiền|xăng|(?:giày|quần áo)(?: mới)?$|(?:(?:một|ít|chút) )*(?:sữa|cà phê|trà|cơm|thuốc|ly|cốc|chai|phút|lát))(?= |$)`, 'u')
+/** "I need to print a few first", "Anna wants to see them first", "we need them for the calendar", "mẹ muốn in ảnh cưới": something is still to be done with it. */
+const HAS_USE = /(?:^| )(?:(?:needs?|wants?) to (?:print|copy|save|scan|show|see|look at|look through|go through|check|sort|use|pick|choose|send|share|finish)|(?:cần|muốn) (?:in|chép|lưu|gửi|xem|chọn|lọc|dùng|chia sẻ)) \S|(?:^| )(?:needs?|wants?|uses?) (?:it|them|these|those|this|that) (?:for|first|before|until|till|when|in|on|at|tomorrow|tonight|today|again|later)(?= |$)/u
+/** "Docs should have a copy first", "she must not lose the boat folder". */
+const isToHave = (said: string, question: string): boolean => { const all = /(?:^| )(?:must|should|ought to|phải|nên) (?:not |never |không |đừng )?(?:have|see|get|lose|có|xem|mất) (\S.*)$/u.exec(said)?.[1]; return all !== undefined && (OF_THINGS.test(all) || shares(all, question)) }
+/** What is taken away is most often one of these, by whatever word it was asked. */
+const OF_THINGS = /(?:^| )(?:cop(?:y|ies)|backups?|originals?|pictures?|photos?|pics?|images?|shots?|albums?|folders?|files?|drafts?|notes?|versions?|pages?|videos?|first|them|january|february|march|april|may|june|july|august|september|october|november|december|ảnh|hình|album|bản|tháng|thư mục|video|trong đó)(?= |$)/u
 /** Words that keep something, and name nothing that is kept. */
 const KEEPING = 'yes no oh well actually just then please now rather still i we my it them that those these all want wants like need needs have has should must keep leave spare stay stays remain ừ không thôi cứ đi nhé nha anh em mình nó chúng hết lại muốn cần phải nên vẫn giữ chừa để'
 /** And what stays is a part of it, or something that [of], all that they were asked, has no word for: "I want to keep the soups.", to "Delete the old dishes, or keep them?", is none of the two. */
 export const keepsPart = (words: string, of: string): boolean => words.split(/[,.;!?…]+/u).some((one) => saysWhatStays(one, of) && !within(one, `${of} ${KEEPING}`))
 /** A sentence for the room, or a reason: "leave the door open", "Nora needs a minute". */
-const OF_ROOM = /^(?:please )?(?:leave|keep) .* (?:open|shut|closed|on|off|down|running)(?: please)?$|^(?:để|giữ) .* (?:mở|bật|tắt|đóng)(?: nhé| nha)?$|(?:^| )(?:needs?|wants?|cần) (?:(?:a|one|another|some|more|a few) )*(?:minutes?|moments?|seconds?|hours?|breaks?|time|help|hand|nap|phút|lúc|chút)(?= |$)/u
+const OF_ROOM = /^(?:please )?(?:leave|keep) .* (?:open|shut|closed|on|off|down|running)(?: please)?$|^(?:để|giữ) .* (?:mở|bật|tắt|đóng)(?: nhé| nha)?$|(?:^| )(?:needs?|wants?|cần) (?:(?:a|one|another|some|more|a few) )*(?:minutes?|moments?|seconds?|hours?|breaks?|time|help|hand|nap|phút|lúc|chút)(?= |$)(?!.* (?:them|these|those|nó|chúng)(?= |$))/u
 /** All of it stays, by "it" and "them" and whatever stands behind: "leave them where they are", "giữ lại để sau". */
 const KEEPS_IT = /(?:^| )(?:keep|leave|spare) (?:it|them|(?:this|that|these|those|all|everything)(?= (?:alone|as|where|there|here|in|on|for|until|till|a|to|of|please|now|then|too)(?: |$)|$))(?= |$)|(?:^| )(?:giữ|để|chừa)(?: lại| nguyên)* (?:nó|chúng|hết|tất cả|toàn bộ)(?= |$)|^(?:(?:cứ|thôi|không|ừ|anh|em|mình|hãy|muốn|cần|phải|nên|vẫn|nó|chúng|tất cả|hết) )*(?:giữ lại|để lại|giữ nguyên|để nguyên)(?: (?:để|đến|tới|trong|ở|cho|đã|đó|đấy|đi|nhé|nha|thôi|như)(?: |$)|$)|^(?:they|these|those|it|that|all|everything) (?:\S+ ){0,3}(?:stays?|remains?)(?= |$)/u
 /** Behind a yes only these do: "yes, keep it simple" and "yes, leave it to Shop" are yeses. */

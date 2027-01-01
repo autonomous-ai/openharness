@@ -19,9 +19,9 @@ import { errorKind } from '../../lib/log.js'
 import { redact } from '../listen/redact.js'
 import type { Log, ModelAccess } from '../types.js'
 import { openAway } from './away.js'
-import { holdLooks, sawLine, type LookAccess } from './reason.js'
+import { holdLooks, sawLimit, sawLine, type LookAccess } from './reason.js'
 import type { Heard } from '../shared/ownModel.js'
-import { usedUntil } from '../usedUp.js'
+import { kindSaid, type Limit, limitOf } from '../usedUp.js'
 import { strays, wholeSoFar } from './speech.js'
 
 /** [pass]: its own key, which only the Claude Code started for it is given, in its environment (session.ts). */
@@ -176,10 +176,11 @@ function watched(server: 'first' | 'second', signal: AbortSignal, log: Log): { o
 
 /** [isPlain]: whether what is asked now is to be answered with no tool. [writes]: its answer is being written, though none of it is given on yet.
  *  [instead]: who answers where the model at [baseUrl] does not. [heard]: told how each call to it went (the person's own model, part 9). [usedUp]: told that nobody
- *  answers for the rest of the day. [calls]: has a line of each call (`watched`). */
-export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedUp, log, now = Date.now, calls, lateMs = LATE_MS, besideMs = TALK_BESIDE_MS, hungMs = HUNG_MS }: { baseUrl: string; instead?: { baseUrl: string; model: string }; isPlain: () => boolean; heard?: (how: Heard) => void; usedUp?: (until: number) => void; writes?: () => void; log: Log; calls?: Log; now?: () => number; lateMs?: number; besideMs?: number; hungMs?: number }): Promise<Door> {
+ *  answers for the rest of the day, or with no hour that the credit is gone. [patientMs]: a refusal that names a longer wait ends the turn, which Claude Code would hold up for it: they
+ *  hear at once how it is (the talk). [calls]: has a line of each call (`watched`). */
+export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedUp, patientMs, log, now = Date.now, calls, lateMs = LATE_MS, besideMs = TALK_BESIDE_MS, hungMs = HUNG_MS }: { baseUrl: string; instead?: { baseUrl: string; model: string }; isPlain: () => boolean; heard?: (how: Heard) => void; usedUp?: (until?: number) => void; patientMs?: number; writes?: () => void; log: Log; calls?: Log; now?: () => number; lateMs?: number; besideMs?: number; hungMs?: number }): Promise<Door> {
   const pass = randomBytes(32).toString('base64url'), right = digest(pass)
-  const away = openAway({ now })
+  const away = openAway({ now }), limits = new WeakMap<Response, Limit & { by: string }>()
   const masked = new Map<string, string>()
   const mask = (text: string): string => {
     const known = masked.get(text) ?? redact(text)
@@ -211,8 +212,12 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
     const ask = async (server: 'first' | 'second', base: string, sent: Buffer, signal: AbortSignal): Promise<Response> => {
       const call = calls && /^\/v1\/messages(?:\?|$)/.test(request.url ?? '') ? watched(server, signal, calls) : undefined
       try {
-        const its = await fetch(`${base}${request.url}`, { method: request.method, headers: passed(Object.entries(request.headers)), signal, redirect: 'error', ...(sent.length && { body: sent }) })
-        return call?.of(its) ?? its
+        const answer = await fetch(`${base}${request.url}`, { method: request.method, headers: passed(Object.entries(request.headers)), signal, redirect: 'error', ...(sent.length && { body: sent }) })
+        // What the server of a model of theirs means by its words nobody here knows.
+        const { response: its, limit }: Awaited<ReturnType<typeof limitOf>> = heard ? { response: answer } : await limitOf(answer, now())
+        const given = call?.of(its) ?? its
+        if (limit) limits.set(given, { ...limit, by: server === 'second' ? 'ours' : instead ? 'the model of the talk' : 'the model' })
+        return given
       } catch (error) { call?.failed(); throw error }
     }
     const other = instead && body.length ? (signal: AbortSignal) => ask('second', instead.baseUrl, Buffer.from(JSON.stringify({ ...JSON.parse(body.toString('utf8')), model: instead.model })), signal) : undefined
@@ -299,7 +304,8 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
               theirTime.refresh()
             }, words)
           }
-          why = String(its.status)
+          const limit = limits.get(its)
+          why = limit ? `${its.status}: ${kindSaid(limit)}` : String(its.status)
           void its.body?.cancel()
         } catch (error) {
           if (isStopped || (isOver && hasWords)) throw error
@@ -338,11 +344,13 @@ export async function openDoor({ baseUrl, instead, isPlain, writes, heard, usedU
     // [heard] is of a model of their own, which says nothing of ours.
     if (!heard) sawLine()
     // All of its day is given: Claude Code leaves it at once by itself (measured with 2.1.358, 2026-12-31).
-    const until = usedUntil(answer.status, answer.headers.get('retry-after'), now())
-    if (until !== undefined) usedUp?.(until)
+    const limit = limits.get(answer), isOver = limit !== undefined && (limit.until !== undefined || limit.kind === 'credit')
+    if (limit) log(`door: ${limit.by} refuses (${answer.status}: ${kindSaid(limit)})`)
+    if (isOver) usedUp?.(limit.until)
+    if (patientMs !== undefined && (limit || answer.ok)) sawLimit(limit !== undefined)
     // 400: the request itself is wrong, which says nothing of the model.
     if (answer.status !== 400) heard?.(answer.ok ? 'took' : answer.status === 401 || answer.status === 403 ? 'key' : 'down')
-    response.writeHead(answer.status, passed(answer.headers))
+    response.writeHead(answer.status, { ...passed(answer.headers), ...(limit && (isOver || (limit.waitMs ?? 0) > (patientMs ?? Infinity)) && { 'x-should-retry': 'false' }) })
     const its = answer.body && answer.headers.get('content-type')?.startsWith('text/event-stream') ? endsItself(answer.body, () => { isWhole = true }) : answer.body
     if (its) await pipeline(Readable.fromWeb(its as Parameters<typeof Readable.fromWeb>[0]), response)
     else response.end()
@@ -379,16 +387,18 @@ export function accessOf(ours: ModelAccess, mind: 'talk' | 'ideas' | 'think', he
 }
 
 /** The door to the model of Ideas, or of Think: what it is told goes through the same mask as Talk's, and nobody answers in its place. */
-export async function openMindDoor(ours: ModelAccess, mind: 'ideas' | 'think', log: Log, { heard, usedUp }: { heard?: (how: Heard) => void; usedUp?: (until: number) => void } = {}): Promise<{ model: ModelAccess & { pass: string }; close(): Promise<void> }> {
+export async function openMindDoor(ours: ModelAccess, mind: 'ideas' | 'think', log: Log, { heard, usedUp }: { heard?: (how: Heard) => void; usedUp?: (until?: number) => void } = {}): Promise<{ model: ModelAccess & { pass: string }; close(): Promise<void> }> {
   const { isOurs: _, isTheirs, ...its } = ours.minds?.[mind] ?? {}, model = { ...ours, ...its }
   const door = await openDoor({ baseUrl: model.baseUrl, isPlain: () => false, log, ...(isTheirs ? { heard } : { usedUp }) })
   return { model: { ...model, baseUrl: door.url, pass: door.pass }, close: door.close }
 }
 
+/** They wait for so long. */
+const PATIENT_MS = 5_000
 /** The door to the model that speaks with them: the one for the talk where there is one, and then ours in its place where that one is ours
  *  too (`isOurs`). [model]: as Talk's session has it. */
-export async function openTalkDoor(ours: ModelAccess, { heard, usedUp, ...how }: { isPlain: () => boolean; writes?: () => void; heard?: (how: Heard) => void; usedUp?: (until: number) => void; log: Log }): Promise<{ model: ModelAccess & { pass: string }; close(): Promise<void> }> {
+export async function openTalkDoor(ours: ModelAccess, { heard, usedUp, ...how }: { isPlain: () => boolean; writes?: () => void; heard?: (how: Heard) => void; usedUp?: (until?: number) => void; log: Log }): Promise<{ model: ModelAccess & { pass: string }; close(): Promise<void> }> {
   const { isOurs, isTheirs, ...talk } = ours.minds?.talk ?? {}, model = { ...ours, ...talk }
-  const door = await openDoor({ ...how, baseUrl: model.baseUrl, ...(isOurs && { instead: { baseUrl: ours.baseUrl, model: ours.model } }), ...(isTheirs ? { heard } : { usedUp, calls: how.log }) })
+  const door = await openDoor({ ...how, baseUrl: model.baseUrl, ...(isOurs && { instead: { baseUrl: ours.baseUrl, model: ours.model } }), ...(isTheirs ? { heard } : { usedUp, calls: how.log, patientMs: PATIENT_MS }) })
   return { model: { ...model, baseUrl: door.url, pass: door.pass }, close: door.close }
 }

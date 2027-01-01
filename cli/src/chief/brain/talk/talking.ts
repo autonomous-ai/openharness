@@ -242,6 +242,8 @@ export interface Answering extends Turn {
   isAnswered?: true
   /** It is for Chief by where it was said, whoever the judge takes it for (silence.ts `isToChief`). */
   isToChief?: true
+  /** What they said beside an open question is an order to another agent, and what that one is to do (orderToOne.ts). */
+  orderToOne?: { agent: string; words: string }
   /** What they had said right before this and got no answer to, as this came while it was thought about: the first of it first. */
   ahead?: Ahead[]
   /** They went on, and its words are heard again with the next ones: it is no exchange of its own. */
@@ -321,6 +323,8 @@ export interface TalkOptions {
   checkOut?: () => Promise<boolean>
   /** Our server could not be reached a moment ago (reason.ts). A slow one is there. */
   isCutOff?: () => boolean
+  /** All who speak with them refused a moment ago, as too much was asked of them (reason.ts). */
+  isLimited?: () => boolean
   /** What their words say to a decision, by a second reader (reads.ts). Left out, what code or the model reads goes alone. */
   reads?: (asked: Heard, signal: AbortSignal) => Promise<Reading | undefined>
   /** The log of the odds that something heard was for Chief, and not somebody else's in the room (toWhom.ts). Left out, code alone tells. */
@@ -415,6 +419,8 @@ export interface State {
   readonly brief: Brief
   /** The last of what was said, on every computer of theirs. */
   past: Exchange[]
+  /** What was heard and got no word of Chief's: judged to be for the room, or to break off. What it says of a part stands with the question all the same (asksBack.ts stoodFor). */
+  unanswered: Exchange[]
   /** The exchange that a bare yes with no word to it came behind (anew.ts, isYesPastNod). */
   nodded?: string
   tongue: Tongue

@@ -1454,7 +1454,7 @@ const STOPS = /(?:^| )(?:the|a|an|my|your|our|their|his|its|this one is|and|or|b
 const HANGS = /(?:^| )(?:the|a|an|my|our|your|this|that|any|some) \p{L}+(?: \p{L}+)? (?:on|of|for|with|from|in|at|by|into|about)$/u
 const GOES_TOGETHER = /(?:ing|^go|^gone|^carry|^come|^hold|^hang|^keep|^log|^sign|^turn|^switch|^bring|^send|^check|^look|^wait|^count|^drop|^plug|^move|^put|^leave|^stay|^get|^let)$/u
 /** And what ends in a small word and is whole: "how far it is", "as they are", "what they want to", "đừng hỏi". */
-const WHOLE = /\p{L} (?:it|that|this|they|he|she|we|you|there|i) (?:is|are|was|were|am)$|(?:^| )(?:(?:what|whatever|if|when|where|as|how|who) (?:\p{L}+ ){0,2}|(?:don t|do not|didn t|doesn t|not|never) )(?:want|need|have|like|used|able|going) to$|(?:^| )(?:(?:đừng|đi|thôi|ừ|dạ|không|chưa|để \p{L}+) (?:hỏi|cho|về|với|bảo|nhắn)|của con|(?:khi|đi|trước|lúc|ra|sẽ|chưa|mới|anh|em|chị|họ) về|(?:\d+|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|mấy) (?:cái|con|chiếc|tấm|cuốn))$/u
+const WHOLE = /\p{L} (?:it|that|this|they|he|she|we|you|there|i) (?:is|are|was|were|am)$|(?:^| )(?:(?:what|whatever|if|when|where|as|how|who) (?:\p{L}+ ){0,2}|(?:don t|do not|didn t|doesn t|not|never) )(?:want|need|have|like|used|able|going) to$|(?:^| )(?:(?:đừng|đi|thôi|ừ|dạ|không|chưa|để \p{L}+) (?:hỏi|cho|về|với|bảo|nhắn)|(?:của|sinh nhật|ảnh|hình|lớp|phòng|vợ) con|(?:khi|đi|trước|lúc|ra|sẽ|chưa|mới|anh|em|chị|họ) về|(?:\d+|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|mấy) (?:cái|con|chiếc|tấm|cuốn))$/u
 const TOLD = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes'])}(?:tell|ask|bảo|nhắn|nói với|hỏi|kêu|báo) (?:the )?@$`, 'u')
 /** The head of a sentence and nothing more, also with the full stop that a recognizer puts there: "But." was answered with how a project
  *  stood (2026-12-29). "So?" is a question. */
@@ -1510,7 +1510,7 @@ const JUST_SO = /(?<![\p{L}])(?:exactly as (?:it|they|he|she) (?:said|wrote|put)
 export const asksJustSo = (words: string): boolean => JUST_SO.test(words) || /(?:^| )(?:exact words?|verbatim|nguyên câu)(?= |$)/u.test(plain(words))
 export const asksAgain = (words: string): boolean => { const all = parted(words); return ONE_SOUND.test(words) || (all.length > 0 && all.every((one) => shortOf(one) === 'again' || AGAIN.test(plain(one))) && all.some((one) => shortOf(one) === 'again' || !/^(?:sorry|what|huh|excuse me)$/.test(plain(one)))) }
 /** "Huh?" was a sound to code, and got nothing for good. */
-const ONE_SOUND = /^\W*(?:huh|hm+|eh|what|sorry|pardon|hả|hở|hử|gì)\s*\?+\s*$/iu
+const ONE_SOUND = /^\W*(?:(?:sorry|wait|oh)[\s,]+)?(?:huh|hm+|eh|what|sorry|pardon|hả|hở|hử|gì)\s*\?+\s*$/iu
 // No sounds before it: "uh, huh?" would be every "uh-huh".
 const AGAIN = new RegExp(`^${led(['joins', 'calls', 'okays', 'stops'], 'excuse me|oh|well')}(?:what (?:was|did) (?:said|that|it|the question|you (?:just )?(?:say|ask|said)|chief say)(?: (?:again|just now|to me|me|before))*|what(?: s| is) the question(?: again)?|(?:can|could) you (?:say|repeat) (?:it|that)(?: again)?(?: please)?|say (?:it |that )?(?:again|once more)|i (?:didn t|did not|couldn t) (?:hear|catch|get|understand)(?: (?:you|that|it|what you said))?|(?:one|once) more(?: time)?|sorry|what|huh|excuse me|(?:em )?(?:vừa )?nói (?:gì|cái gì)(?: (?:vậy|thế|đó))?|nghe không (?:rõ|kịp)|không nghe (?:rõ|kịp|thấy))$`, 'u')
 
@@ -1520,10 +1520,12 @@ export const asksWhatAsked = (words: string): boolean => asksAgain(words) || WHA
 /** The asking, and nothing that is asked: these, the name of who asks, and the words that every question has. */
 const OF_ASKING = new Set(content('ask asks asked asking question want wants tell decide answer again agent thing exactly hỏi câu muốn biết ai thế vậy cơ nhỉ'))
 const NAMES_ASKING = has('asks?|asked|asking|questions?|wants?|wanted|decide|hỏi|muốn'), WHAT_OR_WHO = has('what|who|whom|which|gì|ai|nào'), ASKS_MORE = has('why|how|when|where|sao|khi nào|bao giờ|lúc nào|thế nào')
+/** "Who asked for that?": who wants it done, and the question says nothing of that. */
+const WHO_WANTS_IT = /(?:^| )who (?:asked for|asks for|wanted|wants) (?:it|that|this|them|these|those)(?= |$)/u
 /** "What did it ask?", "Who wants to know?", of whoever [name] is: of the question itself, and that is its answer. There is nothing of the matter in it that an agent could be asked. */
 export function asksTheQuestion(words: string, name = ''): boolean {
   const said = plain(words), its = new Set(content(name))
-  return NAMES_ASKING.test(said) && WHAT_OR_WHO.test(said) && !ASKS_MORE.test(said) && content(words).every((word) => OF_ASKING.has(word) || its.has(word))
+  return NAMES_ASKING.test(said) && WHAT_OR_WHO.test(said) && !ASKS_MORE.test(said) && !WHO_WANTS_IT.test(said) && content(words).every((word) => OF_ASKING.has(word) || its.has(word))
 }
 
 const ADDS_TO = /^(?:(?:oh|ok|okay|yes|à|ừ) )*(?:and|also|plus|và|cả|thêm)(?= )| (?:too|as well|also|nữa)$/u

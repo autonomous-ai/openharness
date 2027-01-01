@@ -5,6 +5,7 @@
 import type { ChiefAgent } from '../types.js'
 import type { Stands } from './brief.js'
 import { afterYes, beginsNo, isNo, isQuestion, isYes, isYesOrNo, plain, tongueOf } from './heard.js'
+import { leftAlone } from './eachOwn.js'
 import { handles, mentioned, NAMED } from './names.js'
 import { questionsIn } from './speech.js'
 import { isWayOfYes, WAY_WORDS } from './wayOfYes.js'
@@ -71,7 +72,9 @@ const GOES_ON = /^(?:needs?|should|must|cần|rồi|nhưng|but|và|first|trướ
 /** "Yes, only for Garden.", "Ừ, trừ Bếp.", "Yes, give it to Garden.": a yes that names fewer than would get it is for those alone. [rest]: what else they say, without whom it is for.
  *  'thing': the name is a word of what is to be done, "just the garden drafts", and that limit is not lost. Undefined: it is for all of [whom], or they do not say. Where others are about "Yes, Garden." tells only whose yes it is, and
  *  to what cannot be taken back it is for Garden alone ([isBare]): that goes at once. */
-function fewerOf(heard: string, { whom, text, does, about = '', isBack }: Asked, agents: ChiefAgent[]): { only: string[]; rest: string; isBare?: true } | 'thing' | undefined {
+function fewerOf(heard_: string, { whom, text, does, about = '', isBack }: Asked, agents: ChiefAgent[]): { only: string[]; rest: string; isBare?: true } | 'thing' | undefined {
+  // "Yes, but leave Bakery out of it."
+  const { ids: none, rest: heard } = leftAlone(agents, heard_)
   if (heard.includes('?') || isQuestion(heard) || beginsNo(heard) || SAYS_NO.test(plain(heard))) return undefined
   const names = handles(agents), raw = heard.trim().split(/\s+/u), words = raw.flatMap((one, at) => plain(one).split(' ').filter(Boolean).map((word) => ({ word, at })))
   // Each name stands as one word, with whose it is. The yes before it is none of it, though it was heard with it: "Ừ, Garden".
@@ -83,8 +86,8 @@ function fewerOf(heard: string, { whom, text, does, about = '', isBack }: Asked,
     i += n
   }
   const named = [...new Set(all.flatMap(({ id }) => id ?? []))]
-  if (!named.length || named.some((id) => !whom.includes(id))) return undefined
-  const only = new Set<string>(), not = new Set<string>(), isThing = ({ id }: { id?: string }): boolean => id !== undefined && ` ${plain(about)} `.includes(` ${plain(names.get(id) ?? '')} `)
+  if (!(named.length || none.length) || [...named, ...none].some((id) => !whom.includes(id))) return undefined
+  const only = new Set<string>(), not = new Set<string>(none), isThing = ({ id }: { id?: string }): boolean => id !== undefined && ` ${plain(about)} `.includes(` ${plain(names.get(id) ?? '')} `)
   let left = all
   for (const [way, its] of [[BUT, not], [ONLY, only]] as const) {
     const said = left.map(({ word }) => word).join(' '), found = way.exec(said)
