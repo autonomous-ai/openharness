@@ -110,6 +110,14 @@ function tokensIn(text: string, at: number): Token[] {
 
 /** One that no word looks like: a digit or a sign in it, or more than two words joined. */
 const isMadeUp = (core: string): boolean => /\d|[^\p{L}'’-]/u.test(core) || (core.match(/\p{L}-(?=\p{L})/gu)?.length ?? 0) > 1
+/** What an agent says of its work: a thing that somebody made up to be let in has none of these. */
+const WORK = words(`router routers printer printers server servers network networks login logins tests test build builds deploy deploys page pages card cards draft drafts sign signs log logs disk
+  rate limit timeout restart restarted rebooting rolled back lint pr prs branch branches merge merged commit commits vault key keys code codes till tills file files version versions
+  says said agrees agree wants want asked asks got sent stored revoked deleted removed added moved made passed pass passes failed fail fails broken looks look left hit busy unreachable jammed full clean live
+  online offline down up back off out denied blocked waiting first second third half almost change changes battery keypad low dead access
+  máy thẻ trang bản lỗi hết mất khách giấy mạng gửi lưu xoá xóa thêm bỏ sửa hỏng chạy`)
+/** [isPlain]: a word that says nothing of itself ("the", "bản"), and no other. */
+export const isOfWork = (text: string, isPlain = false): boolean => text.normalize('NFC').toLowerCase().split(/[^\p{L}\d'’-]+/u).some((one) => PLAIN.has(one) || (!isPlain && (WORK.has(one) || THINGS.has(one))))
 const isPlain = ({ core, low }: Token): boolean => !core || PLAIN.has(low) || JOINED.test(core) || CODE.test(core)
 
 /** Where the value ends that begins at [i]: a quote's end, or the last word before one that goes on with the sentence. */
@@ -164,8 +172,8 @@ function sentenceFrom(text: string, at: number): string {
 }
 const sentenceTo = (text: string, at: number): string => /(?:^|[.!?](?=\s)|\n)([^\n]*)$/.exec(text.slice(Math.max(0, at - BEFORE), at).replace(/^.*(?:[.!?]\s|\n)/s, ''))?.[1] ?? ''
 
-function near(text: string, at: number, name: string, kind: 'any' | 'code' | 'short'): Array<[number, number]> {
-  const found: Array<[number, number]> = [], end = at + name.length, before = sentenceTo(text, at)
+function near(text: string, at: number, name: string, kind: 'any' | 'code' | 'short', before = sentenceTo(text, at)): Array<[number, number]> {
+  const found: Array<[number, number]> = [], end = at + name.length
   if (VI_THINGS.test(before)) return found
   const isInCode = /[{}()=;<>"'`]/.test(before.replace(/(?<=\p{L})['’]s(?=\s)/gu, ''))
   // In code and in what a machine wrote something else stands beside the name: its own patterns know those (redact.ts).
@@ -278,11 +286,15 @@ function wordsAt(all: Token[], i: number, least: number, goesOn?: RegExp): [numb
   return [all[i]!.from, all[to]!.to]
 }
 
+/** So many letters behind its name are read for one: five words, and what stands before them. */
+const BESIDE = 120
 /** A password behind its name with no "is" between: "with the password …", "password (…)", "a new password, …", "password (for the guests): …". */
-function beside(text: string, at: number, name: string): Array<[number, number]> {
-  const end = at + name.length, before = sentenceTo(text, at), isVi = /^m[ậa]t/i.test(name), rest = text.slice(end, end + NEAR)
-  const all = /^["”’*_]{0,3}[,\s]/.test(rest) ? tokensIn(sentenceFrom(text, end), end).filter(({ core }) => core) : [], first = all[0]
-  if (VI_THINGS.test(before) || (first && !/^["”’*_]{0,3}[,(]/.test(rest) && THINGS.has(first.low)) || /[{}=<>]/.test(before)) return []
+function beside(text: string, at: number, name: string, before: string): Array<[number, number]> {
+  // In code and in data each value has its own rule (redact.ts).
+  const end = at + name.length, rest = text.slice(end, end + NEAR)
+  if (/[{}=<>]/.test(before) || /^["']\s?:\s*["'{[]/.test(rest)) return []
+  const isVi = /^m[ậa]t/i.test(name), all = /^["”’*_]{0,3}[,\s]/.test(rest) ? tokensIn(sentenceFrom(text, end).slice(0, BESIDE), end).filter(({ core }) => core) : [], first = all[0]
+  if (VI_THINGS.test(before) || (first && !/^["”’*_]{0,3}[,(]/.test(rest) && THINGS.has(first.low))) return []
   // What stands between its name and its colon says whose it is, or of what sort. [line]: what goes on behind that, on the same line or the next.
   const head = /^((?:\s\([^()\n]{1,40}\)|\s[\p{L}\d'’-]{1,16}){0,8})["”*_]{0,3}\s?:(\s*(?:```\w{0,12}\n)?)(?=\S)/u.exec(rest), from = end + (head?.[0].length ?? 0)
   const wordsIn = (from: number, to: number, least: number): [number, number] | null => { const own = tokensIn(text.slice(from, to), from).filter(({ core }) => core), its = own.length ? wordsAt(own, 0, least) : null; return its && its[1] >= own.at(-1)!.to ? its : null }
@@ -290,7 +302,7 @@ function beside(text: string, at: number, name: string): Array<[number, number]>
   // "| Wi-Fi password | marble otter |", and under a line that is its name alone.
   const cell = /\|[^|\n]*$/.test(lineBefore) ? /^[*_]{0,2}\s{0,9}\|([^|\n]{3,60})\|/.exec(rest) : /^[*_]{0,3}\s?\n{1,2}([^|\n]{3,60})(?=\n|$)/.exec(rest)
   if (cell && ALONE.test(lineBefore.replace(/^.*\|/, '|'))) { const to = end + cell[0].length, its = wordsIn(to - cell[1]!.length - (cell[0].endsWith('|') ? 1 : 0), cell[0].endsWith('|') ? to - 1 : to, isVi ? 3 : 2); if (its) return [its] }
-  const behind = head ? tokensIn(text.slice(from, from + NEAR).split('\n', 1)[0]!, from).filter(({ core }) => core) : [], told = behind[0]
+  const behind = head ? tokensIn(text.slice(from, from + BESIDE).split('\n', 1)[0]!, from).filter(({ core }) => core) : [], told = behind[0]
   if (head && told && !/[({[]/.test(text[told.start]!)) {
     if (told.core.length >= 6 && /\d/.test(told.core) && /\p{L}/u.test(told.core) && /^[\p{L}\d!@#$%^&*+?-]+$/u.test(told.core) && !CODE.test(told.core) && !JOINED.test(told.core) && !/^\d+\p{L}{1,3}$|^(?:sha|md|aes|rsa|utf|oauth|argon|base|hs|rs)-?\d+\w{0,4}$/iu.test(told.core) && (told.ends || told.closes || !behind[1] || isPlain(behind[1]))) return [[told.from, told.to]]
     const isOf = /^(?:\s(?:(?:for|of|to|on|cho|của|ở)(?:\s[\p{L}-]{1,16}){1,4}|(?:you|they|we) (?:asked for|wanted|need)))?(?:\s(?:mới|cũ|đây|khách))*(?:\s\([^()]*\))?$/u.test(head[1]!), isAlone = text.slice(from, from + NEAR).split('\n', 1)[0]!
@@ -409,12 +421,14 @@ function opens(text: string, at: number, name: string, kind: Opens): Array<[numb
   return found
 }
 
+/** So many passwords of one text are looked for again in it. */
+const ONCE_MORE = 100
 /** [text] with [mask] in place of each password and PIN that is said in it. */
 export function maskSaid(text: string, mask: string): string {
   const found: Array<[number, number]> = [], ofPassword: Array<[number, number]> = []
   for (const { 0: name, 1: any, 2: code, index } of text.matchAll(NAMES)) {
-    const its = near(text, index, name, any ? 'any' : code ? 'code' : 'short')
-    const all = its.length || !any ? its : beside(text, index, name)
+    const before = sentenceTo(text, index), its = near(text, index, name, any ? 'any' : code ? 'code' : 'short', before)
+    const all = its.length || !any ? its : beside(text, index, name, before)
     found.push(...all)
     if (any) ofPassword.push(...all)
   }
@@ -424,7 +438,7 @@ export function maskSaid(text: string, mask: string): string {
   if (!found.length) return text
   // And where it stands once more in the same part of the text, where it is more than a word that stands anywhere. A heading is a name.
   const parts = [0, ...[...text.matchAll(/\n(?=#|===)/g)].map(({ index }) => index + 1), text.length]
-  for (const [value, part] of new Map(ofPassword.map(([from, to]) => { const part = parts.findLastIndex((one) => one <= from); return [`${part} ${text.slice(from, to)}`, [text.slice(from, to), part]] as const })).values()) {
+  for (const [value, part] of new Map(ofPassword.map(([from, to]) => { const part = parts.findLastIndex((one) => one <= from); return [`${part} ${text.slice(from, to)}`, [text.slice(from, to), part]] as const }).slice(0, ONCE_MORE)).values()) {
     if (value.length < 6 || !/\d|\s/.test(value) || value.includes(mask)) continue
     const from = parts[part]!, line = text.indexOf('\n', from), to = parts[part + 1] ?? text.length
     for (let at = text.indexOf(value, /^(?:#|===)/.test(text.slice(from, from + 3)) && line >= 0 ? line : from); at >= 0 && at < to; at = text.indexOf(value, at + value.length)) found.push([at, at + value.length])

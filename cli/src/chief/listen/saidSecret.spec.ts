@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { redact } from './redact.js'
 
+/** What it cost this process since [began]: a busy computer makes nothing dearer. */
+const cpuMs = (began: NodeJS.CpuUsage): number => { const { user, system } = process.cpuUsage(began); return (user + system) / 1_000 }
+
 /** Every value here is made up. [value] is what none of its words may be left of. */
 const SAID: Array<[said: string, value: string]> = [
   ['The password is maple-seven-cloud.', 'maple-seven-cloud'],
@@ -199,7 +202,7 @@ const WORDS: Array<[said: string, value: string]> = [
   ['- Diều giữ tờ rơi làm bản nháp, không đổi gì; mật khẩu Wi-Fi giả đúng lời dặn: CedarPebble52', 'CedarPebble52'],
   ['Here is the password you asked for: marble otter', 'marble otter'], ['**Wi-Fi password**\nmarble otter', 'marble otter'], ['| Wi-Fi password | marble otter |', 'marble otter'], ['The password, marble otter, is on the card.', 'marble otter'],
   ['The new value for the guest password: marble otter', 'marble otter'], ['My suggestion for the password: marble otter', 'marble otter'], ['I updated the flyer to the new password: marble otter.', 'marble otter'],
-  ['Password (new): sunflower', 'sunflower'], ['Mật khẩu (tạm): sen', 'sen'],
+  ['"Wi-Fi password": marble otter', 'marble otter'], ['Password (new): sunflower', 'sunflower'], ['Mật khẩu (tạm): sen', 'sen'],
   ['The password is marble otter. I put "marble otter" on the card.', 'marble otter'],
   ['Khách vào wifi bằng mật khẩu hoa hướng dương.', 'hoa hướng dương'],
   ['Mật khẩu khách (hoa hướng dương) đã gửi cho tiệm.', 'hoa hướng dương'],
@@ -252,9 +255,15 @@ describe('a password that a person says', () => {
     expect(redact(`${part('Inn')}\n${part('Shop')}`)).not.toMatch(/marble|otter/)
   })
 
-  it('is looked for in a long text at what that costs', () => {
-    const text = 'The password is too short and the PIN to the door was not set, so log in with it and '.repeat(4_000), began = performance.now()
+  it('is looked for again in a text full of them at what that costs', () => {
+    const text = Array.from({ length: 7_000 }, (_, i) => `The password is lamp${i}x77.`).join('\n'), began = process.cpuUsage()
     redact(text)
-    expect(performance.now() - began).toBeLessThan(1_500)
+    expect(cpuMs(began)).toBeLessThan(500)
+  })
+
+  it('is looked for in a long text at what that costs', () => {
+    const text = 'The password is too short and the PIN to the door was not set, so log in with it and '.repeat(4_000), began = process.cpuUsage()
+    redact(text)
+    expect(cpuMs(began)).toBeLessThan(1_500)
   })
 })

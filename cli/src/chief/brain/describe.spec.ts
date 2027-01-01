@@ -48,6 +48,26 @@ describe('an answer that opens something', () => {
   it.each(['Router restarted. Cards reprinted. Old network off.', 'Done. The cards are printed.', 'It is on the flyer.', 'Changed, and 40 cards are printed.', 'Reset. Both tills work again.', 'Cards reprinted.'])('and what was done is read whole: "%s"', (text) => {
     expect(shown(['person', 'Change the guest password.'], ['agent', text])).toContain(text)
   })
+  it.each([
+    'The key works again. Delete the old one?', 'Both pages are fixed. Merge to main?', 'Done: the page is live. Send it to Rosa?', 'Changed. Print new cards?', 'The form sends its data twice.', 'It keeps its name.', 'Router down.', 'Tests green.', 'Anna said no.', 'Both tills online.',
+    'Rosa wants blue.', 'Login broken.', 'Tests pass.', 'Stored in the vault.', 'Two cards left.', 'Rate limit hit.', 'Needs a restart.', 'PR merged.', 'I made two drafts.',
+  ])('and so is what it asks, and how things are: "%s"', (text) => {
+    for (const asked of ['Change the guest password.', 'Make a new door code.', 'Rotate the API key.']) expect(shown(['person', asked], ['agent', text])).toContain(text)
+  })
+  it.each(['Done, 7419 from now on.', 'Seven four one nine.', 'Dạ 7419 ạ.', '7419 on both doors.', 'I picked green island.', 'The new one is live oak.', 'Red balloon.', 'Dạ xong, là hoa nắng sớm ạ.', 'We went with second harvest.', 'Mã mới 6604.', 'New code 7419, old one is off.', 'Press 5582 and the star.', 'Generated: cloud ladder pepper', 'New: garden chair', 'I used first light.', 'Đây ạ: ghế gỗ nâu'])('but not what opens it, in whatever words: "%s"', (text) => {
+    expect(shown(['person', 'Make a new door code.'], ['agent', text])).not.toMatch(/7419|6604|5582|seven|island|oak|balloon|hoa|harvest|ladder|chair|light|ghế/i)
+  })
+  it.each(['Battery low.', 'Keypad dead.', 'No SSH access.', 'Lễ tân biết rồi.', 'Build 1432 passed.', 'I picked the second draft.', 'Exit code 127 again.', 'I used 300 cards.', 'New: garden page.'])('nor is this: "%s"', (text) => {
+    expect(shown(['person', 'Make a new door code.'], ['agent', text])).toContain(text)
+  })
+  it.each(['Mật khẩu đã đổi. Gửi cho khách luôn nhé?', 'Xong: trang đã lên. In thẻ mới nhé?', 'Khách làm mất thẻ.', 'Máy in hết giấy.', 'Tôi chọn bản thứ hai.'])('in Vietnamese too: "%s"', (text) => {
+    expect(shown(['person', 'Đổi mật khẩu wifi cho khách.'], ['agent', text])).toContain(text)
+  })
+  it('but the thing itself beside it is not read', () => {
+    expect(shown(['person', 'Make a new wifi password for the guests.'], ['agent', 'Marble otter. Print it?'])).toContain('[secret]. Print it?')
+    expect(shown(['person', 'Make a new wifi password for the guests.'], ['agent', 'Marble otter. It is on the card.'])).toContain('[secret]. It is on the card.')
+    expect(shown(['person', 'Make a new wifi password for the guests.'], ['agent', "It's marble otter now."])).not.toMatch(/marble/)
+  })
   it('and so is all that comes behind it', () => {
     expect(shown(['person', 'Change the guest password.'], ['agent', 'Changed, and 40 cards are printed.'], ['agent', 'Otter cards are at the desk.'])).toMatch(/Changed, and 40 cards are printed\.[^]*Otter cards are at the desk/)
     expect(shown(['person', 'Paint the otter sign.'], ['agent', 'Marble otter it is.'])).toContain('Marble otter it is.')

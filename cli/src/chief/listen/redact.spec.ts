@@ -3,6 +3,9 @@ import { describe, expect, it } from 'vitest'
 import { redact, redactEnd, redactStart } from './redact.js'
 import { fake, HEX, KEYS, MIXED } from './testing/keys.js'
 
+/** What it cost this process since [began]: a busy computer makes nothing dearer. */
+const cpuMs = (began: NodeJS.CpuUsage): number => { const { user, system } = process.cpuUsage(began); return (user + system) / 1_000 }
+
 describe('a key by its own shape', () => {
   it.each(KEYS)('%s', (_name, key) => {
     for (const text of [`it is ${key} now`, `KEY=${key}`, `"${key}"`, `(${key})`, `is it ${key}? It is.`, `I used ${key}.`, `it is "${key}", no: ${key}!`]) {
@@ -116,9 +119,9 @@ it('says the same of a text it has been through', () => {
 
 it.each([['one long word', 'a'.repeat(300_000)], ['a name again and again', 'password='.repeat(30_000)], ['flags', '--password'.repeat(30_000)], ['a query', '?key'.repeat(75_000)],
   ['open quotes', '"password": "'.repeat(24_000)], ['cookies', 'cookie: a='.repeat(30_000)], ['curl', 'curl '.repeat(60_000)]])('costs a long text its length: %s', (_name, text) => {
-  const started = performance.now()
+  const began = process.cpuUsage()
   redact(text)
-  expect(performance.now() - started).toBeLessThan(1_500)
+  expect(cpuMs(began)).toBeLessThan(1_500)
 })
 
 describe('the first or the last letters of a text', () => {
