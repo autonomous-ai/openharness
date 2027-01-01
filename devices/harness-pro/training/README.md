@@ -206,8 +206,8 @@ for their word (210) its share tells the two apart worse, at 0.60, than where th
 
 ### How well their answers were read
 
-A far stronger model read all 630 once more, for this check alone. Of those that had been read as going along it says the same of 89 in 100, of another option 74, of a way of their own 80; most of the others
-can be read either way ("merge it", to a question of merging and releasing). Where both read the same the own model has 299 of 415 right, 72 in 100, and what the agent proposes 272, 66. Which option the agent
+A far stronger model read all 630 once more, for this check alone. Of those that had been read as going along it says the same of 89 in 100, of another option 74, of a way of their own 80. Looked at by hand, 64
+of those where the two differ: the first had it right in 15, the stronger one in 19, and 30 can be read either way ("merge it", to a question of merging and releasing). So about 1 in 20 was read plainly wrong. Where both read the same the own model has 299 of 415 right, 72 in 100, and what the agent proposes 272, 66. Which option the agent
 itself proposes it names the same in 89 of 100; asked with these in their place the own model has the same 340 right.
 
 Chief's own model asked once more with the options the other way round says the same of 277 in 318. Of these the stronger one agrees with 87 in 100, of all with 84: too little for a second thought on each.
