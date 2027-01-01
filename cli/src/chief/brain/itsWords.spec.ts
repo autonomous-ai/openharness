@@ -568,6 +568,34 @@ describe('a yes or a no alone behind something small they had asked is never met
       expect([await then('Okay.'), wentNow()]).toEqual(['', []])
     })
   })
+  // "Print the poster tonight?" "How long would that take?" "Three hours." "Okay, yes.": they were asked it again, two times of three (2027-01-01).
+  describe.each([['else'], [undefined], [0]] as const)('a yes right behind the answer to what they asked about it, whatever a reader makes of that (%s)', (reads) => {
+    beforeEach(() => { reading = reads as typeof reading })
+    it.each((['Okay, yes.', 'Yes.', 'Oh, yeah.', 'Alright, yes please.'] as const).flatMap((yes) => [[yes, 'How long would that take?', 'About an hour.'], [yes, 'How big would they be?', 'As big as the icons.'], [yes, 'When would it be done?', 'By noon.'], [yes, 'How long will it take?', 'It would take about an hour.'], [yes, 'And how long is that?', 'Not long, maybe an hour.'], [yes, 'Who uses them?', 'Everybody who buys a ticket.']] as const))('"%s" behind "%s" is to the question that stands, and goes', async (yes, asks, answer) => {
+      await asked()
+      says = [answer]
+      expect(await say(asks)).toBe(answer)
+      await then(yes)
+      expect(wentNow()).toEqual([expect.stringMatching(/^Make the buttons round/)])
+    })
+  })
+  it.each([['Okay.', 'How long would that take?', 'About an hour.'], ['Okay, yes.', 'Is that a good idea?', 'I would wait for the new icons.'], ['Yes, in a minute.', 'How long would that take?', 'About an hour.'],
+    ['Okay, yes.', 'Is it ready?', 'Not yet, the icons are missing.'], ['Okay, yes.', 'Is it needed?', 'No, the old ones still do.'], ['Okay, yes.', 'Is it worth it?', 'Not really, it costs more.'], ['Okay, yes.', 'How long would that take?', 'Three hours. Tomorrow would do as well.'], ['Okay, yes.', 'How long would that take?', 'An hour, but it is safer to wait.'],
+    ['Okay, yes.', 'When would it be done?', 'It is done already.'], ['Okay, yes.', 'When should it be done?', 'In the morning, when the icons are there.'], ['Okay, yes.', 'How long would that take?', 'Longer than the square ones.'], ['Okay, yes.', 'How many are there?', 'You mean the ones on the front page.'], ['Okay, yes.', 'What is Lamp doing?', 'Lamp is working on the guide.']])('"%s" behind "%s" "%s" is none to it, and nothing goes', async (words, asks, answer) => {
+    reading = 'else'
+    await asked()
+    says = [answer]
+    await say(asks)
+    await then(words)
+    expect(wentNow()).toEqual([])
+  })
+  it('nor does it choose one of two, or delete without being read back', async () => {
+    reading = 'else'
+    await asked({ question: 'Delete the 40 old drafts?', spoken: 'There are 40 old drafts, and no copy of them. Delete them?', options: ['Delete the 40 old drafts.', 'Keep them.'], topic: 'Old drafts' })
+    says = ['From last spring.']
+    await say('How old are they?')
+    expect([await then('Okay, yes.'), wentNow()]).toEqual([expect.stringMatching(/delete/i), []])
+  })
   it.each([['That is too expensive.', 'I hear you.'], ['What if we skip it?', 'Then they stay square.'], ['Is it raining?', 'No, it is dry.']])('"%s" and "No.": that may be to anything, and it is put again', async (words, answer) => {
     await asked()
     says = [answer]
