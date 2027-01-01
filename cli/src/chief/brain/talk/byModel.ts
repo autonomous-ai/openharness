@@ -900,11 +900,20 @@ export function openByModel(talk: Talking): ByModel {
     const isBesideIt = (text: string): boolean => !questionsIn(text) && !ASKS_HOW_IT_STANDS.test(plain(heard)) && !(IS_DONE.test(plain(text)) && shares(text, mentioned(talk.reader.agents(), heard).reduce((words, one) => words.replaceAll(one.heard, ' '), plain(heard))))
     /** What of its words is so, by what it was told, and whether that is all that they wanted an agent asked for: "Ask Docs when the show starts." "Docs says it starts at seven thirty." Then nothing is left
      *  to go (2027-01-02). Not surely so, and it is asked for. */
-    const toldOfIt = async (): Promise<{ says: string[]; isAll: boolean }> => {
-      const all = sentences(reply.text), isToAskOne = all.length > 0 && isToAskOf(heard, mentioned(talk.reader.agents(), heard).map((one) => one.heard))
-      const [says, tells] = await Promise.all([bearsOut(all), isToAskOne ? talk.tells?.({ heard, said: reply.text }, signal).catch(() => false) : false]), isAll = tells === true && says.length === all.length
-      if (isAll) code.push('what they wanted asked was just said, as it was told: nobody is asked for it')
-      return { says, isAll }
+    const ofIt = new Map<string, { says: Promise<string[]>; isAll: Promise<boolean> }>()
+    const toldOfIt = (text: string): { says: Promise<string[]>; isAll: Promise<boolean> } => {
+      const had = ofIt.get(text)
+      if (had) return had
+      const all = sentences(text), isToAskOne = all.length > 0 && isToAskOf(heard, mentioned(talk.reader.agents(), heard).map((one) => one.heard)), says = bearsOut(all)
+      const tells = isToAskOne ? talk.tells?.({ heard, said: text }, signal).catch(() => false) : undefined
+      const is = { says, isAll: (async () => {
+        if (await tells !== true || (await says).length !== all.length) return false
+        code.push('what they wanted asked was just said, as it was told: nobody is asked for it')
+        return true
+      })() }
+      says.catch(() => {}); is.isAll.catch(() => {})
+      ofIt.set(text, is)
+      return is
     }
     /** [text] asks about that order. What waits for them is no answer to it: they gave one to Shop, heard the question of Bakery once more, and Shop got nothing (2026-12-31). */
     const asksOfOrder = (text: string): boolean => { const asks = questionsIn(text); return asks !== '' && !asksTheirs(text) && talk.decisions.open().every((d) => !talk.isItsQuestion(d, asks) && !nearTo([d], asks, 2).length) && asks !== questionsIn(turn.before) }
@@ -1018,8 +1027,8 @@ export function openByModel(talk: Talking): ByModel {
       reply = await askPlain(`They heard nothing of that, and they are waiting. Answer what they said now, in one short sentence. Where you do not know it, say so. Answer ${inSay(talk.tongue)}`)
     }
     if (isToAsk && !carried() && !reply.claimed && !turn.isRefused && !turn.words && isBesideIt(reply.text)) {
-      const { says, isAll } = await toldOfIt()
-      if (!isAll && await asksOrder(says.join(' '))) return
+      const { says, isAll } = toldOfIt(reply.text)
+      if (!await isAll && await asksOrder((await says).join(' '))) return
     }
     if (turn.left && !isLeftSent() && did() && !turn.spoken && !turn.words && !reply.text) {
       code.push('it did what they ordered, and said nothing to what they asked with it: it is asked for that')
@@ -1056,6 +1065,8 @@ export function openByModel(talk: Talking): ByModel {
         code.push('the model did nothing with what reads as their answer: they are asked, and nothing is sent')
         return await talk.askWhether(turn, asked)
       }
+      // What it wrote may be all that they wanted to know. To ask it once more first was a second in which they heard nothing.
+      const wrote = reply.text, isTold = !reply.claimed && !reply.mark && wrote !== '' && isBesideIt(wrote) && isToAskOf(heard, mentioned(talk.reader.agents(), heard).map((one) => one.heard)) && await toldOfIt(wrote).isAll
       const answered = hasBoth || (!told_.length && toldBeside(true).length) ? sentences(reply.text).filter((one) => !one.endsWith('?')) : []
       // Nothing but a question is said to an answer or an order that nothing was done with.
       if (acting || maybe) reply.text = onlyQuestions(reply.text)
@@ -1070,6 +1081,7 @@ export function openByModel(talk: Talking): ByModel {
         code.push('it called no tool, so nothing went: they are asked whether that is for the agent')
         return await talk.finish(turn, tellSaid(talk.whoHas(one.d.id), one.words, talk.tongue), { offer: { agent: one.d.agent, words: one.words, decision: one.d.id }, heardBySession: true })
       }
+      if (isTold) reply.text = wrote
       // What it says was done has to be done, whatever else it says beside it.
       if (!reply.text || reply.claimed) {
         talk.log('talk: the model did nothing with an answer or an order, or said it had done what it had not')
@@ -1095,10 +1107,10 @@ export function openByModel(talk: Talking): ByModel {
           }
           // How things are is no answer to an order that an agent is named in: that it did not go is said behind what of it is so, and they are asked for it (2027-01-01).
           if (told_.length && verdict !== false && !answer && reply.text && (isLeft || isBesideIt(reply.text))) {
-            const { says, isAll } = await toldOfIt()
-            if (!isAll) {
+            const { says, isAll } = toldOfIt(reply.text)
+            if (!await isAll) {
               code.push('it only told how things are, and the order did not go: they hear that')
-              answer = says.filter((one) => !echoes(one, heard)).join(' ')
+              answer = (await says).filter((one) => !echoes(one, heard)).join(' ')
               reply.text = ''
             }
           }

@@ -18,7 +18,7 @@ let reads: number | 'over' | 'later' | 'own' | undefined
 /** What the model does with their words, and what it says. */
 let model: (() => Promise<unknown>) | undefined, reply: string
 /** What the judge of telling says: now, or that it is to wait. */
-let settles: 'send' | 'hold' | 'later'
+let settles: 'send' | 'hold' | 'later' | 'open'
 const now = (): number => clock
 beforeEach(async () => {
   clock = Date.now(); voices = 0; odds = 4; isWeighty = isPuzzled = isBorne = false; isAnswered = true; judged = []; model = undefined; reply = 'I see.'; reads = undefined; settles = 'send'
@@ -980,6 +980,16 @@ describe('an order to ask an agent, where the model writes nothing', () => {
     const all = await say(words)
     expect([all === wrote, judged, goes(from)]).toEqual([false, [], []])
     expect(all).toMatch(/Should I|I didn't send|Chưa gửi|[?]$/u)
+  })
+  // The model was asked a second time first, for a second in which they heard nothing (2027-01-02).
+  it('the judge is asked in place of asking the model again', async () => {
+    let asks = 0
+    reply = 'Shop says the show starts at seven thirty.'; isBorne = true; model = async () => { asks++ }
+    expect([await say('Ask Shop when the show starts.'), asks, judged.length]).toEqual([reply, 1, 1])
+    isAnswered = false; asks = 0; judged = []
+    expect(await say('Ask Shop when the next show starts.')).toMatch(/Should I tell Shop .*[?]$/u)
+    // What it wrote the same again is judged once.
+    expect([asks, judged.length]).toEqual([2, 1])
   })
   it('and what nothing bears out settles nothing', async () => {
     reply = 'There are nine pages.'

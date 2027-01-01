@@ -990,7 +990,8 @@ Chief to devices:
   mở két thế nào." is such an order too, though it has a question's form (`asksNamed`); "Hỏi Shop chưa?" asks Chief. So is "Shop, close the window.", and "The window is open." says
   no more of it than any other remark. Only "Shop already closed the window." answers it. An order to ask is done with where the very
   thing that they wanted to know was just said and is so: "Ask Shop how many pages there are." "Shop says there are nine pages." One small question to the model tells that from "Shop is on
-  page two." (`brain/tellsIt.ts`); not surely so, and it is asked for. An order to do something, or to ask again, is never done with so, nor is one with more behind it ("… and tell it to print them."). Asked then what it just told Shop, Chief says that it did not go.
+  page two." (`brain/tellsIt.ts`); not surely so, and it is asked for. An order to do something, or to ask again, is never done with so, nor is one with more behind it ("… and tell it to print them."). The judge is asked in place of asking the
+  model again, so that they wait for one of them only. Asked then what it just told Shop, Chief says that it did not go.
 - **A conversation begun anew** keeps what they told Chief (`brain/toldChief.ts`, `theirWords`). It is given the last six
   exchanges, and once, before them, what they told Chief earlier today, and always in the last four hours, in their own words, the oldest first: a limit, a name, a
   choice, a yes or a no with the question it was to, "I'll check it myself". Not what they asked, took back ("Scratch that.",
