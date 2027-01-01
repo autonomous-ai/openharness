@@ -621,6 +621,18 @@ describe('what Chief thinks up by itself', () => {
   })
 })
 
+// The last three days of every agent at once were 100 MB each time an idea was looked at again (2027-01-01).
+it('is held against the last three days alone, one agent read after the other', async () => {
+  const read = reader.read.bind(reader), calls: Array<{ since?: string }> = []
+  let now = 0, most = 0
+  for (const name of ['Till', 'Oven', 'Door']) reader.write(reader.add(name), 'agent', 'All is as it was.')
+  const ideas = await open()
+  reader.read = async (id, options) => { if (options?.limit !== 4_000) return read(id, options); calls.push({ since: options.since }); most = Math.max(most, ++now); await new Promise((done) => setTimeout(done, 2)); now--; return read(id, options) }
+  expect(await look(ideas)).toBeDefined()
+  expect(calls).toEqual(Array.from({ length: 5 }, () => ({ since: new Date(START - 3 * DAY).toISOString() })))
+  expect(most).toBe(1)
+})
+
 describe('what it wrote down', () => {
   const read = (more: object) => readIdeas(JSON.stringify({ ideas: [{ ...slow, ...more }] }), { agents: new Map([['checkout', checkout]]), known: 'the card is slow for 12 people', tongue: 'en', now: START })!
   it.each([
