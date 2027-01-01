@@ -1540,6 +1540,18 @@ describe('Chief begins', () => {
       await say('Why now?')
       expect(await say('Thanks.')).not.toContain(its.spoken)
     })
+    it('nor is the second of the same agent lost that has a time, where they leave before it was read', async () => {
+      talk.line({ pro: true, quiet: true })
+      const first = waits('Phone prices', { due: new Date(Date.now() + 3 * 60 * 60_000).toISOString() }), its = waits('Roof garden', { agent: first.agent, due: new Date(Date.now() + 4 * 60 * 60_000).toISOString(), message: reader.write(reader.agent(first.agent)!, 'agent', 'Roof garden?').n })
+      await pass(5 * 60_000); talk.line({ pro: true, quiet: false }); await pass(2_000)
+      const [read, left] = last().includes(first.spoken) ? [first, its] : [its, first]
+      mind = () => '<say>[calm] The leaves are in the way.</say>'
+      await say('Why now?'); await say('Bye.'); talk.line({ over: 'end' })
+      decisions.close(read.id, 'moved_on')
+      const from = devices.clips.length
+      await pass(70 * 60_000)
+      expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).toMatch(new RegExp(`${left.topic}|Site`, 'i'))
+    })
     it('a word that is said over and over holds nothing up', async () => {
       waits('Phone prices'); waits('Button edges')
       await pass(20_100)

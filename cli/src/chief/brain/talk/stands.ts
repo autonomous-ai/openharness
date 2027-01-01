@@ -124,7 +124,9 @@ export function openStandsOn(talk: Talking): StandsOn {
       talk.opened = one.began
       for (const id of talk.opened) {
         talk.raise(id, at, true)
-        if ((one.stands?.opens ?? one.stands?.cameFor)?.includes(id)) talk.begun.raised.set(id, { ...talk.begun.raised.get(id)!, isUnput: true })
+        // Of several only the first was put to them, or none: what they heard of the others was how many there are.
+        const { opens, asks, tells } = one.stands ?? {}
+        if (opens ? opens.includes(id) : asks !== undefined && !tells && id !== asks && talk.decisions.get(id)) talk.begun.raised.set(id, { ...talk.begun.raised.get(id)!, isUnput: true })
       }
       talk.begun.at = Math.max(talk.begun.at, at)
       talk.begun.times++
