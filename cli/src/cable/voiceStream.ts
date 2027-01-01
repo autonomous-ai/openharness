@@ -389,9 +389,10 @@ export class VoiceStream implements VoiceRecording {
 
   private soundMs(): number { return this.bytes / 2 / this.rate * 1_000 }
 
-  soFar(): { text: string; behindMs: number; listenedMs: number; isFinal: boolean; unsure: string[] } | undefined {
+  soFar(): { text: string; behindMs: number; listenedMs: number; isFinal: boolean; unsure: string[]; farMs?: number } | undefined {
     if (this.phase !== 'live') return undefined
-    return { unsure: [...this.doubted, ...this.tentativeDoubted], text: [this.confirmed, this.tentative].filter(Boolean).join(this.joiner), behindMs: this.soundMs() - this.listenedMs, listenedMs: this.listenedMs, isFinal: !this.tentative }
+    const farMs = this.farMs()
+    return { ...(farMs && { farMs }), unsure: [...this.doubted, ...this.tentativeDoubted], text: [this.confirmed, this.tentative].filter(Boolean).join(this.joiner), behindMs: this.soundMs() - this.listenedMs, listenedMs: this.listenedMs, isFinal: !this.tentative }
   }
 
   /** A URL or token the socket refuses throws as it is made: the batch path, never a rejection left unhandled, which

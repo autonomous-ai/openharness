@@ -769,6 +769,8 @@ describe('VoiceStream: a note to Chief that no word came of', () => {
       await vi.waitFor(() => expect(p.pcm()).toHaveLength(SECOND))
       await vi.waitFor(() => expect(stream['tripMs']).toBe(trip))
       tick(OPEN)
+      // Chief waits as much longer for a word.
+      expect(stream.soFar()?.farMs).toBe(trip > 250 ? trip : undefined)
       const finished = stream.finish()
       expect(pending(wait)).toBe(true)
       fire(wait)

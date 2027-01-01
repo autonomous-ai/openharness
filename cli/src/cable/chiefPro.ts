@@ -53,6 +53,11 @@ const PAUSE_MS = 450
 /** And so long without a word after one, as far as the recognizer has listened: it tells about once a second, now a little sooner and now a
  *  little later. */
 const WORDLESS_MS = 900
+/** Of a sound that is over for so long no word comes any more: the recognizer looks once a second, a quarter of one behind (voiceStream.ts), and at 97 in a hundred recordings 0.1 s later than in the
+ *  middle of 202 (2027-01-01). */
+const TOLD_MS = 1_350
+/** Where the sound stands still it is not looked at more often. */
+const LOOKS_MS = 20
 /** The Pro tells of a sound a little after it began. */
 const HEARD_MS = 200
 /** A word was said so long before the Pro was told that it was made out, as the Pro counts too (`CHIEF_WORD_MS`). */
@@ -147,7 +152,7 @@ export interface ChiefPort {
   talking(): 'chief' | 'agent' | undefined
   /** What they have said so far of a note to Chief, how far into its sound that reaches and how much of it it does not yet, and whether
    *  it can still change; `ChiefPro.listened` is told as there is more. None where the words come at its end alone. */
-  words(): { text: string; behindMs: number; listenedMs: number; isFinal: boolean; unsure: string[]; /** Made out in the other language (voiceEars.ts). */ isOther?: boolean } | undefined
+  words(): { text: string; behindMs: number; listenedMs: number; isFinal: boolean; unsure: string[]; /** Made out in the other language (voiceEars.ts). */ isOther?: boolean; /** The way to the recognizer and back, where it is a long one. */ farMs?: number } | undefined
   /** The end of that sound is as loud as up to [wordMs] in it, where their last word was. */
   speaks(wordMs: number): boolean
   /** Somebody about as near as they are was heard in it from [fromMs] to [toMs], or to its end, and not others in the room alone. */
@@ -1006,6 +1011,7 @@ export class ChiefPro {
     this.isByItself = false
     this.wordAtMs = 0
     this.paused = this.back = this.heldAt = this.isOverBy = this.stoodAt = undefined
+    this.aheadMs = -Infinity
     this.drops()
     this.isShut = false
     this.hasVoice = false
@@ -1230,13 +1236,20 @@ export class ChiefPro {
   }
 
   /** Each sound that the Pro heard since `perhaps`, in ms of the recording: when it was heard, from where on, and to where. */
-  private heardSounds: Array<{ at: number; from: number; to?: number }> = []
+  private heardSounds: Array<{ at: number; from: number; to?: number; /** The same by this computer's clock. */ endedAt?: number }> = []
+  /** How far the recording was ahead of this computer's clock at most: where a cable or a busy computer holds the sound back it is less, and what was just said has not come yet. */
+  private aheadMs = -Infinity
+  /** How long it still takes until no word of [sound] can come any more. */
+  private tellsFor({ endedAt }: { endedAt?: number }): number {
+    const ms = this.soundMs()
+    return endedAt === undefined ? Infinity : endedAt + this.aheadMs + TOLD_MS + (this.port.words()?.farMs ?? 0) - ms
+  }
   /** They were through, and no word came of the last sound that began before their time was up ([due], or as that became known): what sounds after that begins nothing
    *  anew. A word is told a moment after it was said. */
   private isWordlessSince(due: number): boolean {
     const words = this.port.words(), upTo = Math.max(due, this.perhaps?.knownAt ?? 0), sound = this.heardSounds.findLast(({ at }) => at < upTo)
     return this.heardSounds.length > 0 && !this.desk.loud.has(this.port.mac) && (this.perhaps?.known.chance ?? 0) >= EVEN && words !== undefined
-      && (!sound || words.listenedMs >= Math.min(sound.from + WORDLESS_MS + 1_000, (sound.to ?? Infinity) + WORD_MS))
+      && (!sound || words.listenedMs >= Math.min(sound.from + WORDLESS_MS + 1_000, (sound.to ?? Infinity) + WORD_MS) || this.tellsFor(sound) <= 0)
   }
 
   /** When they had stopped, as far as that is known. */
@@ -1279,7 +1292,9 @@ export class ChiefPro {
       this.heldAt = last = now
       void this.port.send({ t: 'chief.heard', hold: true })
     }
-    this.waiting = setTimeout(() => this.waits(), Math.min(over, last + every) - now).unref()
+    // As soon as it is known that the last sound had no word in it.
+    const left = this.tellsFor(this.heardSounds.at(-1) ?? {})
+    this.waiting = setTimeout(() => this.waits(), Math.min(over - now, last + every - now, left > 0 ? Math.max(left, LOOKS_MS) : Infinity)).unref()
   }
 
   private ends(by: 'ear' | 'words'): void {
@@ -1568,7 +1583,11 @@ export class ChiefPro {
       case 'pause':
         this.paused = performance.now()
         this.back = this.heldAt = undefined
-        if (this.heardSounds.length) this.heardSounds.at(-1)!.to ??= this.soundMs() - PAUSE_MS
+        if (this.heardSounds.length) {
+          const last = this.heardSounds.at(-1)!
+          last.to ??= this.soundMs() - PAUSE_MS
+          last.endedAt ??= this.paused - PAUSE_MS
+        }
         this.hasVoice = true
         this.desk.nears()
         this.listened()
@@ -1595,7 +1614,11 @@ export class ChiefPro {
   }
 
   /** How much of this recording there is by now. */
-  private soundMs(): number { const words = this.port.words(); return words ? words.listenedMs + words.behindMs : 0 }
+  private soundMs(): number {
+    const words = this.port.words(), ms = words ? words.listenedMs + words.behindMs : 0
+    if (words) this.aheadMs = Math.max(this.aheadMs, ms - performance.now())
+    return ms
+  }
 
   private paced(): boolean {
     const now = performance.now()
