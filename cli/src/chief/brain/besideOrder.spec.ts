@@ -4,15 +4,16 @@ import { Book } from '../shared/book.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
+import type { Reading } from './reads.js'
 import type { AskOptions, Calls } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
-let devices: FakeDevices, calls: Calls | undefined, decisions: Decisions, talk: Talk, tells: { agents: string[]; message: string; words: string } | undefined, unseen: string
+let devices: FakeDevices, calls: Calls | undefined, decisions: Decisions, talk: Talk, tells: { agents: string[]; message: string; words: string } | undefined, unseen: string, reading: Reading | undefined
 beforeEach(async () => {
   const book = new Book(folder()), reader = new FakeReader()
   devices = new FakeDevices()
-  calls = undefined
+  calls = reading = undefined
   reader.add('Lamp')
   reader.write(reader.add('Otter'), 'agent', 'I draw the gates for the fair now.')
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
@@ -28,7 +29,7 @@ beforeEach(async () => {
       return { text: `<say>${text}</say>`, tokens: 1 }
     }, close: async () => {},
   }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, orders: async () => true })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, orders: async () => true, reads: async () => reading })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
 const say = async (text: string, unsure?: string[]): Promise<string> => {
@@ -106,5 +107,42 @@ describe('the same order for one more', () => {
     await told('r1', 'Tell Lamp to dust the shelves.')
     tells = { agents: ['Otter'], message: 'Count the chairs.', words: 'Tell Lamp and Otter to count the chairs' }
     expect(await told('r2', 'Tell Lamp and Otter to count the chairs.')).toMatch(/Lamp\?/)
+  })
+})
+
+// "Told Garden: print the trail map." "Garden is on the trail map, and it has not said anything since yesterday.", 6 times of 9: it sounds as if the order had not arrived (2027-01-01).
+describe('an answer and an order in one breath, and nothing else', () => {
+  const LEAVES: Reading = { options: [0, 1], ways: { own: 0, later: 0, over: 0, else: 0 } }
+  const asks = async (): Promise<void> => {
+    const from = devices.clips.length, d = decisions.add({ kind: 'delete', agent: 'lamp-0000-4000', message: 1, question: 'Remove the 12 old recipes?', options: ['Remove them', 'Leave them'], facts: [], spoken: 'Remove the 12 old recipes?', pick: 0, why: '' } as unknown as Parameters<Decisions['add']>[0])
+    talk.line({ touch: 'next', decision: d.id }); await devices.until(() => devices.clips.length > from)
+  }
+  it.each([
+    ['No. I want Otter to print the trail map.', 'I want Otter to print the trail map', 'Print the trail map.', "Otter is on the trail map, and it hasn't said anything since yesterday.", 'yesterday'],
+    ['No. Tell Otter to print the trail map.', 'Tell Otter to print the trail map', 'Print the trail map.', 'Otter is working on the trail map.', 'working'],
+    ['No. Could you ask Otter to print the trail map, please?', 'Could you ask Otter to print the trail map', 'Print the trail map.', 'Otter has been on the trail map since yesterday.', 'yesterday'],
+    ['Không. Bảo Otter in bản đồ đường mòn.', 'Bảo Otter in bản đồ đường mòn', 'In bản đồ đường mòn.', 'Otter đang làm bản đồ đường mòn, từ hôm qua chưa nói gì.', 'hôm qua'],
+  ])('nothing old is said of whom it went to: "%s"', async (heard, words, message, old, not) => {
+    await asks(); tells = { agents: ['Otter'], message, words }; unseen = old; reading = LEAVES
+    const said = await say(heard)
+    expect(devices.sends.map((one) => one.text.split('\n')[0])).toContain(message)
+    expect(said).toMatch(/Otter/); expect(said).not.toContain(not)
+  })
+  it.each([
+    ['No. Tell Otter to print the trail map and the price list.', 'The price list did not go.'], ['No. Tell Otter to print the trail map by Friday.', 'Friday did not go.'], ['No. Tell Otter to print the trail map, but not the back page.', 'The back page did not go.'],
+    ['No. Tell Otter to print the trail map twice.', 'Twice did not go.'], ['No. Tell Otter to print the trail map in blue.', 'The colour did not go.'], ['No. Tell Otter and Lamp to print the trail map.', 'Lamp got nothing.'],
+    ['No. Tell Otter to print the trail map, and I want to know when the fair is.', 'The fair is on Sunday.'],
+    ['No. Tell Otter not to print the trail map.', 'The not did not go.'], ['No. Tell Otter to print the trail map first.', 'First did not go.'], ['No. Tell Otter to print all the trail maps.', 'All did not go.'],
+  ])('and what did not go with it they hear: "%s"', async (heard, missed) => {
+    await asks(); tells = { agents: ['Otter'], message: 'Print the trail map.', words: 'Tell Otter to print the trail map' }; unseen = missed; reading = LEAVES
+    expect(await say(heard)).toContain(missed)
+  })
+  it('and so in Vietnamese', async () => {
+    await asks(); tells = { agents: ['Otter'], message: 'In bản đồ đường mòn.', words: 'Bảo Otter in bản đồ đường mòn' }; unseen = 'Bảng giá chưa gửi.'; reading = LEAVES
+    expect(await say('Không. Bảo Otter in bản đồ đường mòn và bảng giá.')).toContain('Bảng giá')
+  })
+  it('and what they ask behind it is answered', async () => {
+    await asks(); tells = { agents: ['Otter'], message: 'Print the trail map.', words: 'Tell Otter to print the trail map' }; unseen = 'The fair is on Sunday.'; reading = LEAVES
+    expect(await say('No. Tell Otter to print the trail map. When is the fair?')).toContain('Sunday')
   })
 })

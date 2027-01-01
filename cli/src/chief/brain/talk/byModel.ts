@@ -82,7 +82,7 @@ const STILL = /^(?:(?:so|and|well|but|okay|ok)[ ,]+)*(?:the|my) (?:open )?questi
 /** Words of small talk: Chief itself, a joke, the day. It is known by these and never by what is missing: "tell me about it" speaks of
  *  what they were asked, and so does whatever says "it" with a question before them. */
 const OF_THE_DAY = /(?:^| )(?:you|yourself|jokes?|songs?|sing|dance|story|weather|weekend|holiday|birthday|coffee|beer|lunch|dinner|tired|exhausted|bored|hungry|(?:what a|long|rough|bad|good|great|busy|hell of a) (?:day|night|week|evening)|i am (?:so )?done|i m (?:so )?done|em|chief|hát|bài hát|chuyện cười|thời tiết|cà phê|mệt|đói|chán|cuối tuần)(?= |$)/u
-const ASKS_FUN = /^(?:(?:hey|ok|okay|so|and|chief|please|now|can|could|will|would|do|you|i|want|need|let s|just|quick|come on) )*(?:(?:sing|dance|play)(?: (?:me|us|something|a|the|little|short|song|for|another|one))*|(?:tell|give|know|hear|have|got) (?:me |us |to hear )?(?:an?|any|another|one more|some|your best)? ?(?:(?:good|short|funny|quick|little|bad|silly) )*(?:jokes?|songs?))(?: (?:please|now|then|chief|for me|for us|again))*$/u
+const ASKS_FUN = /^(?:(?:hey|ok|okay|so|and|chief|please|now|can|could|will|would|do|you|i|want|need|let s|just|quick|come on) )*(?:(?:sing|dance|play)(?: (?:me|us|something|a|the|little|short|song|for|another|one))*|(?:tell|give|know|hear|have|got) (?:me |us |to hear )?(?:an?|any|another|one more|some|your best)? ?(?:(?:good|short|funny|quick|little|bad|silly) )*(?:jokes?|songs?))(?: (?:please|now|then|chief|for us|again))*$/u
 const OF_IT = /(?:^| )(?:it|its|that|this|they|them|these|those|more|nó|cái đó|cái này|vụ này|vụ đó|thêm)(?= |$)/u
 /** "Did you update the page?" is said to Chief, and may be of their work all the same. */
 /** They may ask what became of something that went out: then "I told Site at ten" is news. To "is it raining there?" it is none. */
@@ -157,6 +157,10 @@ const EITHER = /(?:^|\s)(?:or|hay|hoặc)\s/iu
 /** What it asks to know what they mean. "Which one, the fish or the crab?" is the question itself. */
 const asksOwn = (one: string): boolean => asksMeaning(one) && (!namesTwoWays(one) || /\bmean\b|(?:^|[^\p{L}])ý (?:là|bạn|anh|chị|em)(?=$|[^\p{L}])/iu.test(one))
 const asksOfQuestion = (heard: string, d: Decision): boolean => { const its = new Set(content(`${d.question} ${d.topic ?? ''} ${d.options.join(' ')}`)), said = content(heard); return isQuestion(heard) && said.length > 0 && said.every((word) => its.has(word)) }
+/** What only hands an order on: none of it is a part that did not go. */
+const ORDERS_IT = /^(?:tell|ask|have|let|get|want|need|like|please|thanks|thank|should|can|could|would|will|you|yes|i|we|the|a|an|to|that|it|its|this|my|our|your|of|out|bảo|nhờ|kêu|nói|nhắn|muốn|cần|giúp|cho|với|mình|tôi|anh|em|chị|bạn|nhé|nha|đi|hãy|ừ|có|cái|là|thì|d|ll|m)$/u
+/** "Could you ask Otter to print it?" is an order. */
+const ASKS_TO_TELL = /^(?:(?:no|yes|and|please) )*(?:can|could|would|will) you (?:please )?(?:tell|ask|have|get|let) /u
 
 /** They want to know how an agent's work stands, and Chief may know. */
 const ASKS_HOW_IT_STANDS = /(?:^| )(?:how|what|where|when|if|whether) (?:it|they|things|everything)(?= |$)|(?:^| )(?:updates?|status|news|sao rồi|tới đâu|đến đâu|xong|đang làm|tình hình)(?= |$)/u
@@ -342,6 +346,16 @@ export function openByModel(talk: Talking): ByModel {
     const did = (): boolean => turn.sent.length > 0 || turn.did === true
     /** What they ordered of one agent beside their answer to another went to that one: the answer alone is not it. */
     const carried = (): boolean => (turn.orderToOne ? turn.sent.some(({ agent }) => agent === turn.orderToOne!.agent) || turn.did === true : did())
+    /** All that stood beside their answer was the order that went: nothing is left to be answered. Asked for a word to it, the model told how that agent had stood before, right behind "Told Garden: print the trail map." (2027-01-01). */
+    const isLeftSent = (): boolean => {
+      const went = turn.sent.filter(({ ok }) => ok).map(({ agent, text }) => ({ agent, all: plain(text?.split('\n')[0] ?? '').split(' '), words: content(text?.split('\n')[0] ?? '') })).filter(({ words }) => words.length > 0)
+      return turn.left !== undefined && sentences(turn.left).every((one) => {
+        // By Friday, the price list too, or Lamp as well, which got their answer and not this: what did not go is left, and they hear of it.
+        const its = content(one), its_ = went.filter(({ words }) => words.every((word) => its.includes(word))), known = new Set(its_.flatMap(({ agent, all }) => [...all, ...plain(talk.nameOf(agent)).split(' ')]))
+        // Every word of it: "not", "now" and "first" are none of content's.
+        return (!isQuestion(one) || ASKS_TO_TELL.test(plain(one))) && its_.length > 0 && plain(one).split(' ').every((word) => known.has(word) || ORDERS_IT.test(word))
+      })
+    }
     /** It asks for a yes to their own order, and adds nothing: not one of two agents, no time and no number. */
     const asksTheirs = (text: string): boolean => {
       const all = talk.reader.agents().filter(({ state }) => state !== 'gone' && state !== 'stopped'), named = mentioned(all, text), asks = sentences(text).filter((one) => one.endsWith('?'))
@@ -899,7 +913,7 @@ export function openByModel(talk: Talking): ByModel {
       reply = await askPlain(`They heard nothing of that, and they are waiting. Answer what they said now, in one short sentence. Where you do not know it, say so. Answer ${inSay(talk.tongue)}`)
     }
     if (isToAsk && !carried() && !reply.claimed && !turn.isRefused && !turn.words && isBesideIt(reply.text) && await asksOrder((await bearsOut(sentences(reply.text))).join(' '))) return
-    if (turn.left && did() && !turn.spoken && !turn.words && !reply.text) {
+    if (turn.left && !isLeftSent() && did() && !turn.spoken && !turn.words && !reply.text) {
       code.push('it did what they ordered, and said nothing to what they asked with it: it is asked for that')
       reply = await askMore(`They also said: "${turn.left}" Answer that now, from what you know, in one short sentence. Answer ${inSay(talk.tongue)}`)
       if (!reply.text && isQuestion(turn.left) && !turn.spoken && !turn.words) {
@@ -1014,7 +1028,7 @@ export function openByModel(talk: Talking): ByModel {
       }
     }
     // "Sent to Pumps! Pumps has it and will wait until tomorrow." After the first of that they know.
-    if (turn.sent.length && !turn.left && !turn.spoken) reply.text = questionsIn(reply.text)
+    if (turn.sent.length && (!turn.left || isLeftSent()) && !turn.spoken) reply.text = questionsIn(reply.text)
     let isMissed = false
     // What stands there of the other may be the question to Chief.
     if (turn.missed?.length && !turn.left && turn.sent.length && !turn.spoken && !questionsIn(reply.text)) {
