@@ -229,8 +229,13 @@ describe('a way that begins as a limit does is that way, and goes at once', () =
     await read(add(of)); takes = 1
     expect([(await say(heard)).includes('?'), sent()]).toEqual([false, [of.options[1]]])
   })
-  it.each([[ROLLS, 'Without salt then.'], [ROLLS, 'Without seeds, but with more salt.'], [HALL, 'Only the kitchen door then.']] as const)('what the option does not say is a limit still, and is read back: %#, "%s"', async (of, heard) => {
+  it.each([[ROLLS, 'Without salt then.', 'without salt'], [ROLLS, 'Without seeds, but with more salt.', 'but with more salt'], [HALL, 'Only the kitchen door then.', 'only the kitchen door']] as const)('what the option does not say goes with it, and is said: %#, "%s"', async (of, heard, limit) => {
     await read(add(of)); takes = 1
-    expect([(await say(heard)).endsWith('?'), sent()]).toEqual([true, []])
+    const said = await say(heard)
+    expect([said.toLowerCase().includes(limit), sent().map((one) => one.startsWith(of.options[1]) && one.endsWith(limit))]).toEqual([true, [true]])
+  })
+  it('and behind what cannot be taken back it is read back first', async () => {
+    await read(add({ topic: 'Old pages', spoken: 'Shall I delete the old pages, or keep them?', options: ['Delete the old pages', 'Keep them'] })); takes = 0
+    expect([await say('Delete the old pages, but not the ones from May.'), sent()]).toEqual(['Should I ask Mill to delete the old pages, but not the ones from May?', []])
   })
 })
