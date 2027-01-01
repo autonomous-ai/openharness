@@ -5,7 +5,7 @@
  */
 import { bareOption, INSIDE, sentences } from './speech.js'
 import { hasAll } from './second.js'
-import { asksWhy, content, shares, isQuestion, isYesOrNo, plain, tongueOf, within, type Tongue } from './heard.js'
+import { asksWhy, content, isOrder, isQuestion, isYesOrNo, plain, shares, tongueOf, within, type Tongue } from './heard.js'
 import type { Decision } from '../types.js'
 
 const FIRST = '(?:(?:and|so|ok|okay|but|well|then|hmm|thế|vậy|mà|ủa|ơ|rồi) )*', LAST = '(?: (?:then|though|chief|vậy|thế|nhỉ|hả))*'
@@ -208,4 +208,32 @@ export const withWhatBefore = (order: string, before: string): string => {
 export const withoutWhatBefore = (went: string, before: string): string => {
   const what = whatBefore(went, before)
   return what && went.startsWith(what) ? went.slice(what.length).replace(/^\p{Ll}/u, (first) => first.toUpperCase()) : went
+}
+
+/** It points at a thing and does not say which, wherever that stands: "Make it six.", "Use the same green.". "Take the old menu and delete it." has named it. */
+const POINTS = /(?:^| )(?:(?:it|them|those|these)(?= |$)|(?:that|this) one(?= |$)|(?:the same(?! time(?: |$))|nó|giống vậy|y vậy|(?:cái|điều|chuyện|việc) (?:đó|này|ấy|kia))(?= |$))/u
+/** What is put in the place of the same kind: a sum behind a sum, a day behind a day, a colour behind a colour. */
+const KINDS = [
+  /(?<= )(?:\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\p{L}+teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand|hai|bốn|năm|sáu|bảy|tám|chín|mười|trăm|nghìn|ngàn|triệu|đồng|euros?|dollars?|pounds?|cents?)(?= )/gu,
+  /(?<= )(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|today|tomorrow|tonight|thứ \S+|chủ nhật|hôm nay|ngày mai)(?= )/gu,
+  /(?<= )(?:red|green|blue|yellow|orange|purple|pink|brown|black|white|gr[ae]y|gold|silver|dark|light|đỏ|xanh(?: lá| dương)?|vàng|cam|tím|hồng|nâu|đen|trắng|xám)(?= )/gu,
+]
+/** Of anything: that both have one says nothing. */
+const ANYWHERE = new Set(['today', 'tomorrow', 'now', 'done', 'work', 'works', 'ready', 'time', 'new', 'good', 'right'])
+const SAID_LETTERS = 160
+/** What begins so below a message is no part of their order. */
+export const JUST_BEFORE = 'Just before that I said to Chief: "'
+/** What they and Chief had said just before an order that points: it stands below the order, for whoever gets it. "How much is a ticket for a child?", "Five euros.", "Have Tickets make it six.": Tickets got
+ *  "Make it six." and no word of what, one time in three (2027-01-01). Only where the two are surely of one thing, a sum behind a sum or a word in both: "Run it again.", behind the weather, is of that
+ *  agent's own work, and nobody's blood test goes with "Make it shorter.". What Chief had asked is left out, and an answer that went to another agent: that is that one's. */
+export function justBefore(order: string, last: { heard: string; said: string; isDoubted?: true; sent?: ReadonlyArray<unknown> } | undefined): string | undefined {
+  const said = plain(order), at = POINTS.exec(said)?.index
+  if (at === undefined || isQuestion(order) || content(said.slice(0, at)).length > 1 || !last || last.isDoubted || (isOrder(last.heard) ? !/(?:^| )(?:the same|giống vậy|y vậy)(?= |$)/u.test(said) : last.sent?.length || !(isQuestion(last.heard) || /^(?:please |so |and )*tell me (?:what|how|when|where|who|which)(?= )/u.test(plain(last.heard))))) return undefined
+  const told = sentences(last.said.replace(/\[\w+\]\s*/gu, '')).filter((one) => !one.endsWith('?') && plain(one) !== '').join(' '), quoted = (text: string): string => `"${text.replace(/["“”]/gu, "'")}"`
+  const theirs = new Set(content(`${last.heard} ${told}`).filter((word) => !ANYWHERE.has(word))), behind = said.slice(at).replace(POINTS, '')
+  // "Make it ten pages." has a thing of its own, and is of no "six degrees".
+  const isInPlace = KINDS.some((kind) => { const left = ` ${behind} `.replace(kind, ''); return left !== ` ${behind} ` && ` ${plain(told)} `.search(kind) >= 0 && content(left).every((word) => theirs.has(word)) })
+  const isOfIt = isInPlace || content(said).some((word) => theirs.has(word))
+  if (!told || !isOfIt || last.heard.length > SAID_LETTERS || told.length > TOLD_LETTERS) return undefined
+  return `${JUST_BEFORE.slice(0, -1)}${quoted(last.heard)} It said: ${quoted(told)}`
 }
