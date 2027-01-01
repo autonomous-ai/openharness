@@ -751,12 +751,12 @@ describe('a yes or a no alone behind something small they had asked is never met
       if (heard[0] !== 'What should I ask Otter?') await then('Yes.')
       expect(wentNow().filter((one) => !/newest|wedding|half|dog|Dana|first two|Lamp wrote/i.test(one))).toEqual([])
     })
-    it('what the model would have its agent told has all that they said of it, or that is read back', async () => {
+    it.each(['Delete', 'Go ahead and delete', 'Yes, delete', 'Please delete'])('what the model would have its agent told has all that they said of it, or that is read back: "%s ..."', async (act) => {
       await asked(DRAFTS)
       await then('Yes, but only the ones from May.')
       says = ['The newest one of May, or of all forty?']
       expect(await then("Shouldn't the newest stay?")).toBe('The newest one of May, or of all forty?')
-      says = ['<offer to="Otter">Delete the 40 old drafts, but only the ones from May.</offer>']
+      says = [`<offer to="Otter">${act} the 40 old drafts, but only the ones from May.</offer>`]
       reading = 'else'
       expect([await then('Yes.'), wentNow()]).toEqual([expect.stringMatching(/from May.*keep the newest\?$/), []])
       await then('Yes.')

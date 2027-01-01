@@ -421,7 +421,7 @@ export function openAsksBack(talk: Talking): AsksBack {
   }
   const lostIn: AsksBack['lostIn'] = (turn, mark) => {
     if (!isYes(turn.heard) || !isYesOrNo(turn.heard) || turn.sent.length > 0) return undefined
-    const d = talk.decisions.open().find((one) => !isIdea(one) && plain(talk.nameOf(one.agent)) === plain(mark.to) && shares(mark.words, matterOf_(one))), now = d && madeOf(d), its = new Set(plain(mark.words).split(' ')), act = plain(mark.words).split(' ')[0]!
+    const d = talk.decisions.open().find((one) => !isIdea(one) && plain(talk.nameOf(one.agent)) === plain(mark.to) && shares(mark.words, matterOf_(one))), now = d && madeOf(d), its = new Set(plain(mark.words).split(' ')), act = plain(mark.words).replace(/^(?:(?:yes|ok|okay|please|just|then|now|go ahead and|go on and|có|ừ|cứ) )+(?=\p{L})/u, '').split(' ')[0]!
     // "Keep them all for now.", "List them.": a yes to that is none to what waits.
     if (!d || now === undefined || !d.options.some((one, n) => n !== leaving(d) && plain(one).replace(/^(?:yes|có|ừ) /u, '').startsWith(`${act} `)) || plain(now).split(' ').every((word) => FRAMED.test(word) || its.has(word))) return undefined
     return () => {

@@ -19,6 +19,7 @@ const FRAMES = /^(?:only|just|the|a|ones?|from|of|in|on|with|without|not|except|
 const SENTENCE = /^(?:i|i m|i d|we|we d|you|let s|it s|that s|the ones? (?!(?:from|of|in|on|with) )\p{L}+ \p{L}+$|(?:the|those|these|\p{L}+ s) .*(?:stays?|be kept|remains?)$)(?= |$)/u
 /** "And June.", "June too.": it is put to what they had, and takes the place of nothing. */
 const ADDS = /^(?:(?:yes|yeah|oh|no|có|ừ|à) )*(?:and|plus|also|và|cả|thêm)(?= )| (?:too|as well|also|nữa)$/u, ADDED = /[\s,]+(?:too|as well|also|nữa)$/iu
+const WHOM = /^(?:only |just )?(?:for|to) /iu
 /** "Shouldn't the wedding stay?" is how they say that it is to be kept. */
 const STAYS = /^(?:(?:maybe|but|and) )*(?:should|shouldn['’]?t|can|can['’]?t|could|couldn['’]?t) (.+?) (?:stay|be kept|remain)(?: please)?\??$/iu
 /** "My wife wants to keep the first two." */
@@ -111,7 +112,8 @@ export function limitNow(was: string, heard: string, of: string, isBack = false)
   // One thing is put in the place of its like, and all else stands: the day was gone with the month (2027-01-01).
   const same = parts.findIndex((part) => !BESIDE.test(part) && swapped(part, own) !== undefined)
   if (same >= 0) return put(parts.map((part, n) => (n === same ? swapped(part, own)! : part)))
-  const place = kind === 'act' ? -1 : parts.findIndex((part) => !BESIDE.test(part) && kindOf(part) === kind)
+  // "Only for members." says to whom, and "only the text" what: neither takes the place of the other.
+  const place = kind === 'act' ? -1 : parts.findIndex((part) => !BESIDE.test(part) && !(isPart(part) && WHOM.test(own)) && kindOf(part) === kind)
   if (place < 0) return put([...parts, limits])
-  return put(parts.flatMap((part, n) => (n === place ? [limits] : !BESIDE.test(part) && kindOf(part) === kind ? [] : [part])))
+  return put(parts.flatMap((part, n) => (n === place ? [limits] : !BESIDE.test(part) && !(isPart(part) && WHOM.test(own)) && kindOf(part) === kind ? [] : [part])))
 }
