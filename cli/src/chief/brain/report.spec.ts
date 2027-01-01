@@ -525,6 +525,9 @@ describe('what they asked for is words', () => {
     ['in lines', 'Snow on the old gate\na blackbird waits for the sun\nnobody comes by', 'Snow on the old gate\na blackbird waits for the sun\nnobody comes by', 'Snow on the old gate, a blackbird waits for the sun, nobody comes by.'],
     ['with a smile', 'The ladder was tired. 😄', 'The ladder was tired. 😄', 'The ladder was tired.'],
     ['all of several', '1. **Early Heron**\n2. **Low Tide**\n3. Mist', 'Early Heron\nLow Tide\nMist', 'Early Heron, Low Tide, Mist.'],
+    ['several with the why in the same row', '1. **Oak Rest**: for the old ones\n2. **Long Evening**: for two', 'Oak Rest: for the old ones\nLong Evening: for two', 'Oak Rest: for the old ones, Long Evening: for two.'],
+    ['several, copied with their numbers', '1. **Oak Rest**\n2. **Long Evening**', '1. Oak Rest\n2. Long Evening', 'Oak Rest, Long Evening.'],
+    ['in the cells of a table', '| Bench | Name |\n|---|---|\n| one | Oak Rest |', 'Oak Rest', 'Oak Rest.'],
     ['one, with its reasons in rows', '**Early Heron**\n\n- out before all others\n- short', 'Early Heron', 'Early Heron.'],
     ['with a hyphen', '**Half-Past Four**', 'Half-Past Four', 'Half-Past Four.'],
     ['inside a sentence', 'I named it Early Heron.', 'Early Heron', 'Early Heron.'],
@@ -554,6 +557,27 @@ describe('what they asked for is words', () => {
   it('of a long letter what it is about is said in other words than its own, also with an offer behind it', async () => {
     mind = () => gives('long', 'a letter on the noise and how long it will last')
     expect(await comesOf('tell Shelf to write to the neighbours', `Dear neighbours,\n\n${'We build until the end of May, from eight to five, and we are sorry for the hammering. '.repeat(4)}\n\nWant me to make it shorter?`)).toEqual(['Shelf is done: a letter on the noise and how long it will last. More on its screen.'])
+  })
+  // The question was the letter's own, and that the letter never went out was told to nobody.
+  const ASKS = `Dear neighbours,\n\nwe build until the end of May, from eight to five. ${'We are sorry for the hammering. '.repeat(6)}Would you like to come and see it on Sunday?\n\nSee you there,\nthe house at the corner`
+  const half = (said: string, is = 'part'): string => JSON.stringify({ done: is, said, words: 'long' })
+  it.each([
+    ['part', 'the letter is written, but it is not sent', 'Shelf is partly done: the letter is written, but it is not sent.'],
+    ['cannot', 'the mail server could not be reached', 'Shelf could not do it: the mail server could not be reached.'],
+  ])('what failed of their order is told, whatever the text beside it asks: %s', async (is, news, whole) => {
+    mind = () => half(news, is)
+    expect(await comesOf('tell Shelf to write a letter to the neighbours and send it', `${ASKS}\n\nNot sent: could not reach the mail server.`)).toEqual([whole])
+  })
+  it('nor is it ever told as done', async () => {
+    mind = () => gives('long', 'a letter on the noise')
+    expect((await comesOf('tell Shelf to write a letter to the neighbours and send it', `${ASKS}\n\nNot sent: could not reach the mail server.`)).filter((one) => one.startsWith('Shelf is done'))).toEqual([])
+  })
+  it.each([
+    ['and then it asks them', `${ASKS}\n\nNot sent: could not reach the mail server. Should I try another one?`],
+    ['and then it goes on by itself', `${ASKS}\n\nNot sent: could not reach the mail server. I will check again in an hour.`],
+  ])('but not where that is not the end of it: %s', async (_, wrote) => {
+    mind = () => half('the letter is written, but it is not sent')
+    expect(await comesOf('tell Shelf to write a letter to the neighbours and send it', wrote)).toEqual([])
   })
   it.each(['We will let you know when the road is open again.', 'We cannot say yet how long it will take.'])('a letter may close as it likes: "%s"', async (close) => {
     mind = () => gives('long', 'a letter on the noise and how long it will last')
