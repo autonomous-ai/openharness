@@ -128,7 +128,7 @@ export function openStandsOn(talk: Talking): StandsOn {
     if (one.began) {
       letGoBy(false)
       talk.moment.spoke(at, one.moment)
-      // "Two things need your attention. First, Garden asks about …" ends in no question, and waits for a word all the same.
+      // "Two things need your attention. First up, Garden's question about …" ends in no question, and waits for a word all the same.
       isAsking = one.said.includes('?') || (one.stands?.opens ?? one.stands?.asks) !== undefined
       for (const id of one.told ?? []) talk.raise(id, at)
       talk.opened = one.began

@@ -1431,7 +1431,7 @@ describe('Chief begins', () => {
   it.each([['silence', 'silence'], ['a tap', 'tap']] as const)('of two, and %s is no answer to it either, though it ends in no question', async (_, how) => {
     waits('Phone prices'); waits('Button edges')
     await pass(20_100)
-    expect(last()).toMatch(/^Two things need your attention\. First, .*\.$/)
+    expect(last()).toMatch(/^Two things need your attention\. First up, .*\.$/)
     talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } }); talk.line({ over: how })
     const from = devices.clips.length
     await pass(40 * 60_000)
@@ -1472,7 +1472,7 @@ describe('Chief begins', () => {
     await pass(9_000)
     expect(devices.clips).toEqual([])
     await pass(1_100)
-    expect(last()).toBe('Two things need your attention. First, Site asks about phone prices.')
+    expect(last()).toBe("Two things need your attention. First up, Site's question about phone prices.")
     expect(devices.clips.at(-1)).not.toHaveProperty('answers')
     expect(await say('yeah, both')).toBe(phone.spoken)
     expect(await say('yes')).toMatch(new RegExp(`${WENT.source} Docs asks: ${button.spoken.replace(/[.?]/g, '\\$&')}$`))
@@ -1489,7 +1489,7 @@ describe('Chief begins', () => {
     const two = async (): Promise<[Decision, Decision]> => {
       const both = [waits('Phone prices'), waits('Button edges')] as [Decision, Decision]
       await pass(20_100)
-      expect(last()).toBe('Two things need your attention. First, Site asks about phone prices.')
+      expect(last()).toBe("Two things need your attention. First up, Site's question about phone prices.")
       expect(await say('Yes.')).toBe(both[0].spoken)
       return both
     }
@@ -2581,7 +2581,7 @@ describe('Chief begins', () => {
       comes(left)
       await pass(2_100)
       expect(devices.clips).toHaveLength(2)
-      expect(last()).toMatch(/question about phone prices, and one more thing waits/i)
+      expect(last()).toMatch(/Two things need your attention\. First up, \S+ question about phone prices/i)
     })
     it('and one that Chief set waits for them', async () => {
       const left = empty()
@@ -3905,7 +3905,7 @@ describe('the model never puts a decision in its own words', () => {
     const rose = waits('Rose page frame', { question: 'Use the green frame on the rose page?', options: ['Use the green one', 'Take another'], spoken: 'Rose page is ready with a frame. Use the green one?' })
     waits('Ink prices')
     await pass(60_000)
-    expect(last()).toMatch(/^Two things need your attention\. First, /)
+    expect(last()).toMatch(/^Two things need your attention\. First up, /)
     mind = () => `<say>[cheerful] ${wrote}</say>`
     expect(await say(words)).toMatch(/Use the green one\?$/)
     expect(await say('Yes.')).toMatch(WENT)

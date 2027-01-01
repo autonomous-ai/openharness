@@ -444,7 +444,7 @@ export function openOpening({ waits, isUrgent, deadline = () => undefined, isNew
 
 const upper = (text: string): string => text.replace(/^\p{Ll}/u, (first) => first.toUpperCase())
 const count = (n: number, tongue: Tongue): string => COUNTS[tongue][n] || String(n)
-type Ways = Record<Tongue, Array<(topic: string, n: string) => string>>
+type Ways = Record<Tongue, Array<(topic: string) => string>>
 const BACK: Record<Tongue, string[]> = { en: ['Welcome back.', 'There you are.'], vi: ['Về rồi à!', 'Mừng về lại.'] }
 const named = (names: string[], tongue: Tongue): string => names.join(tongue === 'vi' ? ' và ' : ' and ')
 /** What they had asked for is done, by whose it is: from three on only how many, and "which ones?" gets the names. */
@@ -473,20 +473,19 @@ export interface Meanwhile { done?: string[]; stopped?: string[]; broken?: strin
 export const meanwhileSaid = ({ done = [], stopped = [], broken = [] }: Meanwhile, tongue: Tongue): string => [doneSaid(done, tongue), stoppedSaid(stopped, tongue), brokenSaid(broken, tongue)].filter(Boolean).join(' ')
 /** What is no topic, but whose it is. */
 const isBare = (topic: string, agent: string): boolean => !topic || topic === agent || /['’]s (?:question|news)$|^câu hỏi của /u.test(topic)
-/** Who asks, or has news, and about what: the first of [all], and how many more wait. What has no topic of its own is a question alone. */
-function asksOf(all: Waits[], broken: string[], tongue: Tongue, isFirst = false): string {
-  const [{ agent, isTold }] = all as [Waits], topic = topicIn(all[0]!, tongue), n = all.length - 1, isBare_ = isBare(topic, agent), about = inWords(topic, tongue)
-  const more = !n ? '' : tongue === 'vi' ? `, và còn ${count(n, tongue)} việc nữa` : `, and ${count(n, tongue)} more ${n > 1 ? 'things wait' : 'thing waits'}`
+/** Who asks, or has news, and about what. What has no topic of its own is a question alone. */
+function asksOf(one: Waits, broken: string[], tongue: Tongue, isFirst = false): string {
+  const { agent, isTold } = one, topic = topicIn(one, tongue), isBare_ = isBare(topic, agent), about = inWords(topic, tongue)
   // That it stopped is what it has to say.
-  const asks = broken.includes(agent) ? '' : isTold ? tongue === 'vi' ? `${agent} ${isBare_ ? 'có chuyện muốn báo' : `có tin về ${about}`}${more}. ` : `${agent} has ${isBare_ ? 'something for you' : `news about ${about}`}${more}. ` : tongue === 'vi' ? `${agent} ${isBare_ ? 'có câu hỏi' : `hỏi về ${about}`}${more}. ` : `${agent} has a question${isBare_ ? ' for you' : ` about ${about}`}${more}. `
+  const asks = broken.includes(agent) ? '' : isTold ? tongue === 'vi' ? `${agent} ${isBare_ ? 'có chuyện muốn báo' : `có tin về ${about}`}. ` : `${agent} has ${isBare_ ? 'something for you' : `news about ${about}`}. ` : tongue === 'vi' ? `${agent} ${isBare_ ? 'có câu hỏi' : `hỏi về ${about}`}. ` : `${agent} has a question${isBare_ ? ' for you' : ` about ${about}`}. `
   // By itself it asks for a moment of theirs, once it has said what for.
   return `${asks}${tongue === 'vi' ? 'Nghe luôn không?' : isFirst && !isBare_ ? 'Got a minute?' : 'Want to hear it?'}`
 }
 /** With what they know of, and that still waits. */
 const stillAbout = (topic: string): string => topic.startsWith('câu hỏi của ') ? topic : `chuyện ${topic}`
 const STILL: Ways = {
-  en: [(topic, n) => n === '1' ? `Back to ${topic}. Got a minute now?` : `Still ${n} things waiting, ${topic} first. Got a minute?`, (topic, n) => n === '1' ? `About ${topic} again. Good time?` : `${upper(n)} things still wait for you, ${topic} first. Good time?`],
-  vi: [(topic, n) => n === '1' ? `Vẫn còn ${stillAbout(topic)}. Rảnh chưa?` : `Vẫn còn ${n} việc, ${topic} trước. Rảnh chưa?`, (topic, n) => n === '1' ? `Lại ${stillAbout(topic)} đây. Nghe chút nhé?` : `${upper(n)} việc vẫn đang chờ, ${topic} trước. Nghe chút nhé?`],
+  en: [(topic) => `Back to ${topic}. Got a minute now?`, (topic) => `About ${topic} again. Good time?`],
+  vi: [(topic) => `Vẫn còn ${stillAbout(topic)}. Rảnh chưa?`, (topic) => `Lại ${stillAbout(topic)} đây. Nghe chút nhé?`],
 }
 /** An agent's question comes back. [isHeard]: they have heard the question itself, and not only that there is one. [before]: what it began with the last time, as nothing is said twice running. */
 const stillAsks = (who: string, isHeard: boolean, tongue: Tongue, before = ''): string => {
@@ -494,11 +493,11 @@ const stillAsks = (who: string, isHeard: boolean, tongue: Tongue, before = ''): 
   if (vi) return `${isSame ? `${who} vẫn đang chờ.` : waits} Nghe ${isHeard ? 'lại ' : ''}câu hỏi nhé?`
   return isSame ? `${who} still needs your answer. Want to hear ${isHeard ? 'it again' : 'the question'}?` : `${waits} Want to hear the question${isHeard ? ' again' : ''}?`
 }
-/** Several, for the first time: how many, and who has the first of them and about what. */
-function severalSaid(all: Waits[], tongue: Tongue): string {
+/** Several: how many, and whose the first of them is and about what. The name stays as they come back to it, so that they know who waits. */
+function severalSaid(all: Waits[], isAgain: boolean, tongue: Tongue): string {
   const [{ agent, isTold }] = all as [Waits], topic = topicIn(all[0]!, tongue), about = isBare(topic, agent) ? undefined : inWords(topic, tongue), n = count(all.length, tongue)
-  if (tongue === 'vi') return `Có ${n} việc cần quyết. Trước hết, ${agent} ${isTold ? about ? `có tin về ${about}` : 'có chuyện muốn báo' : about ? `hỏi về ${about}` : 'có câu hỏi'}.`
-  return `${upper(n)} things need your attention. First, ${agent} ${isTold ? about ? `has news about ${about}` : 'has something for you' : about ? `asks about ${about}` : 'has a question'}.`
+  if (tongue === 'vi') return `${isAgain ? 'Vẫn còn' : 'Có'} ${n} việc cần quyết. Trước hết, ${agent} ${isTold ? about ? `có tin về ${about}` : 'có chuyện muốn báo' : about ? `hỏi về ${about}` : 'có câu hỏi'}.`
+  return `${upper(n)} things ${isAgain ? 'still ' : ''}need your attention. First up, ${agent}${/s$/iu.test(agent) ? "'" : "'s"} ${isTold ? 'news' : 'question'}${about ? ` about ${about}` : ''}.`
 }
 /** The words it begins with. [times]: how often it has begun before, so that it is never the same twice in a row. */
 export function openingSaid(all: Waits[], { done, stopped, broken = [], isBack, isAgain, isHeard = false, before, times, tongue, by, now = Date.now() }: Meanwhile & { isBack?: boolean; isAgain?: boolean; isHeard?: boolean; /** What Chief said as it last began with this one. */ before?: string; times: number; tongue: Tongue; by?: number; now?: number }): string {
@@ -516,12 +515,13 @@ export function openingSaid(all: Waits[], { done, stopped, broken = [], isBack, 
     return `${all.length > 1 ? `${upper(n)} things ${isAgain ? 'still ' : ''}need you, ${topic} first,` : `${upper(topic)} ${isAgain ? 'still ' : ''}${isMany(topic) ? 'need' : 'needs'} you`} by ${when}.`
   }
   const n = all.length
-  if (!n || isBack || news) return [greeting, news, n ? asksOf(all, broken, tongue) : ''].filter(Boolean).join(' ')
-  if (isAgain && n === 1 && !all[0].isTold) return stillAsks(all[0].agent, isHeard, tongue, before)
-  const topic = topicIn(all[0], tongue)
-  if (n === 1 && (!isAgain || isBare(topic, all[0].agent))) return asksOf(all, [], tongue, true)
-  if (!isAgain) return severalSaid(all, tongue)
-  return STILL[tongue][times % STILL[tongue].length](inWords(topic, tongue), n === 1 ? '1' : count(n, tongue))
+  if (n > 1) return [greeting, news, severalSaid(all, isAgain === true, tongue)].filter(Boolean).join(' ')
+  const [one] = all
+  if (!one || isBack || news) return [greeting, news, one ? asksOf(one, broken, tongue) : ''].filter(Boolean).join(' ')
+  if (isAgain && !one.isTold) return stillAsks(one.agent, isHeard, tongue, before)
+  const topic = topicIn(one, tongue)
+  if (!isAgain || isBare(topic, one.agent)) return asksOf(one, [], tongue, true)
+  return STILL[tongue][times % STILL[tongue].length](inWords(topic, tongue))
 }
 
 /** As quiet ends: how many things still need them, [asks] and [leaves] of them, leave to run a command by its own sentence [leave], and then the
