@@ -1510,7 +1510,7 @@ const JUST_SO = /(?<![\p{L}])(?:exactly as (?:it|they|he|she) (?:said|wrote|put)
 export const asksJustSo = (words: string): boolean => JUST_SO.test(words) || /(?:^| )(?:exact words?|verbatim|nguyên câu)(?= |$)/u.test(plain(words))
 export const asksAgain = (words: string): boolean => { const all = parted(words); return ONE_SOUND.test(words) || (all.length > 0 && all.every((one) => shortOf(one) === 'again' || AGAIN.test(plain(one))) && all.some((one) => shortOf(one) === 'again' || !/^(?:sorry|what|huh|excuse me)$/.test(plain(one)))) }
 /** "Huh?" was a sound to code, and got nothing for good. */
-const ONE_SOUND = /^\W*(?:huh|hm+|eh|what|sorry|pardon|hả|hở|hử|gì)\s*\?+\s*$/iu
+const ONE_SOUND = /^\W*(?:(?:sorry|wait|oh)[\s,]+)?(?:huh|hm+|eh|what|sorry|pardon|hả|hở|hử|gì)\s*\?+\s*$/iu
 // No sounds before it: "uh, huh?" would be every "uh-huh".
 const AGAIN = new RegExp(`^${led(['joins', 'calls', 'okays', 'stops'], 'excuse me|oh|well')}(?:what (?:was|did) (?:said|that|it|the question|you (?:just )?(?:say|ask|said)|chief say)(?: (?:again|just now|to me|me|before))*|what(?: s| is) the question(?: again)?|(?:can|could) you (?:say|repeat) (?:it|that)(?: again)?(?: please)?|say (?:it |that )?(?:again|once more)|i (?:didn t|did not|couldn t) (?:hear|catch|get|understand)(?: (?:you|that|it|what you said))?|(?:one|once) more(?: time)?|sorry|what|huh|excuse me|(?:em )?(?:vừa )?nói (?:gì|cái gì)(?: (?:vậy|thế|đó))?|nghe không (?:rõ|kịp)|không nghe (?:rõ|kịp|thấy))$`, 'u')
 

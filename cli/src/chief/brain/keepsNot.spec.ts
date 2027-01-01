@@ -368,3 +368,16 @@ it.each(['Who asked for that?', 'Who asked for it?', 'Who wanted this?', 'Who wa
   await reads(asks(shop, 'Delete the old banner?', ['Yes, delete it', 'No, keep it'], { yes: 0, no: 1 })); reply = '[calm] The printer did.'
   expect([await say(words), went()]).toEqual([expect.stringContaining('The printer did.'), []])
 })
+
+describe('what Chief asked last is asked for: it is said again, whatever the reader of answers makes of that', () => {
+  it.each(['Bake the cake with ginger?', 'Delete the 12 old recipes?'].flatMap((question) => ['What was the question?', 'What did you just ask me?', 'What did you ask?', 'What was that?', 'Say that again?', 'Sorry, what?'].map((words) => [question, words] as const)))('"%s" "%s"', async (question, words) => {
+    const id = asks(shop, question, ['Yes, do it', 'No, leave it'], { yes: 0, no: 1 })
+    await reads(id); ways = { own: 0.95 }; isWeighty = question.startsWith('Delete'); reply = '[calm] Hm.'
+    expect([await say(words), went(), decisions.get(id)!.how]).toEqual([expect.stringContaining(question), [], undefined])
+  })
+  it('and in Vietnamese', async () => {
+    const id = asks(shop, 'Xóa 12 công thức cũ nhé?', ['Có', 'Không'], { yes: 0, no: 1 })
+    await reads(id); ways = { own: 0.95 }; isWeighty = true
+    expect([await say('Nói lại đi?'), went()]).toEqual([expect.stringContaining('Xóa 12 công thức cũ'), []])
+  })
+})

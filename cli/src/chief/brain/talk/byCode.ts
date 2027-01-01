@@ -1501,7 +1501,8 @@ export function openByCode(talk: Talking): ByCode {
       }
       // Before any reader: one that took "What did it ask?" for an answer, or a model that handed it on, had it sent to the agent, and the yes behind it was to nothing (2027-01-01).
       if (asked && !isIdea(asked) && !turn.question && !turn.second && !turn.put && !turn.forRoom && !asksAgain(heard) && asksTheQuestion(heard, talk.nameOf(asked.agent))) return did('they ask for the question itself: it is read to them, and nothing goes', () => (ASKS_WHO.test(plain(heard)) ? talk.finish(turn, asksSaid(talk.nameOf(asked.agent), questionsIn(asked.spoken) || asked.spoken, talk.tongue), { asks: asked.id }) : talk.askWhether(turn, asked, true)))
-      const is = behindYes && !putsOff && !thenElse(heard, asked!) ? undefined : await answered(turn, did, isOver)
+      // "What was the question?" is no answer either, whatever a reader takes it for: what was said last is said again below.
+      const is = (behindYes && !putsOff && !thenElse(heard, asked!)) || asksAgain(heard) ? undefined : await answered(turn, did, isOver)
       if (is !== undefined) return is
       // A yes or a no that was read is heard as one.
       if (turn.heard !== heard) return await byCode(turn)

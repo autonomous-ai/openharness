@@ -1058,7 +1058,7 @@ Chief to devices:
 - **A yes costs one question more at most.** Where their yes to a short question would only get the whole of it read back, the whole
   is asked at once ("Should I ask Docs to publish the price page tonight?", and not "Put it up?" before it): `whole` in
   `brain/deliver.ts` says which those are. Of an idea of Chief's own that is its whole order, as soon as the second reader takes their
-  words for the yes. Who asks what that was ("What did you just ask me?", "Say that again?", "Tell who?", `asksWhatAsked`) hears it once more,
+  words for the yes. Who asks what that was ("What did you just ask me?", "Say that again?", "Tell who?", `asksWhatAsked`) hears it once more, whatever the reader of answers takes it for,
   whole, by code, and it stands: the yes behind it sends it. Where Chief itself has asked something ("Shall I tell Docs: ...?", "Both, ...?", "Which one, ...?") and code
   does not know their answer, the second reader reads it against just that question, before the model that talks (`talk/standing.ts`): a yes
   has the same question put once more, unchanged, or with whom they mean; a no or "later" is a no; something of their own is asked for
