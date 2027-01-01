@@ -60,7 +60,9 @@ const wantsThen = (said: string, of: string): boolean => {
 }
 /** "Vợ anh muốn giữ hai cái đầu." */
 const WANTS_KEPT = /^(?!.*(?:không|chẳng|chưa|đừng) )(?:\p{L}+ ){1,3}(?:muốn|nên|phải) (?=(?:giữ|chừa) (?:lại )?(?:(?:mấy|những|các|một|hai|ba|bốn|năm|\d+) )?(?:cái|dòng|tấm|bản) )/u
-const ASKS = /^(?:(?:so|and|then|now|please|ok|okay),? )*(?:(?:shall|should|may|can|do|must) (?:i|we)|(?:do you )?want (?:me|us) to|(?:do|would) you (?:want|like) (?:me |us )?to|is it (?:ok|okay|all right|alright|fine) (?:if (?:i|we)|to)) /iu
+const ASKS = /^(?:(?:so|and|then|now|please|ok|okay),? )*(?:(?:shall|should|may|can|could|must) \p{L}+|(?:do you )?want (?:me|us) to|(?:do|would) you (?:want|like) (?:me |us )?to|is it (?:ok|okay|all right|alright|fine) (?:if (?:i|we)|to)) /iu
+/** "I don't want to delete the last one.", "We can't delete Dana's." Of all of it the same is their no, and no limit. */
+const NOT_WANTED = /^(?:(?:yes|no|but|and|well|sorry) )*(?:(?:nobody|no one) wants to|(?:\p{L}+ ){1,3}(?:(?:do|does|don|doesn) (?:not|t) want to|(?:can|should|shouldn) (?:not|t)|cannot)) (?=(?:delete|remove|pay|publish|send|lose) (?:.* )?(?:ones?|first|last|newest|latest|oldest|biggest|smallest|half|\p{L}+ s)(?: |$))/u
 const SAID_FIRST = /^(?:(?:yes|yeah|yep|ok|okay|sure|please|and)[, ]+)*(?:(go ahead|go on|go for it)|(\p{L}+) (?:it|them|those|these|that)(?: all(?! (?:but|except) )| (?:all )?of (?:it|them))?|(\p{L}+)(?= (?:only|just) ))[,.;:]? +(?=but |(?:and )?(?:only|just|not|no|without|except|minus|keep|leave|skip|spare|save|(?:all|everything) (?:but|except)) )/iu
 /** "Publish it, but no ads.", "Delete them, but keep the first two.": without the act that was asked about, which is their yes, it is how they want it. */
 export function behindIts(heard: string, of: string): string {
@@ -73,7 +75,7 @@ export function behindIts(heard: string, of: string): string {
 export function narrows(words: string, of: string, isBack_ = false): boolean {
   const heard = behindIts(words, of), isBack = isBack_ || heard !== words
   // "Tell them to keep Dana's.": what they are told is what it is.
-  const said = plain(heard).replace(/^(?:(?:please|and|but|yes|no) )*(?:tell|ask) \p{L}+ (?:to )?(?=\p{L})/u, '').replace(WANTS_KEPT, '')
+  const said = plain(heard).replace(/^(?:(?:please|and|but|yes|no) )*(?:tell|ask) \p{L}+ (?:to )?(?=\p{L})/u, '').replace(WANTS_KEPT, '').replace(NOT_WANTED, 'don t ')
   if (isQuestion(heard) && !ASKS_FOR.test(said) && !STAYS.test(said) && !wantsThen(said, of)) return false
   if (wantsThen(said, of) || (WHICH.test(said) && !/(?:^| )(?:only|just) one (?!of |from |in |on |with |for |please)/u.test(said) && !TELLS.test(said) && isPick(said) && (isQuestion(heard) || WANTS.test(said) || !CHAT.test(said) || LIMITS.test(said))) || HALF.test(said) || SPARES.test(said) || NOT_ALL.test(said) || STAYS.test(said) || (HAS_NUMBER.test(plain(of)) && (SO_MUCH.test(said) || IN_ALL.test(said)))) return true
   if (isQuestion(heard) || CHAT.test(said)) return false
