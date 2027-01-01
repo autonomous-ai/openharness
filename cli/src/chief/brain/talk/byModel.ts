@@ -39,7 +39,7 @@ import { asksOnlyWhom, aloud, askingSaid, asksMeaning, askSaid, nothingWentSaid,
 import { speaksOfIt } from '../could.js'
 import { inTime, ORDER_WAIT_MS } from '../orders.js'
 import type { Missed } from '../saidWhom.js'
-import { givesView, tellsWhatWent, wentTo } from '../trueWords.js'
+import { givesView, hasItNow, tellsWhatWent, wentTo } from '../trueWords.js'
 import { undoneIn, undoneSaid } from '../undone.js'
 import { loudness } from '../volume.js'
 import type { Unheard } from './early.js'
@@ -264,7 +264,7 @@ export function openByModel(talk: Talking): ByModel {
     let { maybe } = turn
     // With a decision before them, whatever is no question may be taken for an answer: "Okay, opening it now" is a claim then.
     /** "Yes, but is it tested?": that is answered, and the question put again behind it. */
-    const isFirst = asked !== undefined && asksFirst(heard, asked, talk.reader.agents())
+    const isFirst = asked !== undefined && turn.points === undefined && asksFirst(heard, asked, talk.reader.agents())
     let strict = acting || maybe || (asked !== undefined && (!isQuestion(heard) || isFirst))
     // What an agent will do is only so once it was sent something. "Docs will add the overview" was said to "the docs one, use
     // topics", and nothing went. To who asks what comes next it may be news.
@@ -469,7 +469,9 @@ export function openByModel(talk: Talking): ByModel {
       if (!did() && !isQuestion(heard) && promisesEach(one)) return NOT_SO
       if (!talk.claims || ONLY_ASKS.test(one) || (sentBefore && isToldSo) || (did() && !turn.left)) return IS_SO
       // What the record of what went bears out, and the pick that they ask for: true words had been thrown away as a claim.
-      if (!acting && !maybe && (tellsWhatWent(one, said, wentTo(talk.past, talk.nameOf, talk.now())) || (asked !== undefined && givesView(one, said, asked.options, names_())))) return IS_SO
+      const went = acting || maybe ? [] : wentTo(talk.past, talk.nameOf, talk.now()), isNoneOpen = !turn.second && !turn.stands.offer && !turn.stands.crowd
+      if (isNoneOpen && hasItNow(one, said, went, (who) => { const its = talk.reader.agents().find(({ id, state }) => state === 'working' && talk.nameOf(id) === who); return its && talk.brief.line(its) })) return IS_SO
+      if (!acting && !maybe && (tellsWhatWent(one, said, went) || (asked !== undefined && givesView(one, said, asked.options, names_())))) return IS_SO
       // "Docs hasn't said how many pages it has.", to who asked just that, says of nothing that it was done: it was taken out, twice, and they heard "I have no answer to that." (2026-12-31)
       if (asksFact(said) && !/[,;:–—]|\bI\b/u.test(one) && saysUntold(one, talk.reader.agents().map(({ id }) => talk.nameOf(id)))) return IS_SO
       if (isItsState(said, one)) return IS_SO

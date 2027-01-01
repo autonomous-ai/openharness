@@ -3,6 +3,7 @@
  * takes.
  */
 import { orderAskedWhy, theirReasonSaid, type TheirOrder } from '../whyTheirs.js'
+import { answerAskedWhy } from '../thatOne.js'
 import { asksOfOne, askedForSaid, isAllTold, isOfLast, meantOf, pointedAt, pointsAt, whichOneSaid, twoIn } from '../thatOne.js'
 import type { Decision, Mode } from '../../types.js'
 import { asHeard, takes } from '../../decide/advice.js'
@@ -1064,6 +1065,8 @@ export function openByCode(talk: Talking): ByCode {
     const isMore = talk.queue.length > 0
     if (points === undefined) {
       if (isMore) return undefined
+      // "Okay, and why?", behind "A wristband, since nobody has to count heads.", had got why the question was theirs, and the question again (2027-01-01).
+      if (asked && !went.length && !turn.put && !(asked.advice && before.includes(asked.advice.said)) && answerAskedWhy(heard, talk.past.filter((one) => Date.parse(one.t) >= (talk.talking?.at ?? 0)))) return 'last'
       // "Why?", behind "Sent to Shop!", had got why an old question of Shop's was still theirs (2026-12-31).
       if (asked && (!went.length || before.includes('?'))) return undefined
       return stands.went && went.length === 1 && went[0]!.decision === undefined && talk.reader.agent(went[0]!.agent) ? 'went' : 'last'

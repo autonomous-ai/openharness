@@ -6,7 +6,7 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
-import { effectOf, type Going, guardOf, lastsBy } from './effect.js'
+import { buysIt, effectOf, type Going, guardOf, lastsBy } from './effect.js'
 import { isTold } from './heard.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
@@ -45,6 +45,15 @@ const ask = async (question: string, more: Partial<Decision> = {}): Promise<Deci
 }
 const sent = (): string[] => devices.sends.map((one) => one.text.split('\n')[0]!)
 
+describe('something with a price, where the agent buys it', () => {
+  const going = (spoken: string, chosen: string): Going => ({ d: { question: spoken, spoken, options: [chosen, 'The other one'] }, chosen })
+  it.each([['Which size from the price page do I order?', 'The small box, 20 dollars'], ['The plan is done, so I order now. Which bench?', 'The long one, 150 euros'], ['Shall I buy one for the list?', 'The kite, $15'], ['Which hall do we book?', 'Town hall, 300 dollars a day'], ['Which one should I pay for?', 'The large one, 35 dollars'], ['Which trip do I reserve?', 'The island, 400 dollars'], ['Đặt mua vé nào?', 'Vé gia đình, 300 nghìn'], ['On the page are two trips. Once you pick it is booked.', 'The lake, 180 dollars'], ['Two are in the cart for the list. Which one?', 'The blue one, 20 dollars'], ['Which hosting plan do I sign you up for?', 'Large, 40 dollars a month'], ['Which one do I order for the board?', 'Oak, about 90 bucks'], ['I order one for 90 dollars, for the board. Which?', 'The oak one'], ['Chốt đơn cái nào trong danh sách?', 'Ấm đỏ, 90 nghìn'], ['Gia hạn gói nào?', 'Gói lớn, 2 triệu'], ['Which ticket do I get for the trip on the board?', 'Night train, 70 euros'], ["I'll get one for the list today. Which?", 'The kite, 15 dollars']])('no model is asked whether that can be taken back: "%s"', (spoken, chosen) => expect(buysIt(going(spoken, chosen))).toBe(true))
+  it.each([['For the trip plan: a family ticket, or single ones?', 'Family ticket, 28 euros'], ['In which order do they stand on the list?', 'Cheap ones first, from 2 dollars'], ['Which one do we book?', 'The one by the lake'], ['Which photo of the book goes on the page?', 'The red one, 12 dollars'], ['Vé nào ghi vào kế hoạch?', 'Vé gia đình, 300 nghìn']])('and it is asked of the others: "%s" "%s"', (spoken, chosen) => expect(buysIt(going(spoken, chosen))).toBe(false))
+  it('what it wrote before its question counts', () => expect(buysIt({ ...going('For the trip plan: family or single?', 'Family ticket, 28 euros'), wrote: 'I book it as soon as you pick. For the trip plan: family or single?' })).toBe(true))
+  it.each([['I checked out main and ran the suite. Merge it?', 'Yes, merge pull request 41'], ['The checkout page is done. How wide is the button?', '40 pixels'], ['I can get it down to two seconds. When does it run?', 'At 6 in the morning'], ['Trang đăng ký đã xong. Nút rộng bao nhiêu?', '40 pixel'], ['The sign up form and the cart page are done. Which plan stands first?', 'Team, 12 dollars a month']])('work on such a page is no buying: "%s" "%s"', (wrote, chosen) => expect(buysIt({ ...going(wrote.split('. ').at(-1)!, chosen), wrote })).toBe(false))
+  it.each([['Which domain do I register?', 'The short one, 12 dollars'], ['How much do we tip?', '15 dollars'], ['I settle the bill for the list now. All of it?', 'All, 90 euros'], ['Do we bid on the lamp from the page?', 'Up to 80']])('and this is: "%s" "%s"', (spoken, chosen) => expect(buysIt(going(spoken, chosen))).toBe(true))
+  it('an order has no question beside it', () => expect(buysIt({ chosen: 'Family ticket, 28 euros' })).toBe(false))
+})
 describe('what the words do not show', () => {
   it.each([['is said to last', true], ['has no answer in time', undefined]])('an answer that %s is read back, and goes at the second yes, asked once', async (_, says) => {
     lasts = async () => says
