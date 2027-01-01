@@ -218,6 +218,25 @@ export const bringsNothing = (text: string, known: string): boolean => {
   const its = once(meant(text)), was = once(meant(known)), agrees = (words: string): boolean => (isYes(words) && isYesOrNo(words)) || agrees_(words)
   return its.every((word, i) => word === was[i]) || (agrees(text) && agrees(known))
 }
+/** What an agent that they stop by its name is told, whatever it is at. */
+export const stopWork = (tongue: Tongue): string => (tongue === 'vi' ? 'Dừng việc đang làm nhé.' : 'Please stop what you are doing.')
+/** "Khoan dừng Falcon.", "Falcon không dừng.", "Falcon bảo dừng." say the opposite, or only tell of a stop: a comma makes an order of them, or the name between. */
+const NO_STOP = /(?:^|[^\p{L}])(?:không|khoan|đã|bảo|nhắn|nói|kêu)\s+(?:dừng|ngừng|ngưng)(?!\p{L})/iu
+/** "Stop Falcon.", "Tell Falcon to stop.", "Falcon and Harbor, stop.": whom they stop by name, of [names] by id, where the words say nothing else. */
+export function stopsWhom(heard: string, names: ReadonlyMap<string, string>): string[] {
+  if (/\?\s*$/.test(heard) || NO_STOP.test(heard.normalize('NFC'))) return []
+  const who: string[] = []
+  let words = ` ${plain(heard)} `
+  // "New Falcon" is not Falcon.
+  for (const [id, name] of [...names].sort(([, a], [, b]) => b.length - a.length)) {
+    const its = ` ${plain(name)} `
+    if (!words.includes(its)) continue
+    who.push(id)
+    words = words.replace(its, ' * ')
+  }
+  const rest = words.replace(/ \*(?: (?:and |và )?\*)* /u, ' ').trim().replace(/(?:^| )(?:(?:tell|ask|get)(?: to)?|have|bảo|nhắn|nói|kêu)(?= (?:stop|dừng|ngừng|ngưng)(?: |$))/u, '').trim()
+  return who.length && !rest.includes('*') && stopsThat(rest) ? who : []
+}
 /** To an agent that has the first of it: what they meant, in full. */
 export const meantSaid = (words: string, tongue: Tongue): string => `${tongue === 'vi' ? 'Ý mình là' : 'I meant'}: ${words}`
 
