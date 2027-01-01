@@ -44,6 +44,7 @@ import { chained, decisionStep, untraced } from './steps.js'
 import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { readsAs } from './reads.js'
 import { bears } from './borne.js'
+import { opensNothing } from './opens.js'
 import { isQuoted } from './quotes.js'
 import { unclaimed } from './claims.js'
 import { isDone } from './done.js'
@@ -217,6 +218,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     aside: (asked, signal) => whose(asked, word, signal),
     reads: (asked, signal) => readsAs(asked, word, signal),
     bears: (asked, signal) => bears(asked, accessFor('talk'), signal),
+    opensNothing: (asked, signal) => opensNothing(asked, word, signal),
     wroteSo: (asked, signal) => isQuoted(asked, word, signal),
     isDone: (asked, signal) => isDone(asked, word, signal),
     ends: (asked, signal) => endsOf(asked, word, signal),

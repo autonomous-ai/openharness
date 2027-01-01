@@ -197,9 +197,9 @@ const MOST_JUDGED = 12
 /** While it is put together. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), isCutOff = () => false, whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, wroteSo, isDone, ends, isQuietOver, claims, orders, called, isMisheard, topicElse, asWritten = (d) => d, ideas, isElsewhere = false, isApart = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), isCutOff = () => false, whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, opensNothing, wroteSo, isDone, ends, isQuietOver, claims, orders, called, isMisheard, topicElse, asWritten = (d) => d, ideas, isElsewhere = false, isApart = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
   const talk = {
-    book, reader, decisions, notes, delivery, devices, session, report, standing, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, isCutOff, whom, through, aside, reads, bears, wroteSo, isDone, ends, isQuietOver, claims, orders, called, isMisheard, asWritten, ideas, isElsewhere, isTheirs, tryNow, ended, onLive, heardThere, modes,
+    book, reader, decisions, notes, delivery, devices, session, report, standing, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, isCutOff, whom, through, aside, reads, bears, opensNothing, wroteSo, isDone, ends, isQuietOver, claims, orders, called, isMisheard, asWritten, ideas, isElsewhere, isTheirs, tryNow, ended, onLive, heardThere, modes,
     topics: openTopics(topicElse),
     moment: openMoment(now),
     endedAt: 0,
@@ -1627,7 +1627,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   talk.brief = openBrief({ reader: talk.reader, decisions: talk.decisions, notes: talk.notes, log: talk.log, now: talk.now })
   talk.reports = openReports({
     reader: talk.reader, waits: () => talk.decisions.open().filter((d) => !isIdea(d)),
-    ...(talk.report && { reason: talk.report }), log: talk.log, now: talk.now, trace: talk.trace,
+    ...(talk.report && { reason: talk.report }), ...(talk.opensNothing && { opensNothing: talk.opensNothing }), log: talk.log, now: talk.now, trace: talk.trace,
     changed: () => { talk.opening.changed(); talk.tellsOwed() },
   })
   talk.begun = { raised: new Map(), at: 0, times: 0, until: 0, noAt: 0, hush: 0, shutAt: 0 }

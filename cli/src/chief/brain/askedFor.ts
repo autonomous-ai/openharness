@@ -7,9 +7,9 @@ import type { ChiefAgent, ChiefMessage, Decision, Log, Reader, Trace } from '../
 import { withoutOrders } from './describe.js'
 import { content, isBare, isQuestion, isYesOrNo, plain, shares, tongueOf, type Tongue } from './heard.js'
 import { handles, mentioned, NAMED } from './names.js'
-import { wantsKey } from './notAloud.js'
+import { wantsKey, wordsAsked } from './notAloud.js'
 import { countSaid } from './picking.js'
-import { HALTS, HOW, keptSaid, type News, writeReport } from './report.js'
+import { HALTS, HOW, keptSaid, type News, type OpensNothing, writeReport } from './report.js'
 import type { Reason } from './reason.js'
 import { namesSaid } from './second.js'
 import { MOST_LETTERS } from './speech.js'
@@ -84,7 +84,7 @@ export function asksOfWork(heard: string, agents: ChiefAgent[]): string | undefi
 
 export interface AskedFor { /** How it stands with [what], agent by agent. None: they asked nobody for it. */ parts(what: string, turn: { signal: AbortSignal; tongue: Tongue }): Promise<Part[]> }
 
-export function openAskedFor({ reader, waits, reason, log, trace, now }: { reader: Reader; waits: () => Decision[]; reason?: Reason; log: Log; trace?: Trace; now: () => number }): AskedFor {
+export function openAskedFor({ reader, waits, reason, opensNothing, log, trace, now }: { reader: Reader; waits: () => Decision[]; reason?: Reason; opensNothing?: OpensNothing; log: Log; trace?: Trace; now: () => number }): AskedFor {
   /** What was read of an ask with that last word, so that only what is new is read again. */
   const read = new Map<string, Pick<Part, 'how' | 'what' | 'isKept'>>()
 
@@ -114,11 +114,11 @@ export function openAskedFor({ reader, waits, reason, log, trace, now }: { reade
     const key = `${agent.id} ${message.n} ${last.n} ${tongue}`, had = read.get(key)
     if (had) return had
     const about = `${what} ${message.text}`, given = [...since.slice(0, -1).filter(({ text }) => shares(text, about)).slice(-GIVEN), last]
-    const isOfKey = wantsKey(await reader.read(agent.id, { before: message.n + 1, limit: READ }))
+    const upTo = await reader.read(agent.id, { before: message.n + 1, limit: READ }), isOfKey = wantsKey(upTo), asksWords = wordsAsked(upTo)
     let late: NodeJS.Timeout | undefined
     const stop = new AbortController(), gone = new Promise<undefined>((done) => { late = setTimeout(() => { stop.abort(); done(undefined) }, READS_MS) })
     try {
-      const its = reason && await Promise.race([gone, writeReport({ who: handles(reader.agents()).get(agent.id) ?? agent.name ?? 'It', heard: firstLine(message.text), given: message.text, since: given.map(({ text }) => withoutOrders(text)), isOfKey, tongue }, { reason, signal: AbortSignal.any([signal, stop.signal]), log, agent: agent.id, trace, isAsked: true })])
+      const its = reason && await Promise.race([gone, writeReport({ who: handles(reader.agents()).get(agent.id) ?? agent.name ?? 'It', heard: firstLine(message.text), given: message.text, since: given.map(({ text }) => withoutOrders(text)), isOfKey, asksWords, tongue }, { reason, opensNothing, signal: AbortSignal.any([signal, stop.signal]), log, agent: agent.id, trace, isAsked: true })])
       const of: Pick<Part, 'how' | 'what' | 'isKept'> | undefined = its?.news?.isKept ? { how: its.news.how, isKept: its.news.isKept } : its?.news ? { how: its.news.how, what: its.news.what } : its?.not === 'not done' ? { how: 'not yet' } : its?.not === 'nothing' ? { how: 'nothing' } : its?.not === 'part' || its?.not === 'cannot' ? { how: its.not } : its?.not ? { how: 'unclear' } : undefined
       if (!of) return { how: 'unread' }
       if (read.size >= KEPT) read.delete(read.keys().next().value!)

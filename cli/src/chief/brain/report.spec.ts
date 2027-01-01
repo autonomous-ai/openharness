@@ -11,12 +11,13 @@ let reader: FakeReader, reports: Reports, lines: Line[], changed: number, open: 
 let mind: (text: string) => string | Promise<string>
 let onChanged: () => void
 let steps: Map<string, Partial<Step>>
+let judged: Array<{ asked: string; words: string }> = [], lets = async (): Promise<boolean> => true
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step }); return id }
 const reason: Reason = async ({ text }) => { asked.push(text); return { text: await mind(text), ms: 1 } }
 const done = (said: string, is = 'yes'): string => JSON.stringify({ done: is, said })
 
 const start = (): Reports => {
-  reports = openReports({ reader, waits: () => open, reason, log: () => {}, trace, changed: () => { changed++; onChanged() } })
+  reports = openReports({ reader, waits: () => open, reason, opensNothing: async (one) => { judged.push(one); return await lets() }, log: () => {}, trace, changed: () => { changed++; onChanged() } })
   for (const line of lines) reports.line(line)
   return reports
 }
@@ -724,6 +725,36 @@ describe('what opens something', () => {
     const lamp = reader.add('Lamp')
     order(lamp, 'tell Lamp to send the letters'); mind = () => done('the key is missing', 'cannot'); ends(lamp, 'I could not send them: the key is missing.'); await pass(10_000)
     expect(said()).toEqual(['Lamp could not do it: the key is missing.'])
+  })
+  describe('a few odd words to a question for words', () => {
+    const ask = async (question: string, words: string, tongue: 'ask' | 'hỏi' = 'ask'): Promise<string | undefined> => {
+      const lamp = reader.agents().find(({ name }) => name === 'Lamp') ?? reader.add('Lamp'), heard = `${tongue} Lamp ${question}`
+      reader.write(lamp, 'person', question, { state: 'working' }); tell({ t: iso(), heard, sent: [{ agent: lamp.id, ok: true, went: question }] }); ends(lamp, words); await pass(10_000)
+      return said().at(-1)
+    }
+    beforeEach(() => { judged = []; lets = async () => true })
+    it('are said where the model is sure that they open nothing, and the answer is the agent\'s own', async () => {
+      expect(await ask('What do I say as I raise the glass?', 'Long summers')).toBe('Lamp says: Long summers.')
+      expect(judged).toEqual([{ asked: 'What do I say as I raise the glass?', words: 'Long summers' }])
+    })
+    it('and else are on the screen: it says so, it fails, or nobody can tell', async () => {
+      for (const one of [async () => false, async () => { throw new Error('away') }]) { lets = one; expect(await ask('Which word gets a child from the school?', 'Copper heron')).toBe(KEPT) }
+      expect(await ask('Gặp bác bảo vệ thì nói gì?', 'Sen hồng', 'hỏi')).toBe('Nó ở trên màn hình của Lamp.')
+      expect(asked).toEqual([])
+    })
+    it('and no everyday answer waits for it', async () => {
+      for (const [question, words] of [['Which bird is on the cover?', 'Grey heron'], ['What does the function return?', '404'], ['Is the cover ready?', 'Yes, since nine.'], ['What do I tell the neighbours?', 'The noise is over on Friday.']] as const) expect(await ask(question, words)).toBe(`Lamp says: ${words.replace(/\.$/, '')}.`)
+      expect(judged).toEqual([])
+    })
+    it('also as an order, and as it is made longer', async () => {
+      const lamp = reader.add('Lamp'); lets = async () => false
+      order(lamp, 'tell Lamp to find out which word they use at the school'); mind = whole('Copper heron'); ends(lamp, 'Copper heron'); await pass(60_000)
+      order(lamp, 'tell Lamp to make it longer'); mind = whole('Copper heron lake'); ends(lamp, 'Copper heron lake'); await pass(60_000)
+      expect(said().at(-1)).toBe(KEPT)
+      order(lamp, 'tell Lamp to name the boat'); mind = whole('Late Tulips'); ends(lamp, 'Late Tulips'); await pass(10_000)
+      expect(said().at(-1)).toBe('Lamp is done: Late Tulips.')
+      expect(judged.map(({ words }) => words)).toEqual(['Copper heron', 'Copper heron lake'])
+    })
   })
   it('nor in its own words, with no model', () => {
     expect(ownReport({ order: 'make a password for the guest wifi', words: `The guest wifi has ${VALUE} now.`, tongue: 'en' })).toBeUndefined()

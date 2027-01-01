@@ -95,14 +95,14 @@ export function holdsNone(text: string, isAsked = false): boolean {
 /** All that such a thing opens, or is called. One of these in what was asked is enough: no list will ever hold every way to ask. */
 // What people who write programs or play music call so opens nothing.
 const TOPIC = /(?<![\p{L}\p{N}])(?:pass ?(?:words?|codes?|phrases?|keys?)|pins?|puk|codes?|(?<!(?:primary|foreign|sort|sorting|cache|object) )keys?(?! (?:(?:is|was) (?:the|that|this|our) (?:song|tune|piece)|of (?:the|a|that) (?:table|song|tune|list|chart)|[^.?!]*sort(?:s|ed|ing)?(?!\p{L})))|seed|log(?:s|ging)?[ -]?in|sign(?:s|ing)?[ -]?in|wi-?fi|router|doors?|gates?|garage|shed|cellar|gym|storage|lift|elevator|building|safe|vault|cash ?box|till|alarm|lock(?:er|box|s)?|padlock|keypad|wallet|accounts?|(?<!(?:gift|birthday|greeting|score) )cards?|sim|mật khẩu|mã|kho[áa]|khóa|đăng nhập|két|cửa|cổng|báo động|tài khoản|ví|thẻ(?! quà))(?![\p{L}\p{N}])/iu
-/** What does the painter need to get in?", with no door named. */
+/** "What does the painter need to get in?", with no door named. */
 const INTO = /(?<![\p{L}\p{N}])(?:(?:need|needs|use|uses|have|take|takes) to (?:get|log|sign) in|(?:vào|mở) (?:nhà|văn phòng|kho|phòng|tiệm) (?:ban đêm|bằng gì|kiểu gì|làm sao))(?![\p{L}\p{N}])/iu
 /** They want to be told something: nothing is to be made, painted or looked after, and no "check the code". */
 const WANTS_IT = /\?\s*$| (?:gì|mấy|nào|bao nhiêu)[\s.!]*$|^(?:(?:please|can you|could you|and|so|now) )*(?:the|my|our|mã|pin|số|kho[áa]|khóa|what|which|how|has|did|get|read|find(?: out)?|look up|tell|give|show|send|remind|i need|press|enter|type|keys? (?:for|to)|codes?|wi-?fi|bấm|gõ|nhập|cho|đọc|tìm|xem|hỏi|làm sao|nhắc)(?= |[.!]?$)|(?<=,) please/iu
 /** "Is the door locked?" wants a yes or a no, and a few words behind one are no odd ones. */
 const YES_OR_NO = /^(?:(?:and|so) )*(?:is|are|was|were|did|does|do|has|have|can|could|will|should)(?= )/iu
 /** A count, a price, a time, a colour, a person, or the number of something that opens nothing. */
-const HARMLESS = /(?<![\p{L}\p{N}])(?:how (?:many|much|long|big|wide|high|old|far|often)|when (?:is|are|was|does|do|did|will)|what (?:time|day|date|size|year)|who(?:se)?|colou?rs?|made of|(?:which|what) (?:\p{L}+ )?(?:branch|layout|song|tune|line(?! do (?:i|we|they) ))|buttons? says?|nút [^.?!]*ghi|count|costs?|price|paid|bill|ports?|version|phone number|address|called|titles?|names? (?:for|of)|(?:post|zip|area|error|status|discount|promo|source|qr|bar|country|tax|voucher) ?codes?|bao nhiêu (?:cái|mật khẩu|mã|người|thẻ|cửa|tiền)|mấy (?:cái|giờ|người|ngày)|khi nào|ai|màu|giá|tiền|số điện thoại|địa chỉ|mã (?:giảm|vạch|bưu|vùng))(?![\p{L}\p{N}])/iu
+const HARMLESS = /(?<![\p{L}\p{N}])(?:how (?:many|much|long|big|wide|high|old|far|often)|when (?:is|are|was|does|do|did|will)|what (?:time|day|date|size|year)|(?<=^|(?:know|ask|me|out|and|so|see|check) )who(?:se)?|colou?rs?|made of|(?:which|what) (?:\p{L}+ )?(?:branch|layout|song|tune|line(?! do (?:i|we|they) ))|buttons? says?|nút [^.?!]*ghi|count|costs?|price|paid|bill|ports?|version|phone number|address|called|titles?|names? (?:for|of)|(?:post|zip|area|error|status|discount|promo|source|qr|bar|country|tax|voucher) ?codes?|bao nhiêu (?:cái|mật khẩu|mã|người|thẻ|cửa|tiền)|mấy (?:cái|giờ|người|ngày)|khi nào|(?<=^|của |là |cho |biết )ai|màu|giá|tiền|số điện thoại|địa chỉ|mã (?:giảm|vạch|bưu|vùng))(?![\p{L}\p{N}])/iu
 /** How one gets in, or what the code is: "What do I type at the side door?", "Get me the code for the cleaners." */
 const ASKS_IN = /(?<![\p{L}\p{N}])(?:what (?:do|does|should|must|can|to|i|we|they|opens?|unlocks?|gets?|lets?)|which (?:keys?|buttons?|numbers?|digits?)|how (?:do|can|could|should|would|to|i|we|you|they)|bằng gì|kiểu gì|thế nào|ra sao|bằng cách nào|làm sao|cách nào|(?:gõ|nhập|bấm) (?:gì|số (?:gì|nào|mấy)))(?![\p{L}\p{N}])/iu
 const ENTERS = /(?<![\p{L}\p{N}])(?:types?|typing|enters?|press|dial|says? (?:at|to)|into|gets? (?:in|on|onto)|log(?:ging)?[ -]?in|sign(?:ing)?[ -]?in|unlocks?|opens?|(?:switch|turn)(?:es|s)? (?:off|on)|tắt|connects?|joins?|vào|mở|gõ|nhập|bấm|đăng nhập|kết nối)(?![\p{L}\p{N}])/iu
@@ -131,6 +131,33 @@ export const givesKey = (order: string, isOf: boolean, ...words: string[]): bool
   return words.some((some) => some.trim() !== '' && (wants || isNotAloud(some) ? !holdsNone(some, wants) : looksLikeKey(order, some)))
 }
 
+// What is to be read on a thing is not what somebody says.
+const THING = '(?:errors?|logs?|tests?|page|buttons?|sign|label|title|chart|code|file|build|screen|docs?|readme|comments?|commit|messages?|report|banner|header|footer|form|menu|line|row|table|note|script|console|output|server|lỗi|trang|nút|bảng|màn hình|biển|máy|chữ trên)'
+/** They want words that somebody says, gives or has to hear: "Which word do they use at the school?", "What do I tell the man downstairs?" */
+const FOR_WORDS = new RegExp([
+  String.raw`(?:which|what) (?:\p{L}+ )?(?:words?|phrase|sentence|saying)`, String.raw`(?:the|a|her|his|their|our|my) (?:\p{L}+ )?(?:phrase|code ?word|watch ?word|(?:magic|secret|agreed|right|family|school) words?)`,
+  String.raw`what (?:do|does|did|should|must|can|could|shall|would|to)(?! (?:the |that |this |its |your )?(?:\p{L}+ )?${THING}(?!\p{L}))(?: [\p{L}'’]+){0,6}? (?:say|tell|answer|reply)`, String.raw`(?:wants?|wanted|needs?|has|have|waits?|waiting) (?:to hear|to say|for (?:me|us) to say)`,
+  String.raw`(?:từ|câu|cụm từ|chữ) (?:nào|gì)`, String.raw`(?<!${THING} |${THING} (?:này|đó) )(?:nói|đọc|trả lời|thưa|xưng) (?:gì|sao|thế nào|ra sao|câu (?:gì|nào)|từ (?:gì|nào))`, 'mật ngữ|ám hiệu|câu thần chú',
+].map((words) => `(?<![\\p{L}\\p{N}])(?:${words})(?![\\p{L}\\p{N}])`).join('|'), 'iu')
+/** "The cover", "a corner": no "longer". */
+const OF_A_THING = /(?<!\p{L})(?:the|an?|our|my|your) \p{L}+er(?!\p{L})/giu
+/** What is asked for words behind [order], where [was] was asked before it: "Make it longer" is of the same. */
+const askedWords = (was: string | undefined, order: string): string | undefined => {
+  if (FOR_WORDS.test(order) && !HOW_MANY.test(order) && !WORKS_ON.test(order.trim())) return order
+  return was !== undefined && order.trim().split(/\s+/).length <= 14 && (BACK.test(order.replace(OF_A_THING, ' ')) || FORM.test(order)) ? `${was} ${order}` : undefined
+}
+/** The question for words that the last of [messages], oldest first, is or goes on from; none where it asks for something else. */
+export const wordsAsked = (messages: readonly Said[]): string | undefined => messages.reduce<string | undefined>((was, { from, text }) => (from === 'person' ? askedWords(was, firstOf(text)) : was), undefined)
+/** What a whole sentence has, and words to be said have not. */
+const TELLS = /(?<![\p{L}\p{N}])(?:is|are|was|were|has|have|had|be|been|it|they|we|i|not|nearly|soon|still|later|today|tomorrow|now|done|ready|finished|works?|fixed|là|đang|đã|chưa|vẫn|xong|rồi|được)(?![\p{L}\p{N}])/iu
+const ODD_WORDS = 8
+/** Whether [text] is a number that counts nothing, or a few odd words: a title looks so, and so does what somebody has to say to be let in. */
+export function isOdd(text: string): boolean {
+  const said = text.trim().replace(LEAD, ''), bare = text.replace(COUNTS, ' '), digits = (bare.match(/\d/g) ?? []).length
+  if (said === '' || said.split(/\s+/).length > ODD_WORDS) return false
+  return digits > 2 || (digits > 0 && !/\p{L}/u.test(said)) || (bare === text && !isYesOrNo(text) && !TELLS.test(said) && !holdsNone(text, true))
+}
+
 type Said = Pick<ChiefMessage, 'from' | 'text'>
 const firstOf = (text: string): string => text.split('\n')[0]!
 /** Whether the two are at such a thing behind [message]: [isOf], they were before it. [asked]: what its agent had written last. */
@@ -143,12 +170,14 @@ export function wantsKey(messages: readonly Said[], isOf = false): boolean {
 }
 /** [messages], oldest first, as the model that talks may read them: it says what it has read. */
 export function veiled<M extends Said>(messages: readonly M[]): M[] {
-  let isOf = false, last = '', order = ''
+  let isOf = false, last = '', order = '', asked: string | undefined
   return messages.map((message) => {
-    if (message.from === 'person') { isOf = goesOn(isOf, message, last); order = firstOf(message.text); return message }
+    if (message.from === 'person') { isOf = goesOn(isOf, message, last); order = firstOf(message.text); asked = askedWords(asked, order); return message }
     const its = message.from === 'agent', { text } = message
     if (its) { last = text; isOf ||= looksLikeKey(order, text) }
     // What the mask finds it takes out by itself.
+    // What only a model can tell, and may have told them (opens.ts), is not for the one that talks.
+    if (its && asked !== undefined && isOdd(text)) return { ...message, text: LEFT_OUT }
     return (its && isOf) || isOfKey(text) ? holdsNone(text, its && isOf) ? message : { ...message, text: LEFT_OUT } : message
   })
 }

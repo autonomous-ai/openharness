@@ -1,6 +1,26 @@
 /** What opens something is never said aloud, and every other word that only sounds like it is told as before. Made-up words only. */
 import { describe, expect, it } from 'vitest'
-import { givesKey, holdsNone, isNotAloud, isOfKey, pointsBack, veiled, wantsKept } from './notAloud.js'
+import { givesKey, holdsNone, isNotAloud, isOdd, isOfKey, pointsBack, veiled, wantsKept, wordsAsked } from './notAloud.js'
+
+describe('a question for words that somebody says', () => {
+  const they = (text: string) => ({ from: 'person' as const, text })
+  it.each(['Which word gets a child from the school?', 'What do I tell the man downstairs?', 'What do I say to the lady who hands over the children?', 'Can you find out which word they use at the school?', 'What does my uncle say to get the parcel?', 'What does the night porter want to hear?', 'What is the phrase for the harbour office?', 'The agreed word for the lake house.', 'Từ nào để nhận gói hàng?', 'Gặp bác bảo vệ thì nói gì?', 'Tổng đài hỏi thì trả lời sao?', 'Bác gác cổng hỏi thì nói thế nào?', 'Có ai hỏi thì nói gì?'])('is one: "%s"', (asks) => { expect(wordsAsked([they(asks)])).toBe(asks) })
+  // What is asked all day long, and by who writes programs: none of these waits for a model.
+  it.each(['Which bird is on the cover?', 'What is the new tea?', 'Which key is the song in?', 'What came back from the test?', 'Which town comes after the lake?', 'Con chim trên bìa là con gì?', 'Món đầu tiên là gì?', 'What stands first on the list?',
+    'Which branch has the change?', 'What does the function return?', 'Which port does it use?', 'What does the error say?', 'What does the button say?', 'Which file holds the colours?', 'What is the primary key?', 'Which test fails?', 'What does the log say at the end?', 'Which commit broke it?', 'What is the name of the column?', 'Which library do we use for dates?', 'What did you change?', 'What is the exit code?', 'Which layout won?', 'What is the next step?', 'Which version is out?', 'What is the type of that field?', 'How do I run the tests?', 'What does the flag do?', 'Which folder are the pictures in?', 'What is the default?', 'Lỗi nói gì?', 'Nút này ghi gì?', 'Trang đó nói gì?', 'Dòng nào bị lỗi?', 'Nhánh nào có bản sửa?', 'How many words does it have?', 'Name the boat.', 'Write a title for the page.', 'Fix the phrase on the page.'])('and everyday ones are none: "%s"', (asks) => { expect(wordsAsked([they(asks)])).toBeUndefined() })
+  it('goes on where they want it other, and ends with the next thing', () => {
+    const asks = they('Which word gets a child from the school?')
+    expect(wordsAsked([asks, they('Make it longer.')])).toContain('child')
+    for (const next of ['Paint the fence.', 'Which bird is on the cover?', 'Move the button to the corner.', 'Write the letter to the neighbours.', 'How many pages are there?']) expect(wordsAsked([asks, they(next)])).toBeUndefined()
+  })
+  it.each(['Copper heron', 'Heron at dawn', '4906', 'Lantern, and then the name.', 'Say: two geese.', 'Sen hồng'])('may be let in by a few odd words: "%s"', (words) => { expect(isOdd(words)).toBe(true) })
+  it.each(["I don't know.", 'They have not said it yet.', '310 euros', '9:30', 'You are welcome to come in the morning and ask the lady at the desk.', 'Not yet.'])('and a sentence, a price, a time or a yes are none: "%s"', (words) => { expect(isOdd(words)).toBe(false) })
+  it('and the model that talks does not read them, and reads all else', () => {
+    const it_ = (text: string) => ({ from: 'agent' as const, text }), read = (...all: Array<ReturnType<typeof they> | ReturnType<typeof it_>>): string => veiled(all).map(({ text }) => text).join(' ')
+    expect(read(they('Which word gets a child from the school?'), it_('I look.'), it_('Copper heron'), they('Make it longer.'), it_('Copper heron lake'))).not.toContain('heron')
+    expect(read(they('Which word gets a child from the school?'), it_('Copper heron'), they('Paint the fence.'), it_('The fence is green.'), they('Name the boat.'), it_('Late Tulips'))).toMatch(/fence is green.*Late Tulips/)
+  })
+})
 
 describe('whether words are about what opens something', () => {
   it.each([
@@ -58,7 +78,7 @@ describe('by the shape of the answer', () => {
     ['Read me the code that just came by text.', 'It is 418 207.'], ['Get me the two factor code.', '418207'], ['Read me the digits on the back of the card.', '264'], ['Make a passkey for the barn.', 'copper kettle sings low'], ['Give me the unlock pattern of the tablet.', 'Bottom left, middle, top right.'],
     ['Write down the words of the wallet.', 'plum bridge candle stone'], ['What opens the shed?', 'Copper Kettle'], ['What is the code?', '4182'], ['What lets me into the storage room?', 'Copper Kettle'],
     ['How I turn off the alarm.', 'copper kettle nine'], ['Find out how we open the back gate.', 'copper kettle nine'], ['Mở két thế nào?', 'bấm 4906 rồi xoay'], ['Mở cổng ra sao?', 'Ấm Đồng Chín'],
-    ['bấm số gì để mở cổng', '4906'], ['press what to open the gate', '4906'], ['enter what at the door', '4906'], ['key for the shed please', 'Copper Kettle'], ['what line do I say at the door', 'Copper Kettle'], ['wifi', 'Copper Kettle'], ['I need the wifi.', 'Copper Kettle'], ['What is the code on the gift card?', '4906'], ['What is the code of the gate?', 'It returns 4906.'],
+    ['bấm số gì để mở cổng', '4906'], ['press what to open the gate', '4906'], ['What do I tell the man who checks the door?', '4906'], ['Có ai hỏi mã cửa thì nói gì?', '4906'], ['enter what at the door', '4906'], ['key for the shed please', 'Copper Kettle'], ['what line do I say at the door', 'Copper Kettle'], ['wifi', 'Copper Kettle'], ['I need the wifi.', 'Copper Kettle'], ['What is the code on the gift card?', '4906'], ['What is the code of the gate?', 'It returns 4906.'],
     ['The code from the shop.', '731 420'], ['pin sim của xe là mấy', '4906'], ['mã sau thẻ là mấy', '264'], ['khoá tủ bao nhiêu', '264'],
     ['What did we set on the router?', 'Copper Kettle'], ['Which word goes with the alarm?', 'Plum'], ['Tell me about the safe.', '4906'],
     ['Look up the pin of the scooter.', '4906'], ['Has the PIN of the tablet changed?', 'Yes, it is 4906 now.'], ['PUK?', '6620 7314'], ['Pin của xe là gì?', '4906'], ['Which code do I give when they ring?', '4906'], ["Today's code, please.", '731 420'], ['What did the bank send, a code?', '731 420'], ['Mã hôm nay là gì?', '4906'],

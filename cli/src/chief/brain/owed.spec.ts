@@ -255,6 +255,17 @@ describe('what opens something, and was asked for', () => {
     expect(devices.sends.slice(from)).toEqual([])
     expect(devices.clips.map(({ text }) => text).join(' ')).not.toContain('4906')
   })
+  it('a few odd words that may let somebody in are on the screen, and read by nobody who talks', async () => {
+    await asks('Which word gets a child from the school?', "Falcon hasn't said."); await heardAll()
+    const from = devices.clips.length
+    answers('Copper heron'); await pass(3_000); await heardAll()
+    expect(clips(from)).toBe('Falcon has it ready, on its screen.')
+    given = []; says = '<say>It is at the shelf.</say>'
+    await say('And what colour does the shelf get?'); await heardAll(); await say('How is it going over there?'); await heardAll()
+    expect(given.length).toBeGreaterThan(0)
+    expect(given.join('\n')).not.toContain('heron')
+    expect(devices.clips.map(({ text }) => text).join(' ')).not.toContain('heron')
+  })
   it('an order about it is sent, though one is there', async () => {
     await asks('What is the guest wifi password?', "Falcon hasn't said."); await heardAll()
     answers('Amber-Kettle-58'); await pass(3_000); await heardAll(); says = ''
