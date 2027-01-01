@@ -202,7 +202,12 @@ function whatOf(question: string, d: OfWhat): string {
 /** An order whose "that" or "it" is all it says of what: "Add that.", "Put it on the page.". "Say that we open at six." has it in itself, and "Make it shorter." is of what that agent works on. */
 const POINTED = /(?:^| )(?:(?:that|this|those|these|it|them)(?= (?:to|on|in|into|at|with|for|by|from|now|too|please|as well|today|tonight|first|there|over|all)(?= |$)|$)|(?:nó|chúng(?! (?:ta|tôi|mình|em|con)(?= |$)))(?= |$)|(?:cái|điều|chuyện|việc|mấy cái|những cái) (?:đó|này|ấy|kia|nãy)(?= |$)|như vậy$)/u
 /** It says what is to be done, and of the thing no more than "that": "Delete it.". "Take the old menu and delete it." has named it. */
-export const isUnnamed = (order: string): boolean => { const said = plain(order), at = POINTED.exec(said)?.index; return at !== undefined && content(said.slice(0, at).replace(/ (?:all|every one|both|hết|sạch|cả|luôn)(?= |$)/gu, '')).length < 2 }
+export function isUnnamed(order: string): boolean {
+  const said = plain(order), at = POINTED.exec(said)?.index, does = said.slice(0, at).replace(/ (?:all|every one|both|hết|sạch|cả|luôn)(?= |$)/gu, '').trim()
+  return at !== undefined && (content(does).length < 2 || (tongueOf(order) === 'vi' ? TWO_ACTS_VI : TWO_ACTS).test(does))
+}
+/** "Check and fix", "double check": more than one thing to do, and still none to do it to. */
+const TWO_ACTS = /^(?:double )?\S+(?: (?:and|then|and then) (?:double )?\S+)*$/u, TWO_ACTS_VI = /^\S+(?: \S+)?(?: (?:và|rồi) \S+(?: \S+)?)+$/u
 /** "Delete what?": asked in their own verb, where [order] is unnamed. */
 export function whichThingSaid(order: string): string {
   const said = plain(order), does = said.slice(0, POINTED.exec(said)?.index).trim()
@@ -211,7 +216,7 @@ export function whichThingSaid(order: string): string {
 /** So many letters of what Chief said go with it, the last of them. */
 const TOLD_LETTERS = 240
 /** What Chief had told them in [before]: what it asked is none of it, nor is a nod, or that nobody has said it. */
-function toldLast(before: string): string {
+export function toldLast(before: string): string {
   const told = sentences(before.replace(/\[\w+\]\s*/gu, '')).filter((one) => !one.endsWith('?') && content(one).length > 1 && !saysUntold(one, []))
   while (told.join(' ').length > TOLD_LETTERS) told.shift()
   return told.join(' ').replace(/["“”]/gu, "'")
@@ -237,12 +242,18 @@ export function namesIt(order: string, heard: string, before: string): boolean {
     return !NO_THING.test(said) && !shares(said, before) && (tongueOf(one) === 'vi' ? content(said).length > 1 : /(?:^| )(?:a|an|the|my|our|your|his|her|their) \S/u.test(said))
   })
 }
-/** "Get on with it.", "Leave it for now.", "Cho nó to lên." (make it bigger): what that is its agent knows. */
-const AT_WORK = /(?:^| )(?:get|go|carry|keep|crack) (?:on with|at) it$|^(?:leave|stop|finish|pause|drop|hold|continue|skip|forget) (?:it|that)(?= |$)|^(?:cho|để|làm|giữ|dừng|ngưng|bỏ) (?:nó|chúng)(?= |$)/u
-/** An order that says of its thing no more than "them", and [before] had told of one: "Fix them.". With a whole sentence of that beside it, it has no name either: "Harbor found two broken links. Fix them." */
-export function lacksThing(order: string, heard: string, before: string): boolean {
-  const lacks = (one: string): boolean => isUnnamed(one) && !isQuestion(one) && !AT_WORK.test(plain(one)) && !namesIt(one, heard, before)
-  return toldLast(before) !== '' && (lacks(order) || (quotesIt(order, before) && sentences(order).some(lacks)))
+/** "I love it.", "Thanks for that.": nothing is to be done to a thing. */
+const TELLS_ONLY = /^(?:i|we|he|she|they|it|that|this|thanks|thank you|sorry|well done|tôi|mình|cảm ơn|xin lỗi)(?= |$)/u
+/** "Get on with it.", "Go for it.", "Leave it for now.", "Cho nó to lên." (make it bigger): what that is its agent knows. */
+const AT_WORK = /(?:^| )(?:get|go|carry|keep|crack) (?:on with|at) it$|^(?:go|hurry)(?= )|^(?:leave|stop|finish|pause|drop|hold|continue|skip|forget) (?:it|that)(?= |$)|^(?:cho|để|làm|giữ|dừng|ngưng|bỏ) (?:nó|chúng)(?= |$)/u
+const lacks = (one: string, heard: string, before: string): boolean => isUnnamed(one) && !/ (?:it|them) all (?!of |in |on |at |to |now|today|too|please)/u.test(plain(one)) && !isQuestion(one) && !AT_WORK.test(plain(one)) && !TELLS_ONLY.test(plain(one)) && !namesIt(one, heard, before)
+/** What Chief would have an agent told by itself, and that says of its thing no more than "them": a yes to "Should I tell Falcon to fix them?" sent Falcon just that (2027-01-01). */
+export const offersBare = (words: string): boolean => lacks(words, '', '')
+/** "that", of "Put that on the page.". */
+export const pointerIn = (order: string): string | undefined => POINTED.exec(plain(order))?.[0].trim()
+/** An order that says of its thing no more than "them": "Fix them.". With a whole sentence of that beside it, it has no name either: "Harbor found two broken links. Fix them." */
+export function isBareOrder(order: string, heard: string, before: string): boolean {
+  return lacks(order, heard, before) || (quotesIt(order, before) && sentences(order).some((one) => lacks(one, heard, before)))
 }
 /** [message] has a whole sentence of what Chief told, and no name of a thing out of it. */
 export const quotesIt = (message: string, before: string): boolean => sentences(toldLast(before)).some((one) => content(one).length > 2 && ` ${plain(message)} `.includes(` ${plain(one)} `))

@@ -3,7 +3,6 @@
  * keeps a slow model from being a silence.
  */
 import { isCame, type Report } from '../report.js'
-import { isOfLast } from '../thatOne.js'
 import type { Raised } from '../opening.js'
 import { errorKind } from '../../../lib/log.js'
 import { adviceSaid, asHeard, heedful, pickOf, takes, tookSaid } from '../../decide/advice.js'
@@ -20,6 +19,7 @@ import { asksOwnMind } from '../ownMind.js'
 import { isIdea, isOpen, unsayable, unspeakable } from '../check.js'
 import { dropsForNow, IDEA_SAID, ideaBack, ideaLead } from '../initiative.js'
 import type { Again, Sent, ToGo } from '../deliver.js'
+import { lacksIt } from '../lacksIt.js'
 import { foundNothing, isOfIt, isOfNone, isTheirDoubt } from '../anew.js'
 import { missingTime } from '../back.js'
 import { asksToWeigh, asksTheQuestion, within, asksOfAll, asksWhatFirst, asksFact, onlyWhen, asksStatus, asksTaste, asksHowMuch, asksPicture, asksToHear, clauses, content, isAllDoubted, isOrder, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice, saysThanks, asksView, isForChief, isNo, beginsNo, leavesIt, doubts } from '../heard.js'
@@ -29,7 +29,7 @@ import { narrows } from '../narrows.js'
 import { behindAnswer, insteadSaid, inside, isMore, limitsIt as limitsYes } from '../second.js'
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
 import { tellsWhatWent, wentTo } from '../trueWords.js'
-import { wentAlong, withoutWhatBefore, withoutWhatOf } from '../thatOne.js'
+import { isOfLast, isUnnamed, wentAlong, whichThingSaid, withoutWhatBefore, withoutWhatOf } from '../thatOne.js'
 import { asksWhatWaits, leftSaid, thoseSaid } from '../picking.js'
 import { bringsUp, nearTo } from '../near.js'
 import { findAgent, handles, mentioned, NAMED, namedIn } from '../names.js'
@@ -685,6 +685,25 @@ export function openSays(talk: Talking): Says {
   })
   const finish = async (turn: Answering, said_: string, { heardBySession = false, isModels = false, mark, view, goesOn, told: gone = [], isTold = false, ends, busy, notNow, quiet, knows, ...stands }: { /** Whom it offers to ask had been asked for that very thing. */ knows?: true; heardBySession?: boolean; isModels?: boolean; mark?: Marked; view?: boolean; goesOn?: true; told?: string[]; isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; /** They want none now, and named no time. */ notNow?: true; quiet?: number } & Stands = {}): Promise<void> => {
     if (turn.spoken || turn.signal.aborted) return
+    // Nor is an order read back that says no more than "them" of what another agent had: they are asked what.
+    const { offer: one, crowd: many } = stands, back_ = one ? { agents: [one.agent], words: one.words } : many && { agents: many.agents, words: many.message }
+    const waits = talk.decisions.open().flatMap((d) => (isIdea(d) ? [] : [d, ...d.also ?? []].map(({ agent }) => agent)))
+    if (back_ && one?.decision === undefined && back_.agents.some((id) => lacksIt(turn, id, back_.words, talk.reader.agents(), waits))) {
+      turn.code.push('what would be read back does not say what it is about, and that agent cannot know it: they are asked what')
+      const { offer: _, crowd: __, second: ___, ...rest } = stands
+      // What it answered beside that is heard all the same, and not that nothing went: the question says so.
+      const all = sentences(said_), at = all.findIndex((one) => one.endsWith('?') || /[‘:]/u.test(one)), nothing = back_.agents.map((id) => plain(nothingWentSaid(talk.nameOf(id), talk.tongue).replace(/^\[\w+\] /u, '')))
+      said_ = [...all.slice(0, at < 0 ? 0 : at).filter((one) => !nothing.includes(plain(one.replace(/^\[\w+\] /u, '')))), whichThingSaid(sentences(back_.words).find(isUnnamed) ?? back_.words)].join(' ')
+      stands = rest
+      isModels = false
+      mark = undefined
+    }
+    // Whatever was asked of the model in between: no yes can be to such an offer.
+    if (mark && mark !== 'broken' && talk.isBareMark(turn, mark)) {
+      turn.code.push('what it offers does not say what it is about: it is not asked')
+      mark = undefined
+      if (!said_ && !turn.words && !turn.sent.length) said_ = SAID.okay[talk.tongue]
+    }
     // "When does the shop close? And tell Garden to publish the map.": the answer, where it is there in time, and then the question. It had been lost without a word (2027-01-01).
     const { answer } = turn
     if (answer && turn.isAsking && !isModels && said_.endsWith('?')) {

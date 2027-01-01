@@ -80,8 +80,8 @@ describe('what makes no sense to Chief', () => {
   })
   it.each([
     ['Someone should check the door.', 'Should I tell Shelf to check the door?', 'Check the door.'],
-    ['It needs to be checked.', 'Should I tell Shelf to check it?', 'Check it.'],
-    ['It has to be checked.', 'Should I tell Shelf to check it?', 'Check it.'],
+    ['It needs to be checked.', 'Check what?', 'Check it.'],
+    ['It has to be checked.', 'Check what?', 'Check it.'],
     ['Someone ought to check the door.', 'Should I tell Shelf to check the door?', 'Check the door.'],
     ['Cần kiểm tra lại cửa.', 'Bảo Shelf kiểm tra lại cửa nhé?', 'Kiểm tra lại cửa.'],
     ['Nên kiểm tra lại cửa.', 'Bảo Shelf kiểm tra lại cửa nhé?', 'Kiểm tra lại cửa.'],

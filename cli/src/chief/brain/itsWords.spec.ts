@@ -74,6 +74,11 @@ it.each([['Otter, paint the gate red. How many crates are painted?', 'Four crate
   borne = () => false
   expect(await say(heard)).not.toContain(answer)
 })
+it.each([['how is it going', 'Ribbon found two wrong labels.', 'Tell Otter to fix them. How many crates are painted?', 'Four crates are painted.', 'Fix what?'], ['sao rồi', 'Ribbon thấy hai nhãn sai.', 'Bảo Otter sửa nó đi. Sơn được mấy thùng rồi?', 'Bốn thùng sơn xong rồi.', 'Sửa cái gì?']])('and where that order says no more than "them" of what another had, they are asked what behind it: "%s" "%s" "%s"', async (before, told, heard, answer, which) => {
+  says = [told]; await say(before)
+  isOrder = true; says = [answer]
+  expect(await say(heard)).toBe(`${answer} ${which}`); expect(devices.sends).toEqual([])
+})
 it.each([
   ['Otter, no more emojis on the page. How many crates are painted?', 'Four crates are painted, and the fifth one is drying in the yard since noon.', "I didn't send"],
   ['Otter bỏ hết hình cười trên trang nha. Sơn được mấy thùng rồi?', 'Bốn thùng sơn xong rồi, còn thùng thứ năm đang phơi ngoài sân từ trưa tới giờ.', 'Chưa gửi'],

@@ -30,7 +30,8 @@ import { lastingIn, lastingOf } from '../lasting.js'
 import { eachAsked, eachIn, eachSaid, joined, orderedOf, owedOf, partsLeft, splitFor } from '../eachOwn.js'
 import { goesToo, lostLimit } from '../lostLimit.js'
 import { justOf, saysIt, saysThem, talkOfWhom } from '../saidWhom.js'
-import { isUnnamed, pointsAt, whichThingSaid } from '../thatOne.js'
+import { knowsIt } from '../lacksIt.js'
+import { isUnnamed, offersBare, pointsAt, whichThingSaid } from '../thatOne.js'
 import { keepsNone, keptOf, namedOnly, whatStays } from '../someStay.js'
 import { behindOrder, lowered, REMOVES, staysOf, withLimit, saysWhatStays, behindAnswer, blindSaid, goesOf, goesSaid, hasAll, isHalfLimit, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, yesInItsWords, type Second, isOfDay, takesIt } from '../second.js'
 import { SessionFailed } from '../session.js'
@@ -53,6 +54,8 @@ export interface AsksBack {
   isItsQuestion(d: Decision, question: string): boolean
   /** What the model says and hands over ([mark]), as they hear it: the question is code's, with the name and all that goes, and just that is kept for their yes. What
    *  it asks itself whether to tell an agent is not said. [mayAsk]: something else is asked already, or nothing may be. */
+  /** What it offers says no more of its thing than "them", and the agent cannot know what that is. */
+  isBareMark(turn: Answering, mark: Exclude<Marked, 'broken'>): boolean
   offerOf(turn: Answering, text: string, mark: Marked | undefined, mayAsk: boolean): Promise<Pick<Stands, 'offer' | 'quote' | 'which'> & { text: string; asks?: string }>
   /** That nobody has said it, and an offer to ask the agent that may know, when there is one. */
   unseen(heard: string, words?: string, turn?: Answering): { text: string; offer?: Stands['offer'] }
@@ -160,6 +163,10 @@ export function openAsksBack(talk: Talking): AsksBack {
     return of.size > 0 && !of.has(agent.id)
   }
   const whoToTell = (message: string): string => SAID[saysStop(message) || saysStop(plain(message).replace(/^.*? (?=(?:stop|dừng|ngừng)(?: |$))/u, '')) ? 'whichStops' : 'whichOne'][talk.tongue]
+  const isBareMark: AsksBack['isBareMark'] = (turn, mark) => {
+    const to = talk.reader.agents().find(({ id, name }) => [talk.nameOf(id), name].some((one) => plain(one) === plain(mark.to)))
+    return offersBare(mark.words) && !(to && knowsIt(to.id, turn))
+  }
   const offerOf: AsksBack['offerOf'] = async (turn, text, mark, mayAsk) => {
     const agents = talk.reader.agents().filter(({ state }) => state !== 'gone' && state !== 'stopped'), names = agents.map(({ id }) => talk.nameOf(id)), { asked } = turn
     // "Garden or Shop?" of the model's own, to "Tell it to stop.": "Yes." had sent it to both, or had answered what was open before.
@@ -810,5 +817,5 @@ export function openAsksBack(talk: Talking): AsksBack {
 
   const isTwice = ({ stands: { offer: now }, refused: offer = now }: Answering, agent: string, words: string): boolean => offer?.agent === agent && (plain(offer.words) === plain(words) || !(isOrder(words) || ordersIt(words, [talk.nameOf(agent)]) || ordersIt(words, [])))
 
-  return { stoodFor, sortsOut, isTwice, askWhich, askOwn, askUnread, putIn, isItsQuestion, offerOf, unseen, sayBack, backOf, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, heldOf, asBefore, asLimited, lostIn, secondOf, askNeeded, askWhether, inOwnWords, notSent }
+  return { stoodFor, sortsOut, isTwice, askWhich, askOwn, askUnread, putIn, isItsQuestion, offerOf, unseen, sayBack, backOf, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, heldOf, asBefore, asLimited, lostIn, secondOf, askNeeded, askWhether, inOwnWords, notSent, isBareMark }
 }

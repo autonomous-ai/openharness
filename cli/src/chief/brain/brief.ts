@@ -20,6 +20,7 @@ import { isIdea } from './check.js'
 import type { Decisions } from './decisions.js'
 import type { Again } from './deliver.js'
 import type { Turn } from './deliver.js'
+import { thingLine } from './lacksIt.js'
 import { answerAskedWhy } from './thatOne.js'
 import { asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhy, content, doubts, isOrder, isQuestion, leavesIt, plain, wantsMore, type PutOf, type Tongue, type Advice } from './heard.js'
 import { asSaid } from './lead.js'
@@ -586,6 +587,8 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       if (turn.means?.length) text += `By "${turn.means.length > 1 ? 'they' : 'it'}" they mean ${turn.means.map(nameOf).join(' and ')}: do not ask whether they do, and say the name.\n`
       const maybe = mayName(reader.agents(), turn.heard)
       if (maybe) text += `${maybe}\n`
+      const thing = thingLine(turn, reader.agents(), needs.flatMap((d) => sides(d)), (id) => nameOf(id))
+      if (thing) text += `${thing}\n`
       const slip = slipOf(turn.heard)
       if (slip) text += `They put themselves right as they spoke: "${slip.now}" stands in place of "${slip.was}". Only that counts, and it is clear: it is no "not", and no choice between the two.\n`
       const inTheEnd = slip || !givesIt(turn.heard, reader.agents().map(({ name }) => name)) ? undefined : changeOf(turn.heard)

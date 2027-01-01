@@ -4,6 +4,7 @@ import { isUntold, heardOpenSaid } from '../speech.js'
 import { callsSomebody } from '../room.js'
 import { standsWith } from '../standsWith.js'
 import { lastingIn, lastingOf } from '../lasting.js'
+import { saysOnlyIt } from '../lacksIt.js'
 import { isAllTold, isUnnamed, whichThingSaid } from '../thatOne.js'
 import { mayNotBeAlone } from '../quiet.js'
 import { codeLine, markIn, newCode, withoutCode, withoutOffers, withoutTags, type Marked } from '../offerMark.js'
@@ -599,7 +600,10 @@ export function openByModel(talk: Talking): ByModel {
     // A word before a sentence is an answer only to who asked whether it is so. With others near none is said: their Chief takes it for theirs.
     const hearsYes = asksWhether(heard) && !talk.mayBeHeard() && !talk.isCrowded()
     /** The first sentence that may be said, as soon as it stands there whole and is known to be so: the rest can take seconds more. */
+    /** What it is asked for is an offer alone: nothing that it writes is said. */
+    let onlyOffers = false
     const begins = (written: Written): void => {
+      if (onlyOffers) return
       const { soFar, besideTool } = written
       // Beside a tool, or with a decision before them, also one they have not heard yet, it may say what its tool then refuses: those are heard whole first.
       // While it is quiet it is read to its end first: what it offers behind it is left out.
@@ -742,9 +746,9 @@ export function openByModel(talk: Talking): ByModel {
       return ask(`${text}\n\n${more}`, timeoutMs)
     }
     /** The same with no tool to choose: nothing is sent or looked up by it. */
-    const askPlain = async (more: string): ReturnType<typeof ask> => {
+    const askPlain = async (more: string, timeoutMs?: number): ReturnType<typeof ask> => {
       turn.isPlain = true
-      try { return await askMore(more) } finally { turn.isPlain = false }
+      try { return await askMore(more, timeoutMs) } finally { turn.isPlain = false }
     }
     /** They have heard nothing yet, or no more than that it takes a moment. */
     const isBare = (): boolean => !turn.words && !turn.spoken && !did() && (!turn.clip || turn.clip.text === turn.held)
@@ -940,6 +944,20 @@ export function openByModel(talk: Talking): ByModel {
       return true
     }
     if (await asksOwed() || await asksLeft()) return
+    // "Should I tell Falcon to fix them?": the thing stands in it by its name, or it is not asked. That agent gets these words and no others.
+    const { mark } = reply, isBareOffer = mark !== undefined && mark !== 'broken' && !turn.spoken && talk.isBareMark(turn, mark)
+    if (isBareOffer) {
+      onlyOffers = true
+      code.push('its offer does not say what it is about: it is asked for the same with the name of the thing')
+      const named = await askPlain(`Your offer to ${mark.to}, "${mark.words}", does not say what. ${mark.to} reads that alone, and they say yes to that alone. Write the offer again, the mark and nothing else, with the name of the thing in place of "it", "them" or "that", and nothing else added. If it is not clear which thing, write no offer.`, AGAIN_MS).catch((error) => {
+        if (!(error instanceof SessionFailed) || error.kind !== 'timeout' || signal.aborted || turn.over.signal.aborted) throw error
+        return undefined
+      }).finally(() => { onlyOffers = false })
+      reply.mark = named?.mark && named.mark !== 'broken' && plain(named.mark.to) === plain(mark.to) && !talk.isBareMark(turn, named.mark) ? named.mark : undefined
+      // It had nothing else for them. "It has to be checked.": what has to be is theirs to say.
+      if (!reply.mark && !reply.text && saysOnlyIt(heard) && (acting || maybe || wishesForWork(heard)) && !did()) return await talk.finish(turn, whichThingSaid(mark.words), { heardBySession: true })
+      if (!reply.mark && !reply.text) reply.isMarked = false
+    }
     // It hands over what it would have an agent told: code asks that. To an answer or an order of theirs that nothing was done with nothing else is said.
     // Beside an order that is found in their words it is of their question: it is asked for the order once more first, below.
     if (reply.mark && !did() && !turn.spoken && !isBeside() && (turn.isRefused || acting || maybe || !reply.text)) {
@@ -950,7 +968,7 @@ export function openByModel(talk: Talking): ByModel {
     if (!reply.isMarked && !reply.isLost && !turn.spoken && !did() && !acting && !turn.mayBeCall) {
       talk.log('talk: the model marked nothing to be heard')
       code.push('it marked nothing to be heard, so nothing of it is: it is asked once more')
-      reply = await askMore(`They heard nothing: only what is written as <say>[feeling] …</say> is spoken. Write your answer again ${inSay(talk.tongue)}`)
+      reply = await askMore(`They heard nothing: only what is written as <say>[feeling] …</say> is spoken. Write your answer again${isBareOffer ? ', and offer nothing' : ''} ${inSay(talk.tongue)}`)
     }
     // It thinks on, told so or not: with no tool to choose it begins with its answer (door.ts). What is to be done needs one.
     if (!reply.isMarked && !turn.spoken && !did() && !acting && !maybe && !turn.mayBeCall) {

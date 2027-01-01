@@ -8,7 +8,8 @@ import { yesTo } from '../decide/yesTo.js'
 import type { About, ChiefAgent, Decision, Devices, Over, Reader, Trace } from '../types.js'
 import { aboutOf, askedDigest } from '../shared/saw.js'
 import { isIdea, isOpen } from './check.js'
-import { isUnnamed, justBefore, lacksThing, namesIt, quotesIt, sameAs, takesOne, whichThingSaid, withWhatBefore, withWhatOf } from './thatOne.js'
+import { lacksIt, toldOfAnother } from './lacksIt.js'
+import { isUnnamed, isBareOrder, justBefore, namesIt, quotesIt, sameAs, takesOne, whichThingSaid, withWhatBefore, withWhatOf } from './thatOne.js'
 import { ideaText, saysToIdea, sinceSaid } from './initiative.js'
 import { goesAhead } from './choice.js'
 import { withoutWish } from './confirmFirst.js'
@@ -446,7 +447,7 @@ const ordersNow = (heard: string, message: string): boolean => {
   return at >= 0 && isOrder(heard) && !/ (?:not|never|don t|stop|without|không|đừng|khỏi|chưa)(?: to)?$/u.test(said.slice(0, at))
 }
 /** "Should I ask Docs to delete that?": their yes was to a thing that nobody had named (2027-01-01). [act]: the order, with no more of the thing than "that". */
-const UNNAMED = (act: string, isFinal = true): string => `"${act}" does not say what, and ${isFinal ? 'that cannot be taken back' : 'what you last told was of another agent'}. Nothing was sent. If the thing is clear from what you two just said, call tell again at once: their own verb, and the name of the thing in place of "that" or "them", and nothing else added. If it is not clear, guess nothing, and ask only that: "${whichThingSaid(act).replace(/^\[\w+\] /u, '')}"`
+const UNNAMED = (act: string, isFinal = true): string => `"${act}" does not say what, and ${isFinal ? 'that cannot be taken back' : 'that agent does not know it'}. Nothing was sent. If the thing is clear from what you two just said, call tell again at once: their own verb, and the name of the thing in place of "that" or "them", and nothing else added. ${isFinal ? 'If it is not clear, guess nothing, and' : 'It is the one that the order fits. Only where two things fit it alike, or nobody named any,'} ask only that: "${whichThingSaid(act).replace(/^\[\w+\] /u, '')}"`
 /** All that run, as the tool has it. */
 const EVERYONE = 'everyone'
 /** And so many get it with their yes to that. */
@@ -545,11 +546,6 @@ const FOR_ONE = /(?:^| )(?:(?:only|just) (?:for |to |in |on )?(?:one|(?:the )?(?
 const TO_ONE = /(?:^| )to (?:the )?(?:first|second|third|last|other|former|latter|that|this) (?:one|agent)$/u
 /** Who had an order so shortly before has it, where they give the same to one more. Later it may be to do once more. */
 const JUST_HAD_MS = 2 * 60_000
-/** What was last spoken of is another agent's than [agent]'s. An order of theirs to that one they name themselves: "the same green". */
-function toldOfAnother({ before, talk }: Turn, agent: string, agents: ChiefAgent[]): boolean {
-  const last = talk?.at(-1), isNamed = (words: string): boolean => mentioned(agents, words, () => true).some((one) => one.score >= NAMED && one.agent.id !== agent)
-  return isNamed(before) || (last !== undefined && !isOrder(last.heard) && isNamed(`${last.heard} ${last.said}`))
-}
 /** What goes to [agent], a half question of theirs with what it is of, and an order that only points with what Chief had just told them. Of a question before them only where it is that agent's own: nobody
  *  hears of another's. Who only said yes got it as Chief had put it. */
 function ofIts(turn: Turn, agent: string, text: string, agents: ChiefAgent[]): string {
@@ -1602,9 +1598,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         if (message.length > 2_000) return no('At most 2,000 letters. Nothing was sent.')
         if (!input.isSure && !input.isById && isUnnamed(message) && lastingOf(message, ours()) !== undefined) return no(UNNAMED(message))
         // "Harbor found two broken links.", "Tell Falcon to fix them.": Falcon is told which links, and nothing else of Harbor's.
-        const { lacks } = said.turn, isBare = lacks?.to.some((id) => ids.includes(id)) ? lacksThing(message, heard, before) || quotesIt(message, before)
-          : !isYes(heard) && !isOfThemselves(before) && lacksThing(message, heard, before)
-            && ids.some((id) => !(asked && sidesOf(said.turn, asked).some(({ agent }) => agent === id)) && ![...said.turn.sent, ...lines.at(-1)?.sent ?? []].some(({ agent }) => agent === id) && toldOfAnother(said.turn, id, reader.agents()))
+        const { lacks } = said.turn, waits = decisions.open().flatMap((d) => (isIdea(d) ? [] : sidesOf(said.turn, d).map(({ agent }) => agent)))
+        const isBare = lacks?.to.some((id) => ids.includes(id)) ? isBareOrder(message, heard, before) || quotesIt(message, before)
+          : ids.some((id) => !said.turn.sent.some(({ agent }) => agent === id) && lacksIt(said.turn, id, message, reader.agents(), waits))
         if (!input.isSure && !input.isById && isBare) {
           said.turn.lacks = { of: lacks?.of ?? sentences(message).find(isUnnamed) ?? message, to: [...lacks?.to ?? [], ...ids] }
           return no(UNNAMED(said.turn.lacks.of, false))
