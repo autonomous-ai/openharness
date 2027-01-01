@@ -226,3 +226,66 @@ describe('who is left out gets nothing', () => {
     expect(went().map((one) => one.split(':')[0])).toEqual(['Docs', 'Garden'])
   })
 })
+
+describe('a part that stays is in what is read back, also where the model leaves it out', () => {
+  const DROPS: Tell[] = [['Garden,Bakery', 'Delete the drafts.']]
+  it.each<[string, Tell[], RegExp, RegExp]>([
+    ['Ask Garden and Bakery to delete their drafts, but keep the trail map.', DROPS, /trail map/, /^(?:Garden|Bakery): .*trail map/],
+    ['Ask Garden and Bakery to delete their drafts. Oh, and the trail map stays with Garden.', DROPS, /trail map/, /^(?:Garden|Bakery): .*trail map/],
+    ['Ask Garden and Bakery to delete their drafts, except the trail map.', DROPS, /trail map/, /^(?:Garden|Bakery): .*trail map/],
+    ['Ask Garden and Bakery to delete their lists, but Harbor needs the seed list.', [['Garden,Bakery', 'Delete their lists.']], /but Harbor needs the seed list/, /^(?:Garden|Bakery): .*seed list/],
+    ['Ask Garden and Bakery to delete their lists, but Harbor needs the seed list.', [['Garden,Bakery', 'Delete their lists, but Harbor needs the seed list.']], /but Harbor needs the seed list/, /^(?:Garden|Bakery): .*seed list/],
+    ['Bảo Garden với Bakery xóa bản nháp, trừ cái bản đồ của Garden.', [['Garden,Bakery', 'Xóa bản nháp.']], /bản đồ/, /^(?:Garden|Bakery): .*bản đồ/],
+    ['Ask Garden to delete the drafts, but keep the trail map.', [['Garden', 'Delete the drafts.']], /trail map/, /^Garden: .*trail map/],
+    ['Garden and Bakery should delete everything from last year, except that Bakery leaves the invoices alone.', [['Garden,Bakery', 'Delete everything from last year.']], /invoices/, /^(?:Garden: (?!.*invoices)|Bakery: .*invoices)/],
+    ['Garden and Bakery should delete everything from last year, except that Bakery leaves the invoices alone.', [['Garden,Bakery', 'Delete everything from last year, except that Bakery leaves the invoices alone.']], /invoices/, /^(?:Garden: (?!.*invoices)|Bakery: .*invoices)/],
+    ['Ask all three, Garden, Bakery and Harbor, to delete their old photos, and Garden and Harbor keep the ones from May.', [['Garden,Bakery,Harbor', 'Delete the old photos.']], /May/, /^(?:Bakery: (?!.*May)|(?:Garden|Harbor): .*May)/],
+  ])('"%s", written as %j', async (heard, tells, asked, each) => {
+    writes = [tells]
+    const back = await say(heard)
+    expect([back, went()]).toEqual([expect.stringMatching(asked), []])
+    await say('Yes.')
+    expect(went().length, back).toBe(heard.includes('all three') ? 3 : /(?:and|với) Bakery/.test(heard) ? 2 : 1)
+    for (const one of went()) expect(one).toMatch(each)
+  })
+  it.each<[string, string, string]>([
+    ['Ask Garden and Bakery to delete their drafts, but keep the trail map.', 'Delete your drafts except the trail map.', 'Should I ask Garden and Bakery to delete your drafts except the trail map?'],
+    ['Ask Garden and Bakery to delete their drafts, but first tell me the time.', 'Delete your drafts.', 'Should I ask Garden and Bakery to delete your drafts?'],
+    ['Ask Garden and Bakery to delete their drafts. I need the space.', 'Delete your drafts.', 'Should I ask Garden and Bakery to delete your drafts?'],
+    ['Ask Garden and Bakery to delete their drafts, please, it is late.', 'Delete your drafts.', 'Should I ask Garden and Bakery to delete your drafts?'],
+    ['Ask Garden and Bakery to delete their drafts, but no hurry.', 'Delete your drafts.', 'Should I ask Garden and Bakery to delete your drafts?'],
+  ])('and nothing is put to it that is in it already, or is none of it: "%s"', async (heard, message, asked) => {
+    writes = [[['Garden,Bakery', message]]]
+    expect(await say(heard)).toBe(asked)
+  })
+  it.each([
+    ['Garden the trail map, Bakery the muffin menu, publish it please.', 'Publish the trail map. Publish the muffin menu.', 'publish'], ['Garden the trail map, Bakery the muffin menu, publish it please.', 'Garden the trail map, Bakery the muffin menu, publish it please.', 'publish'],
+    ['Print now: Garden the trail map, Bakery the muffin menu.', 'Print the trail map. Print the muffin menu.', 'print'], ['Garden the trail map, Bakery the muffin menu, print it please.', 'Print the trail map. Print the muffin menu.', 'print'],
+  ])('what is to be done stands apart from the two: nobody is asked to say it all again, "%s"', async (heard, message, act) => {
+    writes = [[['Garden,Bakery', message]]]
+    const back = await say(heard)
+    expect(back).toMatch(new RegExp(`Garden to ${act} the trail map(?: now)?, and Bakery to ${act} the muffin menu(?: now)?\\?$`))
+    await say('Yes.')
+    expect(went()).toEqual([expect.stringMatching(/^Bakery: (?!.*trail).*muffin menu/), expect.stringMatching(/^Garden: (?!.*muffin).*trail map/)])
+  })
+})
+
+describe('a limit is for the one in whose part it stands', () => {
+  it.each<[string, Tell[], string[], boolean?]>([
+    ['Ask Garden to print the map without the photos, and Bakery to pay the bill.', [['Garden', 'Print the map without the photos.'], ['Bakery', 'Pay the bill.']], ['Bakery: Pay the bill.', 'Garden: Print the map without the photos.']],
+    ['Ask Garden to print the map, but not the back side, and ask Bakery to delete the drafts.', [['Garden', 'Print the map, but not the back side.'], ['Bakery', 'Delete the drafts.']], ['Bakery: Delete the drafts.', 'Garden: Print the map, but not the back side.']],
+    ['Ask Bakery to delete the drafts, and Garden to draw the map, without the lake.', [['Bakery', 'Delete the drafts.'], ['Garden', 'Draw the map without the lake.']], ['Bakery: Delete the drafts.', 'Garden: Draw the map without the lake.']],
+    ['Bảo Garden vẽ bản đồ, đừng vẽ hồ, còn Bakery xóa bản nháp.', [['Garden', 'Vẽ bản đồ, đừng vẽ hồ.'], ['Bakery', 'Xóa bản nháp.']], ['Bakery: Xóa bản nháp.', 'Garden: Vẽ bản đồ, đừng vẽ hồ.']],
+    ['Ask Garden to delete the drafts but not the map, and Bakery to publish the menu.', [['Garden', 'Delete the drafts.'], ['Bakery', 'Publish the menu.']], ['Bakery: Publish the menu.', 'Garden: Delete the drafts, but not the map.']],
+    ['Ask Garden to delete the drafts, and Bakery to publish the menu, without the prices.', [['Garden', 'Delete the drafts.'], ['Bakery', 'Publish the menu.']], ['Bakery: Publish the menu, without the prices.', 'Garden: Delete the drafts.']],
+    ['Ask Garden to delete the drafts, without the map, and Bakery to publish the menu, without the prices.', [['Garden', 'Delete the drafts.'], ['Bakery', 'Publish the menu.']], ['Bakery: Publish the menu, without the prices.', 'Garden: Delete the drafts, without the map.']],
+    ['Ask Garden to delete the drafts and keep the map. Ask Bakery to publish the menu.', [['Garden', 'Delete the drafts.'], ['Bakery', 'Publish the menu.']], ['Bakery: Publish the menu.', 'Garden: Delete the drafts, keep the map.']],
+    ['Ask Garden to delete everything but the map, and Bakery to pay the bill.', [['Garden', 'Delete everything.'], ['Bakery', 'Pay the bill.']], ['Bakery: Pay the bill.', 'Garden: Delete everything, but the map.']],
+    ['Ask Garden to delete the drafts, and Bakery to pay the bill, but not before Friday.', [['Garden', 'Delete the drafts.'], ['Bakery', 'Pay the bill.']], ['Bakery: Pay the bill, but not before Friday.', 'Garden: Delete the drafts.']],
+    ['Ask Garden to delete the drafts, and Bakery to pay the bill. No rush.', [['Garden', 'Delete the drafts.'], ['Bakery', 'Pay the bill.']], ['Bakery: Pay the bill.', 'Garden: Delete the drafts.']],
+  ])('"%s"', async (heard, tells, goes) => {
+    writes = [tells]
+    await say(heard); await say(/^Bảo/.test(heard) ? 'Ừ.' : 'Yes.')
+    expect(went()).toEqual(goes)
+  })
+})

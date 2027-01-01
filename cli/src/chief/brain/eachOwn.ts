@@ -27,6 +27,12 @@ const TURNS = set('and then also but only while whereas please so now còn và r
 const BUT = set('but only except nhưng riêng trừ')
 /** What is kept, or left out: that is no order beside the other, but a limit to it. */
 const KEEPS = /^(?:keep|spare|leave|save|skip|without|only|not|except|no|giữ|chừa|trừ|bỏ|không|đừng|chỉ|miễn)(?= |$)/u
+/** "Ask all three, Garden, Bakery and Harbor": how many they are, before their names. */
+const COUNTS = set('both all two three four five of them cả hai ba bốn năm')
+/** "But Harbor needs the seed list": what somebody needs is no order to them. "Needs to print it" is. */
+const NEEDS = /^(?:(?:needs?|wants?|uses?) (?!to(?: |$))|(?:cần|muốn|dùng|xài) (?:cái|mấy|tấm|bản|chiếc|cuốn|quyển|tờ|danh) )\S/u
+/** "Publish it please", behind what each has: that is what each is to do with its own. */
+const DOES_IT = /^(?:(?:and|then|please|now|rồi|và) )*(\S+(?: (?:up|down|out|off|over|away|back|on))?) (?:it|them|those|these|all|nó|hết|tất cả)(?: (?:all|please|now|today|nhé|nha|đi|luôn|cho (?:anh|em|mình|tôi)))*$/iu
 const DOES = set('to should must can could will shall may needs has is ought phải nên cần hãy thì sẽ')
 /** "Bakery is late", "Bakery finished the menu": how it stands with that one, and nothing that it is to do. "Is to" and "has to" are. */
 const STANDS = /^(?:(?:is|are|was|were|has|have|had|did|does|isn t|wasn t|hasn t|didn t|doesn t|just|already|still)(?! to(?: |$))|(?!(?:need|feed|speed|seed|embed)(?: |$))\p{L}{2,}ed|went|made|said|told|got|đang|đã|vừa|mới|xong|bị|chưa|vẫn|còn)(?= |$)/u
@@ -82,12 +88,18 @@ export function eachIn(agents: ChiefAgent[], said_: string): Each | 'unsure' | u
       found.set(at, { many: its.length, id })
     }
   }
+  /** "Except that", right before [at]. */
+  const isOff = (at: number): boolean => words[at - 1]?.is === 'that' && BUT.has(words[at - 2]?.is ?? '')
   /** Somebody is told something here, and is no part of what another is to do. */
   const isTold = (at: number, many: number): boolean => {
-    // "Ask both Garden and Bakery."
-    while (/^(?:both|cả|hai)$/u.test(words[at - 1]?.is ?? '') && !words[at - 1]!.ends) { at--; many++ }
-    const before = words[at - 1]
-    if (!TELLS.has(before?.is ?? '') && STANDS.test(words.slice(at + many, at + many + 2).map(({ is }) => is).join(' '))) return false
+    // "Ask both Garden and Bakery.", "Ask all three, Garden, …"
+    let from = at
+    while (COUNTS.has(words[from - 1]?.is ?? '')) from--
+    if (from < at && (TELLS.has(words[from - 1]?.is ?? '') || !words.slice(from, at).some(({ ends }) => ends))) { many += at - from; at = from }
+    const before = words[at - 1], behind = words.slice(at + many, at + many + 3).map(({ is }) => is).join(' ')
+    if (!TELLS.has(before?.is ?? '') && (STANDS.test(behind) || NEEDS.test(behind))) return false
+    // "…, except that Bakery leaves the invoices alone."
+    if (isOff(at)) return true
     if (!before || before.ends) return true
     const isThe = THE.has(before.is), lead = isThe ? words[at - 2] : before
     if (isThe && !(lead && !lead.ends && TELLS.has(lead.is)) && !DOES.has(words[at + many]?.is ?? '')) return false
@@ -119,7 +131,7 @@ export function eachIn(agents: ChiefAgent[], said_: string): Each | 'unsure' | u
   for (const [n, group] of groups.entries()) {
     let to = groups[n + 1]?.from ?? words.length
     // "…, and tell the" leads up to the next.
-    if (n + 1 < groups.length) while (to > group.to && ([TURNS, TELLS, THE].some((some) => some.has(words[to - 1]!.is)) || (words[to - 1]!.is === 'với' && TELLS.has(words[to - 2]!.is)))) to--
+    if (n + 1 < groups.length) while (to > group.to && !(words[to - 1]!.ends && TURNS.has(words[to - 1]!.is)) && ([TURNS, TELLS, THE].some((some) => some.has(words[to - 1]!.is)) || (words[to - 1]!.is === 'với' && TELLS.has(words[to - 2]!.is)) || isOff(to) || (words[to - 1]!.is === 'except' && words[to]?.is === 'that'))) to--
     let from = group.to
     while (from < to && /^(?:to|should|must|can|could|may|phải|nên|cần|hãy|thì|là)$/u.test(words[from]!.is)) from++
     if (n + 1 === groups.length && n > 0) {
@@ -136,9 +148,9 @@ export function eachIn(agents: ChiefAgent[], said_: string): Each | 'unsure' | u
     if (same) { same.agents.push(...group.agents.filter((id) => !same.agents.includes(id))); continue }
     const again = each.find((one) => one.agents.join() === group.agents.join())
     if (again) { again.words = `${again.words}, ${its}`; again.said = `${again.said}, ${its}`; continue }
-    each.push({ agents: [...group.agents], words: its, said: cut(group.from), ...((BUT.has(words[group.from - 1]?.is ?? '') || KEEPS.test(said)) && { isBut: true as const }) })
+    each.push({ agents: [...group.agents], words: its, said: cut(group.from), ...((BUT.has(words[group.from - 1]?.is ?? '') || isOff(group.from) || KEEPS.test(said)) && { isBut: true as const }) })
   }
-  const lead = /[^.!?…]*$/u.exec(heard.slice(0, first ? words[first.from]!.at : 0))![0].trim(), does = plain(lead).split(' ').filter((word) => !TELLS.has(word) && !TURNS.has(word) && !/^(?:both|cả|hai)$/u.test(word)).join(' '), isLead = startsDoing(does, tongueOf(lead)) || content(does).length > 0
+  const lead = /[^.!?…]*$/u.exec(heard.slice(0, first ? words[first.from]!.at : 0))![0].trim(), does = plain(lead).split(' ').filter((word) => !TELLS.has(word) && !TURNS.has(word) && !COUNTS.has(word)).join(' '), isLead = startsDoing(does, tongueOf(lead)) || content(does).length > 0
   const own = alone(each)
   return own.length > 1 ? { each: own, all: all.join(', '), lead: isLead ? lead : '' } : undefined
 }
@@ -167,12 +179,16 @@ export function eachAsked(agents: ChiefAgent[], heard: string, nameOf: (id: stri
   const is = eachIn(agents, heard)
   if (is === undefined || is === 'unsure') return undefined
   const all: Array<{ agents: string[]; words: string }> = []
-  let does = ''
+  // "Garden the map, Bakery the menu, publish it please."
+  const act = is.lead === '' && !is.each.some((one) => isWhole(one.words)) ? DOES_IT.exec(is.all)?.[1] : undefined
+  // "Print now: Garden the map, …": print the map now.
+  const [, lead = '', when = ''] = /^(.*?)((?: (?:right |ngay )?(?:now|away|today|please|ngay|luôn|giờ))*)[\s:,–-]*$/iu.exec(is.lead) ?? []
+  let does = act ?? ''
   for (const one of is.each) {
     const isOne = is.lead !== '' || isWhole(one.words)
     if (!isOne && (does === '' || KEEPS.test(plain(one.words)) || /^(?:nothing|gì)(?= |$)/u.test(plain(one.words)))) return undefined
     if (isOne && !is.lead) does = /^\S+(?: (?:up|down|out|off|over|away|back|on)(?= ))?/iu.exec(one.words)![0]
-    all.push({ agents: one.agents, words: order([...(is.lead ? [is.lead] : []), ...(isOne ? [] : [does]), [one.words, ...(is.all ? [is.all] : [])].join(', ')].join(' ')) })
+    all.push({ agents: one.agents, words: order([...(lead ? [lead] : []), ...(isOne ? [] : [does]), [`${one.words}${when}`, ...(is.all && act === undefined ? [is.all] : [])].join(', ')].join(' ')) })
   }
   const words = joined(agents, all, nameOf)
   return words === undefined ? undefined : { agents: all.flatMap((one) => one.agents), words, each: all }
