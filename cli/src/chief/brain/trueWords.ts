@@ -56,7 +56,9 @@ function askedOf(heard: string, all: readonly Went[]): Went | undefined {
 }
 
 /** [one] tells what went before, just as it went, to who asks that. */
-export function tellsWhatWent(one: string, heard: string, all: readonly Went[]): boolean {
+export function tellsWhatWent(one: string, asks: string, all: readonly Went[]): boolean {
+  // "In the end" is the last of it, which is what is looked for.
+  const heard = asks.replace(/ (?:in the end|finally|again)(?=[ ?.!,]|$)/giu, '')
   const said = one.trim(), of = isQuestion(heard) && ASKS_TOLD.test(plain(heard)) ? askedOf(heard, all) : undefined
   if (!of || said.endsWith('?') || !isThen(said, of)) return false
   const frame = FRAME.exec(said), to = frame?.groups!.to ?? frame?.groups!.of, rest = said.slice((frame ?? ONLY_IT.exec(said))?.[0].length ?? said.length).replace(/[\s.!…]+$/u, '').replace(TAIL, '').replace(TAIL, '')
