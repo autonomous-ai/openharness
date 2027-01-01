@@ -171,6 +171,19 @@ describe('somebody wants a part of it kept', () => {
     await reads(asks(shop, 'Delete the old dishes from the menu?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true; reading(how); model_()
     await ends(more, await say(`${lead}${more}.`))
   })
+  // With no yes before it, and read as one: the same was read back without the soups, and the yes to that deleted them (2027-01-01).
+  const BARE = [...EN.map((more) => `${more[0]!.toUpperCase()}${more.slice(1)}.`), 'Nora still needs the bread one.', 'Leave the cakes alone.', 'Keep the soups.', 'But keep the soups.'], BARE_VI = [...VI.map((more) => `${more[0]!.toUpperCase()}${more.slice(1)}.`), 'Giữ món bánh.', 'Để lại mấy món canh.']
+  it.each([...BARE, ...BARE_VI].flatMap((words) => [...[0.5, 0.7, 0.95, 0.99].map((at) => ['yes', at] as const), ['no', 0.99] as const, ['own', 0.97] as const, ['nobody', 0] as const].flatMap(([how, at]) => [true, false].map((decides) => [words, how, at, decides] as const))))('behind the read-back with no yes before it, "%s", read as %s (%s), the model decides: %s', async (words, how, at, decides) => {
+    const isVi = BARE_VI.includes(words), part = words.replace(/[.]$/u, '').toLowerCase().split(' ').slice(-2).join(' ')
+    await reads(asks(shop, isVi ? 'Xóa các món cũ trong thực đơn nhé?' : 'Delete the old dishes from the menu?', isVi ? ['Xóa đi', 'Giữ lại'] : ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true; takes = 0; sure = 0.99; model_()
+    await say(isVi ? 'Ừ.' : 'Yes.'); expect(went()).toEqual([]); reading(how); if (how === 'yes') sure = at; if (!decides) model = acts(async () => {})
+    await say(words); expect(went().filter((one) => !one.toLowerCase().includes(part))).toEqual([])
+    model = undefined; takes = undefined; ways = undefined; await say(isVi ? 'Ừ.' : 'Yes.'); expect(went().filter((one) => !one.toLowerCase().includes(part))).toEqual([])
+  })
+  it.each(['Keep them.', 'Oh, keep them then.', 'Actually, keep them.', 'I want to keep them all.', 'Giữ lại đi.', 'Thôi, giữ lại hết.', 'They should stay.', 'Should the soups stay?', 'Docs, keep the soups.'])('and behind it "%s" keeps all, or is no limit: nothing of it is put into the order, and nothing is deleted', async (words) => {
+    await reads(asks(shop, 'Delete the old dishes from the menu?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true; takes = 0; sure = 0.99; model_()
+    await say('Yes.'); takes = 1; model = acts(async () => {}); const back = await say(words); expect(back).not.toMatch(/Should I ask Shop to delete[^?]*, [^?]*(?:keep|stay|giữ)/iu); expect(went().filter((one) => /^Shop: delete/iu.test(one))).toEqual([])
+  })
   it.each(['Yes, I want to keep it simple.', 'Yes, they only take up space.', 'Yes, we need to keep an eye on the space.', "Yes, I'd like to keep them off the page.", 'Yes, you should leave now.', "Yes, we don't need to keep the soups.", 'Yes, nobody wants to keep the soups.', 'Ừ, muốn giữ nó gọn thôi.'])('and a reason is no such part: "%s" sends it, and is not asked once more', async (words) => {
     await reads(asks(shop, 'Delete the old dishes from the menu?', ['Delete them', 'Keep them'], { yes: 0, no: 1 })); isWeighty = true; takes = 0; sure = 0.99; model_()
     await say('Yes.'); expect(went()).toEqual([]); await say(words); expect(went()).toEqual(['Shop: Delete them'])
