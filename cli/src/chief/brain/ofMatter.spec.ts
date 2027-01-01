@@ -336,7 +336,7 @@ describe('behind "Do you mean A, or B?" the name of one is the pick', () => {
 // Shop had just got "Hare", and "Which animal was the other one?" got the turtle of an older question (real Pro, 2027-01-01).
 describe('right behind a pick "the other one" is the other way of that question', () => {
   const flag = async (isVi = false): Promise<Decision> => {
-    const badge = asked(shop, 'Turtle or crab for the coral reef badge?', ['Turtle', 'Crab'], 'Coral reef badge: turtle or crab?', 'coral reef badge'); decisions.close(badge.id, 'said', { call: 1 })
+    const badge = asked(shop, 'Turtle or crab for the coral reef badge?', ['Turtle', 'Crab'], 'Coral reef badge: turtle or crab?', 'coral reef badge'); decisions.close(badge.id, 'typed', { call: 1 })
     const d = isVi ? asked(shop, 'Cờ dùng hình cáo hay hình thỏ?', ['Hình cáo', 'Hình thỏ'], 'Cờ quầy cần một hình. Cáo hay thỏ?', 'cờ quầy', { yes: undefined }) : asked(shop, 'Fox or hare for the stall flag?', ['Fox', 'Hare'], 'The stall flag needs a symbol. Fox, or hare?', 'stall flag', { yes: undefined })
     talk.changed(); talk.line({ touch: 'next', decision: d.id }); await pass(3_000); heardAll(); await pass(500)
     await say(isVi ? 'Hình thỏ.' : 'Hare.'); expect(devices.sends).toHaveLength(1)
