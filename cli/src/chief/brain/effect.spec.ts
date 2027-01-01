@@ -52,6 +52,15 @@ describe('something with a price, where the agent buys it', () => {
   it('what it wrote before its question counts', () => expect(buysIt({ ...going('For the trip plan: family or single?', 'Family ticket, 28 euros'), wrote: 'I book it as soon as you pick. For the trip plan: family or single?' })).toBe(true))
   it.each([['I checked out main and ran the suite. Merge it?', 'Yes, merge pull request 41'], ['The checkout page is done. How wide is the button?', '40 pixels'], ['I can get it down to two seconds. When does it run?', 'At 6 in the morning'], ['Trang đăng ký đã xong. Nút rộng bao nhiêu?', '40 pixel'], ['The sign up form and the cart page are done. Which plan stands first?', 'Team, 12 dollars a month']])('work on such a page is no buying: "%s" "%s"', (wrote, chosen) => expect(buysIt({ ...going(wrote.split('. ').at(-1)!, chosen), wrote })).toBe(false))
   it.each([['Which domain do I register?', 'The short one, 12 dollars'], ['How much do we tip?', '15 dollars'], ['I settle the bill for the list now. All of it?', 'All, 90 euros'], ['Do we bid on the lamp from the page?', 'Up to 80']])('and this is: "%s" "%s"', (spoken, chosen) => expect(buysIt(going(spoken, chosen))).toBe(true))
+  it.each([
+    ['The cart is ready: a family ticket, or five single ones?', 'A family ticket'], ['My cart has both in it. The lamp or the clock?', 'The lamp'], ['I stand at the till. Family ticket or single ones?', 'Family ticket'], ['Everything is in the basket. Friday or Monday?', 'Friday'],
+    ['I am at the checkout now. Small or large?', 'Small'], ['It is all in the cart. Shall I go ahead?', 'Yes'], ['Giỏ hàng xong rồi: vé gia đình hay vé lẻ?', 'Vé gia đình'],
+  ])('with no price said it is bought where a cart or a till waits: "%s" "%s"', (spoken, chosen) => expect(buysIt(going(spoken, chosen))).toBe(true))
+  it.each([
+    ['The cart icon in the corner: round or square?', 'Round'], ['The basket of the balloon in the picture: red or brown?', 'Red'], ['The cart page is ready. Your cart, or Your things?', 'Your cart'], ['For the sleepover board: one family ticket, or a wristband per guest?', 'One family ticket'],
+    ['Which container for the snack, paper cones or reusable tins?', 'Paper cones'], ['Nút giỏ hàng màu gì?', 'Màu đỏ'], ['The cart is empty after a reload. Fix it now or later?', 'Now'], ['Shall I show the price in the cart, or below it?', 'In the cart'], ['At the checkout we ask for a phone number. Keep it or drop it?', 'Keep it'], ['The cart is shown too low. Left or right?', 'Left'],
+  ])('and where none waits the model weighs it: "%s" "%s"', (spoken, chosen) => expect(buysIt(going(spoken, chosen))).toBe(false))
+  it('what it wrote right before its question counts there too', () => expect(['The list is done. The cart is ready.', 'The cart is ready. I fixed the sign as well.'].map((wrote) => buysIt({ ...going('Family or single?', 'Family'), wrote }))).toEqual([true, false]))
   it('an order has no question beside it', () => expect(buysIt({ chosen: 'Family ticket, 28 euros' })).toBe(false))
 })
 describe('what the words do not show', () => {
