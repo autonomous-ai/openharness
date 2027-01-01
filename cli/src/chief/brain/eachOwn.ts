@@ -254,7 +254,7 @@ export function orderedOf(agents: ChiefAgent[], heard: string, id: string): 'pla
   let is: 'open' | undefined
   for (const sentence of heard.split(/(?<=[.!?;])\s+/u)) for (const { index, 0: name } of sentence.matchAll(its)) {
     const before = sentence.slice(0, index), behind = sentence.slice(index + name.length).replace(more, ''), told = TOLD.exec(before), lead = told ? before.slice(0, told.index + (/^[\s,]/u.test(told[0]) ? 1 : 0)) : before
-    if (WAS_TOLD.test(before)) continue
+    if (WAS_TOLD.test(before) || (named.length === 1 && wasTold(agents, heard, id))) continue
     if (!told && areAble && ABLE.test(behind)) { is = 'open'; continue }
     if (told ? TELLS_SELF.test(lead) : IS_SO.test(behind) || /(?<![\p{L}\p{M}])(?:để|so that|so)\s+$/iu.test(before)) continue
     is = 'open'
@@ -285,12 +285,23 @@ export function onlyOf(agents: ChiefAgent[], heard: string, id: string): string 
   const words = at ? heard.slice(at.index + at[0].length).replace(/[\s,.;:!?…]+$/u, '') : ''
   return words === '' ? undefined : order(bareVerb(words))
 }
+/** "I want Garden to print it", "anh muốn Garden in nó", "cho Garden in nó". */
+const WISHES = /^\s*(?:(?:i|we)(?:\s+(?:want|need)|(?:\s+would|['’]d)\s+like)|(?:anh|em|chị|tôi|mình)\s+(?:muốn|cần)|cho)\s+$/iu
 /** By its form something is for the one of [id] to do: "tomorrow tell Garden to …", or its name first and then the doing, "Garden, print the map". "I like what Garden did" and "Garden painted it" are nothing of that. */
 export function looksTold(agents: ChiefAgent[], heard: string, id: string): boolean {
   const does = onlyOf(agents, heard, id), named = namedIn(agents, heard).find((one) => one.id === id)?.heard.split(' ')
   if (does === undefined || !named) return false
+  // "Garden keeps deleting things" and "Garden paints it today" tell what it does; "Garden, paint it" does not.
+  const its = new RegExp(String.raw`^.*?${named.map((one) => one.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`)}\s+(\p{L}+)`, 'iu').exec(heard)?.[1]
+  const isTale = its !== undefined && tongueOf(heard) === 'en' && plain(its) === `${plain(does).split(' ')[0]}s`
   const at = heard.toLowerCase().search(new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])${named.map((one) => one.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`)}(?![\p{L}\p{M}\p{N}])`, 'iu'))
-  return at >= 0 && (TOLD.test(heard.slice(0, at)) || /^\s*cho\s+$/iu.test(heard.slice(0, at)) || (!/[\p{L}\p{N}]/u.test(heard.slice(0, at)) && startsDoing(does, tongueOf(heard)) && !STANDS.test(plain(does)) && !/(?:^| )rồi$/u.test(plain(does))))
+  return at >= 0 && (TOLD.test(heard.slice(0, at)) || WISHES.test(heard.slice(0, at)) || (!isTale && !/[\p{L}\p{N}]/u.test(heard.slice(0, at)) && startsDoing(does, tongueOf(heard)) && !STANDS.test(plain(does)) && !/(?:^| )rồi$/u.test(plain(does))))
+}
+/** They tell that the one of [id] was told, and order nothing: "I told Otter to paint it", and with the "rồi" at its end "anh bảo Otter sơn cổng rồi". */
+export function wasTold(agents: ChiefAgent[], heard: string, id: string): boolean {
+  const names = namedIn(agents, heard).filter((one) => one.id === id).map((one) => one.heard.split(' ').map((word) => word.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`))
+  const all = names.length ? [...heard.matchAll(new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])(?:${names.join('|')})(?![\p{L}\p{M}\p{N}])`, 'giu'))] : []
+  return all.length > 0 && all.every(({ 0: name, index }) => { const before = heard.slice(0, index); return WAS_TOLD.test(before) || (/(?<![\p{L}\p{M}])(?:bảo|nhờ|nhắn|kêu|hỏi|nói với)(?:\s+(?:con|bên|cả))?\s+$/iu.test(before) && /^[^,.;:!?…]*\srồi(?:\s+(?:mà|đó|á|nha|nhé))?\s*(?:[,.;:!?…]|$)/iu.test(heard.slice(index + name.length))) })
 }
 const noneFor = (agents: ChiefAgent[], heard: string): string[] => [...new Set(namedIn(agents, heard).map(({ id }) => id))].filter((id) => orderedOf(agents, heard, id) === undefined)
 /** What [heard] has for some that got nothing, and that nobody has asked about: no order of several is lost in silence (2027-01-01). [done]: who was sent its own, or is asked about it. */

@@ -153,15 +153,19 @@ it.each([
 it.each([
   ['I told Otter to paint the gate red. Is it done?', 'The gate is red since ten.'],
   ['Otter is doing great. How many crates are painted?', 'Four crates are painted.'], ['I spoke with Otter. Is it done?', 'The gate is red since ten.'], ['I like what Otter did. How many crates are painted?', 'Four crates are painted.'],
-  ['Otter painted the gate. How many crates are painted?', 'Four crates are painted.'], ['Otter sơn cổng rồi. Sơn được mấy thùng rồi?', 'Bốn thùng sơn xong rồi.'],
+  ['Otter painted the gate. How many crates are painted?', 'Four crates are painted.'], ['Otter keeps deleting things. How many crates are painted?', 'Four crates are painted.'], ['Otter paints the gate today. How many crates are painted?', 'Four crates are painted.'], ['Otter sơn cổng rồi. Sơn được mấy thùng rồi?', 'Bốn thùng sơn xong rồi.'],
   ['Never mind Otter. What is Lamp doing?', 'Lamp is on the hall light.'],
-  ['Hồi nãy có bảo Otter sơn cổng. Xong chưa vậy?', 'Cổng đỏ từ mười giờ rồi.'],
+  ['Hồi nãy có bảo Otter sơn cổng. Xong chưa vậy?', 'Cổng đỏ từ mười giờ rồi.'], ['Anh bảo Otter sơn cổng màu đỏ rồi. Xong chưa?', 'Cổng đỏ từ mười giờ rồi.'], ['Bảo Otter sơn cổng màu đỏ rồi. Xong chưa vậy?', 'Cổng đỏ từ mười giờ rồi.'],
 ])('where nobody can say whether an order is in it, none is said to be unsent: "%s"', async (heard, answer) => {
   isOrder = undefined
   says = [answer]
   const all = await say(heard)
   expect(all).toContain(answer)
   expect(all).not.toMatch(/didn't send|Nothing went|Chưa gửi/)
+})
+it.each([['I told Otter to paint the gate red. Is it done?', 'The gate is red since ten.'], ['Anh bảo Otter sơn cổng màu đỏ rồi. Xong chưa?', 'Cổng đỏ từ mười giờ rồi.'], ['Bảo Otter sơn cổng màu đỏ rồi. Xong chưa vậy?', 'Cổng đỏ từ mười giờ rồi.']])('nor where the reader takes what they had told it for an order: "%s"', async (heard, answer) => {
+  isOrder = true; says = [answer]
+  expect([await say(heard), devices.sends]).toEqual([answer, []])
 })
 it.each(['did Otter change the price on the page', 'does Otter have the key to the shed', 'has Otter told Ribbon about the gate'])('what one did, or has, is not answered by how it stands: "%s"', async (heard) => {
   found = true

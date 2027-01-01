@@ -126,7 +126,7 @@ describe('an answer beside what code asks first', () => {
   it.each(([true, undefined, 'late'] as const).flatMap((judged) => ([
     ['When does the shop close? Tell garden to print the trail map.', 'print the trail map'], ['When does the shop close? And tell garden to print the trail map.', 'print the trail map'], ['When does the shop close? And can you ask garden to print the trail map?', 'print the trail map'],
     ['When does the shop close? Tomorrow tell garden to print the trail map.', 'print the trail map tomorrow'], ['When does the shop close? And tell garden to send the trail map to docs.', 'send the trail map to docs'],
-    ['When does the shop close? And tell garden to delete the old map.', 'delete the old map'], ['Mấy giờ tiệm đóng cửa? Bảo garden in bản đồ.', 'in bản đồ'],
+    ['When does the shop close? And tell garden to delete the old map.', 'delete the old map'], ['Mấy giờ tiệm đóng cửa? Bảo garden in bản đồ.', 'in bản đồ'], ['When does the shop close? I want garden to print the trail map.', 'print the trail map'], ['When does the shop close? We need garden to print the trail map.', 'print the trail map'], ['Mấy giờ tiệm đóng cửa? Anh muốn garden in bản đồ.', 'in bản đồ'],
     ...(judged === true ? [['When does the shop close? Garden, print the trail map.', 'print the trail map'], ['When does the shop close? And garden should print the trail map.', 'print the trail map']] : []),
   ] as Array<[string, string]>).map(([heard, order]) => [judged, heard, order] as const)))('the reader of orders says %s, and the model only answers "%s": the answer, and then the order is asked about', async (judged, heard, order) => {
     isOrder = judged; writes = /[ạ-ỹ]/u.test(heard) ? 'Sáu giờ đóng cửa.' : SIX
@@ -138,5 +138,10 @@ describe('an answer beside what code asks first', () => {
   it.each(['When does the shop close? Garden has the trail map.', 'When does the shop close? Garden will print the trail map.', "When does the shop close? I'll tell garden to print the trail map."])('the reader finds no order in "%s", or takes it for one: nobody is told anything', async (heard) => {
     for (const judged of [false, undefined, true]) { isOrder = judged; writes = SIX; await say(heard) }
     expect(went()).toEqual([])
+  })
+  it.each([true, undefined])('a question, and then an order to two (the reader says %s): the answer, and then both', async (judged) => {
+    isOrder = judged; writes = SIX
+    const said = await say('When does the shop close? And tell garden to print the trail map and bakery to bake the muffins.')
+    expect([said, said.startsWith(SIX), /print the trail map.*bakery.*bake the muffins\?$/u.test(said), went()]).toEqual([said, true, true, []])
   })
 })

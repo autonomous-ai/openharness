@@ -1381,7 +1381,8 @@ Chief to devices:
   first, the question is answered before that (`Turn.answer`, `brain/talk/says.ts`): "It closes at six. Should I ask Garden to publish the map?" The model's answer is waited for only where they asked something, for 2.5 s at most; what
   its sources do not bear out, or what is of the order, is not said. Where a word of the order may have been heard wrong, it is answered behind their yes. Where nobody can judge in time, the order alone is asked about, in its own words, and never the question with it.
   What the model answers is then said where it speaks of what they asked: no judge had called it wrong (`borne.ts`). Where the model
-  only answers, the order behind it is asked about all the same (`besideAsk`), with its time, and never goes as a question.
+  only answers, the order behind it is asked about all the same (`besideAsk`), with its time, and never goes as a question. What they tell of an agent is no order: "I told Garden to print it",
+  "anh bảo Garden in rồi" (`wasTold`), "Garden keeps printing it" (`looksTold`).
 - **An order that the model asks back about** ("Which one, web in shop or web in bakery?") is the model's to finish: it has their next words with the order that
   stood before them, and calls `tell` with both. Code reads of those words only whether they ask something of their own (`asksOwn` in `brain/plain.ts`): "How is the
   bakery?", "Tell me about the bakery", "And the bakery?". That is answered, the order goes to nobody, and no "yes" after it sends it.
