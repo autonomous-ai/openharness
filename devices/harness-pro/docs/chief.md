@@ -1756,6 +1756,9 @@ An answer goes to the question it was given to, or nowhere. It never goes into a
   Where the last of it is a question, a bare yes may be the answer to that, and what was offered is asked once more.
   All this is for a yes and a bare answer. "Tell Shop to use squares for the guest passes" names the agent and what it is told: it goes at once, whatever came in
   between, also where Chief had not put that question to them, and though they had said "not yet" before.
+- **What changes an order belongs to that order** (`ofOrder` in `brain/talk/byCode.ts`): "Tell Docs to list the shops." "Actually, make it all of them.", with a question of Shop's open.
+  Once an order has gone, only what is of the open question answers it: a word of it that the order does not have, its agent's name, or one of its options by its place ("the second one").
+  All else is the model's, which knows of both, or Chief asks: "Shall I tell Docs: make it all of them?". Where the question has been put to them again since, it is what they answer.
 - **After a bare no, a bare yes sends nothing** (`turnsDown` in `brain/whichOpen.ts`): "Thôi.", "No thanks.", "Never mind.", "Not now.", "Leave it." right behind a
   question take it out of reach of "yes", also where the no met silence. Asking it again, or an answer in full, brings it back. And such a no chooses only the no,
   whatever a reader makes of it.
