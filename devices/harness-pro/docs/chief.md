@@ -480,9 +480,11 @@ terminal to see.
   the guests. More on its screen." / "… Phần còn lại ở trên màn hình." The model copies them, and code says them only
   where the agent's own sentence gives them (not "Early Heron or Low Tide", "not Early Heron") and nothing of them would go unheard. Of a part, those that are there are named first.
   What opens something is never said aloud (`brain/notAloud.ts`): a password, a PIN, a key, a token, the code of a door, recovery words. Its value may be any words, which no mask tells from a title, so code goes by what was
-  asked for and by what the agent wrote round it; "Make it longer" is of what was there before. By itself, as the answer to a question and to "What is the password?" or "Read it to me" they hear "Lamp has it ready, on its
+  asked for and by what the agent wrote round it; "Make it longer", "use three words" and "go ahead" are of what was there before (`wantsKey`). Where neither names it, the answer's
+  shape tells: to what is asked of a door, a safe, an alarm, a wifi or a login, a bare number, something to type or a few odd words are on the screen ("What do I type at the side door?" "7314."), and a count, a price, a
+  time, a phone number or a name is told (`looksLikeKey`). By itself, as the answer to a question and to "What is the password?" or "Read it to me" they hear "Lamp has it ready, on its
   screen." / "Nó ở trên màn hình của Lamp.", on LIVE "It's ready, on my screen.", and of one that could not "Lamp could not do it. More on its screen." The model that talks is not given the words (`veiled`). In doubt
-  it is taken for one: to look at a screen is a small thing. A keyword, a pin board, a key lime pie and a password field are none. "The key is missing." holds none and is told.
+  it is taken for one: to look at a screen is a small thing. A keyword, a pin board, a key lime pie and a password field are none. "The key is missing." and "I don't know." hold none and are told. An order about one ("Tell Lamp to change the wifi password.") is an order as any.
 - Once the agent's turn is over, its newest order is that one, and nothing it started still runs: no command (one that is
   left on, a server, holds it back for ten minutes) and no agent of its own at work. Of one in another app nobody can tell what still
   runs: there the end of its turn is the end (`still.ts` `isQuiet`). Never of a failed turn or a question of
