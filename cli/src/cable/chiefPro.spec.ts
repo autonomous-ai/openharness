@@ -2927,6 +2927,60 @@ describe('how long they are waited for as they stop', () => {
     expect(over(pro, at)).toEqual([350 + 3_000])
   })
 
+  // A word that nobody had said stood there first, and the recognizer put theirs in its place: "Yes." was waited for for 10.7 s (2027-01-02).
+  it.each([['The chart so', 'longer'], ['Yeah so', 'as long by itself'], ['Uh', 'shorter']])('the recognizer puts “Yes.” in the place of %j, which is %s: that is what is read, and waited for', async (stray) => {
+    const { desk, lines, pro } = recording()
+    await stops(pro, stray)
+    await pass(300)
+    desk.through(perhaps(lines).at(-1)!.id, { chance: 0.1 })
+    await pass(900)
+    pro.control('resume')
+    await pass(300)
+    const at = await stops(pro, 'Yes.'), its = perhaps(lines).at(-1)!
+    expect(its.text).toBe('Yes.')
+    await pass(300)
+    desk.through(its.id, { chance: 1 })
+    desk.through(its.id, { ready: true, plain: true })
+    await pass(13_000)
+    expect(over(pro, at)).toEqual([1_050])
+  })
+
+  it('nor do they begin their silence anew where nothing was said since: a word put right is read once more, and the time runs on', async () => {
+    const { desk, lines, pro } = recording(), at = await stops(pro, 'When do the doors opened?'), [first] = perhaps(lines)
+    await pass(300)
+    desk.through(first!.id, { chance: 0.1 })
+    pro.words = { ...pro.words!, text: 'When do the doors open?' }
+    pro.pro.listened()
+    const next = perhaps(lines).at(-1)!
+    expect([next.text, next.silentMs, next.id === first!.id]).toEqual(['When do the doors open?', 750, false])
+    desk.through(first!.id, { chance: 1, ready: true })
+    expect(over(pro, at)).toEqual([])
+    desk.through(next.id, { chance: 1, ready: true })
+    await pass(6_000)
+    expect(over(pro, at)).toEqual([1_950])
+  })
+
+  it('and what they say behind the word that was put there is theirs, however long the stray one was', async () => {
+    const { lines, pro } = recording()
+    await stops(pro, 'The chart so far')
+    pro.control('resume')
+    await pass(300)
+    await stops(pro, 'Yes.')
+    pro.control('resume')
+    await pass(300)
+    await stops(pro, 'Yes, both.')
+    expect(perhaps(lines).map(({ text }) => text)).toEqual(['The chart so far', 'Yes.', 'Yes, both.'])
+  })
+
+  it('a mark or a capital that comes later is no other word: what was begun on it stands', async () => {
+    const { lines, pro } = recording()
+    await stops(pro, 'is the page ready')
+    pro.words = { ...pro.words!, text: 'Is the page ready?' }
+    pro.pro.listened()
+    await pass(300)
+    expect(perhaps(lines)).toHaveLength(1)
+  })
+
   it('they take the talk over at another Pro: what is read of what they said at the first says nothing of what they say there', async () => {
     const { desk, lines, plug, pro } = recording()
     await stops(pro, HALF)

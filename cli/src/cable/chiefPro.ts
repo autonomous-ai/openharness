@@ -1093,7 +1093,15 @@ export class ChiefPro {
     this.lookedMs = all.listenedMs
     if (isNew) this.newMs = all.listenedMs
     const words = { ...all, text: this.theirs()(all.text) }
-    if (isNew && !isFar) {
+    // Other words in the place of those that Chief was told of, and no more letters than they had: "Yes.", where a stray word had stood.
+    const isPutRight = !isNew && this.perhaps !== undefined && words.text !== '' && !isSame(words.text, this.perhaps.text)
+    if (isPutRight) {
+      this.madeOut = letters
+      if (!this.asides.length) this.counted = count
+      // Read anew, in the silence that there is. Behind a sound they are words just said, as below.
+      if (!this.heardSounds.length) this.perhaps = undefined
+    }
+    if ((isNew && !isFar) || (isPutRight && this.perhaps)) {
       this.heardAt = performance.now()
       this.wordAt = this.sureAt = this.heardAt - words.behindMs
       this.wentOn(words.listenedMs)
@@ -1104,7 +1112,7 @@ export class ChiefPro {
     // The pause itself has none: the last word is before it. What the recognizer has closed is told too, though there may be a word on its way:
     // whether it reads as all of it is asked, and none is sure. "Yes" may go on "but not Europe".
     const isAllThere = this.paused !== undefined && words.behindMs <= PAUSE_MS + performance.now() - this.paused
-    if (isAllThere || (this.paused !== undefined && words.isFinal)) this.guess(words)
+    if (isAllThere || (this.paused !== undefined && (words.isFinal || isPutRight))) this.guess(words)
     if (this.perhaps) this.perhaps.isFinal = isAllThere && words.isFinal && isSame(words.text, this.perhaps.text)
     // The near voice has stopped, whatever else is heard: what they had said by then is told first.
     if (this.asides.some(({ isTheirs, isBefore }) => isTheirs === undefined && !isBefore)) this.guess(words)
