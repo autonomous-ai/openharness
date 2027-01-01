@@ -863,6 +863,11 @@ export function openByModel(talk: Talking): ByModel {
         return true
       }
       if (carried() || turn.spoken || turn.mayBeCall) return false
+      if (turn.lacks) {
+        code.push('what they mean by "it" was of another agent, and it was given no name: they are asked what')
+        await talk.finish(turn, behind(answer.endsWith('?') ? '' : answer, whichThingSaid(turn.lacks.of)), { heardBySession: true })
+        return true
+      }
       // Each has its own: all of it had been offered for the first alone.
       const some = eachIn(talk.reader.agents(), heard), each = eachAsked(talk.reader.agents(), heard, talk.nameOf)
       if (each) {

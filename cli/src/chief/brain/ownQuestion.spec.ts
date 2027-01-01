@@ -603,15 +603,72 @@ describe('an order that only points goes with what Chief had just told them', ()
     expect(goes).toBe("About \"The 'old' flyer is ready.\": send it to print."); expect(withoutWhatBefore(goes, 'The "old" flyer is ready.')).toBe('Send it to print.'); expect(withoutWhatBefore('Stop.', 'The flyer is ready.')).toBe('Stop.')
   })
   // "Should I ask Docs to delete that?": they said yes to a thing that nobody had named (2027-01-01).
+  let tells: string[], answers: string[]
+  /** The model writes the order, and once more as it is told why it did not go. */
+  const tell = async (words: string, first: string, then?: string): Promise<string> => {
+    [tells, answers] = [[first, ...(then ? [then] : [])], []]
+    const was = delivery.tell
+    order = 'x'; delivery.tell = async (turn) => { let given = await was(turn, { agents: ['Falcon'], message: tells[0]!, words }); answers.push(given.ok ? 'went' : given.why); if (!given.ok && tells[1]) { given = await was(turn, { agents: ['Falcon'], message: tells[1], words }); answers.push(given.ok ? 'went' : given.why) } return given }
+    try { return await say(words) } finally { delivery.tell = was }
+  }
+  // "Harbor found two broken links.", "Tell Falcon to fix them.": Falcon got "Fix them." of nothing (2027-01-01).
+  describe('and where that was of another agent, the thing itself goes in, and nothing else of it', () => {
+    it.each([
+      ['What is new?', 'Harbor found two wrong prices on the lunch card.', 'Tell Falcon to fix them.', 'Fix them.', 'Fix the two wrong prices Harbor found.', 'Told Falcon: fix the two wrong prices Harbor found.'],
+      ['What is Harbor doing?', 'It has a new map of the trail.', 'Tell Falcon to put that on the page.', 'Put that on the page.', 'Put the new map of the trail on the page.', 'Told Falcon: put the new map of the trail on the page.'],
+      ['Có gì mới?', 'Harbor thấy hai giá sai trên thực đơn trưa.', 'Bảo Falcon sửa nó đi.', 'Sửa nó đi.', 'Sửa hai giá sai Harbor thấy.', 'Đã nhắn Falcon: sửa hai giá sai Harbor thấy.'],
+    ])('"%s" "%s" "%s"', async (asks, told, words, bare, whole, hears) => {
+      says = told; await say(asks); says = 'Okay.'
+      expect(await tell(words, bare, whole)).toBe(hears)
+      expect(answers[0]).toContain('does not say what'); expect(sent()).toEqual([`Falcon: ${whole}`])
+    })
+    it.each([
+      ['What is new?', 'Harbor found two wrong prices, and it also has a torn flag.', 'Tell Falcon to fix it.', 'Fix it.', 'Fix what?'], ['Có gì mới?', 'Harbor thấy hai giá sai, và một lá cờ rách.', 'Bảo Falcon sửa nó đi.', 'Sửa nó đi.', 'Sửa cái gì?'],
+    ])('"%s" "%s" "%s": it is not plain which, and they are asked, whatever the model says', async (asks, told, words, bare, which) => {
+      for (const model of [which, '', 'Okay.']) { says = told; await say(asks); says = model; expect(await tell(words, bare, bare)).toBe(which) }
+      expect(sent()).toEqual([])
+    })
+    it.each([['Thanks for the update, tell Falcon to fix them.', 'Fix them.'], ['Tell Falcon to fix them.', 'Harbor found two wrong prices. Fix them.']])('"%s" as "%s" is asked for the name of it too', async (words, first) => {
+      says = 'Harbor found two wrong prices.'; await say('What is new?'); says = 'Okay.'
+      expect(await tell(words, first, 'Fix the two wrong prices.')).toBe('Told Falcon: fix the two wrong prices.'); expect(sent()).toEqual(['Falcon: Fix the two wrong prices.'])
+    })
+    it('nor does it go bare behind what another was just told', async () => {
+      const was = delivery.tell; order = 'x'; delivery.tell = async (turn) => await was(turn, { agents: ['Harbor'], message: 'Write the lunch card.', words: turn!.heard })
+      try { await say('Tell Harbor to write the lunch card.') } finally { delivery.tell = was }
+      says = 'Okay.'; expect(await tell('Tell Falcon to print it.', 'Print it.', 'Print the lunch card.')).toBe('Told Falcon: print the lunch card.')
+      expect(sent()).toEqual(['another: Write the lunch card.', 'Falcon: Print the lunch card.'])
+    })
+    it('two told the same bare thing get nothing, and they are asked which', async () => {
+      says = 'Harbor found two wrong prices.'; await say('What is new?'); says = ''; order = 'x'
+      reader.add('Docs'); const was = delivery.tell; delivery.tell = async (turn) => await was(turn, { agents: ['Falcon', 'Docs'], message: 'Fix them.', words: turn!.heard })
+      try { expect(await say('Tell Falcon and Docs to fix them.')).toBe('Fix what?') } finally { delivery.tell = was }
+      expect(sent()).toEqual([])
+    })
+    it('what is of the other one itself goes to it, beside what is asked for its name', async () => {
+      says = 'Harbor found two wrong prices.'; await say('What is new?'); says = 'Okay.'; order = 'x'
+      const was = delivery.tell, all: boolean[] = []
+      delivery.tell = async (turn) => { const words = turn!.heard; let last: Awaited<ReturnType<typeof was>> | undefined; for (const [to, message] of [['Falcon', 'Fix them.'], ['Harbor', 'Test them.'], ['Falcon', 'Fix the two wrong prices.']] as const) { last = await was(turn, { agents: [to], message, words }); all.push(last.ok) } return last! }
+      try { await say('Tell Falcon to fix them, and Harbor to test them.') } finally { delivery.tell = was }
+      expect([all, sent()[0], sent()[1]]).toEqual([[false, true, true], expect.stringContaining('est them.'), 'Falcon: Fix the two wrong prices.'])
+    })
+    it('a quoting one twice: they are asked in their own verb alone', async () => {
+      says = 'Harbor found two wrong prices.'; await say('What is new?'); says = ''; const quoting = 'Harbor found two wrong prices. Fix them.'
+      expect([await tell('Tell Falcon to fix them.', quoting, quoting), sent()]).toEqual(['Fix what?', []])
+    })
+    it('the whole of what was told is no name of it', async () => {
+      says = 'Harbor found two wrong prices on the lunch card. It asks who made them.'; await say('What is new?'); says = ''
+      expect(await tell('Tell Falcon to fix them.', 'Fix them.', 'Fix them. Harbor found two wrong prices on the lunch card. It asks who made them.')).toBe('Fix what?'); expect(sent()).toEqual([])
+    })
+    it.each([
+      ['Falcon found two wrong prices.', 'Tell Falcon to fix them.', 'Fix them.', 'its own'], ['Harbor found two wrong prices.', 'The flag is torn. Tell Falcon to fix it.', 'Fix it.', 'they had named it'], ['Harbor found two wrong prices.', 'Tell Falcon to get on with it.', 'Get on with it.', 'that is its own work'],
+      ['Harbor found two wrong prices.', 'Tell Falcon to take the lunch card and fold it.', 'Take the lunch card and fold it.', 'a whole order'], ['Harbor found two wrong prices.', 'Tell Falcon to make it shorter.', 'Make it shorter.', 'of what it works on'],
+      ['Harbor found two wrong prices.', 'Tell Falcon to leave it for now.', 'Leave it for now.', 'so is this'], ['Harbor found two wrong prices.', 'Tell Falcon to finish it today.', 'Finish it today.', 'and this'], ['Harbor thấy hai giá sai.', 'Bảo Falcon cho nó to lên.', 'Cho nó to lên.', 'and in Vietnamese'],
+    ])('behind "%s", "%s" goes at once', async (told, words, message) => {
+      says = told; await say('What is new?'); says = 'Okay.'; await tell(words, message)
+      expect(answers).toEqual(['went']); expect(devices.sends[0]!.text).toContain(message.replace(/^./u, '').replace(/\.$/u, ''))
+    })
+  })
   describe('and what cannot be taken back is read back by the name of the thing', () => {
-    let tells: string[], answers: string[]
-    /** The model writes the order, and once more as it is told why it did not go. */
-    const tell = async (words: string, first: string, then?: string): Promise<string> => {
-      [tells, answers] = [[first, ...(then ? [then] : [])], []]
-      const was = delivery.tell
-      order = 'x'; delivery.tell = async (turn) => { let given = await was(turn, { agents: ['Falcon'], message: tells[0]!, words }); answers.push(given.ok ? 'went' : given.why); if (!given.ok && tells[1]) { given = await was(turn, { agents: ['Falcon'], message: tells[1], words }); answers.push(given.ok ? 'went' : given.why) } return given }
-      try { return await say(words) } finally { delivery.tell = was }
-    }
     it.each([
       ['Tell Falcon to delete that.', 'Delete that.', 'Delete the old menu.', 'The old menu is still in the folder.', 'Should I ask Falcon to delete the old menu?'],
       ['Tell Falcon to publish it.', 'Publish it.', 'Publish the autumn page.', 'The autumn page is ready.', 'Should I ask Falcon to publish the autumn page?'],

@@ -219,8 +219,8 @@ function toldLast(before: string): string {
 const whatBefore = (order: string, before: string): string => { const told = toldLast(before); return told && `${tongueOf(order) === 'vi' ? 'Về' : 'About'} "${told}": ` }
 /** Where another part of what they say begins: "a flyer | with a map in it", "rename the page | so people find it". "Start with that" is one. */
 const PARTS = /(?<=[.!?…,;])\s+|\s+(?=(?:and|but|then|so|because|since|until|when|if|while|before|after|và|nhưng|rồi|vì|để|nên|trước khi|sau khi|with(?:out)?(?! (?:it|them|that|this|these|those)(?![\p{L}\p{N}])))\s)/iu
-/** It says nothing of what "it" is: "go ahead and add that", "on the menu page, add that", "if Anna agrees, add it", "that's good news, so add it". */
-const NO_THING = /^(?:(?:go ahead|go on)$|(?:on|in|at|for|from|under|if|when|once|trên|trong|ở|cho|với|nếu|khi) |(?:(?:wow|oh|okay|yes|well|so|and) )*(?:it|that|this|those|they|nó|cái đó) )/u
+/** It says nothing of what "it" is: "go ahead and add that", "on the menu page, add that", "if Anna agrees, add it", "that's good news, so add it", "thanks for the update". */
+const NO_THING = /^(?:(?:go ahead|go on)$|(?:thanks|thank you|great|good|nice|perfect|cảm ơn|hay quá|tốt)(?= |$)|(?:on|in|at|for|from|under|if|when|once|trên|trong|ở|cho|với|nếu|khi) |(?:(?:wow|oh|okay|yes|well|so|and) )*(?:it|that|this|those|they|nó|cái đó) )/u
 /** What its "it" is stands in their own words before it: "Put the street name on the flyer. Draw a tree beside it." went behind what Chief had last said, which was of another agent (2027-01-01). "That" is of what Chief
  *  told, but behind a whole sentence of theirs. [heard]: all that they said, also to Chief or another agent, "The flyer is too dark. Tell Falcon to fix it."; what shares a word with [before] only remarks on that. */
 export function namesIt(order: string, heard: string, before: string): boolean {
@@ -237,6 +237,15 @@ export function namesIt(order: string, heard: string, before: string): boolean {
     return !NO_THING.test(said) && !shares(said, before) && (tongueOf(one) === 'vi' ? content(said).length > 1 : /(?:^| )(?:a|an|the|my|our|your|his|her|their) \S/u.test(said))
   })
 }
+/** "Get on with it.", "Leave it for now.", "Cho nó to lên." (make it bigger): what that is its agent knows. */
+const AT_WORK = /(?:^| )(?:get|go|carry|keep|crack) (?:on with|at) it$|^(?:leave|stop|finish|pause|drop|hold|continue|skip|forget) (?:it|that)(?= |$)|^(?:cho|để|làm|giữ|dừng|ngưng|bỏ) (?:nó|chúng)(?= |$)/u
+/** An order that says of its thing no more than "them", and [before] had told of one: "Fix them.". With a whole sentence of that beside it, it has no name either: "Harbor found two broken links. Fix them." */
+export function lacksThing(order: string, heard: string, before: string): boolean {
+  const lacks = (one: string): boolean => isUnnamed(one) && !isQuestion(one) && !AT_WORK.test(plain(one)) && !namesIt(one, heard, before)
+  return toldLast(before) !== '' && (lacks(order) || (quotesIt(order, before) && sentences(order).some(lacks)))
+}
+/** [message] has a whole sentence of what Chief told, and no name of a thing out of it. */
+export const quotesIt = (message: string, before: string): boolean => sentences(toldLast(before)).some((one) => content(one).length > 2 && ` ${plain(message)} `.includes(` ${plain(one)} `))
 /** An order that only points, with what Chief had just told them. Docs got "Add that.", and nobody there knew of what (2027-01-01). */
 export const withWhatBefore = (order: string, before: string): string => {
   const what = POINTED.test(plain(order)) && !isQuestion(order) ? whatBefore(order, before) : ''
