@@ -15,7 +15,7 @@ import { chancesOf, type LookAccess } from './reason.js'
 import { isEveryday } from './words.js'
 
 /** [heard]: what they had said, with [word] where the name stood: one word to three. [agents]: who sounds like it. [isWritten]: it is written as a name is. [parts]: so many parts of it sound like the name's, each like its own; 1 where it has more or fewer. [isEnglish]: it stands in a sentence of English. [isTold]: somebody is told something by it, and code took it for that name: no model is asked whether it is. */
-export interface Near { heard: string; word: string; agents: string[]; isWritten?: true; parts: number; isEnglish?: true; isTold?: true; /** The whole order, which can be taken back: a yes to the name is one to that. */ act?: string }
+export interface Near { heard: string; word: string; agents: string[]; isWritten?: true; parts: number; isEnglish?: true; isTold?: true; /** Its word is "it", and no name: a yes or a no to that is to nothing else. */ isIt?: true; /** The whole order, which can be taken back: a yes to the name is one to that. */ act?: string }
 
 /** What a consonant is made with, whether the voice is in it, and how: S are sh and s, J what begins "giant" and "chair". */
 type Made = 'P' | 'F' | 'T' | 'J' | 'S' | 'K' | 'N' | 'L' | 'W' | 'H' | ''
@@ -192,6 +192,11 @@ const TO_DO = ['(?:[Tt]ell|[Aa]sk|[Rr]emind|[Gg]et) (?:the |my |our )?NAME,? to 
 export function actOf({ heard, word }: Pick<Near, 'heard' | 'word'>, isMore = false): string | undefined {
   const act = TO_DO.map((way) => new RegExp(way.replace('NAME', () => word), 'u').exec(heard.trim())?.[1]).find((one) => one !== undefined), more = act?.split(/(?<=[.!?…])\s+/u).slice(1) ?? []
   return act === undefined || (more.length > 0 && !(isMore && !more.map((one) => one.replace(/^(?:and|but|so|then|và|còn|rồi|mà)\s+/iu, '')).some((one) => isQuestion(one) || isOrder(one)))) || /^(?:and|or|not|và|hay|hoặc|đừng|không) /u.test(act) ? undefined : act[0]!.toUpperCase() + act.slice(1)
+}
+/** "Tell it to stop.", where any of [agents] may be meant: the name alone finishes it, as it does one that nobody has. */
+export function itAs(heard: string, agents: string[]): Near | undefined {
+  const word = /^(?:(?:and|so|then|now|okay|ok|please|can you|could you),? )*(?:tell|ask|remind|get|have|let|nhờ|bảo|nhắn|nhắc|kêu|dặn) (it|him|her|them|this one|that one|nó)(?= )/iu.exec(heard.trim())?.[1]
+  return word === undefined ? undefined : { heard, word, agents, parts: 1, isTold: true, isIt: true }
 }
 /** They ask Chief about that one, and have it told and asked nothing: "What did you just tell Gordon?", and no "Ask Gordon whether it is done." */
 const OPENS_ASKING = /^(?:(?:and|so|okay|chief|but),? )?(?:what|when|where|which|who|why|how|did|does|do|is|are|was|were|has|any)(?: |['’])/iu

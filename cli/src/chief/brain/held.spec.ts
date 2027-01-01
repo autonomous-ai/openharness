@@ -12,7 +12,7 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, docs: ChiefAgent, clock: number, voices: number, odds: number, isWeighty: boolean
 /** The option that the reader of answers takes their words for. */
-let reads: number | 'over' | 'later' | undefined
+let reads: number | 'over' | 'later' | 'own' | undefined
 /** What the model does with their words, and what it says. */
 let model: (() => Promise<unknown>) | undefined, reply: string
 const now = (): number => clock
@@ -23,7 +23,7 @@ beforeEach(async () => {
   ;[docs] = ['Docs', 'Shop'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
   delivery = openDelivery({ reader, decisions, devices, lasts: async ({ isNamed }) => isNamed === true || isWeighty, settles: async () => 'send' })
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => { await model?.(); return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now, whom: async () => odds, reads: async ({ d }) => (reads === undefined ? undefined : { options: d.options.map((_, i) => (i === reads ? 0.97 : 0.01)), ways: { own: 0.005, later: reads === 'later' ? 0.97 : 0.005, over: reads === 'over' ? 0.97 : 0.005, else: 0.005 } }), bears: async () => [] })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: async () => { await model?.(); return { text: `<say>${reply}</say>`, tokens: 1 } }, close: async () => {} }, log: () => {}, now, whom: async () => odds, reads: async ({ d }) => (reads === undefined ? undefined : { options: d.options.map((_, i) => (i === reads ? 0.97 : 0.01)), ways: { own: reads === 'own' ? 0.97 : 0.005, later: reads === 'later' ? 0.97 : 0.005, over: reads === 'over' ? 0.97 : 0.005, else: 0.005 } }), bears: async () => [] })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
   for (let n = 0; n < 6; n++) await say('how is Docs')
 })
@@ -649,5 +649,56 @@ describe('a bare yes to what cannot be taken back, where the reader finds no ans
     expect(sent()).toEqual([])
     await back('Tell Docs to delete the old drafts.'); await say('Yes.', 50_000)
     expect(sent()).toEqual([])
+  })
+})
+
+// Its question was open still, and others had come up since: "Tell it to stop." went to it as its answer, at once, and its question was closed by that (2027-01-01).
+describe('"it" behind the question of one, once others came up', () => {
+  it.each((['own', 0, undefined] as const).flatMap((read) => [
+    ['How are Shop and Garden?', 'Both are at their work.', 'Tell it to stop.'], ['Are Shop and Garden still working?', 'Both said they are.', 'Ask it how long it takes.'],
+    ['How are the other two?', 'Both are at their work.', 'Tell them to stop.'], ['Shop với Garden sao rồi?', 'Cả hai vẫn đang làm.', 'Bảo nó dừng lại.'],
+  ].map(([first, last, order]) => [read, first!, last!, order!] as const)))('is no answer to that one, be it read as %s: "%s" "%s" "%s"', async (read, first, last, order) => {
+    const garden = reader.add('Garden'); expect(garden.name).toBe('Garden')
+    const d = await ask('The lamps are drawn. Should they be round?', 'Round', 'Square'), from = devices.sends.length
+    reply = last; await say(first); reads = read; reply = 'Should I tell it to stop?'
+    const back = await say(order)
+    expect(back).toMatch(/\?$/u)
+    expect(back).not.toMatch(/Should I tell it/u)
+    expect(devices.sends.slice(from)).toEqual([])
+    // A yes says not which, and answers nothing that was asked before that; a name alone finishes what they had said.
+    reads = 0; expect(await say('Yes.')).toBe(back)
+    expect(devices.sends.slice(from)).toEqual([])
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+    let told = ''; reads = undefined; model = async () => { told = talk.turn()?.heard ?? '' }
+    await say('Shop.')
+    expect(told).toBe(order.replace(/ (?:it|them|nó) /u, ' Shop '))
+  })
+  it('and a no to which one it is lets all be as it is', async () => {
+    const d = await ask('The lamps are drawn. Should they be round?', 'Round', 'Square'), from = devices.sends.length
+    reply = 'Both are at their work.'; await say('How are the other two?'); reads = 'own'
+    expect(await say('Tell it to stop.')).toBe('Who should I tell to stop?')
+    reads = 1; await say('No.')
+    expect(devices.sends.slice(from)).toEqual([])
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+  })
+  it.each(['own', 0] as const)('is for the one that came up alone, and no answer, be it read as %s', async (read) => {
+    const d = await ask('The lamps are drawn. Should they be round?', 'Round', 'Square'), from = devices.sends.length
+    reply = 'Shop is at work.'; await say('How is Shop?'); reads = read; reply = 'I see.'
+    await say('Tell it to stop.')
+    expect(devices.sends.slice(from).filter(({ agentId }) => agentId === docs.id)).toEqual([])
+    expect(decisions.get(d.id)!.how).toBeUndefined()
+  })
+  it.each(['It should be round.', 'Round.', 'Tell Docs to make them round.'])('and an answer is one still: "%s"', async (words) => {
+    const d = await ask('The lamps are drawn. Should they be round?', 'Round', 'Square')
+    reply = 'Both are at their work.'; await say('How are the other two?'); reads = 0
+    await say(words)
+    expect(decisions.get(d.id)!.how).toBe('said')
+  })
+  it('is that one where nobody else came up, and what is asked back names it', async () => {
+    const d = await ask('The lamps are drawn. Should they be round?', 'Round', 'Square'), from = devices.sends.length
+    reply = 'Just past nine.'; await say('What time is it?'); reply = 'Should I tell it to stop?'
+    expect(await say('Tell it to stop.')).not.toMatch(/tell it/u)
+    expect(devices.sends.slice(from)).toEqual([])
+    expect(decisions.get(d.id)!.how).toBeUndefined()
   })
 })

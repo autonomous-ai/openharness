@@ -247,6 +247,12 @@ export function justOf(agents: ChiefAgent[], { heard, before = '', talk = [], as
   const its = [...new Set([...inOrderIn(agents, `${last?.heard ?? ''}. ${last?.said ?? ''}. ${before}`), ...(last?.sent ?? []).flatMap(({ agent, ok }) => (ok ? [agent] : []))])]
   return its.length === 1 ? its[0] : undefined
 }
+/** "Tell it to stop.", said behind the open question of [passed] once others came up: it is not for that one. [just] is whom it is for, where that is one, and [came] are those that it may be for. */
+export function notItsAsker(agents: ChiefAgent[], { heard, passed, before = '', talk = [] }: Pick<Picked, 'heard' | 'before' | 'talk'> & { passed?: string | undefined }): { just?: string; came: string[] } | undefined {
+  if (passed === undefined || (!saysIt(heard) && !saysThem(heard)) || namesIn(agents, heard).named.length) return undefined
+  const just = justOf(agents, { heard, before, talk }), last = talk.at(-1)
+  return just === passed ? undefined : { ...(just !== undefined && { just }), came: namesIn(agents, `${last?.heard ?? ''}. ${last?.said ?? ''}`).named }
+}
 /** An order for one by its place, or for "that one", with its name in it: "ask the first one if it can go on" had gone to an agent word for word, and told it nothing. As it was said where nobody can tell which one that is. */
 const TO_PLACE = /^((?:(?:and|so|then|now|also|okay|ok|yes|please|can you|could you),? )*(?:ask|tell|remind|get) )(the (?:first|second|third|last|other) (?:one|agent)|that one)(?=,? (?:to|if|whether|that|what|how|when|why|where|who|which|about|for|not) )/iu
 const PLACE_FIRST = /^(the (?:first|second|third|last|other) (?:one|agent)|that one)(?: ?[,:;.…–—-]+ ?)((?:please )?(?:ask|tell|remind|get) )(?:it|them|him|her)(?= )/iu

@@ -804,6 +804,9 @@ const EMPTY_IT = /(?:^| )it(?:['’](?:s|d|ll)| (?:is|was|would|will|might|may))
 /** "That button on the site", "cái nút đó ở trang đầu": said with where it is, which finds it. */
 const NO_THING = '(?!(?:and|or|to|up|down|off|out|away|back|over|in|on|at|now|then|again) )', NO_TIME = '(?!(?:the |a |an )?(?:it|that|this|them|once|noon|midnight|night|morning|evening|afternoon|weekend|week|month|end|meantime|minute|hour|\\p{L}+day)(?= |$)|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?= |$))'
 const PLACED = new RegExp(`(?:^| )(?:that|this|those|these)(?: ${NO_THING}\\p{L}+){1,2} (?:on|in|at|under|above|below|behind|beside|near) ${NO_TIME}\\p{L}+|(?:^| )(?:cái|con|tấm|mấy|những|các)(?: \\p{L}+){1,3}? (?:đó|này|kia|ấy) (?:ở|trên|dưới|trong|cạnh) (?!(?:đó|này|kia|đây|sáng|trưa|chiều|tối|đêm|tuần|tháng|ngày|hôm|lúc)(?= |$))\\p{L}+`, 'iu')
+const TELLS_IT = /^(.*\b(?:(?:shall|should|can|could|may) I|want me to|like me to) (?:tell|ask) |(?:.*[^\p{L}])?(?:bảo|nói với|nhắn|hỏi) )(?:it|him|her|this one|that one|nó)(?= .*\?$)/iu
+/** "Should I tell it to stop?": the same with a name in it, where it asks that of one with none. */
+export const itTold = (question: string): ((name: string) => string) | undefined => (TELLS_IT.test(question) ? (name) => question.replace(TELLS_IT, (_, lead: string) => lead + name) : undefined)
 /** What Chief asks to tell, and whom ([names]), of "Shall I tell Shop to add the cake?": the model's own question, which says all that would go.
  *  [isPointing]: it says so only by what was spoken of ("add it now"). Undefined where it names more than one, or nobody. */
 export function tellAsked(question: string, names: string[]): { name: string; words: string; isPointing?: true } | undefined {

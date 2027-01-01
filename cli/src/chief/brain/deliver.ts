@@ -30,7 +30,7 @@ import { byEar } from './nearName.js'
 import { holdsBoth } from './withChange.js'
 import { waitsInApp } from '../blocked.js'
 import { otherMeant } from './behindIt.js'
-import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, saysIt, saysMany, saysThem } from './saidWhom.js'
+import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, notItsAsker, saysMany, saysThem } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import type { Fit, Written } from './fits.js'
@@ -156,6 +156,8 @@ export interface Turn {
   isGuess?: true
   /** Those they said it is not for, as Chief asked "Garden?" of a name that nobody has. */
   notThem?: string[]
+  /** Whom they named, as they were asked who "it" is. */
+  named?: string
   /** The model was asked as they paused: whether it is the one that answers them. Until that is known what it wants done waits. */
   mayAct?: Promise<boolean>
   /** What was asked about each order that the model called, before it is known that they were through (`Delivery.ahead`). */
@@ -657,7 +659,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
   }
   /** Where Chief had asked which one, they stand on that agent's question, or mean those just spoken of, nobody asks them which. */
   const isPointed = (turn: Turn, to: readonly string[]): boolean => {
-    if (turn.earlier !== undefined || (turn.asked !== undefined && to.includes(turn.asked.agent))) return true
+    if (turn.earlier !== undefined || (to.length === 1 && turn.named === to[0]) || (turn.asked !== undefined && to.includes(turn.asked.agent))) return true
     if (to.length === 1 && justOf(reader.agents(), { heard: turn.heard, ...talkOfWhom(turn) }) === to[0]) return true
     const them = themIn(reader.agents(), { heard: turn.heard, ...talkOfWhom(turn) })
     return to.length > 0 && to.every((id) => them.includes(id))
@@ -1385,9 +1387,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       // Without a name it is for the agent of what Chief said last, and only then for whoever the talk is of.
       const just = isAll || isGiven || earlier ? undefined : justOf(reader.agents(), { heard, ...talkOfWhom(said.turn) }), matter = said.turn.matter && (said.turn.matter() ?? [])
       // "How are Site and Docs?" "Both are at work." "Tell it to stop.": that had gone to Shop, whose question was open still (2027-01-01).
-      if (just === undefined && !isAll && !isGiven && !earlier && said.turn.passed !== undefined && goesTo.includes(said.turn.passed) && (saysIt(heard) || saysThem(heard)) && !namesIn(reader.agents(), heard).named.length) {
-        const last = talkOfWhom(said.turn).talk.at(-1), came = namesIn(reader.agents(), `${last?.heard ?? ''}. ${last?.said ?? ''}`).named
-        said.turn.onWhich?.(input.message, came.length > 1 ? { agents: came, n: 1 } : undefined)
+      const over = isAll || isGiven || earlier ? undefined : notItsAsker(reader.agents(), { heard, passed: said.turn.passed, ...talkOfWhom(said.turn) })
+      if (over && over.just === undefined && goesTo.includes(said.turn.passed!)) {
+        said.turn.onWhich?.(input.message, over.came.length > 1 ? { agents: over.came, n: 1 } : undefined)
         return no(NOT_TO_THEM(heard, goesTo.map((id) => names.get(id) ?? id)))
       }
       // "Them" may be more than that one.
