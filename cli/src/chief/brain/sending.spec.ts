@@ -130,7 +130,7 @@ describe.each(['en', 'vi'] as const)('a no right after a sending (%s)', (tongue)
       expect(await say(BACKS[tongue][0]!)).toBe('')
       await pass(1_000); devices.taking = async () => ({ ok: true }); end({ ok: true }); await pass(500)
       expect(heardSince(from)).toBe(HAD[tongue])
-      expect(await say(tongue === 'en' ? 'did you send it?' : 'gửi chưa?')).toBe(tongue === 'en' ? 'Docs has it.' : 'Docs nhận được rồi.')
+      expect(await say(tongue === 'en' ? 'did you send it?' : 'gửi chưa?')).toMatch(tongue === 'en' ? /^Docs has it: please stop that/ : /^Docs nhận được rồi: dừng việc vừa rồi/)
       expect(devices.sends).toHaveLength(2)
     })
     it('it is taken back where it waits behind a question by then', async () => {
@@ -152,7 +152,7 @@ describe.each(['en', 'vi'] as const)('a no right after a sending (%s)', (tongue)
       await say(ORDER[tongue]); await pass(600)
       const from = devices.clips.length
       await say(tongue === 'en' ? 'did you send it?' : 'gửi chưa?'); end({ ok: true }); await pass(500)
-      expect(heardSince(from)).toBe(tongue === 'en' ? 'Docs has it.' : 'Docs nhận được rồi.')
+      expect(heardSince(from)).toBe(tongue === 'en' ? 'Docs has it: stop until tomorrow.' : 'Docs nhận được rồi: dừng tới mai.')
     })
   })
   // "Told garden and bakery" took the microphone back after 0.9 s: they had begun to speak, and all of it was lost (2026-12-31).
@@ -403,7 +403,7 @@ describe('what never arrived', () => {
     await held(); devices.taking = async () => ({ ok: true, held: true, id: 'h2' })
     expect([await ends({ again: true }), went()]).toEqual(['', [LOGO, LOGO]])
     talk.line({ sent: { id: 'h2', agentId: docs.id, ok: true } }); await pass(100)
-    expect(await say('did Docs get it?')).toBe('Docs has it.')
+    expect(await say('did Docs get it?')).toBe('Docs has it: add the logo.')
   })
   it('the second one is lost as well: they are asked, and there is no third without a yes', async () => {
     await held(); devices.taking = async () => ({ ok: true, held: true, id: 'h2' }); await ends({ again: true })

@@ -185,6 +185,8 @@ export interface Answering extends Turn {
   isAfterTouch?: true
   /** Nobody can be sure that it was theirs at all: what it would send is asked first. */
   isWhose?: true
+  /** They asked whether something got there, and it did not: what is offered with that goes at their yes alone. */
+  isOfSent?: true
   /** It cut Chief short while the order before it was still going: it is to that one. */
   isToSending?: true
   /** What was before them has had its answer (Talking.given): these words are to what goes, or went, by that. */
