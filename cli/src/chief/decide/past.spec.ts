@@ -137,7 +137,7 @@ describe('Chief looks back', () => {
     expect(seen).toEqual(numbers(29, 1))
   })
 
-  it('has four read at once while the model is as fast as ever, one while nobody can tell, and none while it is slow', async () => {
+  it('has two read at once while the model is as fast as ever, one while nobody can tell, and none while it is slow', async () => {
     isHeld = true
     pace = undefined
     open()
@@ -154,7 +154,7 @@ describe('Chief looks back', () => {
     pace = 'usual'
     isHeld = false
     await isDone()
-    expect([most, seen.length, new Set(seen).size, logs.length]).toEqual([4, 40, 40, 1])
+    expect([most, seen.length, new Set(seen).size, logs.length]).toEqual([2, 40, 40, 1])
   })
 
   it.each([['in its turn', 0], ['with the newest still under way', 1]])('goes on after a restart in the middle, stopped %s, and loses none', async (_, held) => {
@@ -597,7 +597,7 @@ describe('and goes on, with what they type to their agents', () => {
     expect([tries[4], tries[5], tries[6], tries[7], tries[10], tries[15], tries[25]]).toEqual([1, 3, 4, 5, 6, 7, 8])
     expect(logs.filter((line) => line.includes('unreachable'))).toHaveLength(1)
   })
-  it('goes in between while it looks back, once what is under way is done, and never are more than four read at once', async () => {
+  it('goes in between while it looks back, once what is under way is done, and never are more than two read at once', async () => {
     rmSync(join(folder, 'past.json'))
     shelf = numbers(40, 1).map((n) => typed(n))
     isHeld = true
@@ -609,7 +609,7 @@ describe('and goes on, with what they type to their agents', () => {
     await one()
     expect(words()).not.toContain('One, now.')
     await pass(2 * MIN)
-    // The four that are under way go first, and nothing new of the look back.
+    // What is under way goes first, and nothing new of the look back.
     const before = words().length
     for (let n = 0; n < AT_ONCE - 1; n++) { await one(); expect(words()).toHaveLength(before) }
     await one()

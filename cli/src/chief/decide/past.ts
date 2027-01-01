@@ -29,8 +29,9 @@ import { isHandedOver, isSecretAlone } from './handedOver.js'
 import { isOlder, type None, PASS, pastId, read as readOne } from './read.js'
 import { flat, isSameCall } from './recall.js'
 
-/** Read at once while the model is as fast as ever, and one while nobody can tell. */
-export const AT_ONCE = 4
+/** Read at once while the model is as fast as ever, and one while nobody can tell. Nobody waits for it, it goes on for hours, and everybody's Chief asks the same server: with 24 calls at once it took others
+ *  three times as long and more (2027-01-01). */
+export const AT_ONCE = 2
 /** Asked of a computer at once. */
 export const PAGE = 200
 /** While the model is slow it looks so often whether it still is. */
@@ -283,7 +284,7 @@ export function openPast({ book, reader, decisions, access, checks = access, log
     if (first < Infinity) later(first + afterMs - now())
   }
 
-  /** The look back, and what they type: never at once. A look back of 16,000 answers takes some ten hours, so what they type goes in between. */
+  /** The look back, and what they type: never at once. A look back takes hours, so what they type goes in between. */
   let working: Promise<void> = Promise.resolve(), said: string | undefined
   /** A round is in line already: it reads all that is there by then. */
   let isDue = false, next: NodeJS.Timeout | undefined, nextAt = 0

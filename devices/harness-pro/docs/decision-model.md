@@ -107,11 +107,11 @@ what they type each day    ->   read minutes later, the same way ->  decisions.j
    When this way of reading changes (`PASS` in `read.ts`), what came of the one before is taken back, on every computer of theirs, and all of it is read once more.
 3. **When.** It begins with Chief, by itself, the newest first over all their computers (`decide/past.ts`), and ends when each has
    said that there is nothing older. It begins where Chief's own record of them does. Claude Code deletes a session after
-   30 days, so of somebody new there is a month of it, and all of Codex. Four at once while nobody talks and the model is as quick as ever, none while it is
-   slow: some 28 answers a minute. A restart goes on where it was, and so does another computer that takes the thinking over. A computer that is off, or that has no page to give, is waited for, a week at most, and
+   30 days, so of somebody new there is a month of it, and all of Codex. Two at once while nobody talks and the model is as quick as ever, none while it is
+   slow: some 14 answers a minute. Everybody's Chief asks the same server, and nobody waits for this. A restart goes on where it was, and so does another computer that takes the thinking over. A computer that is off, or that has no page to give, is waited for, a week at most, and
    holds up none of the others.
    And Chief goes on: what they type to an agent is read five minutes later, out of Chief's own record of every agent on every computer. Looking back takes hours, so that goes in between, once the
-   answers under way are done: never more than four are read at once.
+   answers under way are done: never more than two are read at once.
    Most of what they decide there it never opens, as they had answered before a look was through. What it opened itself, or gave
    the agent for them, is passed over, and one that came both ways is one call, its own (`known`): of the same agent, and to the same message or in the same words within half an hour.
    One round takes 21 ms beside a record of 40,000 messages, and nothing runs while nobody types. Whoever had Chief before has the days since then read at the first start.
