@@ -6,7 +6,7 @@ import type { ChiefAgent, Decision, PastAnswer, Step, Trace } from '../types.js'
 import { FakeReader } from '../brain/testing/fakes.js'
 import { LookFailed, type LookAccess } from '../brain/reason.js'
 import { AT_ONCE, openPast, PAGE, type Past } from './past.js'
-import { LOOK, PASS, pastId, type None } from './read.js'
+import { LOOK, PASS, pastId, type None, typedId } from './read.js'
 
 /** What somebody who does not exist typed on two computers. How one answer is read is read.spec.ts's, and who finds them collect.spec.ts's. */
 const at = (n: number): string => new Date(Date.parse('2026-10-01T00:00:00.000Z') + n * 60 * 60_000).toISOString()
@@ -23,7 +23,7 @@ let reads: (answer: PastAnswer) => Decision | None | Error, seen: number[], unde
 let past: Past | undefined
 /** The agents as Listen has them, and what was typed to them since. */
 let live: FakeReader, clock: number, answers: PastAnswer[]
-const decided = (answer: PastAnswer): Decision => ({ id: pastId(answer), t: answer.at, called: answer.at, kind: 'design', agent: answer.agent, machine: answer.machine, message: 0, question: 'Which way?', options: ['One', 'Two'], facts: [], spoken: '', pick: -1, why: '', by: 'm', call: 0, words: answer.words, how: 'typed', imported: true })
+const decided = (answer: PastAnswer): Decision => ({ id: answer.talk ? typedId(answer) : pastId(answer), t: answer.at, called: answer.at, kind: 'design', agent: answer.agent, machine: answer.machine, message: answer.talk?.findLast(({ from }) => from === 'agent')!.message ?? 0, question: 'Which way?', options: ['One', 'Two'], facts: [], spoken: '', pick: -1, why: '', by: 'm', call: 0, words: answer.words, how: 'typed', imported: true })
 const numberOf = ({ agent }: Pick<PastAnswer, 'agent'>): number => Number(agent.slice(1))
 
 beforeEach(() => {
@@ -345,10 +345,55 @@ describe('and goes on, with what they type to their agents', () => {
     expect(seen).toEqual([])
     await pass(2 * MIN)
     // The first had nothing of an agent's before it.
-    expect(answers).toEqual([{ agent: site.id, machine: site.machine, project: 'garden', at: expect.any(String), said: asks.text, began: 'Draw the gate.', words: 'One, please.' }])
-    expect(kept).toMatchObject([{ agent: site.id, message: asks.n, call: 0, id: pastId(answers[0]!) }])
+    expect(answers).toEqual([{ agent: site.id, machine: site.machine, project: 'garden', at: expect.any(String), said: asks.text, began: 'Draw the gate.', talk: [expect.objectContaining({ from: 'person', text: 'Draw the gate.' }), { from: 'agent', message: asks.n, at: asks.at, text: asks.text }], words: 'One, please.' }])
+    expect(kept).toMatchObject([{ agent: site.id, message: asks.n, call: 0, id: typedId(answers[0]!) }])
     expect(logs).toEqual(['[chief] past: 1 answers of today looked at, 1 kept'])
     expect([told, past!.isOver()]).toEqual([1, true])
+  })
+  it('with the end of their talk: what the agent told last, eight at most, and what they wrote before and between', async () => {
+    const site = live.add('Site'), talk = (words: string): string[] => answers.find((its) => its.words === words)!.talk!.map(({ from, text }) => `${from}: ${text}`)
+    await starts()
+    types(site, 'Draw the gate.')
+    says(site, 'The gate is drawn.')
+    types(site, 'Good.')
+    says(site, 'I paint it white now.')
+    types(site, 'No, blue.')
+    for (let i = 1; i <= 9; i++) says(site, `Coat ${i} is on.`)
+    types(site, 'Stop at the last one.')
+    says(site, 'What is the code of the shed?')
+    types(site, 'sunflower77')
+    says(site, 'It is open.')
+    types(site, 'Good, paint it too.')
+    await pass(6 * MIN)
+    expect(talk('No, blue.')).toEqual(['person: Draw the gate.', 'agent: The gate is drawn.', 'person: Good.', 'agent: I paint it white now.'])
+    expect(talk('Stop at the last one.')).toEqual(['person: No, blue.', ...Array.from({ length: 8 }, (_, i) => `agent: Coat ${i + 2} is on.`)])
+    // What they handed over is in none.
+    expect(talk('Good, paint it too.').slice(-4)).toEqual(['agent: Coat 9 is on.', 'person: Stop at the last one.', 'agent: What is the code of the shed?', 'agent: It is open.'])
+  })
+  it('but not one to an earlier message of which Chief has the call itself', async () => {
+    const site = live.add('Site')
+    await starts()
+    const asks = says(site, 'White or blue?')
+    says(site, 'I sand it meanwhile.')
+    types(site, 'Blue.')
+    own = [{ ...decided(typed(3)), id: 'd1-aaa', agent: site.id, message: asks.n, how: 'typed', call: 1, words: 'Blue.', imported: undefined } as unknown as Decision]
+    reads = (answer) => ({ ...decided(answer), message: asks.n })
+    await pass(6 * MIN)
+    expect([seen.length, kept]).toEqual([1, []])
+  })
+  it('what was read as an answer to the last message alone is taken back, and all of it read once more, once', async () => {
+    const site = live.add('Site')
+    says(site); types(site, 'One.')
+    await starts()
+    await pass(6 * MIN)
+    const right = kept[0]!
+    kept = [{ ...right, id: pastId({ agent: site.id, at: right.called! }) }]
+    await again()
+    await pass(MIN)
+    expect([tookBack, kept.map(({ id }) => id), seen.length]).toEqual([[pastId({ agent: site.id, at: right.called! })], [right.id], 2])
+    await again()
+    await pass(MIN)
+    expect([tookBack.length, seen.length]).toEqual([1, 2])
   })
   it('also of who types all day long, and none twice', async () => {
     const site = live.add('Site')
@@ -493,7 +538,7 @@ describe('and goes on, with what they type to their agents', () => {
     own = [{ ...decided(typed(1)), id: 'd1-aaa', imported: undefined, agent: 'other', message: 9, t: at(0) } as unknown as Decision]
     // The other had come to the third.
     const third = (await live.read(site.id, { by: 'person' }))[2]!
-    kept = [{ ...decided(typed(1)), id: pastId({ agent: site.id, at: third.at }), agent: site.id, message: 5, called: third.at }]
+    kept = [{ ...decided(typed(1)), id: typedId({ agent: site.id, at: third.at }), agent: site.id, message: 5, called: third.at }]
     await starts()
     expect(words()).toEqual(['One 2.', 'One 4.'])
     // And a restart begins no anew: the newest that was kept is its own now.

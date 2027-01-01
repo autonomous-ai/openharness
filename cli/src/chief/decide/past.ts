@@ -26,7 +26,7 @@ import { type LookAccess, LookFailed } from '../brain/reason.js'
 import { GIVEN_BY_CHIEF } from '../listen/again.js'
 import { BEGAN_LETTERS, clean, SAID_LETTERS, theirs } from './collect.js'
 import { isHandedOver, isSecretAlone } from './handedOver.js'
-import { isOlder, LOOK, type None, PASS, pastId, read as readOne } from './read.js'
+import { isOlder, LOOK, type None, PASS, pastId, read as readOne, typedId } from './read.js'
 import { flat, isSameCall } from './recall.js'
 
 /** Read at once while the model is as fast as ever, and one while nobody can tell. */
@@ -43,6 +43,8 @@ const TRIES = 3
 const GONE_MS = 7 * 24 * 60 * 60_000
 /** What they typed is read so long after: Chief's own look at it, and what they answer to that, come first. */
 const AFTER_MS = 5 * 60_000
+/** So much of what the agent told before their words is looked at, and what they wrote in between. */
+const TOLD = 8
 /** Another computer that takes the thinking over begins so long before the newest that was kept. */
 const DAY_MS = 24 * 60 * 60_000
 
@@ -66,9 +68,9 @@ interface Item { answer?: PastAnswer; message?: number; done(): void }
 
 /** Without what they handed over: as one of these, or as what they had said before it, of which nobody knows any more what it answered. */
 const readable = (answer: PastAnswer): PastAnswer[] => {
-  const { said, words, began, form } = answer
-  if (!form?.options.some(({ label }) => label === words) && isHandedOver(`${said}\n${form?.question ?? ''}`, words)) return []
-  return [isSecretAlone(began) ? { ...answer, began: '' } : answer]
+  const { said, words, began, form, talk = [] } = answer
+  if (!form?.options.some(({ label }) => label === words) && [`${said}\n${form?.question ?? ''}`, ...talk.map(({ text }) => text)].some((one) => isHandedOver(one, words))) return []
+  return [{ ...answer, ...(isSecretAlone(began) && { began: '' }), ...(answer.talk && { talk: talk.filter(({ from, text }) => from === 'agent' || !isSecretAlone(text)) }) }]
 }
 
 /** Looks back where that is not done yet, and goes on where it was cut short, and with what they type. By the Chief that thinks. [told]: something was kept, or the look back is through. */
@@ -120,7 +122,9 @@ export function openPast({ book, reader, decisions, access, checks = access, log
       const found = await read(answer, access, stop.signal, checks)
       if (stop.signal.aborted) return false
       if (typeof found === 'string') { none.set(found, (none.get(found) ?? 0) + 1); return false }
-      decisions.bringIn({ ...found, message })
+      // It may answer another message than the last, of which Chief has the call itself.
+      if (answer.talk && isOwn({ agent: answer.agent, message: found.message, words: answer.words, at: Date.parse(answer.at) })) return false
+      decisions.bringIn({ ...found, message: found.message || message })
       return true
     } catch (error) {
       if (!(error instanceof LookFailed)) throw error
@@ -236,9 +240,12 @@ export function openPast({ book, reader, decisions, access, checks = access, log
         const began = theirs(before?.text ?? '').slice(0, BEGAN_LETTERS), done = (): void => { marks[id] = message.n }
         before = message
         const words = GIVEN_BY_CHIEF.test(message.text) || (book.forgot && message.at <= book.forgot.w) ? '' : theirs(message.text)
-        const said = words ? (await reader.read(id, { before: message.n, limit: 1, by: 'agent' }))[0] : undefined
-        const [answer] = !said || isOwn({ agent: id, message: said.n, words, at: Date.parse(message.at) }) ? [] : readable({ agent: id, machine, project: basename(folder), at: message.at, said: clean(said.text).slice(-SAID_LETTERS), began, words })
-        yield { ...(answer && !have.has(pastId(answer)) && !old.has(at(words, message.at)) && { answer, message: said!.n }), done }
+        const told = words ? await reader.read(id, { before: message.n, limit: TOLD, by: 'agent' }) : [], said = told.at(-1)
+        const wrote = said ? await reader.read(id, { before: message.n, limit: TOLD + 1, by: 'person' }) : [], first = wrote.findLastIndex(({ n }) => n < told[0]!.n)
+        const talk = [...told.map(({ n, at: when, text }) => ({ from: 'agent' as const, message: n, at: when, text: clean(text).slice(-SAID_LETTERS) })), ...wrote.slice(Math.max(0, first)).map(({ n, at: when, text }) => ({ from: 'person' as const, message: n, at: when, text: theirs(text).slice(0, BEGAN_LETTERS) }))]
+          .filter(({ text }) => text).sort((a, b) => a.message - b.message)
+        const [answer] = !said || isOwn({ agent: id, message: said.n, words, at: Date.parse(message.at) }) ? [] : readable({ agent: id, machine, project: basename(folder), at: message.at, said: clean(said.text).slice(-SAID_LETTERS), began, talk, words })
+        yield { ...(answer && !have.has(typedId(answer)) && !old.has(at(words, message.at)) && { answer, message: said!.n }), done }
       }
       // Nothing of theirs is left there, or they had typed nothing since then.
       if (!isYoung) yield { done: () => { marks[id] = Math.max(person, typed.at(-1)?.n ?? 0) } }
@@ -248,6 +255,8 @@ export function openPast({ book, reader, decisions, access, checks = access, log
   const lookBack = async (): Promise<void> => {
     const older = decisions.past().filter(isOlder)
     for (const { id } of older) decisions.takeBack(id)
+    // Of what they typed since: it is all read once more.
+    if (older.some(({ message }) => message)) { is.typed = {}; save() }
     if (older.length) log(`[chief] past: ${older.length} of an older pass are taken back`)
     if (is.isAll || !reader.past) return
     const left = (): Array<{ id: string; reachable: boolean }> => reader.machines().filter(({ id }) => is.machines[id] !== ALL)
