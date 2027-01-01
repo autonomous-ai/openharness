@@ -210,8 +210,9 @@ const MOST_BEFORE = 140
 function paymentOf(d: Pick<Decision, 'question' | 'spoken' | 'options' | 'yes'>, option: number): { does: string; all?: string; told?: string } | undefined {
   const said = inside(bareOption(d.options[option]!)), act = actOf(d), asks = sentences(d.spoken).filter((one) => /\?\s*$/u.test(one)).at(-1)?.trim().replace(/\?+$/u, '') ?? '', does = isYesOrNo(said) ? act ?? inside(asks.replace(ENDS_VI, '')) : said
   if (option !== (d.yes ?? option) || !does || saysNot(does) || !(PAYS.test(plain(does)) || lastingOf(does) === 'pay')) return undefined
+  // "Trả 120 euro", to "Trả tiệm hoa 120 euro nhé?": to whom stands in the question.
+  if (act !== undefined && HAS_SUM.test(act) && (!HAS_SUM.test(does) || (content(act).length > content(does).length && isAllOf(does, act)))) return { does, all: act }
   if (HAS_SUM.test(does)) return { does }
-  if (act !== undefined && HAS_SUM.test(act)) return { does, all: act }
   // With no word for the money a number is it: "Rent is 900 and due today."
   const tells = sentences(d.spoken).filter((one) => !/\?\s*$/u.test(one)).map((one) => one.trim()), sums = tells.filter((one) => HAS_SUM.test(one)), money = sums.length ? sums : tells.filter((one) => /\d{2}/u.test(one))
   const told = money.join(' ')
@@ -230,8 +231,8 @@ export function insteadOf(d: Pick<Decision, 'question' | 'spoken' | 'options' | 
 /** That order with another sum ("No, Harbor pays 60."), or with the limit they had said to it. */
 export function insteadWith(words: string, more: string | undefined, tongue: Tongue): string {
   if (more === undefined) return words
-  const all = sentences(words), order = all.pop()!.trim(), has = order.match(/\d[\d.,]*(?<![.,])/gu) ?? [], isSum = /^\d[\d.,]*$/u.test(more)
-  return [...all.map((one) => one.trim()), isSum && has.length === 1 ? order.replace(has[0]!, more) : `${withLimit(order, isSum ? (tongue === 'vi' ? `nhưng chỉ ${more} thôi` : `but only ${more}`) : more)}.`].join(' ')
+  const all = sentences(words), order = all.pop()!.trim(), has = order.match(/\d[\d.,]*(?<![.,])/gu) ?? [], sum = /^(\d+)(?: (?:euros?|dollars?|đô|đồng))?$/u.exec(more)?.[1], isMuch = /^(?:\d|half|một nửa|phân nửa)/u.test(more)
+  return [...all.map((one) => one.trim()), sum !== undefined && has.length === 1 ? order.replace(has[0]!, sum) : `${withLimit(order, isMuch ? (tongue === 'vi' ? `nhưng chỉ ${more} thôi` : `but only ${more}`) : more)}.`].join(' ')
 }
 /** All of it, as they are asked once more. A payment has its sum in that: "Bảo Mực đóng cọc, đúng không?" said nothing of the 200 euro (2027-01-01). */
 export function wholeSaid(who: string, whole: Whole, tongue: Tongue): string {

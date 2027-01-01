@@ -65,7 +65,7 @@ it.each([['Correct.', 0], ['Yes.', 0], ['Yeah, go ahead.', 0], ['Do it.', 0], ['
     model = async () => { const turn = talk.turn(); if (turn) await delivery.tell(turn, { agents: [name], message: 'Use the short title.', words: turn.heard }) }
     expect(await say(`Tell ${name} to use the short title.`)).toMatch(/^(?:\[\w+\] )?Told/)
   }
-  model = undefined; reads = option; await say(words)
+  model = undefined; reads = option; expect(await say(words)).toMatch(/\?$/)
   expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([2, undefined])
 })
 it.each([['Yes.', 0], ['No.', 1]] as const)('"%s" to the question itself is one', async (words, option) => {
@@ -76,7 +76,7 @@ const ANH_ = ['Docs tìm thấy bốn mươi ảnh trùng. Xoá luôn không?', 
 describe('a no that names who is to do it', () => {
   const FLOWERS = ['Pay the florist 120 euros?', 'Yes', 'No'] as const, FLOWERS_VI = ['Trả tiệm hoa 120 euro nhé?', 'Có', 'Không'] as const, TWINS = ['Docs found forty doubles. Delete them?', 'Delete the forty doubles.', 'Keep them.'] as const, POST = ['The spring page is ready. Publish it?', 'Publish it', 'Wait'] as const
   const to = (): string[] => devices.sends.map(({ agentId }) => reader.agent(agentId)!.name)
-  const EN = ['No, let Shop pay it.', 'Let Shop pay it.', 'Ask Shop to pay it.', 'No, ask Shop to pay it.', 'No, Shop pays it.', 'No, Shop should pay that.', 'Shop can pay it.', 'No, have Shop pay that.', 'No, Shop should do it.', 'No, Shop does that.', 'Nope, Shop will handle it.', 'No, give it to Shop.', 'No, I want Shop to pay it.', "No, that's for Shop.", 'No, Shop should.', 'Shop should pay it, not Docs.', 'No, Shop pays the florist.', 'No, Shop.'], VI = ['Không, để Shop.', 'Không, việc đó của Shop.', 'Không, để Shop trả tiệm hoa.', 'Không, để Shop trả chứ không phải Docs.', 'Không, để Shop trả đi.', 'Để Shop trả đi.', 'Không, bảo Shop trả đi.', 'Không, Shop trả đi.', 'Không, để Shop đóng đi em.']
+  const EN = ['No, let Shop pay it.', 'Let Shop pay it.', 'Ask Shop to pay it.', 'No, ask Shop to pay it.', 'No, Shop pays it.', 'No, Shop should pay that.', 'Shop can pay it.', 'No, have Shop pay that.', 'No, Shop should do it.', 'No, Shop does that.', 'Nope, Shop will handle it.', 'No, give it to Shop.', 'No, I want Shop to pay it.', "No, that's for Shop.", 'No, Shop should.', 'Shop should pay it, not Docs.', 'No, Shop pays the florist.', 'No, Shop.', 'Actually, let Shop pay it.', 'Leave that to Shop.', 'Shop instead.', "I'd rather Shop did it.", 'Can Shop pay it instead?', "No, that's Shop's job.", 'No, let Shop take care of it.'], VI = ['Không, bảo Shop thanh toán.', 'Không, để Shop.', 'Không, việc đó của Shop.', 'Không, để Shop trả tiệm hoa.', 'Không, để Shop trả chứ không phải Docs.', 'Không, để Shop trả đi.', 'Để Shop trả đi.', 'Không, bảo Shop trả đi.', 'Không, Shop trả đi.', 'Không, để Shop đóng đi em.']
   const ALL = [...EN.map((w) => [FLOWERS, w] as const), ...VI.map((w) => [FLOWERS_VI, w] as const), ...['No, let Shop delete them.', 'No, Shop deletes them.', 'No, Shop should remove them.'].map((w) => [TWINS, w] as const), [ANH_, 'Không, để Shop xóa đi.'], [ANH_, 'Không, Shop xoá đi.'], ...['No, let Shop post it.', 'No, Shop publishes it.'].map((w) => [POST, w] as const)] as const
   it.each(ALL)('%j "%s": it is read back for that one, and goes there', async ([spoken, yes, no], words) => {
     const d = await ask(spoken, yes, no), isVi = tongueVi(words)
@@ -96,6 +96,18 @@ describe('a no that names who is to do it', () => {
   it('the day they say with it goes along, as they said it', async () => {
     await ask(...FLOWERS); expect(await say('No, Shop pays it on Friday.')).toMatch(/Should I ask Shop to pay the florist 120 euros, on Friday\?$/); await say('Yes.')
     expect(sent()).toEqual(['Pay the florist 120 euros, on Friday.'])
+  })
+  const BILL = ['The florist sent a bill of 80 dollars. Pay it?', 'Pay the florist', 'No'] as const, BOTH = ['The printer wants 80 dollars and the florist 60. Pay both?', 'Pay both bills', 'No'] as const
+  it.each([[BILL, 'No, let Shop pay 60 dollars.', /60/], [BILL, 'No, let Shop pay at most 60.', /at most 60/], [BILL, 'No, let Shop pay half.', /only half/], [BOTH, 'No, Shop pays 60.', /both bills, but only 60/], [FLOWERS_VI, 'Không, để Shop trả một nửa.', /một nửa/], [FLOWERS_VI, 'Không, để Shop trả 500 nghìn.', /500 nghìn/]] as const)('%j "%s": how much is in what is read back, and in what goes', async ([spoken, yes, no], words, much) => {
+    await ask(spoken, yes, no); expect(await say(words)).toMatch(much); await say(tongueVi(words) ? 'Ừ.' : 'Yes.')
+    expect([to(), much.test(sent()[0]!)]).toEqual([['Shop'], true])
+  })
+  it.each(['Not Docs.', "Docs shouldn't.", 'Anyone but Docs.', 'Yes.'])('"%s" to who is to do it is not Docs', async (words) => {
+    await ask(...TWINS); await say('No, let Shop count them.')
+    expect(await say(words)).not.toMatch(/ask Docs/); expect(sent()).toEqual([])
+  })
+  it.each(['No, Shop pays too much.', 'No, let Shop pay 60 more.', 'Yes, give it to Shop.'])('"%s" is not read back as an order for Shop', async (words) => {
+    await ask(...FLOWERS); expect(await say(words)).not.toMatch(/Should I ask Shop/)
   })
   it.each(['No, let Shop count them.', 'No, let Shop delete twenty.', 'No, let Shop delete the first ten.'])('"%s": it is not plain that all of it is meant, and they are asked who is to do it', async (words) => {
     await ask(...TWINS); expect(await say(words)).toMatch(/Who should do it, Docs or Shop\?$/)
