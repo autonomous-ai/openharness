@@ -35,7 +35,8 @@ One night alone, by hand: `home/venv/bin/python nightly.py people/kim --zone Asi
    then trained the same way once more, on all their calls: the newest say most of what they are like now. The one that was judged is not kept.
 5. It prints one line, "recalled 20, trained 26 of the same 40 calls (6 to 0, p 0.03): trained is used", and writes its
    numbers to `runs.jsonl`, also how it did on the held-out calls that they made after they heard Chief's pick (`seen`),
-   and on those where they went against what the agent proposed (`against`), all of calls with an option. None of their words are in either. The same decisions again are "nothing new".
+   on those where they went against what the agent proposed (`against`), and how each way did on those that Chief had brought them (`brought`), which is what it is asked in the end: all of calls with an
+   option. None of their words are in any. The same decisions again are "nothing new".
 
 One night at a time on a card, two hours and a minute more for every 40 calls, eight hours at most, one adapter a person, 160 MB. First comes who never
 had one, then whose last one is longest ago: nobody has more of the cards than others, however often they send. One that is cut off by a restart is begun again, once.

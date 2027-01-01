@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from dataset import is_option, is_own_way, read, split
-from score import ENOUGH, RECALLED, beside
+from score import ENOUGH, PROPOSED, RECALLED, beside
 
 HERE = Path(__file__).parent
 # So long a night has, and a minute more for every so many calls: it learns from them twice, and asks. 497 took a card of 24 GB 18 minutes (2027-01-01), and 2,439 come to about an hour.
@@ -164,6 +164,8 @@ def learn(folder, zone, base, run, knew, begins):
     saw = [mark for question, mark in zip(held, each["trained"], strict=True) if question.seen and not is_own_way(question)]
     # What a model of their own is for: whoever goes by what the agent proposes has none of these.
     against = [mark for question, mark in zip(judged, marks["trained"], strict=True) if is_option(question.asked["proposed"], question.asked["options"]) and question.asked["proposed"] != question.call]
+    # And what it is asked: what Chief itself opened. Most calls are of the other kind, something that they wrote to an agent of their own accord, and that nobody foresees.
+    brought = [place for place, question in enumerate(judged) if not question.imported]
     # Only these two can be used, so nothing else is asked. What the agent proposes, the first and the most common option say in `right` what a model is worth: where one
     # was as good as the agent's word, 78 of 87, it was left for recalling, which had 66 (2026-12-31).
     is_used = right["trained"] > right[RECALLED]
@@ -172,7 +174,8 @@ def learn(folder, zone, base, run, knew, begins):
         run("train.py", decisions, "--zone", zone, *options, "--out", whole, "--all", work=work)
         use(whole, folder)
     compared = f"{RECALLED} {right[RECALLED]}, trained {right['trained']} of the same {len(judged)} calls ({beside(marks['trained'], marks[RECALLED])})"
-    return {**did, "did": compared, "right": right, "seen": {"of": len(saw), "right": saw.count("1")}, "against": {"of": len(against), "right": against.count("1")}, "used": "trained" if is_used else RECALLED}
+    return {**did, "did": compared, "right": right, "seen": {"of": len(saw), "right": saw.count("1")}, "against": {"of": len(against), "right": against.count("1")},
+            "brought": {"of": len(brought), **{name: sum(marks[name][place] == "1" for place in brought) for name in ("trained", RECALLED, PROPOSED)}}, "used": "trained" if is_used else RECALLED}
 
 
 def night(folder, zone, base=None, decisions=sys.stdin.buffer, minutes=None, run=script, knew=None):

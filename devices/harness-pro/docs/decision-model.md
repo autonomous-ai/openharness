@@ -118,7 +118,8 @@ what they type each day    ->   read minutes later, the same way ->  decisions.j
    that is nearly every decision, so without these their model would stop learning the day they get it, and who heard the pick and chose otherwise says most of
    all. But they mostly go along with it, and a model that was judged by these would be right by its own word. Each night says how it did with them as well,
    `"seen": {"of": 120, "right": 101}` in `runs.jsonl`: how far above `right` of the others that is shows how far a pick sways them. Who only read the pick on the Pro's row is not marked, so these stand among the others. The one number that is to rise stands beside it, `"against": {"of": 154, "right": 39}`: of the calls where they
-   chose otherwise than the agent proposed, how many it saw coming. Whoever only goes along has none of these.
+   chose otherwise than the agent proposed, how many it saw coming. Whoever only goes along has none of these. And `"brought": {"of": 40, "trained": 33, …}` says how each way did on what Chief had
+   brought them: that is what it is asked, and most calls are of the other kind, something that they wrote to an agent of their own accord.
 6. **Use** (`decide/own.ts`). Asked for each decision as it opens, before they answer, so each one is also its test.
 
 ## The pick

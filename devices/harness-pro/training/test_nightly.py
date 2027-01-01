@@ -194,6 +194,16 @@ class Night(ANight):
         self.decisions.write_text("".join(json.dumps({**line, "proposed": proposes(line["id"])}) + "\n" for line in lines))
         self.assertEqual(self.night()[1]["against"], {"of": 10, "right": 5})
 
+    def test_it_says_apart_how_often_each_way_was_right_of_what_chief_brought_them(self):
+        """That is what it is asked. What they write to an agent of their own accord nobody foresees, and most calls are of that kind."""
+        self.assertEqual(self.night()[1]["brought"], {"of": 80, "trained": 30, RECALLED: 20, PROPOSED: 10})
+        lines = [json.loads(line) for line in self.decisions.read_text().splitlines()]
+        order = {id: place for place, id in enumerate(dict.fromkeys(line["id"] for line in lines if "call" in line))}
+        # Chief brought every fourth of them, and the others were read out of what they typed.
+        self.decisions.write_text("".join(json.dumps({**line, "imported": order[line["id"]] % 4 > 0}) + "\n" for line in lines))
+        _, line = self.night()
+        self.assertEqual((line["held"], line["brought"]), (80, {"of": 20, "trained": 8, RECALLED: 5, PROPOSED: 3}))
+
     def test_a_night_has_as_long_as_what_it_learns_from_takes(self):
         """Two hours, and a minute more for every 40 calls, from when it has read them."""
         given, alarm = [], nightly.signal.setitimer
@@ -373,7 +383,7 @@ class ForReal(ANight):
             "    time.sleep(0.1)\n"
             "    mark.unlink()\n"
             "    if name == 'train.py': pathlib.Path(arguments[arguments.index('--out') + 1]).mkdir(); return ''\n"
-            "    return json.dumps({'held': 80, 'marks': {str(work / 'new'): '1' * 30 + '0' * 50, 'recalled': '1' * 18 + '0' * 62, 'always the first': '0' * 80}})\n"
+            "    return json.dumps({'held': 80, 'marks': {str(work / 'new'): '1' * 30 + '0' * 50, 'recalled': '1' * 18 + '0' * 62, 'what the agent proposes': '0' * 80}})\n"
             "sys.exit(nightly.night(pathlib.Path(sys.argv[2]), 'UTC', run=run))\n"
         )
         folders = [self.root / "people" / name for name in ("one", "two")]
