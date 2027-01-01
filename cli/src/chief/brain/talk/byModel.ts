@@ -264,7 +264,7 @@ export function openByModel(talk: Talking): ByModel {
     let { maybe } = turn
     // With a decision before them, whatever is no question may be taken for an answer: "Okay, opening it now" is a claim then.
     /** "Yes, but is it tested?": that is answered, and the question put again behind it. */
-    const isFirst = asked !== undefined && asksFirst(heard, asked, talk.reader.agents())
+    const isFirst = asked !== undefined && turn.points === undefined && asksFirst(heard, asked, talk.reader.agents())
     let strict = acting || maybe || (asked !== undefined && (!isQuestion(heard) || isFirst))
     // What an agent will do is only so once it was sent something. "Docs will add the overview" was said to "the docs one, use
     // topics", and nothing went. To who asks what comes next it may be news.

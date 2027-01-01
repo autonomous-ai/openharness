@@ -19,6 +19,15 @@ export const pointsAt = (heard: string): 'that' | 'other' | undefined => {
 /** They point at what was said last, or ask why of it, and say no more. */
 export const isOfLast = (heard: string): boolean => pointsAt(heard) !== undefined || asksWhy(heard)
 
+/** "Okay, and why?" asks the reason of whatever was said last. "Why now?", "Why me?" and "Why do you ask?" are of the question that was put to them. */
+const WHY_THAT = new RegExp(`^${FIRST}(?:chief )?(?:why(?: (?:is (?:that|this|it)(?: so)?|that|this|so))?|how come|what s the reason|(?:tại |vì )?sao(?: (?:vậy|thế|lại))*)${LAST}$`, 'u')
+/** What of [past], the talk so far, they ask the reason of: an answer of Chief's to a question of theirs. They may ask so more than once. Undefined: Chief asked them something, or told what it would do. */
+export function answerAskedWhy(heard: string, past: readonly { heard: string; said: string; stands?: { put?: unknown } }[]): string | undefined {
+  if (!WHY_THAT.test(plain(heard))) return undefined
+  const of = past.findLast((one) => !WHY_THAT.test(plain(one.heard))), last = past.at(-1)
+  return of && last && isQuestion(of.heard) && !of.stands?.put && ![of, last].some(({ said }) => said.includes('?')) ? of.said : undefined
+}
+
 /** What an option is told by: its words that no other has. The name of who asks it, [name], says nothing of it: Garden asked about a wide garden view. */
 function ownWords(options: readonly string[], name: string): string[][] {
   const words = options.map((one) => content(one)), its = content(name)
