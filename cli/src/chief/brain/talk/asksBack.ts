@@ -24,7 +24,7 @@ import { narrows, wantsAll } from '../narrows.js'
 import { askedIn, asksNow, asTold, isRemark, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingIn, lastingOf } from '../lasting.js'
 import { justOf, saysIt, saysThem, talkOfWhom } from '../saidWhom.js'
-import { isUnnamed, whichThingSaid } from '../thatOne.js'
+import { isUnnamed, pointsAt, whichThingSaid } from '../thatOne.js'
 import { REMOVES, staysOf, withLimit, saysWhatStays, behindAnswer, blindSaid, goesOf, goesSaid, hasAll, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, yesInItsWords, type Second } from '../second.js'
 import { SessionFailed } from '../session.js'
 import { laterSaid, asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, partOf, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, remindedOf, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid, saidBackTo, toWhomSaid } from '../speech.js'
@@ -377,8 +377,9 @@ export function openAsksBack(talk: Talking): AsksBack {
     const isTold = isPassedOn(own) || named.some((one) => own.startsWith(`${plain(one.heard)} `) && !own.startsWith(`${plain(one.heard)} s `))
     return isTold && (named.length ? !named.some(({ agent }) => agent.id === d.agent) : !/^(?:tell|ask|have|let|bảo|nói|nhắn|kêu) (?:it|them|him|her|that one|nó|tụi nó|họ)(?= |$)/u.test(own))
   }
-  /** Whether [one] changes how [d] is to be. An order that went to another is none of it. "Shouldn't Dana's stay?" went to its own agent as a question, and all forty were gone (2027-01-01). */
-  const changes = (one: Exchange, d: Decision, before: Exchange | undefined): boolean => one.heard !== '' && !one.sent?.some(({ ok, agent }) => ok && agent !== d.agent && agent !== talk.nameOf(d.agent)) && !isToAnother(one.heard, d) && narrows(one.heard, matterOf_(d), before !== undefined && isReadBack(before, d))
+  /** Whether [one] changes how [d] is to be. An order that went to another is none of it. "Shouldn't Dana's stay?" went to its own agent as a question, and all forty were gone (2027-01-01).
+   *  "What about the other one?" only asks: behind it "The cloth pouch, then." got "What should I ask Shop?". */
+  const changes = (one: Exchange, d: Decision, before: Exchange | undefined): boolean => one.heard !== '' && pointsAt(one.heard) === undefined && !one.sent?.some(({ ok, agent }) => ok && agent !== d.agent && agent !== talk.nameOf(d.agent)) && !isToAnother(one.heard, d) && narrows(one.heard, matterOf_(d), before !== undefined && isReadBack(before, d))
   const heldOf: AsksBack['heldOf'] = (d) => {
     const all = saidOf(d)
     for (const [at, one] of all.entries()) {

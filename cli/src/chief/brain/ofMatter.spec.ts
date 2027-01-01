@@ -12,16 +12,18 @@ let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, 
 let garden: ChiefAgent, bakery: ChiefAgent, shop: ChiefAgent, delivery: ReturnType<typeof openDelivery>
 /** What the reader of claims takes for something said as done. */
 let takesOut: RegExp | undefined
+/** What a bare yes is to, for the reader of answers. */
+let yesTo: number | undefined
 const ORDERS = /^(?:Tell|Bảo) shop (.+)$/u
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 beforeEach(async () => {
-  vi.useFakeTimers({ now: new Date(2026, 11, 31, 18, 0) })
+  vi.useFakeTimers({ now: new Date(2026, 11, 31, 18, 0) }); yesTo = undefined
   const book = new Book(folder())
   reader = new FakeReader(); devices = new FakeDevices(); gives = '<say></say>'; asks = []; later = []
   ;[bakery, garden, shop] = ['bakery', 'garden', 'shop'].map((name) => reader.add(name)) as [ChiefAgent, ChiefAgent, ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   talk = openTalk({
-    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: delivery = openDelivery({ reader, decisions, devices }), devices, ...(takesOut && { claims: async ({ sentences }: { sentences: readonly string[] }) => sentences.filter((one) => !takesOut!.test(one)) }), log: () => {}, reads: async ({ d, heard }) => { const at = d.options.findIndex((one) => heard.toLowerCase().includes(one.toLowerCase())); return { options: d.options.map((_, i) => (i === at ? 0.95 : 0.01)), ways: { own: 0.01, later: 0.01, over: 0.01, else: at < 0 ? 0.95 : 0.01 } } },
+    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: delivery = openDelivery({ reader, decisions, devices }), devices, ...(takesOut && { claims: async ({ sentences }: { sentences: readonly string[] }) => sentences.filter((one) => !takesOut!.test(one)) }), log: () => {}, reads: async ({ d, heard }) => { const at = heard === 'Yes.' && yesTo !== undefined ? yesTo : d.options.findIndex((one) => heard.toLowerCase().includes(one.toLowerCase())); return { options: d.options.map((_, i) => (i === at ? 0.95 : 0.01)), ways: { own: 0.01, later: 0.01, over: 0.01, else: at < 0 ? 0.95 : 0.01 } } },
     session: { ask: async (text) => { asks.push(text); if (later.length) gives = asks.length > base ? later.shift()! : gives; const turn = talk.turn(), order = ORDERS.exec(turn?.heard ?? ''); if (order && !turn!.sent.length) await delivery.tell(turn!, { agents: ['shop'], message: order[1]!, words: turn!.heard }); return { text: gives, tokens: 1 } }, close: async () => {} },
   })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
@@ -195,8 +197,10 @@ describe('"And the other one?" is of what was just told, and never of what is se
     await say('So what are the two choices for garden?', '[calm] Sweet peas or marigolds for the school greenhouse seed packet, and garden needs your pick before 12:32.')
     expect(await say(words, '[calm] The other one is bee or butterfly.')).toMatch(back)
     expect([devices.sends, decisions.get(d.id)!.how]).toEqual([[], undefined])
-    expect(await say('The marigolds.', '[calm] They flower longer.')).toBe('They flower longer.')
-    expect(asks.at(-1)).toContain(`With this they mean "Marigolds", of ${d.id}`)
+    // "What about the marigolds?" asks of them; their name alone is the pick.
+    expect(await say('The marigolds?', '[calm] They flower longer.')).toBe('They flower longer.')
+    expect(asks.at(-1)).toContain(`With this they mean "Marigolds", of ${d.id}`); expect(devices.sends).toEqual([])
+    await say('The marigolds.'); expect(devices.sends.map(({ agentId, text }) => [agentId, text.split('\n')[0]])).toEqual([[garden.id, 'Marigolds']])
   })
   // Garden had only written of them, and no question of its was open: the model went back to a sign that was settled (2026-12-31).
   it.each([
@@ -227,6 +231,51 @@ describe('"And the other one?" is of what was just told, and never of what is se
   })
 })
 
+// "Do you mean the cloth pouch at five, or the wooden case at nine?", "The cloth pouch, then.": they heard advice, nothing went, and nobody told them (real Pro, 2027-01-01).
+describe('behind "Do you mean A, or B?" the name of one is the pick', () => {
+  const put = async (d: Decision): Promise<void> => { talk.changed(); talk.line({ touch: 'next', decision: d.id }); await pass(3_000); heardAll(); await pass(500) }
+  const which = async (isVi = false, more: object = {}): Promise<Decision> => {
+    const [q, options, topic] = isVi ? ['Hộp diều dùng túi vải hay hộp gỗ?', ['Túi vải', 'Hộp gỗ'], 'hộp diều'] as const : ['Kite kit packaging: cloth pouch, or wooden case?', ['Cloth pouch', 'Wooden case'], 'kite kit packaging'] as const
+    const d = asked(shop, q, [...options], q, topic, { yes: undefined, ...more }); await put(d)
+    await say(isVi ? 'Cái nào dễ mang hơn?' : 'Which would be easier for a child to carry?', isVi ? '[calm] Túi vải nhẹ hơn hộp gỗ.' : '[calm] The cloth pouch, lighter than the wooden case.')
+    expect(await say(isVi ? 'Còn cái kia thì sao?' : 'What about the other one?', '[calm] Which did you mean?')).toMatch(isVi ? /túi vải.*hộp gỗ/iu : /^Do you mean the cloth pouch, or the wooden case\?$/)
+    return d
+  }
+  it.each([['The cloth pouch, then.', 'Cloth pouch'], ["Let's go with the cloth pouch.", 'Cloth pouch'], ['OK, the cloth pouch.', 'Cloth pouch'], ['The cloth pouch.', 'Cloth pouch'], ['Wooden case.', 'Wooden case'], ['Then the wooden case, please.', 'Wooden case'],
+    ['Túi vải đi.', 'Túi vải'], ['Vậy túi vải nhé.', 'Túi vải'], ['Hộp gỗ.', 'Hộp gỗ'], ['Ừ, túi vải.', 'Túi vải']])('"%s" goes', async (words, option) => {
+    await which(/[^\u0000-\u024f]/u.test(option) || option.startsWith('Túi'))
+    const said = await say(words, '[calm] It fits the budget.')
+    expect(devices.sends.map(({ agentId, text }) => [agentId, text.split('\n')[0]])).toEqual([[shop.id, expect.stringContaining(option)]])
+    expect(said).not.toContain('It fits the budget')
+  })
+  it.each(['I mean the cloth pouch.', 'I meant the cloth pouch, sorry.', 'The cloth pouch, I mean.', 'Maybe the cloth pouch.', 'No, the cloth pouch.'])('"%s" is asked back once, and a yes sends it', async (words) => {
+    await which()
+    expect(await say(words, '[calm] It fits the budget.')).toMatch(/cloth pouch.*to Shop\?$/i)
+    yesTo = 0; expect(devices.sends).toEqual([]); await say('Yes.')
+    expect(devices.sends).toHaveLength(1)
+  })
+  it.each(['The wooden case?', 'And the wooden case?', 'Not the wooden case.'])('"%s" still asks of it, and chooses nothing', async (words) => {
+    await which()
+    expect(await say(words, '[calm] It is sturdier.')).toBe('It is sturdier.')
+    expect(devices.sends).toEqual([])
+  })
+  it.each(['The cloth pouch, then.', 'I mean the cloth pouch.'])('one that buys is read back once, and goes at their yes: "%s"', async (words) => {
+    const q = 'Kite kit samples: buy the cloth pouch at $5, or the wooden case at $9?'
+    const d = asked(shop, q, ['Buy the cloth pouch at $5', 'Buy the wooden case at $9'], q, 'kite kit samples', { yes: undefined, kind: 'spend' }); await put(d)
+    await say('Which would be easier for a child to carry?', '[calm] The cloth pouch, lighter than the wooden case.'); await say('What about the other one?', '[calm] Which did you mean?')
+    expect(await say(words, '[calm] It fits the budget.')).toMatch(/cloth pouch at \$5.*\?$/i)
+    yesTo = 0; expect(devices.sends).toEqual([]); await say('Yes.')
+    expect(devices.sends).toHaveLength(1)
+  })
+  // "Did Shop get that?", "Shop has it.": what Shop had was an order of twelve minutes before, in another talk.
+  it('"Did Shop get that?" is of this talk, where nothing went in it', async () => {
+    await say('Tell shop to reserve the red trailer.'); expect(devices.sends).toHaveLength(1)
+    talk.line({ over: 'silence' }); await pass(12 * 60_000); talk.line({ touch: 'talk' }); await pass(50)
+    await which(); await say('The cloth pouch?', '[calm] It fits the budget.')
+    const said = await say('Did Shop get that?')
+    expect(said).toMatch(/^Nothing to shop in this talk\. The last was .*red trailer/)
+  })
+})
 describe('a question that Chief told of in its own words, while they talk of it, is the one they answer', () => {
   const TOLD = '[calm] Garden wants to know which picture for the postcard: the white orchid close-up or the wide garden view.', WHAT = 'Okay, what does garden want?'
   const alone = async (isVi = false): Promise<Decision> => {
