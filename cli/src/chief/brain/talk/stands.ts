@@ -16,7 +16,7 @@ import { namedOf, saidTo, whichAgentSaid, whichOf, whichOpenSaid } from '../whic
 import { isAskedBy, putsOwn, wouldDo, STILL_MS, TABLE_MS, type Answering, type Talking, type Before } from './talking.js'
 
 /** What they typed is read within so long, also where the first try fails, and Chief waits for it no longer than this: it takes 1.4 s. */
-const DONE = Promise.resolve(), TYPED_MS = 20_000, TYPED_WAIT_MS = 2_000
+const DONE = Promise.resolve(), TYPED_MS = 20_000, TYPED_WAIT_MS = 2_000, TOOK_MS = 2_000
 /** What is remembered of the talk at once. The file keeps a month of it (shared/share.ts). */
 const PAST = 50
 
@@ -222,12 +222,13 @@ export function openStandsOn(talk: Talking): StandsOn {
 
   /** They have just written to an agent whose question waits, at its own keyboard. Whether that was the answer is known a moment later: "Read me Bakery's question." read out the one that they
    *  had settled there, and the next one was not told (2026-12-31). Each time they typed is waited for once. Not for the one that Chief has just asked, unless they ask something: what they say
-   *  may be the answer to it, and keeps its question. */
+   *  may be the answer to it, and keeps its question. What Chief told that agent for them is nothing that they typed: their next question had waited two seconds for it (2027-01-01). */
   const typed = new Map<string, Promise<unknown>>()
   const typedFirst = (turn: { heard: string; asked?: { id: string } }): Promise<unknown> | undefined => {
     const wroteTo = (d: Decision, { agent, message }: { agent: string; message: number }): boolean => {
-      const it = talk.reader.agent(agent)
-      return it !== undefined && it.person > message && talk.now() - Date.parse(it.personAt) < TYPED_MS && (!d.still || it.personAt > d.still)
+      const it = talk.reader.agent(agent), at = Date.parse(it?.personAt ?? '')
+      if (!it || it.person <= message || talk.now() - at >= TYPED_MS || (d.still && it.personAt <= d.still)) return false
+      return !talk.past.some(({ t, ms = 0, sent }) => sent?.some((one) => one.ok && one.agent === agent) && at >= Date.parse(t) && at <= Date.parse(t) + ms + TOOK_MS)
     }
     const answers = isQuestion(turn.heard) ? [] : [turn.asked?.id, talk.onTable()?.id], just = talk.decisions.open().filter((d) => !answers.includes(d.id) && !isIdea(d) && [d, ...(d.also ?? [])].some((side) => wroteTo(d, side)))
     const waits = just.flatMap((d) => {

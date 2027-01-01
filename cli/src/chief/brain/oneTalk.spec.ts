@@ -124,6 +124,25 @@ describe('what they typed to an agent a moment ago', () => {
     expect(await say('Is it warm outside?')).toBe('It is a warm day.')
     expect(asked_).toBe(before)
   })
+  // Three questions of 30 were thought about two seconds late: Chief had passed an order on to the one whose question waited, and took that for something they had typed (2027-01-01).
+  it('is not what Chief itself told that agent for them: their next question is thought about at once', async () => {
+    let asked_ = 0
+    still = async () => { asked_ += 1; await new Promise((done) => setTimeout(done, 2_000)); return true }
+    await talk.close(); await start()
+    const d = waits('Red labels'), { name } = reader.agent(d.agent)!
+    devices.taking = async ({ agentId, text }) => { reader.write(reader.agent(agentId)!, 'person', text); return { ok: true } }
+    mind = () => `tell ${name}: Shorten the weather report.`
+    await say(`Tell ${name} to shorten the weather report.`); await pass(6_000)
+    expect(devices.sends.at(-1)).toMatchObject({ agentId: d.agent })
+    asked_ = 0; mind = () => '<say>It is a warm day.</say>'
+    const from = asked.length
+    talk.line({ perhaps: { id: `v${++voices}`, text: 'Is it warm today?' } }); await pass(300)
+    expect([asked.length - from, asked_]).toEqual([1, 0])
+    // What they type there themselves from then on is read first, as ever.
+    talk.line({ speaking: true }); reader.write(reader.agent(d.agent)!, 'person', 'I am here myself.')
+    talk.line({ perhaps: { id: `v${++voices}`, text: 'Is it warm outside?' } }); await pass(300)
+    expect([asked.length - from, asked_]).toEqual([1, 1])
+  })
   it('costs no moment where it was known already, or is long ago', async () => {
     const { asked: seen, first } = await typed(false)
     decisions.stands(first.id, new Date().toISOString())
