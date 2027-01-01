@@ -81,7 +81,7 @@ describe('a question that is put at once', () => {
     const { id } = devices.clips.at(-1)!
     if (ms) talk.line({ speaks: { id, voice: 1, began: 1 } })
     await pass(ms)
-    talk.line({ said: { id, ok: false, ...(ms && { ms }) } })
+    talk.line({ said: { id, ok: false } })
     const from = devices.clips.length
     await say(words); await pass(5_000)
     expect(devices.sends).toEqual([])
@@ -114,7 +114,7 @@ describe('a question that is put at once', () => {
   it('cut, then "Sorry?" and heard whole: a yes is to it', async () => {
     await opens({ topic: 'Round logo', question: 'Take the round logo?', spoken: 'Shall we take the round logo?', options: ['Yes, take it', 'No, leave it'], yes: 0, no: 1 })
     const cut = devices.clips.at(-1)!.id
-    talk.line({ speaks: { id: cut, voice: 1, began: 1 } }); await pass(300); talk.line({ said: { id: cut, ok: false, ms: 300 } })
+    talk.line({ speaks: { id: cut, voice: 1, began: 1 } }); await pass(300); talk.line({ said: { id: cut, ok: false } })
     await say('Sorry?')
     const { id } = devices.clips.at(-1)!
     talk.line({ speaks: { id, voice: 1, began: 1 } }); await pass(3_000); talk.line({ said: { id, ok: true } }); await pass(500)
@@ -124,10 +124,10 @@ describe('a question that is put at once', () => {
   it('cut, then "Sorry?" and cut once more: nothing goes before all of it was heard', async () => {
     await opens({ topic: 'Round logo', question: 'Take the round logo?', spoken: 'Shall we take the round logo?', options: ['Yes, take it', 'No, leave it'], yes: 0, no: 1 })
     const cut = devices.clips.at(-1)!.id
-    talk.line({ speaks: { id: cut, voice: 1, began: 1 } }); await pass(300); talk.line({ said: { id: cut, ok: false, ms: 300 } })
+    talk.line({ speaks: { id: cut, voice: 1, began: 1 } }); await pass(300); talk.line({ said: { id: cut, ok: false } })
     expect(await say('Sorry?')).toMatch(/shall we take the round logo\?$/i)
     const again = devices.clips.at(-1)!.id
-    talk.line({ speaks: { id: again, voice: 1, began: 1 } }); await pass(1_900); talk.line({ said: { id: again, ok: false, ms: 1_900 } })
+    talk.line({ speaks: { id: again, voice: 1, began: 1 } }); await pass(1_900); talk.line({ said: { id: again, ok: false } })
     expect(await say('Yes.')).toMatch(/shall we take the round logo\?$/i); expect(devices.sends).toEqual([])
     const { id } = devices.clips.at(-1)!
     talk.line({ speaks: { id, voice: 1, began: 1 } }); await pass(3_000); talk.line({ said: { id, ok: true } }); await pass(500)
