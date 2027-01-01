@@ -701,6 +701,11 @@ export function orderTo(words: string, who: string): string {
   const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = notTo(words, name).replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name} to |(?:nhờ|bảo|kêu|nhắn|nói với) ${name} (?!(?:là|rằng) ))(?=\\S)`, 'iu'), '')
   return own === words ? words : own.replace(/^\p{Ll}/u, (one) => one.toUpperCase())
 }
+/** What [who] is to do by an order to it, however it is put: "Have Kite print it." too, which has no "to". [words] as they are where they order it nothing. */
+export function orderedOf(words: string, who: string): string {
+  const own = partOf(words, who), has = own === words && !/\?\s*$/u.test(words) ? words.replace(new RegExp(`^(?:please )?have ${who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')} (?=\\p{L})`, 'iu'), '') : own
+  return has === words ? words : has.replace(/^\p{Ll}/u, (one) => one.toUpperCase())
+}
 /** "Remember to ask Kite for the bill": what Kite is asked or told, and nothing of the asking, for it is not to ask itself. Undefined: they said it another way. */
 export function remindedOf(words: string, who: string): string | undefined {
   const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), one = words.trim().replace(/[.!…]+$/u, '').replace(/\s+(?:nha|nhé|nhe|please)$/iu, '')
