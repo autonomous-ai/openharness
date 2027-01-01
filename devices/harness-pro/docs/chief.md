@@ -344,7 +344,7 @@ said; one more puts it to rest.
 - And the microphone stays open until Chief has what comes next, for 3 s at most, or for that longer breath: his first sentence, a tool he calls, or code that has the answer (`ready`). What code will say itself, as how long they have, who moved a deadline, what an agent was told, or that the one that asks is not told yet, is known at the pause (`likely`, `brain/talk/byCode.ts`): no model is waited for, and its voice is made then. He thinks from the
   pause on, about orders too; nothing is sent or done before it is known that this was all, and a word more drops it: all of it is one turn. What else the answer needs is asked
   there as well: whether a question answers what stands before them, and the model wherever code finds that it has no answer of its own ("What did I decide about the sign?"
-  with nothing decided on it, "How far is Shop?", an order for another agent with a decision before them). Asked only behind the microphone, that was up to 2.2 s of silence after it, 0.5 in the
+  with nothing decided on it, "How far is Shop?", "Which one did you recommend earlier?", an order with a decision before them, for the agent that asks too: only "tell him no" is the answer, which code has, as it has "tell me more" and "give me a minute"). Asked only behind the microphone, that was up to 2.2 s of silence after it, 0.5 in the
   middle, and is 0.04 to 0.13 now where the model is not slow itself (2026-12-31, eleven made-up sentences on the real models).
 - An order or an answer that stops in the middle, and nothing more came of it, is asked for its rest, "Tell the cook to… what?", and what they say then belongs to it. Who only thinks
   aloud or wants a moment ("Give me a moment", "the short title, how did that one go") hears nothing and is listened to, and the question stands. A whole sentence with an agent's name in it ("Let me go through Site, Shop and Docs.") is answered, also where the pause read it as half. Who wants to look at it first ("Let me look at them first.") gets a word. Which it is
@@ -485,7 +485,7 @@ terminal to see.
   left on, a server, holds it back for ten minutes) and no agent of its own at work. Of one in another app nobody can tell what still
   runs: there the end of its turn is the end (`still.ts` `isQuiet`). Never of a failed turn or a question of
   the agent's own, which are decisions, but where the question is in what they asked for, as in a riddle. Harness asks an agent whether its question needs them: what it writes
-  to that, "No question is waiting on you", does not take the place of its answer. Nor where it says that more is to come, nor of "stop" and "wait". What they typed
+  to that, "No question is waiting on you", does not take the place of its answer. What failed of their order is told whatever the text beside it asks: a letter that invites the neighbours, and "Not sent" behind it. Nor where it says that more is to come, nor of "stop" and "wait". What they typed
   themselves they are looking at: that stays for "Welcome back". A newer order to the same agent takes its place.
 - **What came of something they asked for is owed to them** (`brain/talk/owed.ts`), an order as well as a question that Chief asked an agent for them, and is no cutting in: it is said by
   itself, "Falcon says: It has 40 pages.", at the next pause of a talk, and else in one of its own as soon as their hands rest. An open microphone that nobody has spoken into for 2 s is such a pause; where they begin just then the Pro
@@ -854,6 +854,9 @@ Chief to devices:
 - **Whom a request is put to** (`brain/think.ts` othersAbout, `brain/describe.ts`). A look sees one agent, and took "Harbor, please run it as well" for the person's to do. It is told the names of the
   other agents that run, 40 at most and names alone, behind what is known of its own, and says first to whom the request is put. Where only other agents wrote to it for two hours or more, that stands
   behind its words too: what it asks to be run or checked is theirs, and a choice in what the person gave it stays the person's. `testing/casesFor.ts` holds the scenes, fifteen that ask the person nothing and sixteen that do.
+- **Their order is no answer to the last question.** "Book the hall." "300 euros. Shall I book it?": the looks took the order for the answer, and the agent waited for a yes that nobody was asked for
+  (2027-01-01). Before money is spent, or something goes out, is published, deleted or called off, what it asks is theirs, unless they answered since or had said that it need not ask. A step that can be
+  taken back stays its own. `testing/casesShort.ts` holds the sentences.
 - **The looks decide, and one call finds the words.** A look says whether a message needs the person, what for, and which ways it leaves open (`prompts/think-look.md`). As soon as the first would bring it,
   one call finds what is said and offered (`prompts/think-words.md`), without thinking first: for each need once, for all looks of that need. It is told the language the person writes to that agent in (the message's own
   where they never wrote to it) and every way found, and is asked once more where one is left out. Where it fails twice the question opens with what the looks found. One card is one matter (`brokenCard` in
