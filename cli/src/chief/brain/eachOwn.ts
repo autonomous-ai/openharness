@@ -103,6 +103,8 @@ export function notFor(agents: ChiefAgent[], heard: string): string[] {
 const TELLING = 'tell|ask|remind|message|bảo|nhờ|kêu|nhắn|nhắc|dặn|hỏi|nói với'
 /** What begins so, with a comma behind it, is no order yet. */
 const WHEN = /^(?:when|whenever|if|where|once|after|before|until|while|unless|as soon as|khi|nếu|sau khi|trước khi|lúc|chừng)(?= )/u
+/** What is to be done then: "when you are done, print the map" orders it as "print the map" does. */
+const behindWhen = (words: string): string => (WHEN.test(plain(words)) ? words.replace(/^[^,.;:!?…]*,\s*(?:(?:please|just|then)\s+)*(?=\S)/iu, '') : words)
 const ASKS_YOU = /^(?:have|had|did|are|were|do|can|could|will|would) you(?= )/iu
 /** "Garden, buy the seeds. Bakery, more flour.": so much of a thing is no doing. */
 const isAmount = (word: string): boolean => A_NUMBER.test(word) || /^(?:more|less|fewer|some|any|another|extra|new|both|all|half|enough|plenty|lots)$/u.test(word)
@@ -390,7 +392,7 @@ const ONE_DOES = /(?:^|[\s,.;])(?:and|then|so|và|rồi)\s+(?:then\s+)?(?:i|we|h
 /** What may be for Chief, or the answer to something: "and remember that Dana is away", "and read it again", "and go with the blue one". */
 const MAY_BE_MINE = /^(?:remember|note|forget|read|repeat|say|speak|talk|mute|turn (?:the |your |it |that )?(?:volume|sound|voice|up|down)|hold on|wait|go|take|pick|choose|use|show|play|open (?:it|that)|(?:close|leave|do) (?:it|that)|nhớ|ghi nhớ|ghi lại|đọc|nói|chọn|lấy|dùng|vặn|tắt tiếng|chờ|đợi|cứ|mở nó|để)(?= |$)/u
 /** Each of [parts] is one thing and no more: in "draw the map. And Barkley, write the menu" the first has a name in it that nobody knows. */
-const isClean = (parts: readonly Thing[]): boolean => parts.every(({ words }, n) => !/[,.;:!?…]/u.test((WHEN.test(words.toLowerCase()) ? words.replace(/^[^,.;:!?…]*,/u, '') : words)) && !(/^\s*[,.;!]\s*$/u.test(parts[n + 1]?.joins ?? '') && /\s(?:and|then|also|và|rồi)\s+\p{L}+(?:\s+\p{L}+)?$/iu.test(words)))
+const isClean = (parts: readonly Thing[]): boolean => parts.every(({ words }, n) => !/[,.;:!?…]/u.test(behindWhen(words)) && !(/^\s*[,.;!]\s*$/u.test(parts[n + 1]?.joins ?? '') && /\s(?:and|then|also|và|rồi)\s+\p{L}+(?:\s+\p{L}+)?$/iu.test(words)))
 interface Thing { words: string; /** What stands before it: ", then ". */ joins: string }
 /** [words] thing by thing: "how many pages there are", and "close the window". [isSent]: they are an order as it is, so that what "then" joins is one by whatever verb. */
 function thingsIn(words: string, tongue: Tongue, isSent = false): Thing[] {
@@ -455,7 +457,7 @@ export function filledUp(agents: ChiefAgent[], heard: string, to: readonly strin
 const partsOf = ({ each }: Each, to: readonly string[]): { own: Own[]; others: Own[] } => ({ own: each.filter(({ agents }) => to.every((id) => agents.includes(id))), others: each.filter(({ agents }) => !to.every((id) => agents.includes(id))) })
 /** The parts of [text] that are for every one of [to]; none where nobody can tell. Undefined: it does not say what is for whom. */
 const ownIn = (agents: ChiefAgent[], text: string, to: readonly string[]): Own[] | undefined => { const is = eachIn(agents, text); return is === undefined ? undefined : is === 'unsure' || is.lead || is.all ? [] : partsOf(is, to).own }
-const does_ = (words: string): boolean => startsDoing(words.replace(/^not (?:to )?/iu, ''), tongueOf(words))
+const does_ = (words: string): boolean => startsDoing(behindWhen(words).replace(/^not (?:to )?/iu, ''), tongueOf(words))
 /** "Bakery nướng bánh": a verb that no list has is one all the same, unless it begins as a thing does, "cái thực đơn". Put behind that of the one before, it had been "in nướng bánh" (2027-01-01). */
 const IS_THING = /^(?:cái|mấy|tấm|bản|chiếc|cuốn|quyển|tờ|danh|những|các|con|một|hai|ba|bài|trang|phần|của|cả|bảng|thực đơn)(?= |$)/iu
 /** "Garden how many pages there are" is asked that. "And Garden when it is done" says when, and not what. */
@@ -495,7 +497,7 @@ function callsOther(agents: ChiefAgent[], text: string, to: string): boolean {
     // "Garden, Bakery, stop the work." calls both.
     if (start.startsWith(',') && isBehindOne.test(said.slice(0, index))) return false
     // "Garden, when you are done, print the map." orders it as "Garden, print the map." does.
-    const whole = behind.replace(/^(?:(?:please|just|also)\s+)+/iu, ''), does = (WHEN.test(plain(whole)) ? /^[^,.!?]+,\s+(?:(?:please|just|then)\s+)*(\S.*)$/u.exec(whole)?.[1] : undefined) ?? whole, isDoing = ASKS_YOU.test(does) || FORBIDS.test(does) || startsDoing(does, tongueOf(does))
+    const whole = behind.replace(/^(?:(?:please|just|also)\s+)+/iu, ''), does = behindWhen(whole), isDoing = ASKS_YOU.test(does) || FORBIDS.test(does) || startsDoing(does, tongueOf(does))
     // "Bakery test results are in." calls nobody either.
     if (!cut) return isDoing && isToo && !start.startsWith(',')
     const [first = ''] = plain(does).split(' ')
@@ -534,7 +536,7 @@ export function isAnothersToo(agents: ChiefAgent[], { heard, asked }: { heard: s
   return !asksIt && content(its).some((word) => theirs.has(word)) ? is : undefined
 }
 
-const order = (words: string): string => { const is = words.replace(/^not (?:to )?/iu, 'do not ').replace(/^\p{Ll}/u, (first) => first.toUpperCase()); return is.endsWith('?') ? is : `${is}.` }
+const order = (words: string): string => { const is = words.replace(/^not (?:to )?/iu, 'do not ').replace(/^\p{Ll}/u, (first) => first.toUpperCase()); return /[.!?…]$/u.test(is) ? is : `${is}.` }
 /** What goes to whom, of a message that has something of its own for each. */
 export interface Part { agents: string[]; message: string; isDoing?: true }
 /** [message] says itself who gets what: what goes to whom of [to], each alone. Null: it does, and a part of it is no order by itself. Undefined: it is one for all of them. */

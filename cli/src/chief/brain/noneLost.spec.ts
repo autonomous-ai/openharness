@@ -446,6 +446,27 @@ describe('several things for one agent, of which the model tells some', () => {
     for (const yes of ['Yes.', 'Yes.']) if (said.at(-1)!.endsWith('?')) said.push(await say(yes))
     expect([said, order().filter((one) => one.startsWith('garden: ')), order().filter((one) => one.startsWith('bakery: ')).map((one) => [other.test(one), /map|window/u.test(one)])]).toEqual([said, [`garden: ${ITS}`], [[true, false]]])
   })
+  // What is to be done stands behind the "when …,": the order to the other was lost without a word (2027-01-02).
+  const LATER: Array<[heard: string, garden: RegExp, bakery: RegExp]> = [
+    ['Garden, when you are done, print the map. Bakery, bake the muffins.', /when you are done, print the map/iu, /bake the muffins/iu],
+    ['Garden, when you are done, print the map, and tell bakery to bake the muffins.', /when you are done, print the map/iu, /bake the muffins/iu],
+    ['Garden, if it rains, delete the map. Tell bakery to close the window.', /if it rains, delete the map/iu, /close the window/iu],
+  ]
+  it.each(LATER.flatMap(([heard, one, other]) => ['garden', 'bakery', ''].map((who): [string, string, RegExp, RegExp] => [heard, who, one, other])))('with a "when" before one of them neither is lost: "%s", told "%s" alone', async (heard, who, one, other) => {
+    tells = who ? [[who, who === 'garden' ? heard.slice('Garden, '.length).split(/\. |, and /u)[0]!.replace(/^\p{Ll}/u, (first) => first.toUpperCase()) + '.' : other.source.replace(/^\p{Ll}/u, (first) => first.toUpperCase()) + '.']] : []
+    const said = [await say(heard)]
+    tells = []
+    for (const yes of ['Yes.', 'Yes.']) if (said.at(-1)!.endsWith('?')) said.push(await say(yes))
+    const its = (name: string): string => order().filter((line) => line.startsWith(`${name}: `)).join(' ')
+    expect([said, one.test(its('garden')), other.test(its('bakery')), other.test(its('garden')), one.test(its('bakery'))]).toEqual([said, true, true, false, false])
+  })
+  it('what is read back with its time goes with one full stop', async () => {
+    tells = [['garden', 'Print the map.']]
+    const said = await say('Tell garden to print the map, then close the window when you are done.')
+    tells = []
+    await say('Yes.')
+    expect([said, order()]).toEqual(['Should I ask garden to print the map, then close the window when you are done?', ['garden: Print the map, then close the window when you are done.']])
+  })
   it.each(['decide', 'remember', 'later', 'quiet'])('nor what the model does by another call beside it: %s', async (name) => {
     tells = [['garden', DRAW]]; others = [name]
     await say('Tell garden to draw the map and paint the blue one.')
