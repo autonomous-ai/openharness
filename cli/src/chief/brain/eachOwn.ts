@@ -274,7 +274,14 @@ function waitOf(agents: ChiefAgent[], heard: string, id: string): string {
   return ''
 }
 /** [words], with that time behind it. */
-const withWait = (agents: ChiefAgent[], heard: string, id: string, words: string): string => { const wait = waitOf(agents, heard, id); return wait && !plain(words).includes(plain(wait)) ? words.replace(/\s*([.!…]*)$/u, `${wait}$1`) : words }
+export const withWait = (agents: ChiefAgent[], heard: string, id: string, words: string): string => { const wait = waitOf(agents, heard, id); return wait && !plain(words).includes(plain(wait)) ? words.replace(/\s*([.!…]*)$/u, `${wait}$1`) : words }
+/** What the one of [id], the only one that [heard] names, is to do: "print it", of "can you ask Garden to print it?" and "Garden should print it". Undefined: nothing stands behind its name. */
+export function onlyOf(agents: ChiefAgent[], heard: string, id: string): string | undefined {
+  const named = namedIn(agents, heard).find((one) => one.id === id)?.heard
+  const at = named === undefined ? null : new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])${named.split(' ').map((one) => one.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`)}(?![\p{L}\p{M}\p{N}])\s*[,:]?\s*(?:(?:please|to|should|must|can|could|(?:has|have|needs?|ought) to|có thể|phải|nên|cần|hãy|thì)\s+)*`, 'iu').exec(heard)
+  const words = at ? heard.slice(at.index + at[0].length).replace(/[\s,.;:!?…]+$/u, '') : ''
+  return words === '' ? undefined : order(words)
+}
 const noneFor = (agents: ChiefAgent[], heard: string): string[] => [...new Set(namedIn(agents, heard).map(({ id }) => id))].filter((id) => orderedOf(agents, heard, id) === undefined)
 /** What [heard] has for some that got nothing, and that nobody has asked about: no order of several is lost in silence (2027-01-01). [done]: who was sent its own, or is asked about it. */
 export function owedOf(agents: ChiefAgent[], heard: string, nameOf: (id: string) => string, done: ReadonlyArray<string>): Array<{ agents: string[]; words: string }> {

@@ -8,9 +8,9 @@ import type { AskOptions, Calls } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
-let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, voices: number, clock: number, tells: Array<[to: string, message: string]>, writes: string, writesMs: number, isBorne: boolean, isSure: boolean, isDown: boolean, tookMs: number
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, voices: number, clock: number, tells: Array<[to: string, message: string]>, writes: string, writesMs: number, isBorne: boolean, isSure: boolean, isDown: boolean, isOrder: boolean | undefined | 'late', tookMs: number
 beforeEach(async () => {
-  clock = Date.now(); voices = 0; tells = []; writes = ''; writesMs = 0; isBorne = true; isSure = true; isDown = false
+  clock = Date.now(); voices = 0; tells = []; writes = ''; writesMs = 0; isBorne = true; isSure = true; isDown = false; isOrder = undefined
   const now = (): number => clock, book = new Book(folder(), now)
   reader = new FakeReader(now); devices = new FakeDevices()
   for (const name of ['garden', 'bakery', 'docs']) reader.add(name)
@@ -27,7 +27,7 @@ beforeEach(async () => {
     if (writesMs) await new Promise((done) => setTimeout(done, writesMs))
     return { text: `<say>${text}</say>`, tokens: 1 }
   }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, limits: { word: 4_000, known: 10_000, looks: 8_000, answer: 25_000, judged: 5_000, quick: 300, still: 6_000 }, log: () => {}, now, whom: async () => 4, session: { ask, close: async () => {} }, reads: async () => undefined, bears: async ({ sentences }) => (isDown ? undefined : isBorne ? [...sentences] : []) })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, limits: { word: 4_000, known: 10_000, looks: 8_000, answer: 25_000, judged: 5_000, quick: 300, still: 6_000 }, log: () => {}, now, whom: async () => 4, session: { ask, close: async () => {} }, reads: async () => undefined, orders: async () => { if (isOrder === 'late') await new Promise((done) => setTimeout(done, 400)); return isOrder === 'late' ? true : isOrder }, bears: async ({ sentences }) => (isDown ? undefined : isBorne ? [...sentences] : []) })
   talk.line({ touch: 'talk' })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
@@ -121,5 +121,22 @@ describe('an answer beside what code asks first', () => {
   it.each(['I told garden to publish it.', 'The trail map is published.', 'Sent.', 'All done.', 'Garden has it now.'])('the judges are down, and "%s" is not said', async (wrote) => {
     isDown = true; tells = [MAP]; writes = wrote
     expect([await say('When does the shop close? And tell garden to publish the trail map.'), went()]).toEqual(['Should I ask garden to publish the trail map?', []])
+  })
+  // "It closes at six." was all they heard: the reader of orders had found one, and the model, asked once more, answered the question again.
+  it.each(([true, undefined, 'late'] as const).flatMap((judged) => ([
+    ['When does the shop close? Tell garden to print the trail map.', 'print the trail map'], ['When does the shop close? And tell garden to print the trail map.', 'print the trail map'], ['When does the shop close? And can you ask garden to print the trail map?', 'print the trail map'],
+    ['When does the shop close? Tomorrow tell garden to print the trail map.', 'print the trail map tomorrow'], ['When does the shop close? And tell garden to send the trail map to docs.', 'send the trail map to docs'],
+    ['When does the shop close? And tell garden to delete the old map.', 'delete the old map'], ['Mấy giờ tiệm đóng cửa? Bảo garden in bản đồ.', 'in bản đồ'],
+    ...(judged === true ? [['When does the shop close? Garden, print the trail map.', 'print the trail map'], ['When does the shop close? And garden should print the trail map.', 'print the trail map']] : []),
+  ] as Array<[string, string]>).map(([heard, order]) => [judged, heard, order] as const)))('the reader of orders says %s, and the model only answers "%s": the answer, and then the order is asked about', async (judged, heard, order) => {
+    isOrder = judged; writes = /[ạ-ỹ]/u.test(heard) ? 'Sáu giờ đóng cửa.' : SIX
+    const said = await say(heard)
+    expect([said, said.startsWith(writes), said.toLowerCase().includes(order) && said.endsWith('?'), went()]).toEqual([said, true, true, []])
+    await say(/[ạ-ỹ]/u.test(heard) ? 'Ừ.' : 'Yes.')
+    expect(went().map((one) => one.toLowerCase().replace(/\.$/u, ''))).toEqual([`garden: ${order}`])
+  })
+  it.each(['When does the shop close? Garden has the trail map.', 'When does the shop close? Garden will print the trail map.', "When does the shop close? I'll tell garden to print the trail map."])('the reader finds no order in "%s", or takes it for one: nobody is told anything', async (heard) => {
+    for (const judged of [false, undefined, true]) { isOrder = judged; writes = SIX; await say(heard) }
+    expect(went()).toEqual([])
   })
 })
