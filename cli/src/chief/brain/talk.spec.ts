@@ -1172,8 +1172,9 @@ describe('a decision', () => {
     expect(asked[0]).toContain('What it wrote that needs them: "Primer first, or skip it?"')
     expect(asked[1]).toContain('That is what they have just heard')
     // It is still the same decision that they answer. Which of the two a yes to the new words is, nobody can tell.
-    expect((await say('yes')).text).toBe('Primer up front, to Site?')
-    expect((await say('yes')).text).toMatch(WENT)
+    expect((await say('yes')).text).toBe('Primer up front, or skip the primer?')
+    expect(devices.sends).toEqual([])
+    expect((await say('primer up front')).text).toMatch(WENT)
     expect(devices.sends[0].text).toMatch(/^Primer up front\n/)
   })
 

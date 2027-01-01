@@ -87,9 +87,13 @@ describe('a question that is put at once', () => {
     expect(devices.sends).toEqual([])
     if (words !== 'No.') expect(devices.clips.slice(from).map(({ text }) => text).join(' ')).toMatch(/shall we take the round logo\?/i)
   })
-  it('a bare yes to go on or to stop sends nothing', async () => {
-    await opens({ topic: 'Music', question: 'Keep the music on, or stop?', spoken: 'Keep the music on, or stop?', options: ['Keep the music on', 'Stop'] })
-    expect(await say('Yes.')).toMatch(/\?$/)
+  // "Keep the music on, to Shop?" was a pick of Chief's own (the product owner, 2027-01-01).
+  it.each([['Keep the music on', 'Stop'], ['Keep the blue box', 'Wait'], ['Take the train', 'Leave it'], ['Add a map', 'Keep it as it is']].flatMap((two) => ['Yes.', 'Sure.', 'Okay, yes.'].map((words) => [...two, words] as const)))('of "%s" and "%s", "%s" alone picks neither: which one is asked', async (one, other, words) => {
+    const question = `${one}, or ${other.toLowerCase()}?`
+    await opens({ topic: 'The next step', question, spoken: question, options: [one, other] })
+    expect(last()).toBe(`Quick one from Shop: ${one.toLowerCase()}, or ${other.toLowerCase()}?`)
+    expect(await say(words)).toBe(question)
+    await say('Yes.')
     expect(devices.sends).toEqual([])
   })
   it('"What?" has it once more, and "Not now." leaves it', async () => {

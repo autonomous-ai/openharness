@@ -466,9 +466,9 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
     if (doing !== undefined && offered.orNot && !isBack && isDoing) return { option: doing, sure: true }
     const takes = offered.one && !isBack ? d.yes ?? yes ?? other(no) : undefined
     if (takes !== undefined) return { option: takes, sure: true }
-    // "Fix it, or leave it?": a yes is to fixing it. "Dark green, or light green?": it is to neither, and the first of them had been put
-    // forward for it, which nobody had said (2026-12-29).
-    return doing !== undefined && offered.orNot && !isBack ? { option: doing, sure: false } : 'either'
+    // "Dark green, or light green?", and "Fix it, or leave it?" as well: a yes is to neither, and the first of them had been put forward for it, which nobody had said (the product
+    // owner, 2027-01-01). "Do it." is to fixing it.
+    return doing !== undefined && offered.one && !isBack ? { option: doing, sure: false } : 'either'
   }
   if (isNo(words)) {
     // A no to what was put forward leaves the other one where the question is whether to do it. Of two colours it may be neither.

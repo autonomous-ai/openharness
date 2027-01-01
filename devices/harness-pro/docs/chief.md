@@ -88,7 +88,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
 6. Chief's pick is written down before the person answers, and told only when they ask for it.
 7. What an agent is sent makes sense to one who heard nothing of the talk: the choice in full, the question as the person
    heard it, then all they said. An assent ("okay, do that") is to the option Chief put forward last, its own view among
-   them, and a yes to "do this, or not?" is to this. Where it could be another option, that one is said back in a few words of
+   them, and "do it" to "do this, or not?" is to this, and a bare yes to two ways picks none: both are said, and they are asked which. Where it could be another option, that one is said back in a few words of
    their language and goes at their next yes. Where it says more than they heard, what they said goes, and not the option. The list is
    read only when they ask for it. The option, or an order in the model's words, goes first only when nothing they said is left
    over: "open it tomorrow" is no "open it tonight". Else their own words do.
