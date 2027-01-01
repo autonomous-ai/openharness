@@ -190,7 +190,7 @@ describe.skipIf(!REAL_CLAUDE)('Their own model builds itself', () => {
     const book = new Book(folder)
     for (let i = 1; i <= n; i++) {
       const at = new Date(now - (n + 1 - i) * 60 * MINUTE).toISOString()
-      book.write('decisions', { id: `p2-${String(i).padStart(10, '0')}`, t: at, agent: uuid(1), machine: machineId, message: 0, kind: 'design', question: `Which wood for shelf ${i}?`, options: ['Oak', 'Pine'], facts: [], spoken: '', call: i === NEITHER ? null : i % 3 ? 0 : 1, read: 0.99, proposed: 0, pick: -1, why: '', by: 'm', words: answered(i), how: 'typed', called: at, imported: true })
+      book.write('decisions', { id: `t${PASS}-${String(i).padStart(10, '0')}`, t: at, agent: uuid(1), machine: machineId, message: 0, kind: 'design', question: `Which wood for shelf ${i}?`, options: ['Oak', 'Pine'], facts: [], spoken: '', call: i === NEITHER ? null : i % 3 ? 0 : 1, read: 0.99, proposed: 0, pick: -1, why: '', by: 'm', words: answered(i), how: 'typed', called: at, imported: true })
     }
     writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: PASS, began: new Date(now - DAY).toISOString(), looked: n, machines: { [machineId]: 'all' }, isAll: true }), { mode: 0o600 })
   }
