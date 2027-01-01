@@ -85,46 +85,39 @@ A decision that Auto took has `call`, `how: 'auto'`. Nothing learns from it and 
 ```
 their computers                     the computer that thinks                                their GPU server
 old sessions, Claude Code and  ->   read into decisions   ->  decisions.jsonl  -- by their sign-in -->  train, hold against recalling
-Codex, newest first                 (Qwen4, one word                ^                                          |
-                                    at a time)                       |                                          v
+Codex, newest first                 (Qwen4, two thoughts            ^                                          |
+                                    about the end of the talk)       |                                          v
 what Chief brings them     --------------------------------------> guessed before they answer  <-- one letter -- their own model
-what they type each day    ->   read minutes later, with the talk before it ->  decisions.jsonl
+what they type each day    ->   read minutes later, the same way ->  decisions.jsonl
 ```
 
 1. **Collect** (`decide/collect.ts`, on each computer of theirs). Every session of Claude Code and Codex that lies on it, in Harness or from before,
-   in every account's folder: what an agent ended with, what the person then wrote themselves, and what they chose on an agent's own form. Whatever a
+   in every account's folder: what an agent ended with, what the person then wrote themselves, with the seven such turns before it, and what they chose on an agent's own form. Whatever a
    program, a schedule or another agent wrote is left out, and all that was typed on that computer while a guest held control of any agent there, by
    Share's own history (where that cannot be read, all of the last 30 days, which is as long as it keeps one). Keys and logins go at reading, before
    anything is kept or sent (`listen/redact.ts`).
-2. **Read** (`decide/read.ts`). One word of the model for each of: did the person write that, does it settle something. Where it does: the question and
-   its options, written from what stood there before they answered; then which option that was, and whether their words really say so; then which one
-   the agent itself proposed. Where they took none of the options for sure, it is written down what they want in place of them (`past-own`), and whether the agent
-   could have gone ahead with what it proposed: then that is their call, and else it is a decision with no option, **a way of their own** (`call: null`). The same
-   last word says whether their words really say so, and where that is not sure it is left out. A form of the agent's that was answered with one of its options is
-   taken as it stands, and one that was answered in other words is read the same way.
-   Of 16,125 answers of one person 6,493 settle something, and 2,439 of these took an option. All others were thrown away until 2026-12-31, and so were 6 of
-   29 decisions that Chief had brought itself, and 25 of 105 forms. A person read 40 that went as "fine" with the proposal: 27 had gone along with it, 8 said
-   nothing of it, 5 were against it; and 38 that did not: 26 were against it, 10 said nothing, 2 had gone along.
-   Each keeps how sure the last word was (`read`, 0 to 1; 1 for a form): where it was at least 0.95 a model of theirs had 85 in 100 right, and below 0.8
-   it had 57, so what is held against the unsure ones says little.
-   Where more of what they answered makes a decision than before (`LOOK` in `read.ts`), all of it is looked at once more, and what is there stays.
+2. **Read** (`decide/read.ts`), old sessions and what they type while Chief is there in one and the same way. One word of the model first: did the person write that. They write while the agent works, so its
+   latest line is mostly not what they answer. One thought sees the end of the talk, eight messages of the agent's and what they wrote in between, and says which of these their words decide something
+   of, if any (`past-speaks`); it copies the part that they speak to, and the question and its options are written about that, in the agent's words alone (`past-ask`). A second thought sees the same talk
+   and that question, and says which option they took, that they want it in **a way of their own** (`call: null`), or that they answer something beside it, and then there is no decision (`past-answers`).
+   Then one word says which option the agent itself proposed. A form of the agent's that was answered with one of its options is taken as it stands, and of one that was answered in other words only the
+   second thought is asked.
+   Of 505 messages of one person 118 became a decision, 92 of them right, 10 wrong and 16 that nobody could tell; before the second thought it was 91, 67, 12 and 12. Old sessions were read with single words
+   until then. Of 100 answers of old sessions that single words had made a decision of, 54 settle nothing by it, and where it did, one in three said something else (2027-01-01).
+   When this way of reading changes (`PASS` in `read.ts`), what came of the one before is taken back, on every computer of theirs, and all of it is read once more.
 3. **When.** It begins with Chief, by itself, the newest first over all their computers (`decide/past.ts`), and ends when each has
    said that there is nothing older. It begins where Chief's own record of them does. Claude Code deletes a session after
    30 days, so of somebody new there is a month of it, and all of Codex. Four at once while nobody talks and the model is as quick as ever, none while it is
-   slow. A restart goes on where it was, and so does another computer that takes the thinking over. A computer that is off, or that has no page to give, is waited for, a week at most, and
+   slow: some 28 answers a minute. A restart goes on where it was, and so does another computer that takes the thinking over. A computer that is off, or that has no page to give, is waited for, a week at most, and
    holds up none of the others.
-   And Chief goes on: what they type to an agent is read five minutes later, out of Chief's own record of every agent on every computer. They write while the agent works, so its
-   latest line is mostly not what they answer. One thought sees the end of the talk, eight messages of the agent's and what they wrote in between, and says which of these their words decide something
-   of, if any (`past-speaks`); it copies the part that they speak to, and the question is written about that, in the agent's words alone. A second thought sees the same talk and that question, and
-   says which option they took, that they want it in a way of their own, or that they answer something beside it, and then there is no decision (`past-answers`). Of 284 messages of one person 84
-   became one, 73 of them right, 4 wrong and 7 that nobody could tell. With single words in the place of the second thought it was 76, 58 and 14; read as an answer to the latest line, not even four in
-   ten of what it gave were right (2027-01-01). When this way of reading changes, what came of the one before is taken back and all since then is read once more (`TYPED_PASS` in `read.ts`).
+   And Chief goes on: what they type to an agent is read five minutes later, out of Chief's own record of every agent on every computer. Looking back takes hours, so that goes in between, once the
+   answers under way are done: never more than four are read at once.
    Most of what they decide there it never opens, as they had answered before a look was through. What it opened itself, or gave
    the agent for them, is passed over, and one that came both ways is one call, its own (`known`): of the same agent, and to the same message or in the same words within half an hour.
    One round takes 21 ms beside a record of 40,000 messages, and nothing runs while nobody types. Whoever had Chief before has the days since then read at the first start.
 4. **Train** (`decide/trainer.ts` says when, `training/` does it). From every decision there is: none is too old, or one too many. First with 300, or with
    100 where there are no more to be had; again by day each time there are half as many more than Chief knew then, however many that is; and every night, at
-   three, with 20 new ones or more. The newest two fifths of those that they made without having heard Chief's pick judge it, a thousand at most, and all
+   three, with 20 new ones or more: made since then, or read since then, as where all were read anew. The newest two fifths of those that they made without having heard Chief's pick judge it, a thousand at most, and all
    that is older teaches it. What they decided in a way of their own is learned from and held out like the rest, but which way is used is judged by those with an
    option alone, as no pick can be right about the others: used where it had more of them right than
    recalling. The one that is used is then trained on all of them, as what it knows goes stale: of one person's clearest
@@ -227,7 +220,7 @@ ours: they have the pick by past calls, made by their own model.
 |---|---|---|---|
 | `settings.jsonl`: a line `mode` each time it is changed; the newest stands, on every computer of theirs | as they change it | 60 bytes | kept |
 | `decisions.jsonl`: with those that were read out of old sessions and out of what they type, `imported`, all there are; of the latter `message` is the agent's that they answered | once, and then some minutes after each | 1.5 KB each | with the rest of it |
-| `past.json`: how far back each computer is read, and how many answers were; of what they type since, from when on it is read (`from`) and the number of the last message to each agent that is done (`typed`), no word of theirs | as it goes | 1 KB, and 50 bytes an agent | kept: it says that it is done. The mark of an agent that is gone as the next is written, once every computer is within reach |
+| `past.json`: of which way of reading it is (`pass`), how far back each computer is read, and how many answers were; of what they type since, from when on it is read (`from`) and the number of the last message to each agent that is done (`typed`), no word of theirs | as it goes | 1 KB, and 50 bytes an agent | kept: it says that it is done. The mark of an agent that is gone as the next is written, once every computer is within reach |
 | in the backend's database, `User.decideServer`: the name of the GPU server that has their model | as it takes their first calls | 10 bytes | with the account; replaced where that server is gone |
 | in the backend's Redis, `chief-decide:owed:<server>`: whom that GPU server has still to forget, by the digest of their account | as somebody is forgotten while it is away | 32 bytes each | as it next asks for work; after 30 days, when it has forgotten them by itself |
 | in the backend's Redis: when each GPU server was last heard of and its room; the words that a signature used; which piece of work was taken | each time it asks for work, every 25 s | 60 bytes | after a day; after two minutes; after one |

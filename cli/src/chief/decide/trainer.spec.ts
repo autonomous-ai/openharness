@@ -12,7 +12,7 @@ const HOUR = 60 * 60_000
 const at = (hour: number): string => new Date(Date.parse('2026-12-01T00:00:00.000Z') + hour * HOUR).toISOString()
 const call = (n: number, more: Partial<Decision> = {}): Decision => ({
   id: `p2-${n}`, t: at(n), called: at(n), kind: 'design', agent: 'secret-agent', machine: 'm1', message: 0, question: `Which colour for part ${n}?`, options: ['Blue', 'White'], facts: [], spoken: '', pick: -1, why: '', by: 'm',
-  call: n % 2, words: 'blue', how: 'typed', imported: true, read: 0.97, ...more,
+  call: n % 2, words: 'blue', how: 'typed', imported: true, ...more,
 })
 const many = (count: number, from = 0): Decision[] => Array.from({ length: count }, (_, n) => call(from + n))
 const until = async (is: () => boolean): Promise<void> => { for (let i = 0; i < 400 && !is(); i++) await new Promise((done) => setTimeout(done, 5)); expect(is()).toBe(true) }
@@ -42,6 +42,10 @@ describe('when it learns', () => {
     ['again with half as many more than were known', many(9_000), { ...last(2, 4_000), knew: 6_000, newest: at(8_979) }, true, true],
     ['by night too', many(9_000), { ...last(9, 4_000), knew: 9_000, newest: at(8_999) }, true, false],
     ['and by night older ones count that were read since', many(9_020), { ...last(9, 4_000), knew: 9_000, newest: at(9_019) }, true, true],
+    // All taken back and read anew: fewer than there were, and none younger. Written down an hour ago, as [w] says.
+    ['by night where all were read anew', many(1_200).map((one) => ({ ...one, w: new Date(morning - HOUR).toISOString() })), last(9, 3_000), true, true],
+    ['and by day not, as it learned since three', many(1_200).map((one) => ({ ...one, w: new Date(morning - HOUR).toISOString() })), last(6, 3_000), true, false],
+    ['nor where they were written down before it learned', many(1_200).map((one) => ({ ...one, w: new Date(morning - 10 * HOUR).toISOString() })), last(9, 3_000), true, false],
   ])('%s', (_, calls, state, isAll, is) => { expect(isDue(calls, state, isAll, morning)).toBe(is) })
 
   // As serve.py says it after a run that failed: when, and of an earlier one what it had learned from.
@@ -85,7 +89,7 @@ describe('what it is sent', () => {
     expect(lines.map(({ id, call: its }) => [id, its])).toEqual([['p2-1', undefined], ['p2-1', 1], ['p2-2', 0]])
     expect(lines[0]).not.toHaveProperty('final')
     expect(JSON.stringify(lines)).not.toMatch(/secret/)
-    expect(lines[1]).toMatchObject({ t: at(1), called: at(1), words: 'blue', read: 0.97, imported: true })
+    expect(lines[1]).toMatchObject({ t: at(1), called: at(1), words: 'blue', imported: true })
   })
   it('fits what the route takes once it is packed, in whatever letters they write', async () => {
     // As dense as a language gets: 2,000 letters of three bytes each, one like any other.

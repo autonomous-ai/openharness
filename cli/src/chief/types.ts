@@ -138,7 +138,8 @@ export interface PastAnswer {
   /** The end of what the agent had last said, and what they had begun that with, or nothing. */
   said: string
   began: string
-  /** The end of their talk, both sides, the newest last, where Chief followed it: they write while it works, so any of what it told there may be what they answer. */
+  /** The end of their talk, both sides, the newest last: they write while it works, so any of what it told there may be what they answer. [message]: its number where Chief followed it, and 0 in an old session.
+   *  None from a computer whose Harness is older. */
   talk?: Array<{ from: 'agent' | 'person'; message: number; at: string; text: string }>
   /** Their words. Of a form: what they took of it, or wrote in its place. */
   words: string
@@ -500,8 +501,6 @@ export interface Decision {
   outcome?: string
   /** From before Chief, brought in: it trains the person's model, and is never what that is scored on. */
   imported?: true
-  /** How sure it is that they chose [call], or with null what they want in its place, where a model read that out of what they had typed (decide/read.ts), 0 to 1. */
-  read?: number
   /** Where and when this line was written (shared/book.ts). */
   on?: string
   n?: number

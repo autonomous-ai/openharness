@@ -1,1 +1,0 @@
-An agent wrote something to its owner, and the owner answered. Say which of the options the answer chooses. Answer with its letter alone, or with 0 when the answer chooses none of them, chooses several, asks something back, or is about something else.

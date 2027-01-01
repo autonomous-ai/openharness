@@ -53,21 +53,24 @@ export class Shelf {
 }
 export const range = (from: number, to: number): number[] => Array.from({ length: to - from + 1 }, (_, i) => from + i)
 
-/** The model that reads old answers: a shelf's wood is a decision, or neither of them, everything else settles nothing. [asks]: what it was shown, for one word or for the question. */
+/** The model that reads what they typed: a shelf's wood is a decision, or neither of them, everything else settles nothing. [shown]: all that it was shown. */
 export function reads(world: ChiefWorld, story: StoryMind, shown: string[]): void {
-  const ASK = prompt('past-ask'), OWN = prompt('past-own')
+  const [ASK, SPEAKS, ANSWERS] = [prompt('past-ask'), prompt('past-speaks'), prompt('past-answers')]
   world.relay.mind = (look) => {
-    if (look.request.system === OWN) { shown.push(look.asked); return [JSON.stringify({ proposal: 'takes oak', decided: 'no shelf of either wood', word: 'wrong' })] }
-    if (look.request.system !== ASK) return story.mind(look)
+    const { system } = look.request
+    if (system !== ASK && system !== SPEAKS && system !== ANSWERS) return story.mind(look)
     shown.push(look.asked)
-    const n = /Shelf (\d+)/.exec(look.asked)?.[1]
+    const [, its, of] = /The person now wrote:\n\| (Oak|Pine|Neither) for shelf (\d+)/.exec(look.asked) ?? []
+    if (system === ANSWERS) return [JSON.stringify({ settles: 'They say which wood.', answer: its === 'Neither' ? 'own' : its === 'Pine' ? '2' : '1' })]
+    // The one that told of this shelf, whatever came after it.
+    if (system === SPEAKS) return [JSON.stringify({ message: Number(new RegExp(`The agent, (\\d+) \\([^)]*\\):\\n\\| Shelf ${of} `).exec(look.asked)?.[1] ?? 0), part: `Shelf ${of} is cut and sanded.`, does: its ? 'changes' : 'nothing' })]
+    const n = /The agent wrote:\n\| Shelf (\d+)/.exec(look.asked)?.[1]
     return [JSON.stringify({ question: `Which wood for shelf ${n}?`, options: ['Oak', 'Pine'], agent: 0, facts: ['Both are in the yard'], kind: 'design' })]
   }
   world.relay.says = (system, told) => {
-    const step = (['past-who', 'past-settles', 'past-which', 'past-so', 'think-proposes'] as const).find((name) => prompt(name) === system)
+    const step = (['past-who', 'think-proposes'] as const).find((name) => prompt(name) === system)
     if (step) shown.push(told)
-    const its = /The owner answered:\n\| (Oak|Pine|Neither) for shelf/.exec(told)?.[1]
-    return step && { 'past-who': /for shelf \d/.test(told) ? 'person' : 'program', 'past-settles': its ? 'decides' : 'other', 'past-which': its === 'Neither' ? '0' : its === 'Pine' ? 'b' : 'a', 'past-so': 'yes', 'think-proposes': 'a' }[step]
+    return step && { 'past-who': /for shelf \d/.test(told) ? 'person' : 'program', 'think-proposes': 'a' }[step]
   }
 }
 export const past = (world: ChiefWorld, desk?: Desk) => world.decisions(desk).filter(({ imported }) => imported)
