@@ -791,7 +791,7 @@ describe('what stood beside a yes is said with what went', () => {
   it('a limit beside the order for another', async () => {
     await reads(asks(shop, 'Shop has two sizes. Use the big one?', ['Yes, use the big one', 'No, the small one'])); takes = 0; sure = 0.9
     model_((turn) => delivery.tell(turn, { agents: ['Garden'], message: 'Stop.', words: turn.heard }))
-    expect(await say('Yes, and tell Garden to stop. Not on phones.')).toMatch(/^Use the big one, sent to Shop, with “Not on phones”\. Told Garden: stop\./)
+    expect(await say('Yes, and tell Garden to stop. Not on phones.')).toMatch(/^Told Shop: yes, use the big one, not on phones\. Told Garden: stop\./)
   })
   it('an answer', async () => {
     const id = asks(shop, 'Should the search box move to the top of the page?', ['Yes, move it up', 'No, leave it'])

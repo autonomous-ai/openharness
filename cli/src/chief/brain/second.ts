@@ -3,7 +3,7 @@
  */
 import type { Decision } from '../types.js'
 import { figures } from './when.js'
-import { afterYes, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, saysWhen, stopsShort, type Tongue, isLedByAnswer } from './heard.js'
+import { afterYes, NO_LIMIT, content, isNo, isQuestion, isYes, isYesOrNo, plain, saysNot, saysWhen, stopsShort, type Tongue, isLedByAnswer } from './heard.js'
 import { saysInstead } from './instead.js'
 import { lastingOf } from './lasting.js'
 import { otherThing } from './otherThing.js'
@@ -49,8 +49,6 @@ const CHATTER = /^(?:(?:go for it|go (?:right )?ahead|go on|make it happen|let s
 const LIMITS = /^(?:but |nhưng |mà )?(?:only|except|without|minus|with|not|if|once|when|after|before|until|from|in|on|at|for|by|just (?:the|in|on|for|to|those|this)|chỉ|trừ|đừng|không|nếu|khi|sau|trước|với|vào|miễn|provided|as long as|unless)(?= )/u
 /** With no yes before it only these are one: "not now" is none. */
 const ALONE = /^(?:(?:but|nhưng|mà) \S+|only|except|without|minus|chỉ|trừ)(?= )/u
-/** Words of a limit that limit nothing, where nothing follows them: the yes beside them is a plain one. */
-export const NO_LIMIT = /(?<!\p{L})(?:not (?:a |any )?(?:problem|issue|trouble)|(?:that['’]?s|that is|it['’]?s|it is|this is) the only (?:way|thing|choice|option)|but of course|without (?:a |any )?(?:doubt|question|hesitation)|after all(?:,? why not)?|once and for all|if you (?:don['’]?t|do not) mind|if (?:it|that) helps|before it['’]?s too late)(?=\s*(?:[,.!;…]|$))/giu
 /** The limit in what they say to a question: "without the video" of "yes, but without the video", "No, on Monday". Undefined: "yes, mum" has none. */
 export function limitOf(heard: string): string | undefined {
   const all = heard.replace(NO_LIMIT, ' ').trim().replace(/[\s,]*[.!?…]*$/, ''), after = afterYes(all).replace(/^[\s,.;–-]+/u, '')
@@ -447,8 +445,10 @@ const SAYS_NOT = /(?:^| )(?:not|no|never|without|don|doesn|don t|doesn t|không|
 /** "Shall I tell Docs to cancel it and keep it in drafts?" is what their "No." was for. */
 const CALLS_OFF = /(?:^| )(?:cancel|call (?:it )?off|stop|keep|drop|hủy|huỷ|giữ|dừng|bỏ)(?= |$)/u
 const LEADS_LIMIT = /^(?:but|only|except|unless|until|nhưng|chỉ|trừ|miễn)(?= )/u
+/** What is not to be, behind a yes: "no videos", "not the big ones", "không kèm video". */
+const LEADS_NOT = /^(?:no|not|none|nothing|never|don t|do not|không|đừng|chưa|chẳng|khỏi)(?= )/u
 /** They said a yes, and a limit beside it that no option says: it has to stand in what they are asked back. "They only take up space" is none. */
-export const limitsIt = (words: string): boolean => limitOf(words) !== undefined && words.split(/[,.;!?…]+|\s(?=(?:but|nhưng)\s)/iu).some((one) => LEADS_LIMIT.test(plain(one)))
+export const limitsIt = (words: string): boolean => { const limit = limitOf(words), some = (all: string, leads: RegExp): boolean => all.split(/[,.;!?…]+|\s(?=(?:but|nhưng)\s)/iu).some((one) => leads.test(plain(one))); return limit !== undefined && (some(words, LEADS_LIMIT) || some(limit, LEADS_NOT)) }
 const LOST = /(?:^| )(?:(?:do not|don t|didn t|did not|can t|cannot) (?:really |quite )?(?:understand|get it|get that|follow|hear)|not sure i (?:understand|follow)|không hiểu|chưa hiểu|không nghe)(?: |$)/u
 const MARKS = new Set(content('never instead scrap except only wait hold leave later enough yet give tell cancel meant changed everyone everybody all them trừ chỉ khoan bảo nhắn tất cả nhưng'))
 export const takesIt = (words: string): boolean => /^(?:(?:yes|yeah|ok|okay|ừ|please|just) )*(?:do it|go ahead|go on|làm đi|ừa)$/u.test(plain(words))
