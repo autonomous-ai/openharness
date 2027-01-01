@@ -2986,6 +2986,69 @@ describe('others are heard farther off', () => {
     expect(perhapsIn(lines).at(-1)!.text).toBe('And tell her that it can wait.')
   })
 
+  // An order stood whole, and what others said behind it was taken for theirs, each word of it on the strength of the one before: the microphone was open for 38.7 s, and nothing was answered (2027-01-01).
+  /** They say it whole. From [from] ms on others talk, [every] so many ms, until [until]; of the first of it Chief says that it is theirs, and of the rest [then]. All that is made of it from there reads as [reads]. */
+  const talkedOver = async ({ from = 1_200, every = 1_400, until = 30_000, then = null as boolean | null, reads = 0.02, isPause = true } = {}) => {
+    const all = await asked('Tell Shop to print the menu.'), { desk, lines, pro, at } = all, told = new Set<number>(), read = new Set<string>([perhapsIn(lines)[0]!.id]), others = 'so the boat is out there and then he went up with all of them again because it was late'.split(' ')
+    desk.through(perhapsIn(lines)[0]!.id, { chance: 1, ready: true })
+    if (!isPause) pro.control('resume')
+    for (let ms = 500, n = 0; ms < until && !overAt(pro, at).length; ms += 100) {
+      await pass(100)
+      if (ms >= from && (ms - from) % every === 0) adds(pro, others[n++ % others.length]!, 2_000 + ms)
+      else if (ms % 500 === 0) { pro.words = { ...pro.words!, behindMs: pro.words!.behindMs + 500, listenedMs: 2_000 + ms }; pro.pro.listened() }
+      for (const { id, n: nth } of asidesIn(lines)) if (!told.has(nth) && (told.size === 0 || then !== null)) { told.add(nth); desk.through(id, { aside: { n: nth, isTheirs: then ?? true } }) }
+      for (const { id } of perhapsIn(lines)) if (!read.has(id)) { read.add(id); setTimeout(() => desk.through(id, { chance: reads, ready: true }), 600) }
+    }
+    return { over: overAt(pro, at)[0] ?? Infinity, theirs: pro.pro.theirs(true)(pro.words!.text), isDoubted: pro.pro.doubted()('Tell Shop to print the menu.') !== undefined }
+  }
+  it.each([[null, true], [null, false], [true, true], [true, false]])('an order that stands whole goes within a few seconds, whatever others say behind it: Chief has %j of the rest, the Pro tells a pause %s', async (then, isPause) => {
+    const { over, theirs, isDoubted } = await talkedOver({ then, isPause })
+    expect(over).toBeLessThanOrEqual(then ? 16_000 : 8_000)
+    // What made a half of it was hardly theirs, and is left out; what nobody has read yet stays. It is read back first either way.
+    expect([theirs, isDoubted]).toEqual([then && !isPause ? expect.stringMatching(/^Tell Shop to print the menu\. so the boat/) : 'Tell Shop to print the menu.', true])
+  })
+  it('who leans back and goes on softly behind it is heard to the end', async () => {
+    for (const reads of [0.02, 1]) {
+      const { desk, lines, pro, at } = await asked('Tell Shop to print the menu.'), told = new Set<number>(), read = new Set<string>(), more = 'and tell them that the paper has to be thick and the colours bright but not before nine'.split(' ')
+      desk.through(perhapsIn(lines)[0]!.id, { chance: 1, ready: true }); read.add(perhapsIn(lines)[0]!.id)
+      await pass(900)
+      for (const [n, word] of more.entries()) {
+        adds(pro, word, 3_400 + n * 450)
+        for (const { id, n: nth } of asidesIn(lines)) if (!told.has(nth)) { told.add(nth); setTimeout(() => desk.through(id, { aside: { n: nth, isTheirs: true } }), 300) }
+        for (const { id } of perhapsIn(lines)) if (!read.has(id)) { read.add(id); setTimeout(() => desk.through(id, { chance: reads }), 500) }
+        await pass(450)
+      }
+      expect([reads, overAt(pro, at)]).toEqual([reads, []])
+      for (let i = 0; i < 4; i++) { await pass(300); pro.pro.listened(); for (const { id, n: nth } of asidesIn(lines)) if (!told.has(nth)) { told.add(nth); desk.through(id, { aside: { n: nth, isTheirs: true } }) } }
+      desk.through(perhapsIn(lines).at(-1)!.id, { chance: 1 })
+      expect(pro.pro.theirs(true)(pro.words!.text)).toBe(pro.words!.text)
+    }
+  })
+  it('and nobody who speaks on near the Pro is cut off by that', async () => {
+    const { desk, lines, pro, at } = await asked('Tell Shop to print the menu.')
+    desk.through(perhapsIn(lines)[0]!.id, { chance: 1, ready: true })
+    await pass(1_200)
+    adds(pro, 'and the', 3_600); desk.through(perhapsIn(lines)[0]!.id, { aside: { n: asidesIn(lines)[0]!.n, isTheirs: true } })
+    await pass(300); pro.pro.listened(); desk.through(perhapsIn(lines).at(-1)!.id, { chance: 0.02 })
+    for (let i = 0; i < 8; i++) { await pass(800); pro.isNear = true; adds(pro, `word${i}`, 5_000 + i * 800); await pass(200); pro.control('pause'); desk.through(perhapsIn(lines).at(-1)!.id, { chance: 0.02 }) }
+    expect(overAt(pro, at)).toEqual([])
+    expect(pro.pro.theirs(true)(pro.words!.text)).toBe(pro.words!.text)
+  })
+  it('nor are the others waited for word by word in the middle of something, where Chief tells of none', async () => {
+    const { desk, lines, pro, at } = await asked('Tell Shop that the'), read = new Set<string>()
+    for (let ms = 0; ms < 40_000 && !overAt(pro, at).length; ms += 1_200) {
+      for (const { id } of perhapsIn(lines)) if (!read.has(id)) { read.add(id); desk.through(id, { chance: 0.02 }) }
+      await pass(1_200); adds(pro, 'boat', 3_000 + ms)
+    }
+    expect(overAt(pro, at)[0]).toBeLessThanOrEqual(15_500)
+  })
+  it('in the middle of something they are waited for no longer where others talk than in a quiet room', async () => {
+    const { desk, lines, pro, at } = await asked('Tell Shop that the')
+    desk.through(perhapsIn(lines)[0]!.id, { chance: 0.02 })
+    for (let ms = 0; ms < 40_000 && !overAt(pro, at).length; ms += 1_000) { pro.control('resume'); await pass(1_000); pro.words = { ...pro.words!, behindMs: 200 + ms, listenedMs: 3_000 + ms }; pro.pro.listened() }
+    expect(overAt(pro, at)[0]).toBeLessThanOrEqual(15_500)
+  })
+
   // Two streams hear them, each in one language: where a word stood in the one says nothing of the other (voiceEars.ts).
   it('what is made out in the other language takes the place of all of it, and no word is cut out by where one stood before', async () => {
     const all = deskOf(), { desk, lines } = all, pro = all.plug()

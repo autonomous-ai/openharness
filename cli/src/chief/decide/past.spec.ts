@@ -181,6 +181,13 @@ describe('Chief looks back', () => {
     expect(logs[0]).toBe('[chief] past: it goes on later, as the model or a computer is out of reach: 0 of 2 computers read to the end, 2 to go')
     expect(logs).toHaveLength(2)
   })
+  it('goes on soon after each answer that failed, however many did, as long as others come through', async () => {
+    const failed = new Set<number>()
+    reads = (answer) => { const n = numberOf(answer); if (n % 5 || failed.has(n)) return decided(answer); failed.add(n); return new LookFailed('timeout') }
+    open({ soonMs: 1, againMs: 60_000 })
+    await isDone()
+    expect([failed.size, found()]).toEqual([8, numbers(40, 1)])
+  })
   it('a computer that is there and never has a page to give does not stop what the others have, and is not waited for longer than a week', async () => {
     neverGives.add('laptop')
     open()
@@ -517,9 +524,26 @@ describe('and goes on, with what they type to their agents', () => {
     // It looks whether the model still is by the real clock.
     await new Promise((done) => real(done, 30))
     await pass(MIN)
-    expect([seen.length, kept.length]).toEqual([1, 0])
-    await pass(11 * MIN)
     expect([seen.length, kept.length]).toEqual([2, 1])
+  })
+  it('goes on ten seconds after an answer that failed where others came through, and waits twice as long each time that none did', async () => {
+    const site = live.add('Site')
+    await starts()
+    for (const word of ['One.', 'Two.', 'Three.', 'Four.', 'Five.', 'Six.']) { says(site, `Part ${word} One way or two?`); types(site, word) }
+    let fails = 1
+    reads = (answer) => (answer.words === 'Three.' && fails-- > 0 ? new LookFailed('timeout') : decided(answer))
+    // While it reads they type on, which is read in its own time and makes nothing wait.
+    live.write(live.add('Shop'), 'person', 'Hang the sign.')
+    await pass(6 * MIN)
+    expect(new Set(kept.map(({ id }) => id)).size).toBe(6)
+    expect(logs.filter((line) => line.includes('goes on'))).toEqual(['[chief] past: what they typed goes on in 10 s: the model gave no answer (timeout)'])
+    reads = () => new LookFailed('unreachable')
+    says(site); types(site, 'Seven.')
+    const before = seen.length, tries: number[] = []
+    for (let minute = 1; minute <= 30; minute++) { await pass(MIN); tries.push(seen.length - before) }
+    // At 5 minutes, and then 10, 20, 40, 80, 160, 320 and 600 seconds after the one before.
+    expect([tries[4], tries[5], tries[6], tries[7], tries[10], tries[15], tries[25]]).toEqual([1, 3, 4, 5, 6, 7, 8])
+    expect(logs.filter((line) => line.includes('unreachable'))).toHaveLength(1)
   })
   it('never beside the look back: it waits until that is through', async () => {
     rmSync(join(folder, 'past.json'))

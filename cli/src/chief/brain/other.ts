@@ -169,6 +169,16 @@ export function yesForOther(heard: string, agents: ChiefAgent[], to: readonly st
   return { agents: agents_, isPlain: TO_THEM.test(only) }
 }
 
+const NOT_THAT_ONE = /^(?:(?:no|nope|nah|sorry|wait|actually|oh|not that one|không|không phải|à|khoan|nhầm) )*(?:(?:i (?:said|meant|mean)|(?:it|that) (?:s|is|was) for|(?:tôi|anh|chị|em|mình) nói(?: là)?|ý (?:tôi|anh|chị|em|mình) là) )?/u
+/** Not "Print it.", with one called Print, nor "Docs too.", which is for both. */
+const THAT_ONE = /^(?:(?:tell|ask|for|to|(?:give|send|pass) (?:it|that|this) to|nhắn|bảo|nói|hỏi|cho) )?@(?: (?:instead|then|please|nhé|nha|chứ|cơ))*$/u
+/** "Order.", "No, Order.", "No, I said Order.", to what was read back for Otter: nothing but the name of another. It is no yes to that, and that one is asked about: either name may be the one that was misheard. */
+export function onlyOther(heard: string, agents: ChiefAgent[], to: readonly string[]): { agents: string[]; isPlain: boolean } | undefined {
+  const all = isQuestion(heard) ? [] : mentioned(agents, heard).filter(({ score }) => score >= NAMED), named = [...new Set(all.map(({ agent }) => agent.id))]
+  const rest = all.reduce((left, one) => ` ${left} `.replace(` ${plain(one.heard)} `, ' @ ').trim(), plain(heard))
+  return named.length === 1 && !to.includes(named[0]!) && THAT_ONE.test(rest.replace(NOT_THAT_ONE, '')) ? { agents: named, isPlain: false } : undefined
+}
+
 const YES_FIRST = /^\s*((?:yes|yeah|yep|yup|okay|ok|sure|ừ|có|vâng|dạ)(?:[\s,]+(?:yes|yeah|ừ|please|do (?:it|that|so)|go ahead|sounds good|go for it|em|em ơi|that(?:['’]?s| is) (?:fine|right|good|okay|ok)|làm đi|được|nhé|nha))*)(?:([.!;,]*)\s+(?:and then|and also|and|but|then also|then|also|và rồi|nhưng mà|nhưng|mà|và|rồi|xong rồi|xong|với lại)(?=[\s,])[\s,]*|([.!;,]+)\s+|\s+)(\S[^]*)$/iu
 /** What an order for another begins with: "Oh, and tell Garden …", "But do tell Garden …", "Với lại bảo Garden …". */
 const LEADS = '(?:(?:and|also|but|then|please|do|so|ok|okay|oh|uh|um|hmm|hey|well|right|by the way|while you re at it|và|rồi|còn|nhưng|mà|với lại|với|à|ờ|ừm|tiện thể|nhân tiện|luôn tiện) )*'

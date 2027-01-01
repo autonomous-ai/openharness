@@ -56,6 +56,14 @@ export function meantOf(d: Pick<Decision, 'options'>, heard: string, name: strin
   const told = toldIn(d.options, heard, name)
   return told.length === 1 && within(heard, `${d.options[told[0]!]} one mean meant please sorry cái`) ? told[0] : undefined
 }
+/** "Tell Shop to take the lighthouse, please.", said to what [name] asked: which option that is. Undefined where more is in it. */
+export function takesOne(options: string[], heard: string, name: string): number | undefined {
+  const takes = new RegExp(`^(?:(?:ok|okay|yes|so|please|ừ) )*(?:(?:tell|ask|have|get|let|bảo|nhờ|nói|nhắn|kêu|để)(?: (?:với|cho))? )?${plain(name).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')} (?:(?:to|should|please|nên|cứ) )*(?:take|use|pick|choose|go (?:with|for)|lấy|dùng|chọn|xài) `, 'u')
+  const all = plain(heard), words = all.replace(takes, '').replace(/ (?:please|then|đi|nhé|nha)$/u, ''), bare = (text: string): string => text.replace(/^(?:the|a|an) /u, '')
+  // "The paper cones", of "Paper cones, 12 cents each": what stands behind the comma is told of it. Of "Skip the harbor" nobody takes the harbor.
+  const its = options.flatMap((one, n) => ([one, one.split(/[,;:(–—]/u)[0]!].some((own) => bare(plain(own).replace(/^(?:take|use|pick|choose|go (?:with|for)|lấy|dùng|chọn) /u, '')) === bare(words)) ? [n] : []))
+  return takes.test(all) && !isQuestion(heard) && its.length === 1 ? its[0] : undefined
+}
 /** "And the flat one?", "What about flat?", to "Folded or flat?": they ask of that option, and choose nothing. "Flat?" alone may choose. */
 export function asksOfOne(d: Pick<Decision, 'options'>, heard: string, name: string): number | undefined {
   const of = /^(?:(?:and|so|but|then|well|ok|okay) )*(?:(?:what|how) about |what of |and |so |but |then )(.+)$/u.exec(plain(heard))?.[1] ?? /^(?:(?:và|thế|vậy|mà) )*còn (.+?)(?: (?:thì sao|sao|thì thế nào|thế nào))?$/u.exec(plain(heard))?.[1]

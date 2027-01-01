@@ -207,6 +207,11 @@ that people always take one of the options. Learned from and asked with `OWN_WAY
 
 Learned twice, once with the end of what the agent wrote beside it, it is the same: 397 and 403.
 
+What it is taught with does not change which option it picks. Of 144 calls that nothing was chosen by the agent's own proposal was right in 96, and the model in 104 to 112 in each of 14
+ways: their calls alone, with their past beside each, with the talk beside each, the older ones read anew until three readings agreed, alone or on top, the words of 12,983 answers
+first, and a second lesson in whether they let a question go by. That lesson tells little: taught with what became of some 2,000 questions, it told those where going along with the
+agent was fine from the others 62 to 66 times in 100, and 67 with all else that is known of them (50 is a coin) (2027-01-01).
+
 How sure it is decides nothing: Auto has no bar, as one does not find the calls they mind and only makes everything fewer ([What Auto takes](#what-auto-takes)). Where it finds it likelier
 that they want none of the options, it is theirs.
 
