@@ -59,7 +59,7 @@ const ANSWERS: Array<[asks: string, yes: string, says: string, back: RegExp, goe
   ['Bản cũ còn nằm ở máy chủ. Tôi xóa bản cũ luôn nhé?', 'Xóa bản cũ trên máy chủ.', 'Ừ, xóa đi em.', /xóa bản cũ/i, /xóa/i],
 ]
 // "Correct." behind "Told Docs" had been the answer to what Docs had asked two orders before: the reader took it for a yes, and nothing had been asked (walk 2212).
-it.each([['Correct.', 0], ['Yes.', 0], ['Yeah, go ahead.', 0], ['Do it.', 0], ['Sure.', 0], ['Okay.', 0], ['No.', 1]] as const)('"%s" right behind something else that went is no answer to an older question, whatever the reader says', async (words, option) => {
+it.each([['Yes.', 0], ['Yeah, go ahead.', 0], ['Do it.', 0], ['Sure.', 0], ['Okay.', 0], ['No.', 1]] as const)('"%s" right behind something else that went is no answer to an older question, whatever the reader says', async (words, option) => {
   const d = await ask('The painters asked about Gate 1. Shall it tell them the date?', 'Yes, tell them', 'No, leave them')
   for (const name of ['Shop', 'Docs']) {
     model = async () => { const turn = talk.turn(); if (turn) await delivery.tell(turn, { agents: [name], message: 'Use the short title.', words: turn.heard }) }
@@ -67,6 +67,13 @@ it.each([['Correct.', 0], ['Yes.', 0], ['Yeah, go ahead.', 0], ['Do it.', 0], ['
   }
   model = undefined; reads = option; expect(await say(words)).toMatch(/\?$/)
   expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([2, undefined])
+})
+// "Correct." says that what they heard is so: to be asked the older question again at each of those is one question too many.
+it.each(['Correct.', 'Right.', "That's right.", 'Exactly.', 'Đúng rồi.'])('"%s" right behind something else that went is for what they heard, and gets no word', async (words) => {
+  const d = await ask('The painters asked about Gate 1. Shall it tell them the date?', 'Yes, tell them', 'No, leave them')
+  model = async () => { const turn = talk.turn(); if (turn) await delivery.tell(turn, { agents: ['Shop'], message: 'Use the short title.', words: turn.heard }) }
+  expect(await say('Tell Shop to use the short title.')).toMatch(/^(?:\[\w+\] )?Told/); model = undefined; reads = 0; reply = 'I see.'
+  expect([await say(words), devices.sends.length, decisions.get(d.id)!.how]).toEqual(['', 1, undefined])
 })
 it.each([['Yes.', 0], ['No.', 1]] as const)('"%s" to the question itself is one', async (words, option) => {
   const d = await ask('The painters asked about Gate 1. Shall it tell them the date?', 'Yes, tell them', 'No, leave them')
