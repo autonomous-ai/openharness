@@ -14,7 +14,7 @@ const SAID = [
 ]
 const WENT = ['Print the map.', 'Print the map. Delete the letters.', 'Print the map, and A, pay the baker.', 'Tell B to wash the car.', 'B, pay the baker.', 'Print the map, and B, pay the baker.']
 const readAll = (agents: ChiefAgent[], [a, b]: [string, string]): string[] => {
-  const put = (text: string): string => text.replace(/(?<!\p{L})[AB](?!\p{L})/gu, (one) => (one === 'A' ? a : b)), [one, two] = agents.map(({ id }) => id) as [string, string]
+  const put = (text: string): string => text.replace(/(?<!\p{L})[AB](?!\p{L})/gu, (one) => (one === 'A' ? a : b)), [one, two] = agents.slice(0, 2).map(({ id }) => id) as [string, string]
   const nameOf = (id: string): string => (id === one ? a : b), anyOf = (some: string[]): RegExp => new RegExp(some.sort((x, y) => y.length - x.length).map(literal).join('|'), 'gu'), names = anyOf([a, b]), ids = anyOf([one, two])
   const back = (is: unknown): string => JSON.stringify(is, (_, value: unknown) => (value === undefined ? 'none' : typeof value === 'string' ? value.replace(ids, (id) => (id === one ? '@1' : '@2')).replace(names, (name) => (name === a ? 'A' : 'B')) : value)) ?? 'none'
   return SAID.flatMap((text) => {
@@ -52,6 +52,13 @@ describe('whose words are whose, with a sign in the names', () => {
     [['Paint & Co', 'Oak+Den'], ['Paint and Co', 'Oak plus Den']], [['Garden', 'Paint & Co'], ['Garden', 'Paint and Co']], [['Paint and Co', 'Harbor'], ['Paint & Co', 'Harbor']], [['Paint and Co', 'Harbor'], ['Paint and Co', 'Harbor']]])('%s heard as %s too', (written, heard) => {
     expect(differs(written, heard, ['Garden', 'Harbor'])).toEqual([])
   })
+  // What is closed beside them, by any name, takes nothing from those that run. With a closed "Garden 2", "Garden, print the map, and Harbor, pay the baker." went to nobody (2027-01-02).
+  const beside = (names: [string, string], closed: string[]): string[] => {
+    const agents = team(...names), was = readAll(agents, names), all = [...agents, ...closed.map((name, n) => ({ ...agents[0]!, id: `closed-${n}`, name, state: 'gone' as const }))]
+    return readAll(all, names).flatMap((one, n) => (one === was[n] ? [] : [`${one}\n  not ${was[n]}`]))
+  }
+  it.each(['Garden 2', 'Garden two', 'Harbor-two', 'old Garden', 'Garden gate', 'Gordon', 'Garden', 'the baker', 'Salt and Pepper', 'Water the garden'])('Garden and Harbor are read the same beside a closed %s', (closed) => expect(beside(['Garden', 'Harbor'], [closed])).toEqual([]))
+  it.each<[string, string]>([['Garden', 'Harbor'], ["Yarrow's", "Dove's"], ['Ribbon', 'PM-Ribbon']])('%s and %s are read the same beside many closed ones of their names', (...names) => expect(beside(names, Array.from({ length: 100 }, (_, n) => names[n % 2]!))).toEqual([]), 60_000)
   // A recognizer that loops writes such rows. Each "-" more had doubled the time (2027-01-02).
   it.each(['north-side', 'put-the-old-map-back-now', "Dove's", 'Ferry (new)', 'Crane - kit', 'Stall·2', '“Otter”', 'Crane++'])('%s said 22 times in a row takes no time', (name) => {
     const agents = team(name, 'kelp-row'), ids = agents.map(({ id }) => id)

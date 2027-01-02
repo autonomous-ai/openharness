@@ -468,7 +468,13 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   for (const [id, heard] of itself) { const one = best.get(id)!; if (!` ${one.heard} `.includes(` ${heard} `) && !isToldFirst(one.heard)) best.set(id, { ...one, heard }) }
   // One that is closed is meant only where they say that it is the old one. "Ask Garden to …, and Bakery to …" was of two that were closed, as they had the same names, and the order for the running Bakery
   // was lost without a word (2027-01-01). A closed Gordon stays beside a running Garden: that is another name.
-  const all = [...best.values()], isBehind = (one: Mention): boolean => !runs(one.agent) && all.some((other) => other.heard === one.heard && runs(other.agent) && other.score >= one.score)
+  // Nor is the very name of one that runs, with or without a word beside it that only sounds like the rest: "Garden, print …" and "Garden to print" were of a closed Garden 2, and went to nobody (2027-01-02).
+  const isVery = ({ agent, heard }: Mention): boolean => { const { say, full } = names.get(agent.id)!; return [say, full].some((name) => joined(name) === joined(heard)) }
+  const isButIts = (one: Mention, other: Mention): boolean => {
+    const { say, full } = names.get(one.agent.id)!, its = new Set([...tokens(say), ...tokens(full), 'closed', 'cũ'].map(counted)), [before, ...behind] = ` ${one.heard} `.split(` ${other.heard} `)
+    return behind.length > 0 && !tokens([before, ...behind].join(' ')).some((word) => its.has(counted(word)))
+  }
+  const all = [...best.values()], isBehind = (one: Mention): boolean => !runs(one.agent) && all.some((other) => runs(other.agent) && ((other.heard === one.heard && other.score >= one.score) || (isVery(other) && isButIts(one, other))))
   // "Ask Garden to draw what the old Garden had.": the one that runs is named too, by itself.
   const alone = (one: Mention, other: Mention): boolean => runs(one.agent) && (runs(other.agent) ? isToldToo(one, other) : ` ${words.join(' ')} `.replaceAll(` ${other.heard} `, ' | ').includes(` ${one.heard} `))
   /** "Tell PM-Ribbon to print the map. Tell Ribbon to pay the baker.": one inside the other, and each is told something by its own name. All of it had gone to the first (2027-01-02). */

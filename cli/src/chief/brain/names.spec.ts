@@ -98,6 +98,15 @@ describe('a computer of theirs, said aloud', () => {
 })
 
 describe('an agent is found', () => {
+  // The very name of one that runs is never a closed one, which is named by a word of its own alone (2027-01-02).
+  it.each([
+    ['Garden, print the map.', 'Garden 2', ['Garden']], ['Garden should print it.', 'Garden two', ['Garden']], ['Tell Garden to print it.', 'Garden two', ['Garden']], ['I told Garden to print it.', 'old Garden', ['Garden']], ['Bảo Garden in bản đồ.', 'Gordon', ['Garden']], ['Garden, print the map.', 'Garden', ['Garden']],
+    ['What did Garden 2 print?', 'Garden 2', ['Garden 2']], ['Garden, ask Garden 2 for the map.', 'Garden 2', ['Garden', 'Garden 2']], ['What did Gordon print?', 'Gordon', ['Gordon']], ['What did the old Garden print?', 'Garden', ['the old Garden']], ['What did the mountain garden print?', 'High mountain garden', ['High mountain garden']],
+  ])('%s beside a closed %s names %j', (heard, closed, names) => {
+    const reader = new FakeReader(); reader.add('Garden'); reader.add(closed, { id: 'closed-1', state: 'gone' })
+    const agents = reader.agents()
+    expect(mentioned(agents, heard, () => true).filter(({ score }) => score >= NAMED).map(({ agent }) => (agent.id === 'closed-1' && closed === 'Garden' ? 'the old Garden' : agent.name)).sort()).toEqual([...names].sort())
+  })
   // One name inside the other: the inner one is named too where it is told something itself, and is a word like any other elsewhere (2027-01-02).
   it.each([
     ['Tell PM-Ribbon to print the map. Tell Ribbon to rest.', ['PM-Ribbon', 'Ribbon']], ['PM-Ribbon, print the map, and Ribbon, rest.', ['PM-Ribbon', 'Ribbon']], ['Tell Site to rest and Site planner to go on.', ['Site planner', 'Site']],
