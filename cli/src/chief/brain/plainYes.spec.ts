@@ -145,8 +145,14 @@ describe('the first words after a touch', () => {
   it('that woke it are answered where the judge leans a little to the room', async () => {
     talk.line({ over: 'silence' }); clock += 60_000; talk.line({ touch: 'talk' })
     overheard = []
-    expect(await say('how about the ferns then', -1.5)).not.toBe('')
+    expect(await say('the ferns look dry today', -1.5)).not.toBe('')
     expect(overheard[0]!.isTouched).toBe(true)
+  })
+  it('that woke it and ask something are answered, and no judge is asked for that', async () => {
+    talk.line({ over: 'silence' }); clock += 60_000; talk.line({ touch: 'talk' })
+    overheard = []
+    expect(await say('how about the ferns then', -1.5)).not.toBe('')
+    expect(overheard).toEqual([])
   })
   it('that stopped Chief are not, and the judge is not told of that touch', async () => {
     await ask()

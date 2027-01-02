@@ -745,8 +745,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
    *  room to the judge, at -5, 3 times of 3 (2027-01-01). Somebody called by name, a voice from further away and a call are somebody else all the same. */
   const isBehindTap = (turn: Answering): boolean => turn.isFresh === true && nearer(turn.loud, louds()) > FAR && !room.saidSince(touchedAt)
     && !turn.isChiefs && !turn.isCall && !turn.mayBeCall && !callsSomebody(turn.whole ?? turn.heard, talk.reader.agents()) && namesSomebody(turn.whole ?? turn.heard, talk.reader.agents()) === undefined
-  /** What plainly asks or orders there is said to Chief whatever a judge says: none is waited for. "So what would you take along for a whole week?" was taken for somebody else's, with its answer written (2027-01-02). */
-  const asksBehindTap = (turn: Answering): boolean => { const words = turn.whole ?? turn.heard; return isBehindTap(turn) && (isQuestion(words) || isOrder(words) || asksForIt(words)) }
+  /** What plainly asks or orders there is said to Chief whatever a judge says: none is waited for. "So what would you take along for a whole week?" was taken for somebody else's, with its answer written (2027-01-02).
+   *  But a mode they ask for with others about: in Auto Chief answers agents by itself, so that waits for the judge, and with no word of it nothing changes. */
+  const asksBehindTap = (turn: Answering): boolean => { const words = turn.whole ?? turn.heard; return isBehindTap(turn) && (isQuestion(words) || isOrder(words) || asksForIt(words)) && !((room.isOfMany() || room.hasOthers()) && asksMode(words, talk.modes.get(), turn.before) !== undefined) }
   /** They talk with Chief, and nobody else was heard in this talk: what they ask in the same voice, as near as before, is for Chief, but where a judge is sure that it is not (SURELY_ROOMS). "How much is a ticket for a child?" had silence
    *  in the seventh turn, as in a slow minute of the server another judge gave it -2.4 (2027-01-02). What a judge was not sure of and Chief has answered was nobody else.
    *  Where a question stands before them the judge is heard: a yes to who asked beside it had gone to an agent. */
@@ -967,6 +968,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       turn.code.push('the first behind their tap, and it asks or orders something: it is for Chief, and no judge is waited for')
       turn.isToChief = turn.isMine = true
       turn.vague = turn.forRoom = turn.isDoubt = passed = undefined
+      // Whose wish a mode is asks the judge (`whoseWish`): with nobody else about it is theirs who tapped.
+      if (!isMany) turn.odds = undefined
       doubtsWhose()
       return true
     }
@@ -1524,11 +1527,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       // What they say after their touch is still to come.
       if (turn.forRoom && turn.isAfterTouch) isTouched = true
       // They tapped, and nobody took these words: they are asked, once. What waits is brought only where nothing at all was heard: a yes that was to this went to a question of an agent's (2027-01-02). What
-      // another Chief says is no question to them. Their first words are still to come. A second tap is the end.
+      // another Chief says is no question to them, nor is what comes from far away: whoever tapped stands beside it. Their first words are still to come. A second tap is the end.
       if (turn.isFresh && (turn.isRooms || turn.isCall) && talk.talking && !talk.talking.isSent && !turn.signal.aborted) {
         turn.code.push(`${turn.forRoom}: they have said nothing yet`)
         const its = talk.talking
-        if (!turn.isChiefs && !its.hasAskedWhose && !talk.isQuiet()) {
+        if (!turn.isChiefs && !its.hasAskedWhose && !talk.isQuiet() && nearer(turn.loud, louds()) > FAR) {
           its.hasAskedWhose = true
           talk.tongue = turn.tongueWas ?? talk.tongue
           turn.isMeasure = false

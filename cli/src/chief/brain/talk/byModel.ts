@@ -853,7 +853,8 @@ export function openByModel(talk: Talking): ByModel {
     if (called && isBare()) {
       await read()
       await heardWho()
-      if (isToPerson && isBare()) return await leaves('they call somebody in the room by name, and that was for them')
+      // Also the first behind their tap, which code had for Chief.
+      if (isToPerson && isBare()) { turn.isToChief = turn.isMine = undefined; return await leaves('they call somebody in the room by name, and that was for them') }
     }
     // An empty look back cannot support an answer about those days, even if today has news. One that says itself that there is nothing is heard as it is.
     const missing = pastQuestion && !acting && !maybe && !did() && !turn.spoken && !turn.hasFound && !turn.past?.length && !written.length

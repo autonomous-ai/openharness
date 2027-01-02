@@ -256,7 +256,7 @@ describe('a judge that is wrong as it can be', () => {
   // Who has just tapped stands at the Pro.
   it('N7 the first words after a tap are theirs whatever they are about, but for a voice from much farther away', async () => {
     await known(false); odds = -2
-    for (const [loud, answer] of [[-21, 'I see.'], [-34, 'Was that for me?']] as const) {
+    for (const [loud, answer] of [[-21, 'I see.'], [-34, '']] as const) {
       talk.line({ over: 'tap' }); talk.line({ touch: 'talk' })
       expect(await say('the soup was too hot', loud), `${loud}`).toBe(answer)
     }
@@ -268,20 +268,25 @@ describe('a judge that is wrong as it can be', () => {
     expect(await say(words, -21)).toBe('I see.')
     odds = 6; await named('yes', -21); expect(whose()).toEqual([])
   })
-  it.each([['from further away', 'the soup was too hot', -34], ['to somebody by name', 'Daniel, did you lock the door?', -21]])('N9c what is said %s then is asked about, and brings nothing that waits', async (_how, words, loud) => {
+  it('N9h what comes from further away then is the room\'s: nothing is asked, nothing that waits is brought, and what is near behind it is asked about', async () => {
     await taps()
-    expect(await say(words, loud)).toBe('Was that for me?')
+    expect(await say('the soup was too hot', -34)).toBe(''); expect(await say('what does it cost by the sea', -34)).toBe('')
+    expect(await say('the soup was too hot', -21)).toBe('Was that for me?'); expect(whose()).toEqual([])
+  })
+  it('N9c what is said to somebody by name then is asked about, and brings nothing that waits', async () => {
+    await taps()
+    expect(await say('Daniel, did you lock the door?', -21)).toBe('Was that for me?')
     expect(devices.clips.at(-1)).not.toHaveProperty('about')
     expect(await say('she took the train', -34)).toBe('')
     odds = 6; asked.length = 0; expect(await say('No.', -21)).toBe('Noted.'); expect(asked).toEqual([]); await named('yes', -21); expect(whose()).toEqual([])
   })
   it('N9d and their yes to that has those words answered, and goes to nothing else', async () => {
-    await taps(); await say('what does it cost by the sea', -34)
+    await taps(); await say('Daniel, what does it cost by the sea?', -21)
     odds = 6; asked.length = 0; expect(await named('Yes.', -21)).toBe('I see.')
     expect(asked.join()).toContain('what does it cost by the sea'); expect(whose()).toEqual([])
   })
   it('N9e what would go by those words is asked first', async () => {
-    await taps(); await say('Daniel, tell Shelf to use the short title', -34)
+    await taps(); expect(await say('Daniel, tell Shelf to use the short title', -21)).toBe('Was that for me?')
     odds = 6; await named('Yes.', -21); expect(whose()).toEqual([])
   })
   it('N9f another Chief is not asked, and nothing is brought for its words', async () => {
