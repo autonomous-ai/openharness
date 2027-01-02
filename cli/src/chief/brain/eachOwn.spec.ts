@@ -180,7 +180,11 @@ describe('what is all for one, and where that ends', () => {
     expect(allOfOne(agents, heard)).toMatchObject({ agent: garden.id, words: its, rest: behind })
     expect(filledUp(agents, heard, [garden.id], its)).toBeUndefined()
   })
-  it.each(FORMS)('and what goes on with it is its own too: "%s"', (heard, its) => { expect(allOfOne(agents, `${heard} Count the chairs.`)).toMatchObject({ words: `${its} Count the chairs.`, rest: '' }) })
+  it.each(FORMS)('a loose sentence behind it stands apart, and what is tied to it does not: "%s"', (heard, its) => {
+    expect(allOfOne(agents, `${heard} Count the chairs.`)).toMatchObject({ words: its, more: 'Count the chairs.', rest: '' })
+    expect(allOfOne(agents, `${heard} After that, count the chairs.`)).toMatchObject({ words: `${its} After that, count the chairs.`, more: '', rest: '' })
+  })
+  it.each(['how many pages there are', 'if the map is done', 'when it opens'])('"it" is something one does, and no question: "%s"', (asks) => { expect(read(`Ask Garden ${asks} and ask Bakery how long it takes.`)).toBe(`Garden: ${asks} | Bakery: how long it takes`) })
   it.each(FORMS.flatMap(([heard]) => ['Cancel that.', 'Cancel the last one.', 'Never mind.', 'No, stop.', 'Cancel the Garden one.'].map((back) => `${heard} ${back}`)))('taken back, nobody can tell: "%s"', (heard) => { expect(allOfOne(agents, heard)).toBeUndefined() })
   it.each(['Tell Garden to water the roses.', 'Garden, water the roses.'].flatMap((heard) => ['How is Harbor doing?', 'Cancel the Harbor one.', 'Cancel that.', 'Cancel the last one.', 'Harbor, sweep the pier.', 'Tell Harbor to sweep the pier.'].map((behind) => `${heard} ${behind}`)))('the other is named only behind it, or nobody is: "%s"', (heard) => {
     expect([allOfOne(agents, heard), filledUp(agents, heard, [garden.id], 'Water the roses.')]).toEqual([undefined, undefined])

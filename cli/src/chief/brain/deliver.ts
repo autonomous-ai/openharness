@@ -263,6 +263,8 @@ export interface Turn {
   onAsked?: (order: { agents: string[]; words: string; decision?: string } | undefined, d?: Decision) => void
   /** Told when what was to go cannot be taken back, and they have not said yes to the whole of it: they are asked. */
   onSecond?: (second: Second) => void
+  /** What may belong to an order that goes: they are asked that behind it, or behind the question about it. */
+  alsoAsks?: Array<Pick<Second, 'agents' | 'words'>>
   /** Told of an order that waits as they are being asked about its agent: it is not dropped without a word. */
   onWaits?: (order: Pick<Second, 'agents' | 'words'>) => void
   /** Told when the line does not say which question it is, as one from before an update: they are asked it again. */
@@ -1644,7 +1646,12 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
           return no(`"${input.message}" leaves out a part of "${heard}". Nothing was sent: their own words are read back to them. Say nothing of it.`)
         }
         // What cannot be taken back is read back below, in their own words.
-        if (all && (lastingOf(all.message, ours()) === undefined || lastingOf(input.message, ours()) !== undefined)) input = { ...input, message: all.message }
+        if (all && (lastingOf(all.message, ours()) === undefined || lastingOf(input.message, ours()) !== undefined)) {
+          const { more } = all, isBack = more !== undefined && lastingOf(all.message, ours()) !== undefined
+          // A sentence of its own behind the order may be for Chief or for the room: it goes with nothing unasked, and that is read back anyway.
+          input = { ...input, message: isBack ? asOne(`${all.message} ${more}`) : all.message }
+          if (more !== undefined && !isBack) (said.turn.alsoAsks ??= []).push({ agents: to.map(({ id }) => id), words: more })
+        }
       }
       const message = isToHear ? withoutWish(input.message.trim(), input.readBack!) : righted(input.message.trim()), lines = said.turn.talk ?? [], ids = to.map((agent) => agent.id), now = aloudOf(earlier, heard)
       if (isAskedOf(said.turn, ids)) { said.turn.onWaits?.({ agents: ids, words: message }); return no(WAITS_FOR_THEM) }
@@ -1836,6 +1843,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const last = said.turn.talk?.at(-1), lately = last?.t !== undefined && Date.now() - Date.parse(last.t) < JUST_HAD_MS ? last : undefined
       const hadIt = [...first.map(({ agent, text }) => ({ agent, went: text!.split('\n\n')[0]! })), ...(lately?.sent ?? []).filter(({ ok }) => ok)].filter(({ went }) => went !== undefined && bringsNothing(message, went))
       const got = new Set([...said.turn.sent, ...hadIt].map(({ agent }) => agent)), missed = isOffered || input.isById || input.isSure ? [] : missedIn(reader.agents(), { heard, ...talkOfWhom(said.turn) }, message, got), left = missed.map(({ name }) => name)
+      for (const one of said.turn.alsoAsks ?? []) if (one.agents.join() === ids.join()) said.turn.onSecond?.({ key: keyOf(one.agents, one.words), ...one })
       said.turn.onSent?.(words, missed)
       return { ok: true, sent: sent.flatMap((one) => (one.ok ? one.sent : [])), ...(left.length && { left: [...new Set(left)] }), ...(missed[0]?.as && { leftAs: missed[0].as }) }
     }),

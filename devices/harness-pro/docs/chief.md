@@ -1357,14 +1357,17 @@ Chief to devices:
   both go, and are said: "Asked Shop: how many pages are there, then close the window." With a time or a condition in the missing part, or what cannot be taken back, all of it is read back first. What is for Chief is no part ("and tell me", "and is the price page live?"), and neither is a limit (`brain/lostLimit.ts`). As many things as
   they gave it, in other words, are all of it. Nothing is put to it where
   any of the breath may be for somebody else, whether an agent is called so or not ("And Barkley, …", "and have my brother …", "then I …"), may be for Chief or the answer to a question that waits, or where the model does something by another call. What an agent is asked has no "to" in the read-back (`asksToKnow`, `brain/second.ts`): "Should I ask Shop how many pages there are?"
-  A sentence behind it that names nobody is for the same one, where it is something to do or how it is to be done ("Garden, water the plants. Count the chairs.", "Don't touch the roses."), and so is what "after that", "as well as" and "but first"
-  join. "Stop.", "Cancel that.", "Turn it up." and "Read me the news." are not.
+  What "then", "after that", "as well as" and "but first" join is for the same one. A sentence of its own behind the order, that names nobody, may be for Chief or for somebody in the room as well ("Garden, water the plants. Count the chairs.",
+  "Close the door, please."): where the model leaves it out it is never put into the order. The order goes, and they are asked that alone, once ("Told Garden: water the plants. Should I ask Garden to count the chairs?"); a yes sends it.
+  Where something in it cannot be taken back, all of it is read back in one question. What is plainly for Chief is neither sent nor asked: "Stop.", "Turn it up.", "Read me the news.", "Skip the next question.", "Switch to quiet.",
+  "Put milk on my list.".
 - **All of it is for the one that is called.** "Garden, when you are done, tell Bakery to start." and "Garden, ask Bakery for the list and print it." are Garden's, whole, though Bakery is named. Where the model tells
   Bakery a part of it, without the time in it or out of several things, all of it goes to Garden instead; where it tells nobody, they are asked for Garden.
   So it is without a comma ("Tell Garden to start when Bakery is done."), and with an agent called like a thing ("Ask Garden to send the docs to Dana.").
-  It ends with a question to Chief, with what is taken back, and where another is named: "How is Site doing?" behind it is none of Garden's.
+  It ends with a question to Chief, with what is taken back, and where another is named: "How is Site doing?" behind it is none of Garden's. What stands in a sentence of its own behind it is asked about, as above.
+  "…, and tell Bakery to do the same" is told to Bakery as well.
   "… and let Bakery know" and "… and tell Bakery about it" are for Garden to do, and never lost.
-- **What "it" is.** "Tell Garden to print the map and ask Bakery how long it takes." asks Bakery how long it takes to print the map: it had heard of no map.
+- **What "it" is.** "Tell Garden to print the map and ask Bakery how long it takes." asks Bakery how long it takes to print the map: it had heard of no map. Behind a question ("Ask Garden how many pages there are and ask Bakery how long it takes.") it is left as they said it.
 - **A clock is no agent's** (`brain/ownClock.ts`): of "Garden, water the plants, and set a timer for ten minutes." Garden gets what is its own, without the timer, in the order, in what is read back and in the quote of what was said; they hear "Told Garden:
   water the plants. I can't set reminders yet." So it is with "remind me …" and "wake me …" beside an order. "Garden, set a timer for ten minutes." is for Garden, and so is a timer that belongs on a page.
 - **Words that name nobody, right behind an order, belong to that order** (`justTold`, `brain/talk/byCode.ts`): what was told last comes first, and a question of another agent that waits comes after. "Make it two." goes to the one that has just got it. Where only how many is said ("Actually, all of

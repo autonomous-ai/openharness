@@ -491,40 +491,93 @@ describe('several things for one agent, of which the model tells some', () => {
   ] as const)('what they want to know is asked, and read back so: "%s"', (words, tongue, line) => expect(wholeSaid('garden', { heard: words }, tongue)).toBe(line))
 })
 
-// The sentence behind an order that names nobody is for the same one, and so is what "after that", "as well as" and "but first" join (2027-01-02). One part went, and they heard of no other.
-describe('the next sentence is for the same agent', () => {
+// What "after that", "as well as" and "but first" join is for the same agent: one part went, and they heard of no other (2027-01-02). A sentence of its own behind the order may be for Chief or for the room as well: put into
+// the order, "Skip the next question." went to Garden. So the order goes, and that is asked.
+describe('what stands behind an order, and names nobody', () => {
   const sent = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]!}`), WATER = 'Water the plants.', COUNT = 'Count the chairs.'
   const BOTH: Array<[heard: string, goes: string]> = [
-    ['Garden, water the plants. Count the chairs.', 'Water the plants, and count the chairs.'], ['Ask garden to water the plants. Count the chairs.', 'Water the plants, and count the chairs.'], ['Garden, water the plants. Please count the chairs.', 'Water the plants, and count the chairs.'],
     ['Garden, water the plants and after that count the chairs.', 'Water the plants and after that count the chairs.'], ['Garden, water the plants. After that, count the chairs.', 'Water the plants, after that count the chairs.'],
     ['Garden, water the plants as well as count the chairs.', 'Water the plants as well as count the chairs.'], ['Garden, water the plants, but first count the chairs.', 'Water the plants, but first count the chairs.'], ['Garden, water the plants. But before that, count the chairs.', 'Water the plants, but before that count the chairs.'],
   ]
-  it.each(BOTH.flatMap(([heard, goes]) => [WATER, COUNT].map((tell) => [heard, tell, goes] as const)))('"%s", told "%s" alone', async (heard, tell, goes) => {
+  it.each(BOTH.flatMap(([heard, goes]) => [WATER, COUNT].map((tell) => [heard, tell, goes] as const)))('joined to it, both go: "%s", told "%s" alone', async (heard, tell, goes) => {
     tells = [['garden', tell]]
     expect([await say(heard), sent()]).toEqual([`Told garden: ${goes.charAt(0).toLowerCase()}${goes.slice(1)}`, [`garden: ${goes}`]])
   })
   it.each([
-    ['Garden, water the plants. Count the chairs. Lock the door.', 'Water the plants, and count the chairs, and lock the door.'], ["Garden, water the plants. Don't touch the roses.", "Water the plants, and don't touch the roses."], ['Garden, water the plants. Keep the gate closed.', 'Water the plants, and keep the gate closed.'],
-    ['Garden, water the plants. Use the blue can.', 'Water the plants, and use the blue can.'], ['Garden, water the plants. Make it quick.', 'Water the plants, and make it quick.'],
-  ])('and so is a third one, or how it is to be done: "%s"', async (heard, goes) => {
+    ['Garden, water the plants. Count the chairs.', 'count the chairs'], ['Ask garden to water the plants. Count the chairs.', 'count the chairs'], ['Garden, water the plants. Please count the chairs.', 'count the chairs'], ['Garden, water the plants. And count the chairs.', 'count the chairs'],
+    ['Garden, water the plants. Count the chairs. Lock the door.', 'count the chairs, and lock the door'], ['Garden, water the plants. Use the blue can.', 'use the blue can'], ['Garden, water the plants. Close the door, please.', 'close the door'],
+    ['Garden, water the plants. Count the chairs tomorrow.', 'count the chairs tomorrow'],
+  ])('in a sentence of its own it is asked, once, and a yes sends that alone: "%s"', async (heard, asks) => {
     tells = [['garden', WATER]]
-    await say(heard)
-    expect(sent()).toEqual([`garden: ${goes}`])
+    const said = [await say(heard)], first = sent()
+    said.push(await say('Yes.'))
+    expect([said[0], first, said[1]!.endsWith('?'), sent()]).toEqual([`Told garden: water the plants. Should I ask garden to ${asks}?`, [`garden: ${WATER}`], false, [`garden: ${WATER}`, `garden: ${asks.charAt(0).toUpperCase()}${asks.slice(1)}.`]])
   })
-  it.each(["Garden, water the plants. I'll count the chairs.", 'Garden, water the plants. They both need it.', 'Garden, water the plants. Stop.', 'Garden, water the plants. Turn it up.', 'Garden, water the plants. Read me the news.', 'Garden, water the plants. What is next?', "Garden, water the plants. Don't worry.", 'Garden, water the plants. Keep me posted.', 'Garden, water the plants. Let me know when it is done.', 'Garden, water the plants. Thanks a lot.', 'Garden, water the plants. Barkley, count the chairs.', 'Garden, water the plants. Tell Barkley to count the chairs.'])('but what is theirs, for Chief, or for somebody else is not: "%s"', async (heard) => {
+  it('and a no sends nothing more', async () => {
     tells = [['garden', WATER]]
-    await say(heard)
+    await say('Garden, water the plants. Count the chairs.'); await say('No.')
     expect(sent()).toEqual([`garden: ${WATER}`])
   })
+  it.each([[['garden', 'Water the plants and count the chairs.']], [['garden', WATER], ['garden', COUNT]]] as Tell[][])('where the model told all of it nothing is asked: %s %s', async (...told) => {
+    tells = told.filter(Boolean)
+    const said = await say('Garden, water the plants. Count the chairs.')
+    expect([said, said.includes('?'), sent().join(' ').match(/chairs/gu)?.length]).toEqual([said, false, 1])
+  })
+  it('the sentence with the name in it is surely for that one: left out, it is put to the other', async () => {
+    tells = [['garden', COUNT]]
+    await say('Garden, water the plants. Count the chairs.')
+    expect(sent()).toEqual(['garden: Water the plants, and count the chairs.'])
+  })
+  it('so it is where two have their own', async () => {
+    tells = [['garden', WATER], ['bakery', 'Bake the muffins.']]
+    const said = await say('Garden, water the plants. Count the chairs. Bakery, bake the muffins.')
+    expect([said, sent().sort(), /Should I ask garden to count the chairs\?$/u.test(said)]).toEqual([said, ['bakery: Bake the muffins.', `garden: ${WATER}`], true])
+  })
+  it('the order waits for a judge: both are asked, one behind the other', async () => {
+    tells = [['garden', WATER]]; judge = () => 'failed'
+    const said = [await say('Garden, water the plants. Count the chairs.')]
+    judge = () => 'so'; said.push(await say('Yes.')); said.push(await say('Yes.'))
+    expect([said, sent().join(' ')]).toEqual([said, expect.stringMatching(/water the plants.*count the chairs/iu)])
+  })
   it.each([
-    ['Garden, water the plants. Delete the old lists.', WATER, 'Should I ask garden to water the plants, and delete the old lists?'], ['Garden, water the plants. Delete the old lists.', 'Delete the old lists.', 'Should I ask garden to water the plants, and delete the old lists?'],
-    ['Garden, water the plants. Count the chairs tomorrow.', WATER, 'Should I ask garden to water the plants, and count the chairs tomorrow?'], ["Garden, delete the old lists. Don't touch the new ones.", 'Delete the old lists.', "Should I ask garden to delete the old lists, and don't touch the new ones?"],
-  ])('with a time in it, or what cannot be taken back, all of it is asked once: "%s", told "%s"', async (heard, tell, asks) => {
+    "I'll count the chairs.", 'They both need it.', 'Stop.', 'Turn it up.', 'Read me the news.', "Don't worry.", 'Keep me posted.', 'Let me know when it is done.', 'Thanks a lot.', 'Barkley, count the chairs.', 'Tell Barkley to count the chairs.', 'And then I count the chairs.', 'Tell it to count the chairs.', 'And my brother counts the chairs.',
+    'Skip the next question.', 'Move on to the next one.', 'Switch to quiet.', 'Switch to auto mode.', 'Answer the last question with yes.', 'Approve the other question.', 'Stop asking me that.', 'Ask me later.', 'Put milk on my list.', 'Send a copy to my phone.', 'And skip the next question.', 'After that, ask me again.',
+  ])('but what is theirs, for Chief, or for somebody else is neither sent nor asked of it: "%s"', async (behind) => {
+    tells = [['garden', WATER]]
+    const said = await say(`Garden, water the plants. ${behind}`)
+    expect([said, sent(), /ask garden/iu.test(said)]).toEqual([said, [`garden: ${WATER}`], false])
+  })
+  it.each([
+    ['Garden, water the plants and delete the old lists.', WATER, 'Should I ask garden to water the plants and delete the old lists?'], ['Garden, water the plants. Delete the old lists.', 'Delete the old lists.', 'Should I ask garden to water the plants, and delete the old lists?'], ['Garden, water the plants. Delete the old lists.', WATER, 'Should I ask garden to water the plants, and delete the old lists?'],
+    ["Garden, delete the old lists. Don't touch the new ones.", 'Delete the old lists.', "Should I ask garden to delete the old lists, and don't touch the new ones?"], ['Garden, delete the old lists. Count the chairs.', 'Delete the old lists.', 'Should I ask garden to delete the old lists, and count the chairs?'],
+  ])('where something in it cannot be taken back, all of it is asked once: "%s", told "%s"', async (heard, tell, asks) => {
     tells = [['garden', tell]]
     const said = [await say(heard)], before = sent().length
     tells = []
     said.push(await say('Yes.'))
     expect([said[0], before, said[1]!.endsWith('?'), sent().length]).toEqual([asks, 0, false, 1])
+  })
+  it.each(['Garden, ask bakery for the list and print it.', 'Tell garden to ask bakery for the list and print it.'])('so it is where another is named in the order: "%s"', async (heard) => {
+    const ITS = 'garden: Ask bakery for the list and print it.'
+    for (const behind of ['Skip the next question.', 'Close the door, please.']) {
+      tells = [['bakery', 'Give me the list.']]; devices.sends.length = 0
+      const said = await say(`${heard} ${behind}`)
+      expect([said, sent(), /close the door\?$/u.test(said)]).toEqual([said, [ITS], behind.startsWith('Close')])
+      await say('No.'); clock += 3_600_000
+    }
+  })
+})
+
+describe('"the same" is told to the other as well', () => {
+  it.each(['Tell garden to print the map, and tell bakery to do the same.', 'Tell garden to print the map, and tell bakery the same.', 'Tell garden to print the map, and tell bakery too.', 'Garden, print the map, and tell bakery to do the same.', 'Tell garden to print the map and tell bakery to do it too.'])('"%s"', async (heard) => {
+    tells = [['garden', 'Print the map.'], ['bakery', 'Print the map.']]
+    await say(heard)
+    expect(went()).toEqual(['bakery: Print the map.', 'garden: Print the map.'])
+  })
+  it('but not where it is for the one that is called to tell it, later', async () => {
+    tells = [['garden', 'When you are done, tell bakery to do the same.']]
+    await say('Garden, when you are done, tell bakery to do the same.')
+    expect(went()).toEqual(['garden: When you are done, tell bakery to do the same.'])
   })
 })
 
