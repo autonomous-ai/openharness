@@ -440,6 +440,7 @@ said; one more puts it to rest.
   could tell whose they were, or words were left out right behind theirs, every word is doubted: a send is read back, a question is answered. What was known at the pause is not told ahead then. In a room where others are known to speak
   what they say later is no doubt. How many words were kept and left out, and why, is in the log. With no reading at all it is over
   after 2.55 s, 5 s behind one that is overdue, and after 14 s whatever was read.
+- What a recording says more than six times in a row, one word or up to six together, is read as said six times, many blanks are one, and more than 6,000 letters are no words at all: they are asked for them again, and only listened to where others were heard within the last minute (`unlooped`). Numbers and single letters, read out one by one, stay up to sixteen. The recognizer writes such rows where somebody hums, and "hey chief" 26 times held Chief for four seconds (2027-01-02). A note for an agent goes word for word.
 - Two Pros, one talk: a tap on the other's light, or on a row there, takes it over, and it goes on from where it stood,
   whichever computers they are on ([One Chief, every computer](#one-chief-every-computer)).
 

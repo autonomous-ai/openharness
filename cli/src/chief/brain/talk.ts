@@ -43,6 +43,7 @@ import { handsTo } from './hands.js'
 import { asksWhether, addsToIt, asksThem, passesOn, afterYes, clauses, isShaky, sendsOff, thinksAloud, asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, beginsNo, breaksOff, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isBareHum, isHum, isNo, isNoRetry, isNoise, isNote, isOrder, isQuestion, isRetry, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, type Tongue, tongueOf, wantsMore, wantsQuiet, namesAThing, asksForIt, stopsShort, saysStop, leavesAsIs, takesUp } from './heard.js'
 import { withLoose, asSaid, bareWords, callsChief, callsEm, withJoin } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
+import { unlooped } from './unlooped.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn, onlyNames as isOnlyOf, yourComputer } from './names.js'
 import { picksOne } from './choice.js'
 import { matterOf } from './matter.js'
@@ -2815,7 +2816,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     },
   }
   const { line: takes } = taking
-  return Object.assign(taking, { line(line: ChiefLine) { try { takes(line) } catch (error) { go(notTaken(line, error)) } } })
+  return Object.assign(taking, { line(told: ChiefLine) { let line = told; try { takes(line = unlooped(told)) } catch (error) { go(notTaken(line, error)) } } })
 }
 
 
