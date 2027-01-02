@@ -466,6 +466,8 @@ export interface State {
   /** What Chief last began with, as long as they have said nothing. */
   opened: string[]
   /** Words that an agent did not have yet when they were sent, whenever that was: until their end is known. */
+  /** What came of these was told only as a number (brief.ts, Exchange). */
+  readonly counted: Set<string>
   readonly underWay: Map<string, NonNullable<Exchange['sent']>[number]>
   /** [kept]: put off as they want time for it, and what Chief said to that, '' once it was put to them again. In this talk they may still have it. */
   table?: { id: string; at: number; kept?: string; /** The line to them broke since. */ broke?: true }

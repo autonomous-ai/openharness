@@ -234,6 +234,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     tongue: 'en',
     opened: [],
     underWay: new Map<string, NonNullable<Exchange['sent']>[number]>(),
+    counted: new Set<string>(),
     queue: [],
     unheard: [],
     unsaid: [], turnedDown: new Set(),
@@ -2184,7 +2185,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       for (const id of gone) talk.lost.delete(id)
       for (const row of answers?.told ?? []) row.isTold = true
       talk.before = { ...its, text: clip.text, at: talk.now(), step: clip.step }
-      const kept: Exchange = { t: iso(talk.now()), heard: '', said: clip.text, stands: its, began: [...ids.filter((id) => !owed.some((one) => one.id === id) || told.some((one) => one.id === id)), ...lateNews.map((one) => one.id)], moment, ...(finishes.length && { told: finishes }), ...await brokeIn() }
+      const kept: Exchange = { t: iso(talk.now()), heard: '', said: clip.text, stands: its, began: [...ids.filter((id) => !owed.some((one) => one.id === id) || told.some((one) => one.id === id)), ...lateNews.map((one) => one.id)], moment, ...(finishes.length && { told: finishes }), ...(told.length > 1 && said.includes(talk.owedSaid(told)) && { counted: told.slice(0, -1).map(({ id }) => id) }), ...await brokeIn() }
       talk.keep(kept, false)
       if (told.length && !asks.length && !leaves.length) talk.opensWith(clip.id, told, kept)
       return ids

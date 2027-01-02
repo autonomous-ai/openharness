@@ -40658,6 +40658,24 @@ describe('what finds the agents outside Harness, while Chief listens here (servi
       expect(logs.join('\n')).not.toMatch(/lair|made/)
     })
 
+    // An order to one was tried, and told as "It is not there any more. Send it again?" (2027-01-02).
+    it('takes no words of Chief\'s: it is said before any try that nothing reaches it there, and never that it is gone', async () => {
+      written()
+      const listener = fakeListener(), all = await computer({ listen: listener.listen })
+      await all.turned(true)
+      await eventually(() => expect(kept()).toHaveLength(1))
+      const host = seen.dial as unknown as DaemonCableHost, tries = [vi.spyOn(host, 'sendChiefs'), vi.spyOn(host, 'sendTurn')]
+      const chiefSend = (more: object = {}) => (listener.given[0]!.handlers.chiefSend as ListenerHandler).handle({ type: 'chiefSend', agentId: KEPT_ID, text: 'Paint it.', ...more }, new AbortController().signal)
+      for (const more of [{}, { rests: true }, { stops: true }]) expect(await chiefSend(more)).toEqual({ ok: false, reason: "I can't reach lair in Pi, so tell it there." })
+      for (const one of tries) expect(one).not.toHaveBeenCalled()
+      // One that a hook has told of since is reached as any other is.
+      all.port.observed(hook('turn-start', { engine: 'pi', sessionId: KEPT, cwd: '/work/lair', hostHints: {} }))
+      await settle()
+      expect(await chiefSend()).not.toMatchObject({ reason: expect.stringContaining('in Pi,') })
+      // And what becomes of one that nobody lists is its own.
+      expect(await chiefSend({ agentId: observedAgentId('pi', 'made-up-9') })).not.toMatchObject({ reason: expect.stringContaining('tell it there') })
+    })
+
     it('is one with what a hook tells of it, and no row where it is one of Harness\'s own that stopped', async () => {
       written()
       const all = await computer()

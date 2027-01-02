@@ -94,7 +94,7 @@ export interface Says {
   /** What no agent took of it, to be offered once more. */
   missed(turn: Answering): Again[]
   /** Gives a turn its answer, once: what became of what was sent, then [said]. [goesOn]: with the next of what they picked after it. */
-  finish(turn: Answering, said_: string, more?: { knows?: true; heardBySession?: boolean; /** The model wrote it, and may hand over an offer with it (offerMark.ts). Code says itself what it offers. */ isModels?: boolean; mark?: Marked; view?: boolean; goesOn?: true; /** They are not told these by themselves any more. */ told?: string[]; /** How what comes next stands was told already: only what is asked is said. */ isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; /** They want none now, and named no time: it waits for their next break. */ notNow?: true; /** They told it to be quiet until then, at every computer of theirs. */ quiet?: number } & Stands): Promise<void>
+  finish(turn: Answering, said_: string, more?: { knows?: true; heardBySession?: boolean; /** The model wrote it, and may hand over an offer with it (offerMark.ts). Code says itself what it offers. */ isModels?: boolean; mark?: Marked; view?: boolean; goesOn?: true; /** They are not told these by themselves any more. */ told?: string[]; /** Of those, what is said only as a number. */ counted?: string[]; /** They asked for all of it: none of it is cut for its length. */ isWhole?: true; /** How what comes next stands was told already: only what is asked is said. */ isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; /** They want none now, and named no time: it waits for their next break. */ notNow?: true; /** They told it to be quiet until then, at every computer of theirs. */ quiet?: number } & Stands): Promise<void>
   /** [d] as it is put to who says [heard]: in its own words, with whose it is where they cannot know. */
   asPut(d: Decision, heard: string, isRead?: boolean): string
   /** Puts the first of [all] to them that still waits, in its own words; [none] when none does. */
@@ -701,7 +701,7 @@ export function openSays(talk: Talking): Says {
     const all = sentences(said), at = all.findIndex((one) => one.endsWith('?') || /[‘:]/u.test(one)), nothing = agents.map((id) => plain(nothingWentSaid(talk.nameOf(id), talk.tongue).replace(/^\[\w+\] /u, '')))
     return all.slice(0, Math.max(at, 0)).filter((one) => !nothing.includes(plain(one.replace(/^\[\w+\] /u, ''))))
   }
-  const finish = async (turn: Answering, said_: string, { heardBySession = false, isModels = false, mark, view, goesOn, told: gone = [], isTold = false, ends, busy, notNow, quiet, knows, ...stands }: { /** Whom it offers to ask had been asked for that very thing. */ knows?: true; heardBySession?: boolean; isModels?: boolean; mark?: Marked; view?: boolean; goesOn?: true; told?: string[]; isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; /** They want none now, and named no time. */ notNow?: true; quiet?: number } & Stands = {}): Promise<void> => {
+  const finish = async (turn: Answering, said_: string, { heardBySession = false, isModels = false, mark, view, goesOn, told: gone = [], counted, isWhole, isTold = false, ends, busy, notNow, quiet, knows, ...stands }: { /** Whom it offers to ask had been asked for that very thing. */ knows?: true; heardBySession?: boolean; isModels?: boolean; mark?: Marked; view?: boolean; goesOn?: true; told?: string[]; counted?: string[]; isWhole?: true; isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; /** They want none now, and named no time. */ notNow?: true; quiet?: number } & Stands = {}): Promise<void> => {
     if (turn.spoken || turn.signal.aborted) return
     // Nor is an order read back that says no more than "them" of what another agent had: they are asked what.
     const { offer: one, crowd: many } = stands, back_ = one ? { agents: [one.agent], words: one.words } : many && { agents: many.agents, words: many.message }
@@ -1008,7 +1008,7 @@ export function openSays(talk: Talking): Says {
     // Asked whether to send it again, their yes is to that: a yes to the question itself could be the other answer.
     const again = up || said_.includes('?') ? [] : missed(turn)
     const all = once(talk.feelings.words([became, mine, its_, again.length ? SAID.again[talk.tongue] : ''].filter(Boolean).join(' ')), `${saidIn(turn)} ${turn.words}`)
-    const rest = sayable(all, Math.max(60, MOST_LETTERS - (isApart ? 0 : on?.text.length ?? 0)))
+    const rest = sayable(all, isWhole ? Infinity : Math.max(60, MOST_LETTERS - (isApart ? 0 : on?.text.length ?? 0)))
     let text = [saidIn(turn), saidIn(turn) ? rest : withYes(rest, turn.front)].filter(Boolean).join(' ')
     if (isQuiet) {
       // Nor does the model offer anything behind it.
@@ -1058,7 +1058,7 @@ export function openSays(talk: Talking): Says {
     // What an agent answered is told where it is said, and not where its name is.
     told.push(...talk.toldIn({ heard: turn.whole ?? turn.heard, text, at: turn.since }).map(({ id }) => id))
     told.push(...talk.reports.rows().filter(({ id }) => told.includes(id)).map(({ agent, since }) => finishOf(agent, since)))
-    talk.keep({ ...exchange(turn, behind(text)), ms: talk.now() - turn.since, ...(view && { view: true }), ...(busy ? { busy: talk.iso(busy) } : notNow && { notNow }), ...(after !== undefined && { hush: true }), ...(told.length && { told }), stands: its }, heardBySession)
+    talk.keep({ ...exchange(turn, behind(text)), ms: talk.now() - turn.since, ...(view && { view: true }), ...(busy ? { busy: talk.iso(busy) } : notNow && { notNow }), ...(after !== undefined && { hush: true }), ...(told.length && { told }), ...(counted?.length && { counted }), stands: its }, heardBySession)
     // It was for Chief, and there is nothing to say to it: they are listened to anew.
     if (!text && !bye && !on) return await talk.leave(turn, { as: turn.wantsNone ? 'heard' : 'nothing', why: 'there is nothing to say to it' })
     if (also) turn.also = undefined

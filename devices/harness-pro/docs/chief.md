@@ -556,7 +556,7 @@ terminal to see.
 - As they come back with nothing that waits it is the welcome: "Welcome back. Shelf is done: the new photo is up." Where something waits, that comes first and alone ("Welcome back. Two things need your attention. First up, Shop's question about phone prices."), and what they had asked
   for and is done is told by itself once all of that is answered (`talk.then` in `brain/talk/owed.ts`; the product owner, 2027-01-01): not before, however that talk ends, nor while one of them is put off, and then also outside a talk, as where they answered at the keyboard. Only as they ask where it was done over two hours before they came back, or they came back that long ago, its agent is closed, or they gave that agent something else since; where it wrote one thing more since, only that it is done. It asks for nothing, so it is told once, and once more as they come back where nobody had
   said a word; after a day it is no news, and so is what they have just heard as they asked about that agent. Of several
-  the newest is said, and how many more: "Shelf is done: the new photo is up. And two more." An agent whose name would only count it ("number 6 of old Shelf") goes without one: "Done: the new photo is up." "Good" is met with silence.
+  the newest is said, and how many more: "Shelf is done: the new photo is up. And two more." The others do not come by themselves: as they ask ("What else?", "What did they do?", "And the other two?") all of them are said in that one answer, in the order in which they ended, each by its name; of more than three, three and how many are left. An agent whose name would only count it ("number 6 of old Shelf") goes without one: "Done: the new photo is up." "Good" is met with silence.
 - As they come back, in the first ten minutes, they are told once whose work was done meanwhile, of what they had typed themselves,
   where nothing waits, and else behind that, as above. Two are named, from three on it is "Three tasks are done.", and "which
   ones?" gets the names. "What did Docs say?" gets the agent's own words, also before it was told. It is
@@ -1892,7 +1892,7 @@ An answer goes to the question it was given to, or nowhere. It never goes into a
   question cannot be read or answered from here: *"Docs in iTerm needs you. Open it to answer."* A yes to that sends nothing: *"It is in iTerm."* An order for it: *"Nothing sent."* before
   that, and nobody asks whether to send it again. One that is at rest or at work there gets what they say like any other.
   Where no way leads there (its app takes no typed words), or nobody tells that it is at rest, Chief says so at once and asks nothing:
-  *"Nothing sent. I can't reach Docs in iTerm, so tell it there."* Words are never typed on a guess: a dialog open there would take them
+  *"Nothing sent. I can't reach Docs in iTerm, so tell it there."* So it is, before anything is tried, for one that only its engine's list of talks tells of (OpenCode, Kilo, Pi, Hermes, OpenClaw): *"I can't reach Pages in OpenCode, so tell it there."* Words are never typed on a guess: a dialog open there would take them
   as its answer. An app that sees for itself that its agent rests, as herdr does, is tried first. Where another agent got the same order,
   it is *"Not sent to Docs."* in place of *"Nothing sent."*
   A Codex there is closed with its window (`/exit`, the terminal shut, another begun in its place), though Codex runs every conversation in

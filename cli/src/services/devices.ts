@@ -39,6 +39,7 @@ import { CHIEF_VOICE_FOLDER, KeptVoice } from '../cable/chiefKept.js'
 import { CHIEF_FACE_FILE, chiefFace } from '../cable/chiefFace.js'
 import { CHIEF_NOTES_FILE, chiefNotes } from '../cable/chiefNotes.js'
 import { VoiceWatch } from '../cable/chiefVoice.js'
+import { unreachedInApp } from '../chief/blocked.js'
 import { chiefFolder } from '../chief/folder.js'
 import { STANDBY } from '../chief/standby.js'
 import { createChiefSend, knowsNothing, REASONS } from '../cable/chiefSend.js'
@@ -191,6 +192,7 @@ import { maskSecrets } from '../lib/secretMask.js'
 import { ptyHostBinary } from '../lib/ptyHost/launch.js'
 import { OpenSessions, SessionRows } from '../lib/sessionSearch/external.js'
 import { externalPaths, externalProviders } from '../lib/sessionSearch/externals/index.js'
+import { engineName } from '../lib/agentNames.js'
 import { engineFiles, fileStamp, listProcesses, processAlive, processTtys, processView } from '../lib/sessionSearch/externals/support.js'
 import type { RunningProcess } from '../lib/sessionSearch/externals/types.js'
 import { setVoiceRouterDeviceConnected, setVoiceRouterSessions, shutdownVoiceRouter } from '../lib/voiceRouter.js'
@@ -2110,7 +2112,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     place: (agentId, read) => chiefLine.place(agentId, read),
     question: (agentId) => openQuestions.of(agentId),
     asked: (agentId) => Promise.race([openQuestions.soon(agentId), chiefLine.asked(agentId)]),
-    asksOutside: (agentId) => cableHost.asksOutside(asListed(agentId)),
+    asksOutside: (agentId) => cableHost.asksOutside(asListed(agentId)) ?? neverReached(agentId),
     answer: async (agentId, answer) => {
       const became = await chiefLine.answer(agentId, answer)
       // The core tells it closed a second later, and an order then would wait for it.
@@ -2130,6 +2132,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** Chief knows an agent of another app by its conversation, and its source may list it by an id of its own: that one. */
   const asListed = (agentId: string): string => cableHost.runsOutside(agentId) ? agentId : registry.entries().find(({ agent, source }) =>
     source.id !== 'harness' && agent.sessionId !== undefined && observedAgentId(agent.engine, agent.sessionId) === agentId)?.agent.id ?? agentId
+  /** One that only its engine's store tells of (cable/hosts/recent.ts) has no process here that words could go to: said before anything is tried. */
+  const neverReached = (agentId: string): string | undefined => {
+    const one = cableHost.runsOutside(asListed(agentId)) ? undefined : recentTalks?.list().find(({ id }) => id === agentId)
+    return one && unreachedInApp(one.name, engineName(one.engine))
+  }
   /** The agents of other apps that work on what they said through Chief, each with the id he knows it by: no other end of a turn is told to him. */
   const chiefTold = new Map<string, string>()
   const outsideEnded = ({ agent }: HostEntry, text: string, isFailed = false): void => {

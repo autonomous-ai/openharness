@@ -9,14 +9,16 @@ import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 import type { Reading } from './reads.js'
 
-let given: string[] = [], logged: string[] = [], steps: Array<{ kind?: string; began?: string }> = []
+let given: string[] = [], logged: string[] = [], steps: Array<{ kind?: string; began?: string }> = [], at = ''
 /** So long it takes to read what an agent wrote. */
 let readsMs = 0
+/** What the model makes of that, where each agent has its own. */
+let reads_: ((text: string) => string | undefined) | undefined
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, falcon: ChiefAgent, harbor: ChiefAgent, says: string, does: (() => Promise<unknown>) | undefined, wrote: string | undefined, delivery: ReturnType<typeof openDelivery>
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 31, 14, 0) })
-  const book = new Book(folder())
-  reader = new FakeReader(); devices = new FakeDevices(); says = ''; does = undefined; wrote = undefined; given = []; readsMs = 0; logged = []; steps = []
+  const book = new Book(at = folder())
+  reader = new FakeReader(); devices = new FakeDevices(); says = ''; does = undefined; wrote = reads_ = undefined; given = []; readsMs = 0; logged = []; steps = []
   falcon = reader.add('Falcon'); harbor = reader.add('Harbor')
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices })
@@ -27,7 +29,7 @@ const open = async (book: Book, whom?: () => Promise<number>, reads?: () => Prom
   talk = openTalk({
     ...(whom && { whom }), ...(reads && { reads }), book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: (line) => { logged.push(line) }, trace: ((step: { kind?: string; began?: string }) => { steps.push(step); return `s${steps.length}` }) as never,
     session: { ask: async (text) => { given.push(text); const doing = does; does = undefined; await doing?.(); return { text: written(says, text), tokens: 1 } }, close: async () => {} },
-    report: async () => { if (readsMs) await new Promise((done) => setTimeout(done, readsMs)); return { text: wrote ?? '{"done":"no","said":""}', ms: 1 } },
+    report: async ({ text }) => { if (readsMs) await new Promise((done) => setTimeout(done, readsMs)); return { text: reads_?.(text) ?? wrote ?? '{"done":"no","said":""}', ms: 1 } },
   })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
 }
@@ -931,6 +933,92 @@ describe('the answer to what Chief asked for them', () => {
   })
 })
 
+/** Of several at once the newest was said and the rest counted: "What did they do?" had brought one more and a number again, and the last of them was never told (2027-01-02). */
+describe('the rest of several, of which only the newest was said', () => {
+  const SAID = ['The map is printed twice, once for the hall and once for the garden gate by the wall.', 'All forty letters are sorted by street, and the two without one lie on the table.', 'The gate is painted green, and the hinges that were loose are all tight again.', 'The jars are on the shelf.', 'The lamp hangs in the hall.', 'The seeds are in the ground.']
+  const SAID_VI = ['Bản đồ đã in hai lần.', 'Bốn mươi lá thư đã xếp xong.', 'Cổng đã sơn màu xanh.']
+  const low = (at: number, all = SAID): string => all[at]!.replace(/^./u, (first) => first.toLowerCase())
+  const NAMES = ['Falcon', 'Harbor', 'Quill', 'Ember', 'Birch', 'Cedar'], line = (at: number): string => `${NAMES[at]} is done: ${low(at)}`, all = (...at: number[]): string => at.map(line).join(' ')
+  /** So many are done one after the other while Chief still speaks, and they hear of it. */
+  const end = async (count: number, tongue: 'en' | 'vi' = 'en'): Promise<number> => {
+    const wrote = tongue === 'vi' ? SAID_VI : SAID
+    reads_ = (text) => { const at = wrote.findIndex((one) => text.includes(one)); return at < 0 ? undefined : JSON.stringify({ done: 'yes', said: low(at, wrote).slice(0, -1), words: '' }) }
+    const agents = NAMES.slice(0, count).map((name) => reader.agents().find((one) => one.name === name) ?? reader.add(name))
+    for (const [at, agent] of agents.entries()) {
+      const message = tongue === 'vi' ? `Làm phần ${at + 1}.` : `Do part ${at + 1}.`, words = tongue === 'vi' ? `Bảo ${NAMES[at]} làm phần ${at + 1}.` : `Tell ${NAMES[at]} to do part ${at + 1}.`
+      if (at) await heardAll()
+      says = ''; does = async () => { await delivery.tell(talk.turn()!, { agents: [NAMES[at]!], message, words }) }
+      await say(words)
+      reader.write(agent, 'person', devices.sends.at(-1)!.text, { state: 'working' }); await pass(500)
+    }
+    const from = devices.clips.length
+    for (const [at, agent] of agents.entries()) { reader.write(agent, 'agent', wrote[at]!, { state: 'idle' }); await pass(10) }
+    await pass(3_000); await heardAll(); talk.line({ speaking: true }); await pass(4_000)
+    return from
+  }
+  const COUNT = ['', '', 'And one more.', 'And two more.', 'And three more.', 'And four more.', 'And five more.']
+  it.each(['What else?', 'What did they do?', 'What did they say?', 'And the other two?', 'The other two?', 'What about the other two?', 'What are the other two?', 'What were the other two?', 'Tell me the other two.', 'What about the others?', 'And the rest?', 'Tell me the rest.', 'Which ones?', 'Who else?'])('is all said as they ask, in the order in which they ended: "%s"', async (words) => {
+    const from = await end(3)
+    expect(clips(from)).toBe(`${line(2)} ${COUNT[3]}`)
+    await heardAll(); says = 'I do not know.'
+    expect(await say(words)).toBe(all(0, 1))
+    await heardAll(); talk.line({ speaking: true }); await pass(30_000); await over(); await pass(20 * 60_000)
+    // That was all of it.
+    expect(clips(from)).toBe(`${line(2)} ${COUNT[3]} | ${all(0, 1)}`)
+  })
+  it.each(['Còn gì nữa không?', 'Còn hai việc kia?', 'Hai việc nữa là gì?', 'Mấy việc kia thì sao?', 'Còn lại thì sao?'])('in Vietnamese too: "%s"', async (words) => {
+    const from = await end(3, 'vi')
+    expect(clips(from)).toBe(`Quill xong rồi: ${low(2, SAID_VI)} Và hai việc nữa.`)
+    await heardAll(); says = 'Chưa rõ.'
+    expect(await say(words)).toBe(`Falcon xong rồi: ${low(0, SAID_VI)} Harbor xong rồi: ${low(1, SAID_VI)}`)
+  })
+  it('does not come by itself where they do not ask', async () => {
+    const from = await end(3); await heardAll(); says = 'All right.'
+    await say('The roses are nice this year.'); await heardAll(); talk.line({ speaking: true }); await pass(30_000); await over(); await pass(20 * 60_000)
+    expect(clips(from)).toBe(`${line(2)} ${COUNT[3]} | All right.`)
+    // It is there as they ask in a talk of their own, as nobody has told it yet.
+    talk.line({ touch: 'talk' }); await pass(50)
+    expect(await say('What did they do?')).toBe(all(0, 1))
+  })
+  it('is three and a number where there are more, and those come as they ask again', async () => {
+    const from = await end(6)
+    expect(clips(from)).toBe(`${line(5)} ${COUNT[6]}`)
+    await heardAll(); says = 'I do not know.'
+    expect(await say('What else?')).toBe(`${all(0, 1, 2)} ${COUNT[3]}`)
+    await heardAll(); talk.line({ speaking: true }); await pass(30_000)
+    expect(await say('And the other two?')).toBe(all(3, 4))
+  })
+  it('is one of them where they name it, and the other stays', async () => {
+    await end(3); await heardAll(); says = 'I do not know.'
+    expect(await say('What did Harbor do?')).toBe(line(1))
+    await heardAll()
+    expect(await say('What did they do?')).toBe(line(0))
+  })
+  it('is without one that Chief has told in words since', async () => {
+    await end(3); await heardAll(); says = `Harbor says: ${SAID[1]}`
+    await say('Are the letters of Harbor sorted?'); await heardAll()
+    expect(await say('What did they do?')).toBe(line(0))
+  })
+  it('is without one that was given more to do', async () => {
+    await end(3); await heardAll()
+    reader.write(falcon, 'person', 'Print it once more.', { state: 'working' }); await pass(1_000); says = 'I do not know.'
+    expect(await say('What else?')).toBe(line(1))
+  })
+  it('is there after a restart', async () => {
+    await end(3); await heardAll(); await over(); await talk.close()
+    await open(new Book(at))
+    await pass(10_000); talk.line({ touch: 'talk' }); await pass(2_000); says = 'I do not know.'
+    expect(await say('What did they do?')).toBe(all(0, 1))
+  })
+  it('"What else?" is of what waits where something does, and nothing was counted just now', async () => {
+    await end(3); await heardAll(); says = 'All right.'
+    await say('The roses are nice this year.'); await heardAll()
+    reader.write(harbor, 'agent', 'Blue or red?', { state: 'asking' })
+    decisions.add({ kind: 'choice', agent: harbor.id, message: 9, question: 'Blue or red?', spoken: 'Harbor asks: blue or red?', topic: 'The ink', options: ['Blue', 'Red'], pick: -1, why: '', facts: [] } as never)
+    await pass(100)
+    expect(await say('What else?')).toMatch(/blue or red/iu)
+  })
+})
 describe('what opens something, and was asked for', () => {
   const ROWS_: Array<[string, string, string, string[]]> = [
     ['What is the guest wifi password?', "Falcon hasn't said.", 'Falcon has it ready, on its screen.', ['What is the password?', 'Read it to me.', 'Tell me the wifi password, please.', "What's the password for the guests?", 'Can you read it out?']],

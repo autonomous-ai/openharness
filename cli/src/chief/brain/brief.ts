@@ -107,6 +107,8 @@ export interface Exchange {
   was?: Was
   /** What came of these orders was in it, as they had asked about the agent, or what was finished while they were away: it is not told by itself any more. */
   told?: string[]
+  /** Of those, what they heard only as a number, "And two more.": it does not come by itself any more, and is said as they ask for the rest. */
+  counted?: string[]
   /** They said not now to that: Chief begins none before this, ISO. */
   busy?: string
   /** They wanted none of it then, and named no time: Chief waits for their next break (moment.ts). An older Harness reads no time in it: what it is about rests for an hour there. */

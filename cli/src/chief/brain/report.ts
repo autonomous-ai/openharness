@@ -301,10 +301,16 @@ export async function writeReport({ who, heard, given, since, wrote, isOfKey = f
 
 /** What came of the newest of [rows], in words, and of how many more something came. [names]: those that a person can be told by. */
 export function reportSaid(rows: ReadonlyArray<Pick<Report, 'agent' | 'news'>>, names: ReadonlyMap<string, string>, tongue: Tongue): string {
-  const { agent, news: { how, what, words, isKept } } = rows.at(-1)!, end = `${words === 'whole' && /[.!?…]["”’)]?$/u.test(what) ? '' : '.'}${words === 'heart' || words === 'written' ? ` ${MORE[tongue]}` : ''}`, who = names.get(agent), more = countSaid(rows.length - 1, tongue)
+  const { agent, news: { how, what, words, isKept } } = rows.at(-1)!, end = `${words === 'whole' && /[.!?…]["”’)]?$/u.test(what) ? '' : '.'}${words === 'heart' || words === 'written' ? ` ${MORE[tongue]}` : ''}`, who = names.get(agent)
   const said = isKept ? keptSaid(how, who, tongue, isKept) : who === undefined ? `${words === 'written' ? NAMELESS_WRITTEN[tongue] : what ? NAMELESS[how][tongue] : NAMELESS[how][tongue].replace(/: $/u, '')}${how === 'says' ? what.replace(/^./u, (first) => first.toUpperCase()) : what}${end}` : `${who} ${words === 'written' ? WRITTEN[tongue] : HOW[how][tongue]}${what && `: ${what}`}${end}`
-  return rows.length > 1 ? `${said} ${tongue === 'vi' ? `Và ${more} việc nữa` : `And ${more} more`}.` : said
+  return rows.length > 1 ? `${said} ${moreSaid(rows.length - 1, tongue)}` : said
 }
+const moreSaid = (n: number, tongue: Tongue): string => (tongue === 'vi' ? `Và ${countSaid(n, tongue)} việc nữa.` : `And ${countSaid(n, tongue)} more.`)
+/** So many in one answer. */
+export const MOST_SAID = 3
+/** They ask for what came of [rows]: each in words, the oldest first, and of more than three how many are left. */
+export const eachSaid = (rows: Parameters<typeof reportSaid>[0], names: ReadonlyMap<string, string>, tongue: Tongue): string =>
+  [...rows.slice(0, MOST_SAID).map((row) => reportSaid([row], names, tongue)), ...(rows.length > MOST_SAID ? [moreSaid(rows.length - MOST_SAID, tongue)] : [])].join(' ')
 
 /** Words of theirs that went to an agent. */
 interface Order { id: string; t: number; heard: string; text?: string; held?: string; tongue: Tongue; /** The other agents that the same words went to. */ others: string[]; /** The question in it, where it is one. */ asks?: string }

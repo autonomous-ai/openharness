@@ -5,7 +5,7 @@ import { isOpen } from '../check.js'
 import { stopsThat } from '../change.js'
 import { content, isNo, plain, wantsQuiet } from '../heard.js'
 import { mentioned, NAMED, namedIn, tellable } from '../names.js'
-import { isCame, NOT, ownReport, reportSaid, type Report } from '../report.js'
+import { eachSaid, isCame, MOST_SAID, NOT, ownReport, reportSaid, type Report } from '../report.js'
 import type { Exchange } from '../brief.js'
 import type { Clip } from '../voice.js'
 import { asksLater } from '../when.js'
@@ -15,6 +15,8 @@ import { standsOf, type Talking } from './talking.js'
 export interface OwedAnswers {
   /** Those that they were not told yet. What is done comes behind what waits for them, and is there with [isAll] only before that is through. */
   owedNow(isAll?: boolean): Report[]
+  /** What they ask of, the oldest first: those, and what they heard only as a number. [isRest]: they ask for the rest of several, which that is only right behind it, or where nothing else waits. */
+  askedNow(isRest: boolean): Report[]
   /** They are back anew: what was done the time before and is still news, which comes behind what waits, or is in the welcome where that is through by now. */
   stillDone(): Talking['finished']
   /** Which of those [text] told them, said to [heard] of [at]. */
@@ -24,6 +26,8 @@ export interface OwedAnswers {
   heardAlready(): void
   /** How it is said. */
   owedSaid(rows: Report[]): string
+  /** As they ask for it: each by its name, and what of it is only counted even so. */
+  eachOwed(rows: Report[]): { said: string; told: string[]; counted: string[] }
   /** It was done hours ago, or by an agent that is closed by now: behind what waits it is told only as they ask. */
   isOldNews(one: Pick<Report, 'agent' | 'since'>, at?: number): boolean
   /** Says it, where a talk is on and nobody speaks. The Pro takes none while somebody does, as they have asked something and that is answered first. It holds a clip that comes as they begin to,
@@ -84,13 +88,17 @@ export function openOwed(talk: Talking): OwedAnswers {
     if (!isAll && !isThrough(then.ids)) return rows.filter((one) => !wasThere(one) && isLeft(one))
     return [...finishedThen(rows), ...rows].filter((one) => isLeft(one) && (isAll || !wasThere(one) || !isOver(one))).sort((a, b) => a.since.localeCompare(b.since))
   }
+  /** Told as a number, and never in words. */
+  const countedNow = (): Report[] => { const rows = talk.reports.rows(); return [...finishedThen(rows), ...rows].filter(({ id }) => talk.counted.has(id)) }
+  const withCounted = (rows: Report[]): Report[] => [...rows, ...countedNow().filter(({ id }) => !rows.some((one) => one.id === id))].sort((a, b) => a.since.localeCompare(b.since))
+  const askedNow = (isRest: boolean): Report[] => (isRest && !(talk.past.at(-1)?.counted?.length || (talk.counted.size && !talk.waits().length)) ? [] : withCounted(owedNow()))
   const stillDone = (): Talking['finished'] => {
     if (!talk.then) return []
     if (isThrough(talk.then.ids)) talk.then = undefined
     return talk.finished.filter(({ agent, said }) => talk.reader.agent(agent.id)?.person === agent.person && !talk.begun.raised.has(finishOf(agent.id, said.at)) && !isOldNews({ agent: agent.id, since: said.at }))
   }
   const toldIn: OwedAnswers['toldIn'] = ({ heard, text, at }) => {
-    const owes = owedNow(true), said = new Set(content(text)), named = mentioned(talk.reader.agents(), heard).filter(({ score }) => score >= NAMED)
+    const owes = withCounted(owedNow(true)), said = new Set(content(text)), named = mentioned(talk.reader.agents(), heard).filter(({ score }) => score >= NAMED)
     const ofWhom = new Set([...namedIn(talk.reader.agents(), text).map(({ id }) => id), ...named.map(({ agent }) => agent.id)])
     // "What did Docs come up with?": what they hear to that is what it was, in whatever words, where it had told one thing. To any other question it is told where it is said. What came behind their words nobody had seen.
     const isIts = ({ agent, since }: Report): boolean => !text.includes('?') && Date.parse(since) <= at && owes.filter((one) => one.agent === agent).length === 1 && named.some((one) => one.agent.id === agent && isCame(heard, one.heard, text))
@@ -118,6 +126,8 @@ export function openOwed(talk: Talking): OwedAnswers {
     }
   }
   const owedSaid = (rows: Report[]): string => reportSaid(rows, tellable(talk.reader.agents()), talk.tongue)
+  const eachOwed = (rows: Report[]): { said: string; told: string[]; counted: string[] } =>
+    ({ said: eachSaid(rows, tellable(talk.reader.agents()), talk.tongue), told: rows.map(({ id }) => id), counted: rows.slice(MOST_SAID).map(({ id }) => id) })
   let isAtIt = false, later: NodeJS.Timeout | undefined
   /** The clip that told one last, what was kept of it, and what they had heard before. */
   let last: { id: number; one: Exchange; was?: Talking['before']; /** Chief began a talk with it. */ isOpening?: true; rows: string[]; /** From that letter on they have heard what it says. */ from: number } | undefined
@@ -139,7 +149,7 @@ export function openOwed(talk: Talking): OwedAnswers {
     const text = owedSaid(rows)
     const was = talk.before, id = await talk.speak({ text, tells: true, isNews: true, from: rows.flatMap(({ step }) => step ?? []) })
     if (id === undefined) return
-    const one: Exchange = { t: talk.iso(talk.now()), heard: '', said: talk.feelings.words(text), stands: { tells: true }, told: rows.flatMap(({ id, agent, since }) => [id, finishOf(agent, since)]) }
+    const one: Exchange = { t: talk.iso(talk.now()), heard: '', said: talk.feelings.words(text), stands: { tells: true }, told: rows.flatMap(({ id, agent, since }) => [id, finishOf(agent, since)]), ...(rows.length > 1 && { counted: rows.slice(0, -1).map(({ id }) => id) }) }
     talk.keep(one, false)
     last = { id, one, was, rows: rows.map((row) => row.id), from: heardFrom(rows, one.said!) }
   }
@@ -195,5 +205,5 @@ export function openOwed(talk: Talking): OwedAnswers {
     for (const row of owedNow(true)) if (said.includes(talk.feelings.words(owedSaid([row])))) for (const its of [row.id, finishOf(row.agent, row.since)]) talk.raise(its, talk.now())
   }
   const voiceless = (id: number): void => { if (over?.id === id) over = undefined }
-  return { owedNow, toldIn, heardAlready, stillDone, owedSaid, isOldNews, tellsOwed, opensWith, dropped, spokenOver, shutOver, saidWhole, voiceless }
+  return { owedNow, askedNow, toldIn, heardAlready, stillDone, owedSaid, eachOwed, isOldNews, tellsOwed, opensWith, dropped, spokenOver, shutOver, saidWhole, voiceless }
 }
