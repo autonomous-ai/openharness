@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isUndone, lastingIn, lastingOf, lastingOfAct, whoIn, type Lasting } from './lasting.js'
+import { isNotNeeded, isUndone, lastingIn, lastingOf, lastingOfAct, whoIn, type Lasting } from './lasting.js'
 
 const d = (question: string, options = ['Yes', 'No'], kind = 'other', spoken = question) => ({ kind: kind as never, question, options, spoken })
 
@@ -276,4 +276,9 @@ describe('to get what is sold is to buy it', () => {
 describe('a paper that is sent in goes to somebody outside, though nobody is named', () => {
   it.each(['Send the form in.', 'Send in the form.', 'Hand the application in today.', 'Turn in the paperwork.', 'Send our claim off by Friday.', 'Send the tax return in, please.', 'Nộp đơn đi.', 'Nộp hồ sơ nhé.', 'Put the application in.', 'File the claim.', 'Fill in the form and send it in.', 'Send the form in right away.', 'Send the form in again.', 'Send the form in with the photos.', 'Gửi đơn đi.', 'Gửi hồ sơ đi.', 'Nộp thuế đi.', 'Nộp mấy tờ đơn đi.', 'Submit the application.', 'Turn in the essay.', 'Lodge the claim.', 'Gửi đơn xin phép đi.'])('"%s"', (words) => { expect(lastingOf(words)).toBe('write') })
   it.each(['Submit the job to the queue.', 'Move the submit button.', 'Restart the application.', 'File the essays by date.', 'Turn the contact form off.', 'Turn the application off.', 'Turn the form in this page blue.', 'Send in the application logs.', 'Turn it off.', 'Put it in the folder.', 'Put it in with the others.', 'Put it in first.', 'Put them in.', 'Gửi đơn hàng cho Otter.', 'Send the form in the chat.', 'Send the form in an email to me.', 'Send the form in English.', 'Send the form in blue.', 'Put the form in the middle.', 'Turn the form into a table.', 'Send in your numbers.', 'Put in a form for the address.', 'Make the form shorter.', 'Send the form to Otter.', 'File the papers by date.', 'Turn off the form check.'])('"%s" stays inside', (words) => { expect(lastingOf(words, ['Otter'])).toBeUndefined() })
+})
+
+describe('a word that something is not needed', () => {
+  it.each(["We don't need the menus.", 'we do not need the blue paint any more', "I don't want the second poster.", 'We no longer need the chairs for tonight.', 'No need for the candles.', 'The menus are not needed any more.', "We won't need the big tent.", 'Mình không cần thực đơn nữa.', 'khỏi cần nến'])('"%s" asks for nothing that could not be taken back', (words) => expect(isNotNeeded(words)).toBe(true))
+  it.each(["We don't need the backup.", "We don't need the old photos.", "We don't need the password check.", "I don't want the limit any more.", "We don't need a second sign-in.", "We don't need the review.", "We don't need to ask anybody.", "We don't need the menus, delete them.", "We don't need the menus and the files.", "We don't need the customers' data.", "We don't need the lock on the door.", "We don't need the menus. Pay the printer.", 'Mình không cần mật khẩu nữa.', "We need the menus.", "We don't need Anna's permission."])('"%s" is looked at as ever', (words) => expect(isNotNeeded(words)).toBe(false))
 })
