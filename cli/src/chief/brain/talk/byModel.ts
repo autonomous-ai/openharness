@@ -45,7 +45,7 @@ import { namesTwoWays, questionOf } from '../sound.js'
 import { ADVISES } from './says.js'
 import { wantsAll, wantsRead } from '../readOut.js'
 import { leftOutSaid, namedOf } from '../whichOpen.js'
-import { asksOnlyWhom, aloud, askingSaid, asksMeaning, askSaid, nothingWentSaid, untoldSaid, offerSaid, partOf, saysUntold, tellsItsState, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, isBareNoted, MORE, MOST_LETTERS, noQuestionSaid, notPlain, notSentSaid, endsUntold, offersToAsk, offersToDo, once, optionsSaid, promisesReminder, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, takesYes, tellSaid, tellsNothingNew, wholeSoFar, withoutAnswer, whatSaid, promisedAsk, yesInFront } from '../speech.js'
+import { asksOnlyWhom, withoutTheirs, aloud, askingSaid, asksMeaning, askSaid, nothingWentSaid, untoldSaid, offerSaid, partOf, saysUntold, tellsItsState, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, isBareNoted, MORE, MOST_LETTERS, noQuestionSaid, notPlain, notSentSaid, endsUntold, offersToAsk, offersToDo, once, optionsSaid, promisesReminder, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, takesYes, tellSaid, tellsNothingNew, wholeSoFar, withoutAnswer, whatSaid, promisedAsk, yesInFront } from '../speech.js'
 import { speaksOfIt } from '../could.js'
 import { inTime, ORDER_WAIT_MS } from '../orders.js'
 import type { Missed } from '../saidWhom.js'
@@ -1004,6 +1004,7 @@ export function openByModel(talk: Talking): ByModel {
       if (await asksOwed(true)) return true
       // It stands before the order once.
       if (answer) turn.answer = undefined
+      answer = withoutTheirs(answer, talk.reader.agents().flatMap((one) => [talk.nameOf(one.id), one.name]))
       const all = ofBeside.length || turn.orderToOne ? undefined : allOfOne(talk.reader.agents(), answer ? ordered() : heard)
       if (eachIn(talk.reader.agents(), heard) || (!told_.length && !ofBeside.length && !isToAsk && !all)) return false
       // A question that was answered is no part of it, and neither is one that the model answers.

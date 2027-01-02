@@ -812,6 +812,12 @@ export const cannotSaid = (what: string, tongue: Tongue): string => {
 const AGAIN = /(?<=(?:^|[^\p{L}])(?:send|tell|ask|pass|try)(?: (?!to )[^\s?"“]+){0,2})\s+again(?![\p{L}])(?! and again)|(?<=(?:^|[^\p{L}])(?:gửi|nhắn|bảo|hỏi))\s+lại(?![\p{L}])/giu
 /** [asks], of what never went: "Shall I send it again?" says that it had. */
 export const withoutAgain = (asks: string): string => asks.replace(AGAIN, '')
+/** [says] without that one of [names], or any agent, cannot do it: nobody knows that before it is asked. */
+export function withoutTheirs(says: string, names: readonly string[]): string {
+  const who = ['your agents', ...names.map((one) => one.replace(/[^\p{L}\p{M}\p{N}\s]/gu, '\\$&'))].join('|'), none = '(?:none|neither|any) of (?:your|the|them)(?: agents)?|no agent'
+  const its = new RegExp(String.raw`(?:^|[\s,;]+(?:(?:and|but|so|và|mà)[\s,]+)?)(?:(?:neither|nor) can (?:${who}|${none})|(?:${none}) can|(?:${who}) (?:can(?:no|['’])t|is(?:n['’]t| not) able|are(?:n['’]t| not) able|(?:cũng )?(?:không|chưa|chẳng)))(?![\p{L}])[^.!?;,]*`, 'giu')
+  return sentences(says).map((one) => one.replace(its, '')).filter((one) => /[\p{L}]/u.test(one.replace(/\[\w+\]/gu, ''))).map((one) => (/[.!?…]$/u.test(one) ? one : `${one}.`)).join(' ')
+}
 /** Whether [said] told them so, and asked whether it goes now. */
 export const asksUnsent = (said: string): boolean => /(?:Nothing went to \S.* yet[.]|Chưa gửi gì cho [^.]+[.]) .*[?]$/u.test(said)
 /** They do not want it told now. */

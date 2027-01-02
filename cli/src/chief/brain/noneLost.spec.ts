@@ -6,7 +6,7 @@ import { openDelivery, type Delivery, type Turn } from './deliver.js'
 import { openNotes } from './notes.js'
 import { filledUp } from './eachOwn.js'
 import { wholeSaid } from './second.js'
-import { withoutAgain } from './speech.js'
+import { withoutAgain, withoutTheirs } from './speech.js'
 import type { AskOptions, Calls } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
@@ -14,9 +14,9 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 type Tell = [to: string, message: string]
 /** How a judge does: in time, late, failed, or not sure; that it is open, for later or not to be told now; or in time for itself, and long after the other. */
 type Judge = 'so' | 'late' | 'failed' | 'unsure' | 'open' | 'later' | 'hold' | 'slow'
-let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, voices: number, clock: number, tells: Tell[], writes: string, others: string[], isApart: boolean, judge: (message: string) => Judge
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, voices: number, clock: number, tells: Tell[], writes: string, others: string[], isApart: boolean, isBorne: boolean, judge: (message: string) => Judge
 beforeEach(async () => {
-  clock = Date.now(); voices = 0; tells = []; writes = ''; others = []; isApart = false; judge = () => 'so'
+  clock = Date.now(); voices = 0; tells = []; writes = ''; others = []; isApart = false; isBorne = false; judge = () => 'so'
   const now = (): number => clock, book = new Book(folder(), now)
   reader = new FakeReader(now); devices = new FakeDevices()
   for (const name of ['garden', 'bakery', 'harbor', 'docs']) reader.add(name)
@@ -38,7 +38,7 @@ beforeEach(async () => {
     }
     return { text: `<say>${text}</say>`, tokens: 1 }
   }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, limits: { word: 4_000, known: 10_000, looks: 8_000, answer: 25_000, judged: 5_000, quick: 60, still: 6_000 }, log: () => {}, now, whom: async () => 4, session: { ask, close: async () => {} }, reads: async () => undefined })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, limits: { word: 4_000, known: 10_000, looks: 8_000, answer: 25_000, judged: 5_000, quick: 60, still: 6_000 }, log: () => {}, now, whom: async () => 4, session: { ask, close: async () => {} }, bears: async ({ sentences }) => (isBorne ? [...sentences] : undefined), reads: async () => undefined })
   talk.line({ touch: 'talk' })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
@@ -584,6 +584,16 @@ describe('what is for Chief beside an order', () => {
   it('nor where a tool did it', async () => {
     tells = [['garden', 'Water the plants.']]; others = ['later']
     expect(await say('Garden, water the plants. Skip the next question.')).toBe('Told garden: water the plants.')
+  })
+})
+// "I can't set timers yet, and garden can't either.": nobody had said so of garden, and then they were asked whether to tell it (2027-01-02).
+describe('what an agent cannot do is not made up', () => {
+  it.each(['The garden is closed today, and I can\'t say why.', 'Garden can print it by six.', 'Garden is at work, and docs is done.', 'I can\'t reach garden.'])('what else is said of it stays: "%s"', (says) => { expect(withoutTheirs(says, ['garden', 'docs'])).toBe(says) })
+  it.each(["I can't set timers yet, and garden can't either.", "I can't set timers yet. Garden can't either.", "I can't set timers yet, and neither can garden.", "I can't set timers yet, and none of your agents can either.", "I can't set timers yet, nor can garden."])('%s', async (writes_) => {
+    writes = writes_; isBorne = true
+    const said = [await say('Garden, set a timer for ten minutes.')]
+    said.push(await say('Yes.'))
+    expect([said[0], went()]).toEqual(["I can't set timers yet. Nothing went to garden yet. Should I tell garden to set a timer for ten minutes?", ['garden: set a timer for ten minutes.']])
   })
 })
 // What "after that", "as well as" and "but first" join is for the same agent: one part went, and they heard of no other (2027-01-02). A sentence of its own behind the order may be for Chief or for the room as well: put into
