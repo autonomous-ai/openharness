@@ -1508,7 +1508,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const isOffered = said.turn.isOffered === true
       // "Garden, when you are done, tell Bakery to start.": told Bakery at once, it started too early (2027-01-02). All of it is Garden's, and goes there.
       const isOf = input.isById || input.isSure || isOffered ? undefined : allOfOne(reader.agents(), heard)
-      if (isOf && (isOf.isMore || (hasWait(isOf.words) && !hasWait(input.message))) && whose.some((id) => id !== isOf.agent)) return delivery.tell(said.turn, { ...input, agents: [isOf.agent], message: isOf.words })
+      if (isOf && (isOf.isMore || (hasWait(isOf.words) && !hasWait(input.message))) && whose.some((id) => id !== isOf.agent) && !mentioned(reader.agents(), isOf.rest).some(({ agent }) => whose.includes(agent.id))) return delivery.tell(said.turn, { ...input, agents: [isOf.agent], message: isOf.words })
       // Whatever was made of it: nobody gets an order that calls another by its name. They are asked what this one is to do (talk/says.ts).
       if (!input.isById) {
         input = { ...input, message: ownWordsFor(reader.agents(), input.message, whose) ?? input.message }

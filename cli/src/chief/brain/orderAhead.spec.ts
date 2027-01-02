@@ -62,9 +62,9 @@ describe('a plain order is looked at while their microphone is open', () => {
     expect([fitting.length, sent()]).toEqual([2, ['Use the short title.']])
   })
   it('so is the same message to another', async () => {
-    writes = { agents: ['Kettle'], message: 'Use the title of Kettle.' }
-    await pause('Tell Attic to use the title of Kettle.')
-    lets(); await through('Tell Attic to use the title of Kettle.')
+    writes = { agents: ['Kettle'], message: 'Have Kettle use the short title.' }
+    await pause('Tell Attic to have Kettle use the short title.')
+    lets(); await through('Tell Attic to have Kettle use the short title.')
     expect(opening).toEqual(['Attic', 'Kettle'])
   })
   it('and nothing of it goes where they went on and left it', async () => {

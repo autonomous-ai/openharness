@@ -3,7 +3,7 @@
  * for both, and each got the other's as well (2027-01-01). Whose words are whose is told here, by where the names stand: no agent gets words that stand with the name of another.
  */
 import type { ChiefAgent } from '../types.js'
-import { content, isOrder, isQuestion, plain, shares, saysWhen, tongueOf, type Tongue } from './heard.js'
+import { content, isQuestion, plain, shares, saysWhen, tongueOf, type Tongue } from './heard.js'
 import { mentioned, NAMED } from './names.js'
 import { withoutClock } from './ownClock.js'
 import { asksToKnow, withLimit } from './second.js'
@@ -395,8 +395,8 @@ const THEN = String.raw`and then|and also|and after that|and first|but first|but
 const NEXT = new RegExp(String.raw`(\s*[,.;!]\s*(?:(?:${THEN}),?\s+)?(?:please\s+)?|\s+(?:${THEN.replace('|first|', '|')}),?\s+(?:please\s+)?)(?=\p{L})`, 'giu')
 /** A sentence of its own behind an order, that names nobody: "Garden, water the plants. Count the chairs." It is for the same one. */
 const JOINED = new RegExp(String.raw`^(?:${THEN})[\s,]`, 'iu'), NO_ORDER = /^(?:i|we|you|he|she|it|they|there|here|these|those|who|what|where|why|how|since|unless|though|although|while|whenever|thanks?|sorry|love|hope|guess|think|looks?|sounds?|seems?|feels?|is|are|was|were|am|does|did|has|had|can|could|will|would|should|may|anh|em|chị|tôi|mình|họ|nó)(?:['’]\p{L}+)?(?= )/iu
-/** "Cancel that.", "Stop.": what becomes of the order itself. */
-const OF_THE_ORDER = /^(?:cancel|stop|forget|scratch|undo|drop|skip|hold|leave|thôi|bỏ|hủy|huỷ|khoan)(?: (?:it|that|this|them|đi|nó))?$/u
+/** "Cancel that.", "Stop.", "Cancel the last one.": what becomes of the order itself. "Skip the first one." may be how it is done. */
+const OF_THE_ORDER = /^(?:(?:cancel|stop|forget|scratch|undo|drop|skip|hold|leave|thôi|bỏ|hủy|huỷ|khoan)(?: (?:it|that|this|them|đi|nó))?|(?:cancel|scratch|undo|forget) (?:the|that|this) (?:(?:last|first|second|other) )?(?:one|order|message)|never ?mind(?: .*)?)$/u
 /** What is not to be done, or stays as it is, in a sentence of its own: "Don't touch the roses." */
 const STAYS = /^(?:(?:don['’]?t|do not|never|đừng)\s+(?!(?:worry|bother|lo)(?!\p{L}))|(?:keep|leave)\s+(?!(?:me|us|it|that|this)(?!\p{L})))\p{L}/iu
 /** "Use the blue can." is how it is done. "Use the blue one" may be an answer. */
@@ -576,14 +576,33 @@ export function ownWordsFor(agents: ChiefAgent[], said: string, to: readonly str
 }
 /** "Tomorrow tell Bakery to …", "first ask Bakery …": what is to be done comes behind that. */
 const FIRST = /^(?:(?:please|first|then|now|next|later|today|tonight|tomorrow|(?:on |this |next )?(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:at|by) \S+)[\s,]+)+/iu
+const nameIn = (name: string): string => name.split(' ').map((one) => one.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`)
+/** "…, no, stop": they go back on it in the same sentence. */
+const BACK_IN = /[,;]\s*(?:no|wait|sorry|actually|stop|cancel|never ?mind|forget)(?![\p{L}\p{M}])/iu
+export interface AllOfOne {
+  agent: string
+  /** What it is to do: the sentence that the other is named in, and those behind it that go on with it. */
+  words: string
+  /** More than one thing is in it, or the other is only spoken of: no part of it is to be told to that one. */
+  isMore: boolean
+  /** What they said behind that, to Chief or of another: "How is Site doing?" went to Garden with its order (2027-01-02). */
+  rest: string
+}
 /** "Garden, when you are done, tell Bakery to start." and "Garden, ask Bakery for the list and print it.": all of it is for the one that it calls, whoever else is named in it. Bakery had been offered "start" without the "when" (2027-01-02).
  *  Undefined: it is not so, or nobody can tell. */
-export function allOfOne(agents: ChiefAgent[], heard: string): { agent: string; words: string; /** More than one thing is in it, or the other is only spoken of: no part of it is to be told to that one. */ isMore: boolean } | undefined {
-  const named = namedIn(agents, heard)
+export function allOfOne(agents: ChiefAgent[], heard: string): AllOfOne | undefined {
+  const named = namedIn(agents, heard), tongue = tongueOf(heard)
   if (new Set(named.map(({ id }) => id)).size < 2 || eachIn(agents, heard) !== undefined) return undefined
   for (const { id, heard: name } of named) {
-    const words = new RegExp(String.raw`^\s*(?:(?:hey|hi|hello|ok|okay|alright|so|and|now|please|này|ê)[\s,]+)*(?:(?:(?:can|could|would) you )?(?:please )?(?:tell|ask) (?:the )?)?${name.split(' ').map((one) => one.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`)}(?:\s*[,:]\s*|\s+to\s+)(\S.*)$`, 'isu').exec(heard)?.[1]?.replace(/\?$/u, (mark) => (isOrder(heard) ? '' : mark))
-    if (words !== undefined) return !words.endsWith('?') && does_(words.replace(FIRST, '')) && !callsAnother(agents, words, [id]) ? { agent: id, words: order(words), isMore: thingsIn(words, tongueOf(heard)).length > 1 || !named.some((one) => one.id !== id && new RegExp(String.raw`(?:${TELLING}|have|let|get)\s+(?:the\s+)?${one.heard.split(' ').join(String.raw`[\s\-]+`)}(?![\p{L}\p{M}\p{N}])`, 'iu').test(words)) } : undefined
+    const [, asks, all] = new RegExp(String.raw`^\s*(?:(?:hey|hi|hello|ok|okay|alright|so|and|now|please|này|ê)[\s,]+)*(?:((?:can|could|would) you )?(?:please )?(?:tell|ask) (?:the )?)?${nameIn(name)}(?:\s*[,:]\s*|\s+to\s+)(\S.*)$`, 'isu').exec(heard) ?? []
+    if (all === undefined) continue
+    const [own = '', ...more] = all.split(/(?<=[.!?…])\s+/u), end = more.findIndex((one) => !goesOn(one, tongue) || namedIn(agents, one).length > 0), rest = end < 0 ? [] : more.slice(end)
+    const words = [own.replace(/\?$/u, (mark) => (asks ? '' : mark)), ...more.slice(0, end < 0 ? undefined : end)].join(' '), others = namedIn(agents, words).filter((one) => one.id !== id)
+    // Taken back, or put right, or the other is named only behind it: nobody can tell here.
+    if (!others.length || BACK_IN.test(words) || rest.some((one) => OF_THE_ORDER.test(plain(one)) || PUTS_RIGHT.test(one) || (!one.endsWith('?') && namedIn(agents, one).some((its) => its.id === id)))) return undefined
+    if (words.includes('?') || !does_(words.replace(FIRST, '')) || callsAnother(agents, words, [id])) return undefined
+    const isTold = others.some((one) => new RegExp(String.raw`(?:${TELLING}|have|let|get)\s+(?:the\s+)?${nameIn(one.heard)}(?![\p{L}\p{M}\p{N}])`, 'iu').test(words))
+    return { agent: id, words: order(words), isMore: !isTold || thingsIn(words, tongue).length > 1, rest: rest.join(' ') }
   }
   return undefined
 }

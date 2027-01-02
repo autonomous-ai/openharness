@@ -1,7 +1,7 @@
 /** Several agents in one breath: whose words are whose (eachOwn.ts). Made-up sentences. */
 import { describe, expect, it } from 'vitest'
 import type { ChiefAgent } from '../types.js'
-import { callsAnother, eachAsked, eachIn, isAnothersToo, joined, ownWordsFor, partOfEach, splitFor, toThem } from './eachOwn.js'
+import { allOfOne, callsAnother, eachAsked, eachIn, filledUp, isAnothersToo, joined, ownWordsFor, partOfEach, splitFor, toThem } from './eachOwn.js'
 import { partFor } from './saidWhom.js'
 import { FakeReader } from './testing/fakes.js'
 
@@ -170,6 +170,21 @@ describe('an order that calls another by its name', () => {
     ['Garden, delete the map.', 'Garden, delete the map.', undefined], ['Garden, when you are done, print the map, and Bakery, bake the muffins.', 'When you are done, print the map.', 'Bake the muffins.'],
     ...['Garden, print the list, then tell Bakery it is done.', 'Tell Garden to print the list and let Bakery know.', 'Tell Garden to print the map and ask Bakery for the list.', 'Garden, ask Bakery how long it takes and print that.'].map((all): [string, string, undefined] => [all, all, undefined]),
   ])('"%s": "%s" is for Garden, and "%s" for Bakery', (text, its, other) => { expect([ownWordsFor(agents, text, [garden.id]), ownWordsFor(agents, text, [bakery.id])]).toEqual([its, other]) })
+})
+describe('what is all for one, and where that ends', () => {
+  const FORMS: Array<[heard: string, its: string]> = [
+    ['Tell Garden to ask Bakery for the list and print it.', 'Ask Bakery for the list and print it.'], ['Garden, ask Bakery for the list and print it.', 'Ask Bakery for the list and print it.'],
+    ['Tell Garden to start when Bakery is done.', 'Start when Bakery is done.'], ['Garden, when you are done, tell Bakery to start.', 'When you are done, tell Bakery to start.'],
+  ]
+  it.each(FORMS.flatMap(([heard, its]) => ['How is Harbor doing?', 'Cancel the Harbor one.', 'What time is it?', 'Thanks.'].map((behind) => [`${heard} ${behind}`, its, behind] as const)))('"%s"', (heard, its, behind) => {
+    expect(allOfOne(agents, heard)).toMatchObject({ agent: garden.id, words: its, rest: behind })
+    expect(filledUp(agents, heard, [garden.id], its)).toBeUndefined()
+  })
+  it.each(FORMS)('and what goes on with it is its own too: "%s"', (heard, its) => { expect(allOfOne(agents, `${heard} Count the chairs.`)).toMatchObject({ words: `${its} Count the chairs.`, rest: '' }) })
+  it.each(FORMS.flatMap(([heard]) => ['Cancel that.', 'Cancel the last one.', 'Never mind.', 'No, stop.', 'Cancel the Garden one.'].map((back) => `${heard} ${back}`)))('taken back, nobody can tell: "%s"', (heard) => { expect(allOfOne(agents, heard)).toBeUndefined() })
+  it.each(['Tell Garden to water the roses.', 'Garden, water the roses.'].flatMap((heard) => ['How is Harbor doing?', 'Cancel the Harbor one.', 'Cancel that.', 'Cancel the last one.', 'Harbor, sweep the pier.', 'Tell Harbor to sweep the pier.'].map((behind) => `${heard} ${behind}`)))('the other is named only behind it, or nobody is: "%s"', (heard) => {
+    expect([allOfOne(agents, heard), filledUp(agents, heard, [garden.id], 'Water the roses.')]).toEqual([undefined, undefined])
+  })
 })
 describe('another is only spoken of: it is one order, and goes as it is', () => {
   it.each<[string, string]>([

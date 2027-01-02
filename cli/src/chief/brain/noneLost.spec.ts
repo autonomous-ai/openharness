@@ -562,6 +562,13 @@ describe('all that is said to the one that is called is for that one, whoever el
     await say('Tell garden to send the docs to Dana and bakery to bake the muffins.')
     expect(sent().sort()).toEqual(['bakery: Bake the muffins.', 'garden: Send the docs to Dana.'])
   })
+  it.each(['Tell garden to water the roses.', 'Garden, water the roses.', 'Tell garden to ask bakery for the list and print it.', 'Garden, ask bakery for the list and print it.'].flatMap((order) => ['How is harbor doing?', 'Cancel the harbor one.', 'Harbor, sweep the pier.'].flatMap((behind) => (['in the same breath', 'in the next one'] as const).map((when) => [order, behind, when] as const))))('and no more than that: "%s" "%s" %s', async (order, behind, when) => {
+    const its = order.replace(/^(?:Tell garden to|Garden,) (.)/u, (_, one: string) => one.toUpperCase()), isOrdered = behind.startsWith('Harbor'), SWEEP: Tell = ['harbor', 'Sweep the pier.']
+    tells = [['garden', its], ...(isOrdered && when === 'in the same breath' ? [SWEEP] : [])]
+    if (when === 'in the same breath') await say(`${order} ${behind}`)
+    else { await say(order); tells = isOrdered ? [SWEEP] : []; await say(behind) }
+    expect(sent().sort()).toEqual([`garden: ${its}`, ...(isOrdered ? ['harbor: Sweep the pier.'] : [])])
+  })
   it('a part of it that waits as they said may go to the other', async () => {
     tells = [['bakery', 'When Garden is done, start.']]
     await say('Garden, when you are done, tell bakery to start.')
