@@ -33,7 +33,7 @@ import { righted } from './withChange.js'
 import { withoutClock } from './ownClock.js'
 import { waitsInApp } from '../blocked.js'
 import { otherMeant } from './behindIt.js'
-import { asOne, askedLeft, callsAnother, ownWordsFor, eachAsked, eachIn, filledUp, isAnothersToo, partOfEach, splitFor, toThem, notFor } from './eachOwn.js'
+import { allOfOne, asOne, askedLeft, callsAnother, ownWordsFor, eachAsked, eachIn, filledUp, hasWait, isAnothersToo, partOfEach, splitFor, toThem, notFor } from './eachOwn.js'
 import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, notItsAsker, saysIt, saysMany, saysThem } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
@@ -1506,6 +1506,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       const unled = input.isById || input.isSure || decisions.open().some((d) => sidesOf(said.turn, d).some(({ agent }) => to.some(({ id }) => id === agent))) ? undefined : withoutYes(input.message)
       if (unled !== undefined) input = { ...input, message: unled }
       const isOffered = said.turn.isOffered === true
+      // "Garden, when you are done, tell Bakery to start.": told Bakery at once, it started too early (2027-01-02). All of it is Garden's, and goes there.
+      const isOf = input.isById || input.isSure || isOffered ? undefined : allOfOne(reader.agents(), heard)
+      if (isOf && (isOf.isMore || (hasWait(isOf.words) && !hasWait(input.message))) && whose.some((id) => id !== isOf.agent)) return delivery.tell(said.turn, { ...input, agents: [isOf.agent], message: isOf.words })
       // Whatever was made of it: nobody gets an order that calls another by its name. They are asked what this one is to do (talk/says.ts).
       if (!input.isById) {
         input = { ...input, message: ownWordsFor(reader.agents(), input.message, whose) ?? input.message }

@@ -288,6 +288,8 @@ export function eachAsked(agents: ChiefAgent[], heard: string, nameOf: (id: stri
 
 /** A time or a condition, and what may be one: "when that is done tell Bakery", "then ask Bakery", "mai bảo Bakery". Code sends nothing with that by itself. */
 const MAY_WAIT = /(?<![\p{L}\p{M}])(?:when|whenever|once|if|unless|after|afterwards|before|until|till|as soon as|as long as|in case|then|next|later|soon|today|tonight|tomorrow|maybe|perhaps|possibly|might|khi|nếu|hễ|sau (?:khi|đó|này)|để sau|trước (?:khi|đó)|rồi|xong|mai|lát|lúc|chừng nào|hôm nay|tối|chiều|sáng|trưa|có lẽ|chắc|có thể|hay là|khoan)(?![\p{L}\p{M}])/iu
+/** A time or a condition stands in it. */
+export const hasWait = (words: string): boolean => MAY_WAIT.test(words) || saysWhen(words)
 const TOLD = /(?:^|[\s,])(ask|tell|have|let|get|bảo|nhờ|nhắn|kêu|hỏi|nói với)(?:\s+(?:the|both|con|bên|cả))?\s+$/iu, WITHOUT_TO = /^(?:have|let)$/iu
 /** Somebody else tells them, or the person does: "I'll tell Bakery", "my brother will tell Bakery", "để anh bảo Bakery". */
 const TELLS_SELF = /(?:(?<!(?<![\p{L}])you\s)(?<![\p{L}])(?:will|can|should|could|would|might|must|may|shall|i|we|they|he|she|let me|let us|let['’]s|sẽ|tự|anh|chị|tôi|mình|để(?:\s+\p{L}+)?)|['’](?:ll|d|m|ve))(?:\s+(?:just|also|then))?\s*$/iu
@@ -415,7 +417,7 @@ function thingsIn(words: string, tongue: Tongue, isSent = false): Thing[] {
   for (const { index, 0: gap } of words.matchAll(NEXT)) {
     const rest = words.slice(index + gap.length), own = words.slice(from, index)
     // "Go and print it" is one thing, and so is "if it rains, close the window".
-    if (own.trim() === '' || (WHEN.test(own.toLowerCase()) && !/(?:and|và)\s/iu.test(gap)) || (LIMITS.test(rest) && !(/[.;!]/u.test(gap) && STAYS.test(rest))) || (tongue === 'en' && /^(?:is|are|was|were|am|do|does|did|has|have|can|could|will|would|should|may) /iu.test(rest) && isQuestion(rest)) || (tongue === 'en' && !/\s/u.test(own.trim())) || !((isSent && /[.!]|then|that|first|as well|rồi|xong|đó/iu.test(gap)) || startsDoing(rest, tongue) || STAYS.test(rest) || TO_ME.test(plain(rest)) || (tongue === 'en' ? ASKS_IT.test(rest) : asksToKnow(rest, tongue)))) continue
+    if (own.trim() === '' || (WHEN.test(own.toLowerCase()) && !/(?:and|và)\s/iu.test(gap)) || (LIMITS.test(rest) && !(/[.;!]/u.test(gap) && STAYS.test(rest))) || (tongue === 'en' && /^(?:is|are|was|were|am|do|does|did|has|have|can|could|will|would|should|may) /iu.test(rest) && isQuestion(rest)) || (tongue === 'en' && !/\s/u.test(own.trim())) || !((isSent && /[.!]|then|that|first|as well|rồi|xong|đó/iu.test(gap)) || startsDoing(rest.replace(/[.!…]+$/u, ''), tongue) || STAYS.test(rest) || TO_ME.test(plain(rest)) || (tongue === 'en' ? ASKS_IT.test(rest) : asksToKnow(rest, tongue)))) continue
     out.push({ words: own, joins })
     ;[from, joins] = [index + gap.length, gap]
   }
@@ -531,6 +533,19 @@ export function ownWordsFor(agents: ChiefAgent[], said: string, to: readonly str
   const own = ((to.length === 1 ? ownIn(agents, text, to) : undefined) ?? []).filter((one) => one.isDoing || one.words.endsWith('?') || isWhole(one.words))
   const words = own.length === 1 ? order(own[0]!.words) : undefined
   return words === undefined || callsAnother(agents, words, to) ? undefined : words
+}
+/** "Tomorrow tell Bakery to …", "first ask Bakery …": what is to be done comes behind that. */
+const FIRST = /^(?:(?:please|first|then|now|next|later|today|tonight|tomorrow|(?:on |this |next )?(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:at|by) \S+)[\s,]+)+/iu
+/** "Garden, when you are done, tell Bakery to start." and "Garden, ask Bakery for the list and print it.": all of it is for the one that it calls, whoever else is named in it. Bakery had been offered "start" without the "when" (2027-01-02).
+ *  Undefined: it is not so, or nobody can tell. */
+export function allOfOne(agents: ChiefAgent[], heard: string): { agent: string; words: string; /** More than one thing is in it, so that no part of it is to be told to the other. */ isMore: boolean } | undefined {
+  const named = namedIn(agents, heard)
+  if (new Set(named.map(({ id }) => id)).size < 2 || eachIn(agents, heard) !== undefined) return undefined
+  for (const { id, heard: name } of named) {
+    const words = new RegExp(String.raw`^\s*(?:(?:hey|hi|hello|ok|okay|alright|so|and|now|please|tell|ask|này|ê)[\s,]+)*${name.split(' ').map((one) => one.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`)}\s*[,:]\s*(\S.*)$`, 'isu').exec(heard)?.[1]
+    if (words !== undefined) return !words.endsWith('?') && does_(words.replace(FIRST, '')) && !callsAnother(agents, words, [id]) ? { agent: id, words: order(words), isMore: thingsIn(words, tongueOf(heard)).length > 1 } : undefined
+  }
+  return undefined
 }
 /** [message], for [to], has what stands with the name of another in [heard], or in what Chief had [asked] them. 'unsure': nobody can tell whose it is. */
 export function isAnothersToo(agents: ChiefAgent[], { heard, asked }: { heard: string; asked?: string }, to: readonly string[], message: string): Each | 'unsure' | undefined {

@@ -145,8 +145,8 @@ describe('named at the head of a sentence, with somebody in it who is called nea
     expect([all, went()]).toEqual([all, ['bakery: Have you paid the baker?', 'garden: Delete the old lists.']])
   })
   it('where what is for it cannot be told they are asked, and their answer goes to it', async () => {
-    tells = [['bakery', 'Garden, ask Bakery for the list and print it.']]
-    expect([await say('Garden, ask Bakery for the list and print it.'), went()]).toEqual(['What should bakery do?', []])
+    tells = [['bakery', 'Harbor, print the map for Bakery.']]
+    expect([await say('Harbor, print the map for Bakery.'), went()]).toEqual(['What should bakery do?', []])
     tells = [['bakery', 'Bake the rolls.']]
     const said = await say('Bake the rolls.')
     expect([said, went()]).toEqual([said, ['bakery: Bake the rolls.']])
@@ -214,7 +214,7 @@ describe('named at the head of a sentence, with somebody in it who is called nea
   it('one of two gets it, where it calls the other', async () => {
     tells = [['garden,bakery', 'Garden, ask Bakery for the list and print it.']]
     const said = await say('Garden, ask Bakery for the list and print it.')
-    expect([said, went()]).toEqual([said, ['garden: Garden, ask Bakery for the list and print it.']])
+    expect([said, went()]).toEqual([said, ['garden: Ask Bakery for the list and print it.']])
   })
   it.each([['Tell Garden that Bakery is closed today.', 'Bakery is closed today.'], ['Garden, tell me what Bakery said about the menu.', 'Tell me what Bakery said about the menu.']])('another is spoken of, and nothing is asked: "%s"', async (heard, what) => {
     tells = [['garden', what]]
@@ -525,6 +525,34 @@ describe('the next sentence is for the same agent', () => {
     tells = []
     said.push(await say('Yes.'))
     expect([said[0], before, said[1]!.endsWith('?'), sent().length]).toEqual([asks, 0, false, 1])
+  })
+})
+
+// Bakery was offered "start" without the "when", and told it at once where the model did so: it began too early (2027-01-02).
+describe('all that is said to the one that is called is for that one, whoever else is named in it', () => {
+  const sent = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]!}`)
+  const ALL: Array<[heard: string, whole: string, bakery: string]> = [
+    ['Garden, when you are done, tell bakery to start.', 'When you are done, tell bakery to start.', 'Start.'], ['Hey garden, when you are done, tell bakery to start.', 'When you are done, tell bakery to start.', 'Start.'], ['Tell garden, when it is done, tell bakery to start.', 'When it is done, tell bakery to start.', 'Start.'],
+    ['Garden, after lunch, tell bakery to bake the muffins.', 'After lunch, tell bakery to bake the muffins.', 'Bake the muffins.'], ['Garden, if it rains, tell bakery to close the window.', 'If it rains, tell bakery to close the window.', 'Close the window.'],
+    ['Garden, ask bakery for the list and print it.', 'Ask bakery for the list and print it.', 'Give me the list.'], ['Garden, get the list from bakery and print it.', 'Get the list from bakery and print it.', 'Print the list.'], ['Garden, ask bakery how many muffins are left, and print the number.', 'Ask bakery how many muffins are left, and print the number.', 'How many muffins are left?'],
+  ]
+  it.each(ALL)('the model tells nobody, and it is offered to that one, whole: "%s"', async (heard, whole) => {
+    const said = [await say(heard), await say('Yes.')]
+    expect([said, /^Nothing went to garden yet\. Should I tell garden\b/u.test(said[0]!), sent()]).toEqual([said, true, [`garden: ${whole}`]])
+  })
+  it.each(ALL.flatMap(([heard, whole, bakery]) => ([['the other alone', [['bakery', bakery]]], ['both of them', [['bakery', bakery], ['garden', whole]]], ['both the same', [['garden,bakery', bakery]]], ['that one', [['garden', whole]]]] as Array<[string, Tell[]]>).map(([how, told]) => [heard, how, told, whole] as const)))('"%s", and the model tells %s', async (heard, _, told, whole) => {
+    tells = told
+    await say(heard)
+    expect(sent()).toEqual([`garden: ${whole}`])
+  })
+  it('a part of it that waits as they said may go to the other', async () => {
+    tells = [['bakery', 'When Garden is done, start.']]
+    await say('Garden, when you are done, tell bakery to start.')
+    expect(sent()).toEqual(['bakery: When Garden is done, start.'])
+  })
+  it('what cannot be taken back is read back with its time', async () => {
+    tells = [['bakery', 'Publish the menu.']]
+    expect([await say('Garden, after lunch, tell bakery to publish the menu.'), sent()]).toEqual(['Should I ask garden: after lunch, tell bakery to publish the menu?', []])
   })
 })
 

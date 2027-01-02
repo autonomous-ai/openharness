@@ -1,5 +1,5 @@
 /** What only the model can answer, held to what was done: nothing of it is said that code did not see happen. */
-import { askedLeft, eachAsked, eachIn, joined, looksTold, onlyOf, orderedOf, owedOf, partsLeft, wasTold, withWait } from '../eachOwn.js'
+import { allOfOne, askedLeft, eachAsked, eachIn, joined, looksTold, onlyOf, orderedOf, owedOf, partsLeft, wasTold, withWait } from '../eachOwn.js'
 import { isUntold, heardOpenSaid } from '../speech.js'
 import { callsSomebody } from '../room.js'
 import { standsWith } from '../standsWith.js'
@@ -999,14 +999,15 @@ export function openByModel(talk: Talking): ByModel {
       if (await asksOwed(true)) return true
       // It stands before the order once.
       if (answer) turn.answer = undefined
-      if (eachIn(talk.reader.agents(), heard) || (!told_.length && !ofBeside.length && !isToAsk)) return false
+      const all = ofBeside.length || turn.orderToOne ? undefined : allOfOne(talk.reader.agents(), answer ? ordered() : heard)
+      if (eachIn(talk.reader.agents(), heard) || (!told_.length && !ofBeside.length && !isToAsk && !all)) return false
       // A question that was answered is no part of it, and neither is one that the model answers.
       if (ofBeside.length) turn.isAsking = true
       const said = answer ? ordered() : ofBeside.length ? besideAsk() : heard, from = clauses(said).find((one) => said.includes(one) && whomTold(one, talk.reader.agents()).length), whole = from === undefined ? said : said.slice(said.indexOf(from))
       // "Tell Shop to send the sign to Docs" is for Shop, though it names both.
       const whom = mentioned(talk.reader.agents(), whole).map((one) => ({ agent: one.agent.id, heard: one.heard, words: partOf(whole, one.heard) })).filter(({ words }) => words !== whole), besideTo = ofBeside.length === 1 ? onlyOf(talk.reader.agents(), besideAsk(), ofBeside[0]!) : undefined
-      const [one] = besideTo !== undefined ? [{ agent: ofBeside[0]!, heard: talk.nameOf(ofBeside[0]!), words: withWait(talk.reader.agents(), besideAsk(), ofBeside[0]!, besideTo) }] : whom.length || !byName_ ? whom : [{ ...byName_, heard: talk.nameOf(byName_.agent) }]
-      if (!one || (besideTo === undefined && whom.length > 1) || talk.isTwice(turn, one.agent, one.words)) return false
+      const [one] = all ? [{ ...all, heard: talk.nameOf(all.agent) }] : besideTo !== undefined ? [{ agent: ofBeside[0]!, heard: talk.nameOf(ofBeside[0]!), words: withWait(talk.reader.agents(), besideAsk(), ofBeside[0]!, besideTo) }] : whom.length || !byName_ ? whom : [{ ...byName_, heard: talk.nameOf(byName_.agent) }]
+      if (!one || (!all && besideTo === undefined && whom.length > 1) || talk.isTwice(turn, one.agent, one.words)) return false
       code.push('they told an agent something by its name, and nothing went: they are asked for just that')
       // What cannot be taken back is read back by the name of the thing, or they are asked what it is.
       if (isUnnamed(one.words) && lastingOf(one.words) !== undefined) { await talk.finish(turn, behind(answer.endsWith('?') ? '' : answer, whichThingSaid(one.words)), { heardBySession: true }); return true }
