@@ -9,6 +9,7 @@ import type { About, ChiefAgent, Decision, Devices, Over, Reader, Trace } from '
 import { aboutOf, askedDigest } from '../shared/saw.js'
 import { isIdea, isOpen } from './check.js'
 import { lacksIt, toldOfAnother } from './lacksIt.js'
+import { theSameFor } from './theSame.js'
 import { isUnnamed, isBareOrder, justBefore, namesIt, quotesIt, sameAs, takesOne, whichThingSaid, withWhatBefore, withWhatOf } from './thatOne.js'
 import { ideaText, saysToIdea, sinceSaid } from './initiative.js'
 import { goesAhead } from './choice.js'
@@ -847,6 +848,13 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     all?.set(one, its)
     try { return await run(() => { all?.delete(one); if (turn) turn.wentAt = Date.now(); isJudged() }) } finally { all?.delete(one); isJudged() }
   }
+  /** "… and tell Bakery to do the same": with what that is, from the start, so that it is judged and read back by it. */
+  const asTheSame = <T extends { agents: string[]; message: string; isById?: boolean; isSure?: boolean }>(turn: Turn | undefined, input: T): T => {
+    if (!turn || turn.isOffered || input.isById || input.isSure) return input
+    const to = input.agents.flatMap((one) => { const found = findAgent(reader.agents(), one); return found.ok ? [found.agent.id] : [] }), last = turn.talk?.at(-1), isNew = last?.t !== undefined && Date.now() - Date.parse(last.t) < JUST_HAD_MS
+    const message = to.length && to.length === input.agents.length ? theSameFor(reader.agents(), aloudOf(turn.earlier, turn.heard), to, input.message, isNew ? last.sent : undefined) : undefined
+    return message === undefined ? input : { ...input, message }
+  }
   /** One after the other, each alone, what an order for several has for each of them. A yes to all of it is the yes to each part. */
   const eachAlone = async (turn: Turn, input: Parameters<Delivery['tell']>[1], to: string[], each: ReadonlyArray<{ agents: string[]; message: string }>, isJudged: () => void): Promise<Delivered> => {
     const { second, earlier, onSecond } = turn, isRead = second?.key === keyOf(to, input.message), all: Delivered[] = [], asks: Second[] = []
@@ -1433,8 +1441,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if ((!saysWhat(words) && !isWhole) || (option !== undefined && await onScreen(d) !== undefined)) return no(`"${option ?? words}" is more than they were told, or tells the agent nothing. Nothing was sent. ${back}`)
       return give(said.turn, d, isTurned ? null : picked, { first: isTurned ? theirs_ : words, ...all })
     },
-    ahead(turn, input) {
+    ahead(turn, input_) {
       if (!turn || turn.signal.aborted || turn.isOffered || turn.currentFact) return
+      const input = asTheSame(turn, input_)
       const found = input.agents.map((one) => findAgent(reader.agents(), one)), to = [...new Set(found.flatMap((one) => (one.ok ? one.agent : [])))], message = righted(input.message.trim()), words = quotedIn(turn, input.words)
       if (found.some(({ ok }) => !ok) || !to.length || !message || words === undefined) return
       const aloud = aloudOf(turn.earlier, turn.heard), key = orderKey(to, message, words, aloud), before = (turn.checks ??= new Map())
@@ -1453,7 +1462,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       // Kept with the turn by what is asked: the same question is not asked again, and another is.
       if (!isAlone(turn)) void settledIn(turn, to.map(({ id }) => id), { message: orderIn(message) })
     },
-    tell: (turn, input) => judging(turn, input, async (isJudged) => {
+    tell: (turn, input_) => { const filled = asTheSame(turn, input_); return judging(turn, filled, async (isJudged) => {
+      let input = filled
       // What is judged is known by this, whatever its words become below.
       const judgedAs = input
       // Copied wrongly, all that they just said counts.
@@ -1847,7 +1857,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       for (const one of said.turn.alsoAsks ?? []) if (one.agents.join() === ids.join()) said.turn.onSecond?.({ key: keyOf(one.agents, one.words), ...one })
       said.turn.onSent?.(words, missed)
       return { ok: true, sent: sent.flatMap((one) => (one.ok ? one.sent : [])), ...(left.length && { left: [...new Set(left)] }), ...(missed[0]?.as && { leftAs: missed[0].as }) }
-    }),
+    }) },
   }
   /** What went first of an answer they gave before, in [words]. */
   const firstOf = (d: Decision, words: string): string => { const option = typeof d.call === 'number' ? d.options[d.call] : undefined; return option !== undefined && (isYesOrNo(words) || (agrees(option, words) && saysAll(option, words, `${d.spoken} ${d.question}`))) ? option : words }

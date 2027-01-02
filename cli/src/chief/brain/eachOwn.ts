@@ -45,14 +45,14 @@ const EVERYONE = /^(?:both|all|each|everyone|everybody|cả|tất|mỗi)$/u
 /** And how many those are: "all three of them", "cả ba bên". */
 const HOW_MANY = /^(?:of|them|two|three|four|five|the|hai|ba|bốn|năm|cả|bên|đứa|con)$/u
 /** The one before, once more: "and Bakery too", "Bakery the same". */
-const SAME = /^(?:(?:to|should|must|can|do|does|làm|cũng|phải|nên|thì|y|như|giống) )*(?:too|as well|also|(?:do |does )?(?:the same|likewise|so|it|that)(?: too| as well)?|same|(?:cũng )?(?:vậy|thế|y vậy|như vậy|như thế|y chang|luôn|nữa))$/u
+const SAME = /^(?:(?:to|should|must|can|do|does|làm|cũng|phải|nên|thì|y|như|giống) )*(?:too|as well|also|(?:do |does )?(?:the same|likewise|so|it|that)(?: too| as well)?|same|(?:cũng )?(?:vậy|thế|y vậy|như vậy|như thế|y chang|luôn|nữa))(?: (?:please|thanks|luôn|nữa|đi|nhé|nha|nhen|giúp|với))*$/u
 /** They put it right in the same breath: "Garden, no, Bakery" is for the last alone, and which of them "draw the map, no, Bakery" has is not told by where the names stand. */
 const RIGHTS = /(?:^| )(?:no|not|sorry|wait|i mean|i meant|actually|rather|or|à|không|nhầm|ý (?:là|tôi|anh|em)|hay)$/u
 /** Which of them gets which stands in no name. */
 const IN_ORDER = /(?:^| )(?:respectively|in that order|lần lượt|theo thứ tự)(?= |$)/u
 
 /** Those named in [text], and the words of it that are their names: "all three, Garden" was heard as "three garden". One that runs no more is named all the same. */
-const namedIn = (agents: ChiefAgent[], text: string): Array<{ id: string; heard: string }> => mentioned(agents, text, () => true).filter(({ score }) => score >= NAMED).map(({ agent, heard }) => ({ id: agent.id, heard: ` ${heard} `.includes(` ${plain(agent.name)} `) ? plain(agent.name) : heard }))
+export const namedIn = (agents: ChiefAgent[], text: string): Array<{ id: string; heard: string }> => mentioned(agents, text, () => true).filter(({ score }) => score >= NAMED).map(({ agent, heard }) => ({ id: agent.id, heard: ` ${heard} `.includes(` ${plain(agent.name)} `) ? plain(agent.name) : heard }))
 
 /** Nobody is told anything by it: "don't ask Docs yet", "nothing for Docs", "Docs thì khỏi". */
 const NOT_TOLD = String.raw`(?:please\s+)?(?:don['’]?t|do not|no need to|đừng|khoan(?:\s+hãy)?|chưa cần|không cần|khỏi(?:\s+cần)?)\s+(?:ask|tell|bother|hỏi|bảo|nhắn|nhờ|kêu|nói với|nói)`
@@ -101,7 +101,7 @@ export function notFor(agents: ChiefAgent[], heard: string): string[] {
 }
 
 /** The words by which somebody is told something, or asked. */
-const TELLING = 'tell|ask|remind|message|bảo|nhờ|kêu|nhắn|nhắc|dặn|hỏi|nói với'
+export const TELLING = 'tell|ask|remind|message|bảo|nhờ|kêu|nhắn|nhắc|dặn|hỏi|nói với'
 /** What begins so, with a comma behind it, is no order yet. */
 const WHEN = /^(?:when|whenever|if|where|once|after|before|until|while|unless|as soon as|khi|nếu|sau khi|trước khi|lúc|chừng)(?= )/u
 /** What is to be done then: "when you are done, print the map" orders it as "print the map" does. */

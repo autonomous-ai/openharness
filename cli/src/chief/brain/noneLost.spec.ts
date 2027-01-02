@@ -491,6 +491,48 @@ describe('several things for one agent, of which the model tells some', () => {
   ] as const)('what they want to know is asked, and read back so: "%s"', (words, tongue, line) => expect(wholeSaid('garden', { heard: words }, tongue)).toBe(line))
 })
 
+// "Bảo docs in danh sách, rồi bảo bakery làm y vậy.": bakery got "Làm y vậy.", and had heard of no list (2027-01-02).
+describe('"the same" goes as what it is', () => {
+  const LIST = 'Print the list.', SHEET = 'In danh sách.'
+  const SAME: Array<[heard: string, told: string, same: string]> = [
+    ['Tell docs to print the list, and tell bakery to do the same.', LIST, 'Do the same.'], ['Docs, print the list. Tell bakery to do the same, please.', LIST, 'Please do the same.'], ['Ask docs to print the list, and ask bakery to do that too.', LIST, 'Do that too.'], ['Tell docs to print the list, and bakery the same.', LIST, 'The same.'],
+    ['Bảo docs in danh sách, rồi bảo bakery làm y vậy.', SHEET, 'Làm y vậy.'], ['Bảo docs in danh sách, bakery cũng vậy.', SHEET, 'Cũng vậy.'], ['Bảo docs in danh sách, rồi nhờ bakery làm giống vậy luôn nhé.', SHEET, 'Làm giống vậy luôn nhé.'], ['Bảo docs in danh sách và bảo bakery làm như vậy.', SHEET, 'Làm như vậy.'],
+  ]
+  it.each(SAME.flatMap((one) => [[...one, false], [...one, true]] as const))('"%s", told %s and "%s", each by itself: %s', async (heard, told, same, apart) => {
+    tells = [['docs', told], ['bakery', same]]; isApart = apart
+    const said = await say(heard)
+    expect([said, went()]).toEqual([said, [`bakery: ${told}`, `docs: ${told}`]])
+  })
+  it('so do two others at once', async () => {
+    tells = [['garden', LIST], ['docs', 'Do the same.'], ['bakery', 'Do the same.']]
+    const said = await say('Tell garden to print the list, and tell docs and bakery to do the same.')
+    expect([said, went()]).toEqual([said, ['bakery', 'docs', 'garden'].map((one) => `${one}: ${LIST}`)])
+  })
+  it.each([['Tell docs to delete the list, and tell bakery to do the same.', 'Delete the list.', 'Do the same.', 'Yes.'], ['Bảo docs xóa danh sách, rồi bảo bakery làm y vậy.', 'Xóa danh sách.', 'Làm y vậy.', 'Ừ.']])('what cannot be taken back is read back for both, by what it is: "%s"', async (heard, told, same, yes) => {
+    tells = [['docs', told], ['bakery', same]]
+    const said = [await say(heard)], first = went()
+    said.push(await say(yes), await say(yes))
+    expect([said, first, went(), /the same|y vậy/u.test(said.join(' '))]).toEqual([said, [], [`bakery: ${told}`, `docs: ${told}`], false])
+  })
+  it.each([['Tell docs to print the list.', LIST, 'Tell bakery to do the same.', 'Do the same.'], ['Bảo docs in danh sách.', SHEET, 'Bảo bakery làm y vậy.', 'Làm y vậy.']])('right behind it: "%s" %s "%s"', async (first, told, heard, same) => {
+    tells = [['docs', told]]; await say(first)
+    tells = [['bakery', same]]; const said = await say(heard)
+    expect([said, went()]).toEqual([said, [`bakery: ${told}`, `docs: ${told}`]])
+  })
+  it.each<[string, Tell[]]>([
+    // What that one is to do stands behind it, or nobody told the other anything.
+    ['Tell docs to print the list, and tell bakery to do the same with the menu.', [['docs', LIST], ['bakery', 'Do the same with the menu.']]], ['Tell bakery to do the same as last week.', [['bakery', 'Do the same as last week.']]], ['Tell bakery to do the same.', [['bakery', 'Do the same.']]],
+  ])('but what is more than that goes as it is: "%s"', async (heard, all) => {
+    tells = all
+    const said = await say(heard)
+    expect([said, went()]).toEqual([said, all.map((one) => one.join(': ')).sort()])
+  })
+  it('and what is to be done once the other is through is no order for now', async () => {
+    tells = [['bakery', 'Do the same.']]
+    const said = await say('Garden, when you are done, tell bakery to do the same.')
+    expect([said, went().filter((one) => one.startsWith('bakery: When'))]).toEqual([said, []])
+  })
+})
 // What "after that", "as well as" and "but first" join is for the same agent: one part went, and they heard of no other (2027-01-02). A sentence of its own behind the order may be for Chief or for the room as well: put into
 // the order, "Skip the next question." went to Garden. So the order goes, and that is asked.
 describe('what stands behind an order, and names nobody', () => {
