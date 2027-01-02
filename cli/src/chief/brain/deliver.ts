@@ -33,7 +33,7 @@ import { righted } from './withChange.js'
 import { withoutClock } from './ownClock.js'
 import { waitsInApp } from '../blocked.js'
 import { otherMeant } from './behindIt.js'
-import { askedLeft, callsAnother, ownWordsFor, eachAsked, eachIn, filledUp, isAnothersToo, partOfEach, splitFor, toThem, notFor } from './eachOwn.js'
+import { asOne, askedLeft, callsAnother, ownWordsFor, eachAsked, eachIn, filledUp, isAnothersToo, partOfEach, splitFor, toThem, notFor } from './eachOwn.js'
 import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, notItsAsker, saysIt, saysMany, saysThem } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
@@ -1700,7 +1700,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
             said.turn.onSecond?.({ key: keyOf(ids, message), agents: ids, words: message })
             return no(`"${heard}" cannot be taken back. Nothing was sent: "${message}" is read back to them. Say nothing of it.`)
           }
-          said.turn.onSecond?.({ key: keyOf(ids, theirs_), agents: ids, words: theirs_ })
+          said.turn.onSecond?.({ key: keyOf(ids, asOne(theirs_)), agents: ids, words: asOne(theirs_) })
           return no(`"${message}" leaves out what cannot be taken back in "${heard}". Nothing was sent: their own words are read back to them. Say nothing of it.`)
         }
       }

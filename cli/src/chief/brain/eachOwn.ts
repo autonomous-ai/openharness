@@ -378,7 +378,20 @@ export function askedLeft(agents: ChiefAgent[], heard: string, done: ReadonlyArr
 }
 
 /** What joins two things that one agent is to do. */
-const NEXT = /(\s*[,.;!]\s*(?:(?:and then|and also|and|then|also|xong rồi|rồi|xong|và)\s+)?|\s+(?:and then|and also|and|then|xong rồi|rồi|xong|và)\s+)(?=\p{L})/giu
+const THEN = String.raw`and then|and also|and after that|and first|but first|but before that|but also|after that|before that|as well as|and|then|also|plus|first|và sau đó|sau đó|nhưng trước (?:tiên|đó)|xong rồi|rồi|xong|và`
+const NEXT = new RegExp(String.raw`(\s*[,.;!]\s*(?:(?:${THEN}),?\s+)?(?:please\s+)?|\s+(?:${THEN.replace('|first|', '|')}),?\s+(?:please\s+)?)(?=\p{L})`, 'giu')
+/** A sentence of its own behind an order, that names nobody: "Garden, water the plants. Count the chairs." It is for the same one. */
+const JOINED = new RegExp(String.raw`^(?:${THEN})[\s,]`, 'iu'), NO_ORDER = /^(?:i|we|you|he|she|it|they|there|here|these|those|who|what|where|why|how|since|unless|though|although|while|whenever|thanks?|sorry|love|hope|guess|think|looks?|sounds?|seems?|feels?|is|are|was|were|am|does|did|has|had|can|could|will|would|should|may|anh|em|chị|tôi|mình|họ|nó)(?:['’]\p{L}+)?(?= )/iu
+/** "Cancel that.", "Stop.": what becomes of the order itself. */
+const OF_THE_ORDER = /^(?:cancel|stop|forget|scratch|undo|drop|skip|hold|leave|thôi|bỏ|hủy|huỷ|khoan)(?: (?:it|that|this|them|đi|nó))?$/u
+/** What is not to be done, or stays as it is, in a sentence of its own: "Don't touch the roses." */
+const STAYS = /^(?:(?:don['’]?t|do not|never|đừng)\s+(?!(?:worry|bother|lo)(?!\p{L}))|(?:keep|leave)\s+(?!(?:me|us|it|that|this)(?!\p{L})))\p{L}/iu
+/** "Use the blue can." is how it is done. "Use the blue one" may be an answer. */
+const isMine = (said: string): boolean => MAY_BE_MINE.test(said) && !/^use (?!.* ones?$)/u.test(said)
+function goesOn(one: string, tongue: Tongue): boolean {
+  const its = one.replace(/^please\s+/iu, ''), said = plain(its)
+  return !one.endsWith('?') && (JOINED.test(one) || (/ /u.test(said) && !NO_ORDER.test(its) && !isQuestion(its) && !OF_THE_ORDER.test(said) && !TO_ME.test(said) && !isMine(said) && (startsDoing(its, tongue) || STAYS.test(its))))
+}
 /** They put it right, or leave a choice: which of the two stands is not told here. */
 const PUTS_RIGHT = /(?<![\p{L}\p{M}])(?:no|sorry|wait|actually|i mean|i meant|rather|instead|or|à không|không phải|nhầm|ý (?:là|tôi|anh|em)|hay|hoặc)(?![\p{L}\p{M}])/iu
 /** What Chief is to do itself: "and tell me", "and be quiet", "rồi báo anh". */
@@ -402,12 +415,17 @@ function thingsIn(words: string, tongue: Tongue, isSent = false): Thing[] {
   for (const { index, 0: gap } of words.matchAll(NEXT)) {
     const rest = words.slice(index + gap.length), own = words.slice(from, index)
     // "Go and print it" is one thing, and so is "if it rains, close the window".
-    if (own.trim() === '' || (WHEN.test(own.toLowerCase()) && !/(?:and|và)\s/iu.test(gap)) || LIMITS.test(rest) || (tongue === 'en' && /^(?:is|are|was|were|am|do|does|did|has|have|can|could|will|would|should|may) /iu.test(rest) && isQuestion(rest)) || (tongue === 'en' && !/\s/u.test(own.trim())) || !((isSent && /[.!]|then|rồi|xong/iu.test(gap)) || startsDoing(rest, tongue) || TO_ME.test(plain(rest)) || (tongue === 'en' ? ASKS_IT.test(rest) : asksToKnow(rest, tongue)))) continue
+    if (own.trim() === '' || (WHEN.test(own.toLowerCase()) && !/(?:and|và)\s/iu.test(gap)) || (LIMITS.test(rest) && !(/[.;!]/u.test(gap) && STAYS.test(rest))) || (tongue === 'en' && /^(?:is|are|was|were|am|do|does|did|has|have|can|could|will|would|should|may) /iu.test(rest) && isQuestion(rest)) || (tongue === 'en' && !/\s/u.test(own.trim())) || !((isSent && /[.!]|then|that|first|as well|rồi|xong|đó/iu.test(gap)) || startsDoing(rest, tongue) || STAYS.test(rest) || TO_ME.test(plain(rest)) || (tongue === 'en' ? ASKS_IT.test(rest) : asksToKnow(rest, tongue)))) continue
     out.push({ words: own, joins })
     ;[from, joins] = [index + gap.length, gap]
   }
   return [...out, { words: words.slice(from), joins }].map((one) => ({ ...one, words: one.words.trim().replace(/[\s,.;:!?…]+$/u, '') })).filter((one) => one.words !== '')
 }
+/** "Water the plants. Delete the old lists.", as it is read back: "water the plants, and delete the old lists". */
+export const asOne = (words: string): string => words.split(/(?<=[.!])\s+/u).reduce((left, one) => {
+  const tongue = tongueOf(words), its = one.replace(/^please\s+/iu, '').replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase())
+  return !goesOn(one, tongue) ? `${left} ${one}` : `${left.replace(/[\s.!]+$/u, '')}, ${JOINED.test(one) ? '' : tongue === 'vi' ? 'và ' : 'and '}${its}`
+})
 /** All that the ones of [to] are to do by [heard], and nobody else: what stands behind the name. */
 function givenTo(agents: ChiefAgent[], heard: string, to: readonly string[]): string | undefined {
   const its = ownIn(agents, heard, to)
@@ -420,7 +438,7 @@ function givenTo(agents: ChiefAgent[], heard: string, to: readonly string[]): st
   const before = heard.slice(0, first.index).split(/(?<=[.!?;])\s+/u).at(-1)!, behind = heard.slice(last.index + last[0].length), told = TOLD.exec(before)
   if (told ? TELLS_SELF.test(before.slice(0, told.index + 1)) || NOT_THEN.test(before.slice(0, told.index + 1)) || WAS_TOLD.test(before) : !WISHES.test(before) && !(before.trim() === '' && /^\s*[,:]/u.test(behind))) return undefined
   // "Garden, print it. Then close the window.": the next sentence goes on with it.
-  const [own = '', ...more] = behind.replace(/^[\s,:]+(?:to\s+)?/iu, '').split(/(?<=[.!?])\s+/u), end = more.findIndex((one) => one.endsWith('?') || !/^(?:and|then|also|rồi|xong|và)\s/iu.test(one))
+  const [own = '', ...more] = behind.replace(/^[\s,:]+(?:to\s+)?/iu, '').split(/(?<=[.!?])\s+/u), end = more.findIndex((one) => !goesOn(one, tongueOf(heard)))
   return [own, ...more.slice(0, end < 0 ? undefined : end)].join(' ')
 }
 /** "Ask Shop how many pages there are, then close the window.", of which the model tells Shop one alone: the other was lost without a word (2027-01-02). [message] with what is missing, in their own words and where they
@@ -435,14 +453,14 @@ export function filledUp(agents: ChiefAgent[], said: string, to: readonly string
   const near = goes.map((one) => of.map((words) => words.filter((word) => one.has(word)).length)), isIn = of.map((words, n) => words.every((word) => all.has(word)) || near.some((one) => one[n]! > 0 && one[n] === Math.max(...one)))
   // "Tell Docs to hold the letters, and is the price page live?" asks Chief. Of one that is asked something, what else they want to know is for it.
   const asksMore = asksToKnow(parts[0]!.words, tongue) && !heard.trimEnd().endsWith('?')
-  const lacks = parts.map((one, n) => ({ ...one, n })).filter(({ words, n }) => !isIn[n] && (n === 0 || asksMore || !asksToKnow(words, tongue)) && !TO_ME.test(plain(words)) && !MAY_BE_MINE.test(plain(words)) && !waits.some((one) => shares(words, one)) && !namedIn(agents, words).length), first = isIn.indexOf(true)
+  const lacks = parts.map((one, n) => ({ ...one, n })).filter(({ words, n }) => !isIn[n] && (n === 0 || asksMore || !asksToKnow(words, tongue)) && !TO_ME.test(plain(words)) && !isMine(plain(words)) && !waits.some((one) => shares(words, one)) && !namedIn(agents, words).length), first = isIn.indexOf(true)
   if (!lacks.length || first < 0) return undefined
-  if (lacks.some(({ words }) => { const does = asksToKnow(words, tongue) ? words.replace(ASKS_IT, '') : words; return MAY_WAIT.test(does) || saysWhen(does) })) return new Set(namedIn(agents, heard).map(({ id }) => id)).size > to.length ? undefined : { asks: order(given!) }
+  if (lacks.some(({ words }) => { const does = asksToKnow(words, tongue) ? words.replace(ASKS_IT, '') : words; return MAY_WAIT.test(does) || saysWhen(does) })) return new Set(namedIn(agents, heard).map(({ id }) => id)).size > to.length ? undefined : { asks: order(asOne(given!)) }
   const isAsked = (words: string): boolean => asksToKnow(words, tongue), upper = (words: string): string => words.replace(/^\p{Ll}/u, (one) => one.toUpperCase()), lower = (words: string): string => words.replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (one) => one.toLowerCase())
   const joined_ = (before: string, joins: string, words: string): string => {
-    const word = joins.replace(/[\s,.;!]+/gu, ' ').trim().toLowerCase() || (tongue === 'vi' ? 'và' : 'and'), bare = before.trim().replace(/[\s,.;]+$/u, '')
+    const word = joins.replace(/[\s,.;!]+|please/giu, ' ').trim().toLowerCase() || (tongue === 'vi' ? 'và' : 'and'), bare = before.trim().replace(/[\s,.;]+$/u, '')
     if (/[?!]$/u.test(bare)) return `${bare} ${upper(word)} ${words}`
-    return `${bare}${/[,.;]/u.test(joins) || / and /u.test(bare) ? ',' : ''} ${word} ${words}`
+    return `${bare}${/[,.;]/u.test(joins) || / and /u.test(bare) ? ',' : ''} ${word} ${lower(words)}`
   }
   // Told by itself, a question is one: "how many pages there are" says nothing.
   const own = (words: string, isFirst: boolean): string => (!isAsked(words) ? words : tongue === 'en' ? `tell me ${words}` : isFirst ? `${words}?` : words)
