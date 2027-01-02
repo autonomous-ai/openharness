@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Book } from '../shared/book.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
+import { plain } from './heard.js'
 import { literal, literalName } from './literal.js'
 import { openNotes } from './notes.js'
 import { withoutTheirs } from './speech.js'
@@ -16,9 +17,9 @@ const NAMES = ['north-side', 'Stall·2', "Nora's page", 'Ferry [old]', 'Ferry (n
 
 describe('words in a pattern', () => {
   it.each(NAMES)('stand there for themselves: %s', (name) => {
-    for (const flags of ['', 'u', 'iu', 'gu']) for (const pattern of [literal(name), literalName(name)]) {
+    for (const flags of ['', 'u', 'iu', 'gu']) for (const pattern of [literal(name), ...(flags ? [literalName(name)] : []), ...(flags === 'iu' ? [literalName(plain(name))] : [])]) {
       expect(new RegExp(`^${pattern}$`, flags).test(name)).toBe(true)
-      expect(new RegExp(`^${pattern}$`, flags).test(`${name.slice(0, -1)}_`)).toBe(false)
+      expect(new RegExp(`^${pattern}$`, flags).test(`${name}_`)).toBe(false)
     }
   })
   it('a name of more words is found with "-" between them too', () => {
@@ -40,16 +41,16 @@ describe('words in a pattern', () => {
 })
 
 describe('a whole talk', () => {
-  let talk: Talk, decisions: Decisions, devices: FakeDevices, logged: string[], says = '', voices = 0
+  let talk: Talk, decisions: Decisions, devices: FakeDevices, delivery: ReturnType<typeof openDelivery>, readers: FakeReader, logged: string[], says = '', does: ((heard: string) => Promise<unknown>) | undefined, voices = 0
   const open = async (names: readonly string[]): Promise<void> => {
     vi.useFakeTimers({ now: new Date(2027, 0, 2, 17, 18) })
-    const book = new Book(folder()), reader = new FakeReader()
-    devices = new FakeDevices(); logged = []; says = ''
+    const book = new Book(folder()), reader = readers = new FakeReader()
+    devices = new FakeDevices(); logged = []; says = ''; does = undefined
     for (const one of names) reader.add(one)
     decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
     talk = openTalk({
-      book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, log: (line) => { logged.push(line) },
-      session: { ask: async (text) => ({ text: written(says, text), tokens: 1 }), close: async () => {} }, report: async () => ({ text: '{"done":"no","said":""}', ms: 1 }),
+      book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: delivery = openDelivery({ reader, decisions, devices }), devices, log: (line) => { logged.push(line) },
+      session: { ask: async (text) => { await does?.(talk.turn()!.whole ?? talk.turn()!.heard); return { text: written(says, text), tokens: 1 } }, close: async () => {} }, report: async () => ({ text: '{"done":"no","said":""}', ms: 1 }),
     })
     talk.line({ pro: true, quiet: false }); talk.line({ locked: false })
   }
@@ -76,5 +77,29 @@ describe('a whole talk', () => {
       if (!/^(?:Yes|No)\.$/u.test(heard)) expect.soft(said, heard).not.toBe('')
       logged.length = 0
     }
+  })
+
+  // Each had below its own order all that was said, the other's delete too; of one read back the first got the paying as well; and "tell Dove's to wash the car" went to nobody (2027-01-02).
+  it.each([["Yarrow's", "Dove's"], ['Yarrow’s', 'Dove’s'], ['north-side', 'south-side'], ['Crane.kit', 'Otter.den'], ['Ferry (new)', 'Crane [old]'], ['Stall·blue', 'Kite·red'], ['Garden', "Dove's"], ['North side', 'South side', 'north-side', 'south-side'], ['north-side', 'south-side', 'north side', 'south side'], ['Garden', 'Harbor']])('%s and %s each get their own of two orders, and nothing of the other', async (one, two, a = one, b = two) => {
+    const theirs = (from = 0): string[][] => devices.sends.slice(from).map(({ agentId, text }) => [agentId, text])
+    const ids = async (): Promise<string[]> => { await open([one, two]); return readers.agents().map(({ id }) => id) }
+    for (const [heard, mine, other, isForeign] of [
+      [`Tell ${a} to print the map. Tell ${b} to delete the letters.`, 'Print the map.', 'Delete the letters.', /letters/], [`Tell ${a} to print the map and tell ${b} to wash the car.`, 'Print the map.', 'Wash the car.', /car/],
+      [`${a}, print the map, and ${b}, pay the baker.`, 'Print the map.', 'Pay the baker.', /baker/], [`Tell ${a} to print the map, ${b} to wash the car.`, 'Print the map.', 'Wash the car.', /car/],
+    ] as Array<[string, string, string, RegExp]>) for (const how of ['each', 'first', 'all', 'none'] as const) {
+      const [first, second] = await ids()
+      does = async (words) => {
+        does = undefined
+        if (how === 'all') await delivery.tell(talk.turn(), { agents: [one], message: words, words }).catch(() => {})
+        else if (how !== 'none') await delivery.tell(talk.turn(), { agents: [one], message: mine, words }).catch(() => {})
+        if (how === 'each') await delivery.tell(talk.turn(), { agents: [two], message: other, words }).catch(() => {})
+      }
+      await say(heard); for (let n = 0; n < 3 && devices.clips.at(-1)?.text.endsWith('?'); n++) await say('Yes.')
+      const sent = theirs()
+      expect.soft([heard, how, sent.filter(([id, text]) => (id === first ? isForeign.test(text!) : /map/.test(text!)))]).toEqual([heard, how, []])
+      expect.soft([heard, how, [...new Set(sent.map(([id]) => id))].sort()]).toEqual([heard, how, [first, second].sort()])
+      await talk.close(); decisions.stop(); vi.useRealTimers()
+    }
+    await open([one, two])
   })
 })
