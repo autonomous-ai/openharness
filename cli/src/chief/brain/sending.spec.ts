@@ -51,25 +51,27 @@ const STATES: Array<[string, Awaited<ReturnType<FakeDevices['send']>>, boolean |
   ['nobody knows whether it arrived', { ok: false, unknown: true, id: 'h1' }, undefined, 'unknown'],
   ['it did not arrive', { ok: false, reason: 'closed' }, undefined, 'not gone'],
 ]
-const ORDER = { en: 'tell Docs to stop until tomorrow', vi: 'bảo Docs dừng tới mai nhé' }
+const ORDER = { en: 'tell Docs to add the logo', vi: 'bảo Docs thêm cái logo nhé' }
 const untagged = (text: string): string => text.replace(/\[\w+\] /g, '')
 /** Its agent had it, and took the order to stop as well. */
 const HAS = { en: 'Docs has it.', vi: 'Docs nhận được rồi.' }
 const HAD = { en: 'It had reached Docs already. I told Docs to stop.', vi: 'Lời đã tới Docs rồi, nên đã nhắn Docs dừng lại.' }
-/** In so many words they want back what went: that is an order. */
-const BACKS = { en: ['Never mind.', "Don't send it.", 'Cancel that.', 'Take that back.', 'I changed my mind.', "No, don't send it.", 'Stop.', 'No, stop.', 'Stop that.'], vi: ['Đừng gửi.', 'Thôi đừng gửi nữa.', 'Huỷ cái đó.', 'Đổi ý rồi.', 'Khoan, đừng gửi.', 'Dừng lại.', 'Thôi, dừng lại.'] }
-/** A no is none, whatever it is to. */
-const NOS = { en: ["Don't.", 'Later.', 'No.', 'Not yet.', "Don't do that."], vi: ['Đừng.', 'Thôi.', 'Để sau.', 'Không.'] }
+/** They want back what went, in so many words or by a flat no right behind it: "Docs has it." was all they heard to "Don't do that.", and Docs went on (2027-01-02). */
+const BACKS = { en: ['Never mind.', "Don't send it.", 'Cancel that.', 'Take that back.', 'I changed my mind.', "No, don't send it.", 'Stop.', 'No, stop.', 'Stop that.', "Don't.", 'No.', "Don't do that.", "No, don't.", 'Actually no.'], vi: ['Đừng gửi.', 'Thôi đừng gửi nữa.', 'Huỷ cái đó.', 'Đổi ý rồi.', 'Khoan, đừng gửi.', 'Dừng lại.', 'Thôi, dừng lại.', 'Đừng.', 'Không.'] }
+/** These may only put it off, or be of anything: nothing goes by them, and right behind it they are asked. */
+const NOS = { en: ['Later.', 'Not yet.'], vi: ['Thôi.', 'Để sau.'] }
 /** Said to Chief: it holds its tongue. */
 const WAITS = { en: ['Wait.', 'Hold on.', 'No, wait.', 'No, hold on.'], vi: ['Khoan.', 'Khoan đã.'] }
 
 describe.each(['en', 'vi'] as const)('a no right after a sending (%s)', (tongue) => {
   describe.each(STATES)('%s', (_, became, isOff, state) => {
-    it.each(NOS[tongue])('"%s" sends nothing, and they hear where it stands', async (no) => {
+    it.each(NOS[tongue].flatMap((no) => [0, 11_000].map((after) => [no, after] as const)))('"%s" sends nothing, %i ms behind it: they are asked while it is fresh, and hear where it stands', async (no, after) => {
       devices.taking = async () => became
       devices.drop = async () => isOff
       await say(ORDER[tongue])
+      await pass(after)
       const said = await say(no), isHeld = 'held' in became && !('asks' in became)
+      if (state === 'gone' && !after) return expect([said, devices.sends.length]).toEqual([untagged(stopping('Docs', tongue).said), 1])
       expect(said).toBe(untagged(isHeld ? sendingSaid('busy', 'Docs', tongue) : sendingSaid(state, 'Docs', tongue)))
       expect(said).not.toContain('?')
       expect(devices.sends).toHaveLength(1)
@@ -95,7 +97,7 @@ describe.each(['en', 'vi'] as const)('a no right after a sending (%s)', (tongue)
   })
   it('a no, and then in so many words that they want it back', async () => {
     await say(ORDER[tongue])
-    expect(await say(NOS[tongue][0]!)).toBe(HAS[tongue])
+    await pass(11_000); expect(await say(NOS[tongue][0]!)).toBe(HAS[tongue])
     expect(await say(BACKS[tongue][2]!)).toBe(HAD[tongue])
   })
   // In a talk with nobody else heard, words alone make no silence of it (reviewWhom.spec.ts H0).
@@ -152,7 +154,7 @@ describe.each(['en', 'vi'] as const)('a no right after a sending (%s)', (tongue)
       await say(ORDER[tongue]); await pass(600)
       const from = devices.clips.length
       await say(tongue === 'en' ? 'did you send it?' : 'gửi chưa?'); end({ ok: true }); await pass(500)
-      expect(heardSince(from)).toBe(tongue === 'en' ? 'Docs has it: stop until tomorrow.' : 'Docs nhận được rồi: dừng tới mai.')
+      expect(heardSince(from)).toBe(tongue === 'en' ? 'Docs has it: add the logo.' : 'Docs nhận được rồi: thêm cái logo.')
     })
   })
   // "Told garden and bakery" took the microphone back after 0.9 s: they had begun to speak, and all of it was lost (2026-12-31).
@@ -324,7 +326,7 @@ describe.each(['en', 'vi'] as const)('what they ask of it later is answered from
   it('and where somebody else is about too: they said those words aloud there, and ask for them', async () => {
     await say(ORDER[tongue])
     new Book(dir).write('talk', { t: new Date().toISOString(), heard: '', said: '', over: true, many: true }); talk.shared(); await pass(50)
-    for (const words of ASKS[tongue]) expect(await say(words)).toBe(tongue === 'en' ? 'I told Docs to stop until tomorrow.' : 'Đã nhắn Docs, "Dừng tới mai".')
+    for (const words of ASKS[tongue]) expect(await say(words)).toBe(tongue === 'en' ? 'I told Docs to add the logo.' : 'Đã nhắn Docs, "Thêm cái logo".')
   })
   it('and an agent that was told nothing has none', async () => {
     await say(ORDER[tongue])
@@ -524,7 +526,7 @@ describe('what never arrived', () => {
     expect(devices.clips.slice(from)).toEqual([])
   })
   it('a no, and it is lost after that: they are asked, and it does not go again by itself', async () => {
-    await held(); expect(await say('No.')).toBe('Docs is busy, and gets it when it finishes.')
+    await held(); await pass(11_000); expect(await say('No.')).toBe('Docs is busy, and gets it when it finishes.')
     devices.taking = async () => ({ ok: true })
     expect([await ends({ again: true }), went()]).toEqual(['Your word to Docs did not arrive. Send it again?', [LOGO]])
   })

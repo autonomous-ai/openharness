@@ -429,6 +429,8 @@ export const saysUnknown = (said: string): boolean => /(?:I can't tell whether [
 const WAITS = /(?:[^\s.!?][^.!?]* (?:has a question open|each have a question open|đang có câu hỏi mở)\. )?(?:I'll pass (?:your message|it) |Sẽ chuyển (?:lời )?cho |Khi câu hỏi đóng lại sẽ |Câu nào đóng lại thì chuyển ).*?\.(?= |$) ?/u
 /** [who] is one of those that [said] tells of, and not a part of a longer name: "Site" is not "Site map". */
 const tellsOf = (said: string, who: string): boolean => new RegExp(`(?<=^|(?:to|and|cho|và|,) )${who.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=,| (?:and|và|has|each|đang|đều|when|once|as|khi) )`, 'u').test(said)
+/** [said] without what tells of orders that wait. */
+export const butWaits = (said: string): string => said.replace(WAITS, '')
 /** [said] tells that an order for the agent [who] waits. */
 export const saysWaits = (said: string, who: string, names: string[] = []): boolean =>
   tellsOf(names.filter((name) => name !== who && name.includes(who)).reduce((text, name) => text.replaceAll(name, '…'), WAITS.exec(said)?.[0] ?? ''), who)

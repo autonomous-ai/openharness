@@ -5518,9 +5518,10 @@ describe('what only holds back, right after "Sent!" and the next question in one
     expect(await say(words)).toMatch(/\?$/)
     expect([devices.sends.length, decisions.get(d!.id)!.how]).toEqual([1, undefined])
   })
-  it('and with nothing asked since, "not yet" sends nothing, and they hear where that stands', async () => {
+  it('and with nothing asked since, "not yet" sends nothing, and they are asked by its name', async () => {
     await there('Doors'); talk.line({ touch: 'next', decision: decisions.open()[0]!.id }); await pass(50); await say('Yes.')
-    expect(await say('Not yet.')).toBe('Site has it.')
+    expect(await say('Not yet.')).toBe('Stop Site?')
+    expect(devices.sends).toHaveLength(1)
   })
 })
 

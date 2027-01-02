@@ -987,7 +987,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // asked about (`howToStop`), and it says nothing of the room. The order may still be on its way.
     const ordered = Math.max(isAfterSent ? talk.lastOrder?.from ?? 0 : 0, talk.stillSending?.from ?? 0)
     if (!isAcross && !names.length && (talk.stopsForGood(turn, all) || (turn.stands.which && turn.asked && stopsThat(all)))) { turn.vague = undefined; if (stopsThat(all)) turn.isStop = true; return true }
-    if (!isAsked && !isAcross && !names.length && ((isMany ? maybeStops(all) : stopsThat(all)) || (needless(all, talk.orderOf()) && !isAskedByOther())) && turn.from - ordered < STOP_MS) { turn.vague = undefined; turn.isStop = true; return true }
+    if (!isAsked && !isAcross && !names.length && ((isMany ? maybeStops(all) : stopsThat(all)) || ((needless(all, talk.orderOf()) || (!isMany && talk.stopsFlat(turn, all) === 'goes')) && !isAskedByOther())) && turn.from - ordered < STOP_MS) { turn.vague = undefined; turn.isStop = true; return true }
     if (answersFromAfar(turn)) {
       turn.code.push('from further away than they are, and it answers what somebody else has said: somebody else in the room')
       room.heard(-Infinity); notesOther(turn)
@@ -1925,6 +1925,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // They wanted quiet in what is cut off here: that holds, and the next that is said says so.
     if (talk.current?.hush !== undefined && !talk.current.spoken) talk.hushed = { until: talk.current.hush }
     talk.drop()
+    if (talk.current && !gives(talk.current) && isQuestion(talk.current.whole ?? talk.current.heard)) talk.askedLately = talk.current.from
     talk.current?.early?.drop()
     if (talk.current && gives(talk.current)) {
       talk.stillSending = talk.current

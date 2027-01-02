@@ -493,6 +493,8 @@ export interface State {
   stillSending?: Answering
   /** The end of the words by which something went last, and when they were heard: what they say behind those is behind the order, however soon it comes. */
   lastOrder?: { t: string; from: number; /** What it answered: "Yes" does not say what it lets happen. */ of: string[] }
+  /** When they asked something whose answer was cut off. */
+  askedLately?: number
   /** The step of the question whose answer that turn was giving, or had given, as it was cut off: Chief had said nothing since, and it stood on.
    *  It has its answer: one "Yes.", made out a second time, gave an order twice (2026-12-31). */
   given?: string
@@ -598,6 +600,8 @@ export interface Turns {
   justTold(turn: Answering): string[] | undefined
   /** [words] only stop, right behind what went and cannot be taken back, and the question of another that came with it is not about a stop: they are to what went. */
   stopsForGood(turn: Answering, words: string): 'goes' | 'asks' | 'which' | undefined
+  /** A no in any form right behind an order of theirs, and the last that was said is of that alone: that order stops. `asks`: the no is of a part of it, or may only put it off. */
+  stopsFlat(turn: Answering, words: string): 'goes' | 'asks' | undefined
   /** They are asked whether it is for those. */
   askBehind(turn: Answering, agents: string[]): Promise<void>
   stayOn(): void

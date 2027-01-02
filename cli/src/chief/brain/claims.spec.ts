@@ -534,15 +534,54 @@ describe('what it says went, and did not', () => {
           mind = [says("Kite hasn't said that.")]
           expect(await say(heard)).not.toContain(old)
         })
-        it.each(['Forget the school lunch.', 'Cancel the group photo.', 'Skip the wrapping of the whistles.', 'Never mind, keep them.'])('what names more than that order takes nothing of it back: "%s"', async (words) => {
+        it.each(['Leave it there.', "Don't set aside any more whistles.", 'Thôi cứ để đó.', 'No, eighteen whistles.', 'No drums.', 'Forget the school lunch.', 'Cancel the group photo.', 'Skip the wrapping of the whistles.', 'Never mind, keep them.'])('what names more than that order takes nothing of it back: "%s"', async (words) => {
           await orders(words)
           const text = await toldFor('How many whistles did we put aside?')
           expect([text.includes(OPEN), text.includes(BACK)]).toEqual([true, false])
         })
-        it.each(['Drop the whistles.', "We don't need the whistles any more.", 'Oh, forget the whistles.', "Don't bother with the whistles."])('and in other words for it: "%s"', async (words) => {
+        it.each(['Call it off.', "That's off.", 'No need for the whistles.', 'Not anymore.', 'I changed my mind.', 'Call off the whistles.', 'No whistles after all.', 'Actually no whistles, and no map.', 'Drop the whistles.', "We don't need the whistles any more.", 'Oh, forget the whistles.', "Don't bother with the whistles."])('and in other words for it: "%s"', async (words) => {
           await orders(words)
           const text = await toldFor('How many did we put aside?')
           expect([text.includes(OPEN), text.includes(BACK)]).toEqual([false, true])
+        })
+        it.each([['Put the red key under the mat.', 'Drop the red key under the mat.'], ['Put the red key under the mat.', 'Leave it there.']])('said once more it stands: "%s", "%s"', async (first, again) => {
+          await orders(first); await orders(again)
+          const text = await toldFor('Where did we put the red key?')
+          expect(text).toContain('under the mat'); expect(text).not.toContain(BACK)
+        })
+        it.each(['Print the map, but not in color.', 'No sugar in the cake.', 'Paint the door blue instead.', 'Tell Dana that Monday is better.', 'Use the blue font.', 'Not to call Dana today.', 'Do not publish the page.', 'Tell Dana Monday is better.', 'Say one is enough.', 'The blue paint is better.', 'The lamp is enough.', 'On Friday print the map.', 'No, for lunch order soup.', 'Not on the door, paint it on the wall.'])('an order of its own puts nothing right, and "Forget it." is of it alone: "%s"', async (own) => {
+          await orders(own); await orders('Forget it.')
+          expect(await toldFor('How many whistles did we put aside?')).toContain('"Set aside eighteen whistles for the school group."')
+          expect(asked[0]).not.toContain(BACK)
+        })
+        it.each([
+          ['Open the gate at noon.', 'No, at one.', 'When do we open the gate?'], ['Open the gate at noon.', 'Not before one.', 'When do we open the gate?'], ['Open the gate at noon.', 'Half past one is better.', 'When do we open the gate?'], ['Open the gate at noon.', 'No, tomorrow.', 'When do we open the gate?'],
+          ['Put the red key under the mat.', 'No, on the shelf.', 'Where did we put the red key?'], ['Put the red key under the mat.', 'Not under the mat, on the shelf.', 'Where did we put the red key?'], ['Put the red key under the mat.', 'On the top shelf instead.', 'Where did we put the red key?'],
+          ['', 'No, for the choir.', 'Who are the whistles for?'], ['', 'For the choir, not for the school group.', 'Who are the whistles for?'], ['', 'Actually twenty.', 'How many did we put aside?'],
+        ])('a few words put it right, and the old one is never told as standing: "%s" "%s"', async (first, then, heard) => {
+          if (first) await orders(first)
+          await orders(then)
+          expect(await toldFor(heard)).toContain(`and then: "${then}"`)
+          mind = [says("Kite hasn't said that.")]
+          expect(await say(heard)).not.toMatch(/(?:eighteen|school group|under the mat|at noon)[.] Kite/u)
+        })
+        it('"Forget it." is of what was just put right, and not of a newer order', async () => {
+          await orders('Open the gate at noon.'); await orders('No, twenty whistles.'); await orders('Forget it.')
+          expect(await toldFor('When do we open the gate?')).not.toContain(BACK)
+          expect(await toldFor('How many whistles did we put aside?')).toContain(BACK)
+        })
+        it('a number with a thing of its own puts nothing right', async () => {
+          await orders('No, three maps.')
+          expect(await toldFor('How many whistles did we put aside?')).not.toContain('and then')
+        })
+        it('what puts a number right is of the order with that thing, whatever was ordered since', async () => {
+          await orders('Open the gate at noon.'); await orders('No, twenty whistles.')
+          expect(await toldFor('How many whistles did we put aside?')).toContain('and then: "No, twenty whistles."')
+        })
+        it('a new order that begins with a place changes nothing before it, and "Forget it." is of it alone', async () => {
+          await orders('For the choir, print two posters.'); await orders('Forget it.')
+          expect(await toldFor('How many whistles did we put aside?')).toContain('"Set aside eighteen whistles for the school group."')
+          expect(asked[0]).not.toContain(BACK)
         })
         it('which of two it is, by its name', async () => {
           await orders('Open the gate at noon.'); await orders('Put the whistles back.')
@@ -609,6 +648,17 @@ describe('what it says went, and did not', () => {
           await orders('Open the gate at noon.'); await orders(change)
           mind = [says("Kite hasn't said when.")]
           expect(await say('When do we open the gate?')).not.toContain('noon')
+        })
+        it.each([
+          ['Change that to twenty.', 0], ['Forget eighteen, make it twenty.', 0], ['Twenty would be better.', 0], ['Half of that is enough.', 0], ['No, twenty.', 0], ['Twenty instead of eighteen.', 0], ['For the choir instead.', 1],
+          ['On the shelf instead.', 2], ['The shelf is better.', 2], ['Wait until one.', 3], ['One is better.', 3], ['At one, not at noon.', 3],
+        ])('in whatever few words they put it right: "%s"', async (change, at) => {
+          const [first, heard] = [['', 'How many did we put aside?'], ['', 'Who are the whistles for?'], ['Put the red key under the mat.', 'Where did we put the red key?'], ['Open the gate at noon.', 'When do we open the gate?']][at as number]!
+          if (first) await orders(first)
+          await orders(change as string)
+          expect(await toldFor(heard!)).toContain(`and then: "`)
+          mind = [says("Kite hasn't said that.")]
+          expect(await say(heard!)).not.toMatch(/(?:eighteen|school group|under the mat|at noon)[.] Kite/u)
         })
         it('a number behind a taking back is of nothing before it', async () => {
           await orders('Open the gate at noon.'); await orders('Forget it.'); await orders('Use twenty.')

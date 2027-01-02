@@ -155,7 +155,121 @@ describe('what they take back is what Chief spoke of last', () => {
     await say('tell Docs to add the logo'); await say(words)
     expect(firsts()).toEqual(['Docs: Add the logo.', `Docs: ${STOP}`])
   })
-  it.each(["It's fine, never mind.", "Don't tell Docs.", "No, don't tell Docs."])('"%s" is not: nothing goes, and it is not said that nothing went', async (words) => {
+  // "Garden has it." was all they heard to "Don't do that.", right behind the order, and Garden went on (2027-01-02).
+  const NOES = ["Don't do that.", "No, don't.", 'Actually no.', 'No.', 'No, no.', "Don't.", 'No, sorry.', 'Actually, no thanks.', 'Please don\'t.', 'Không.', 'Đừng.', 'Thôi đừng.', 'Đừng làm nữa.']
+  it.each(NOES)('a no right behind it stops that order, at once: "%s"', async (words) => {
+    await say('tell Docs to add the logo')
+    expect(await say(words)).toMatch(/(?:I told Docs to stop|đã nhắn Docs dừng lại)\.$/)
+    expect(firsts().slice(1)).toMatchObject([expect.stringMatching(/^Docs: (?:Please stop that|Dừng việc vừa rồi)/)])
+  })
+  it.each(['Later.', 'Not now.', 'Not yet.', 'Để sau.', 'Oh no.'])('what may only put it off, or be of anything, asks: "%s"', async (words) => {
+    await say('tell Docs to add the logo')
+    expect(await say(words)).toMatch(/^(?:Stop Docs|Dừng Docs nhé)\?$/)
+    expect(firsts()).toEqual(['Docs: Add the logo.'])
+  })
+  const STOPS = /^(?:\w+): (?:Please stop that|Dừng việc vừa rồi)/, stops = (): string[] => firsts().filter((one) => STOPS.test(one))
+  it.each(['Absolutely not.', 'I said no.', 'No, not that.', "No, I don't want that.", 'Call it off.', "Don't add the logo.", "No, don't add the logo.", 'Dạ không.'])('so does "%s"', async (words) => {
+    await say('tell Docs to add the logo'); await say(words)
+    expect(firsts()).toMatchObject(['Docs: Add the logo.', expect.stringMatching(/^Docs: (?:Please stop that|Dừng việc)/)])
+  })
+  it('"Don\'t" with a part of that order is asked about', async () => {
+    await say('tell Docs to add the logo and the map to the front page')
+    expect(await say("Don't add the map.")).toBe('Stop Docs?')
+    expect(stops()).toEqual([])
+  })
+  it.each(['No.', 'No, thanks.', 'Please no.', "Don't do that."])('with an older order gone it is the one still on its way that stops: "%s"', async (words) => {
+    await say('tell Site to fix the login page'); await pass(2_000)
+    devices.taking = async () => { await new Promise((done) => { setTimeout(done, 1_500) }); return { ok: true } }
+    await say('tell Docs to add the logo'); await pass(300); await say(words); await pass(8_000)
+    expect(stops()).toMatchObject([expect.stringMatching(/^Docs:/)])
+  })
+  it.each(['No.', "No, don't.", 'No, thanks.'])('what went was itself a no, a wait or a stop: "%s" stops nothing', async (words) => {
+    const d = decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Publish the page?').n, question: 'Publish the page?', options: ['Publish it', 'Wait with it'], facts: [], spoken: 'Shall I publish the page?', pick: 0, why: 'x', yes: 0, no: 1 })
+    talk.line({ touch: 'next', decision: d.id }); await pass(500)
+    await say('No.'); await say(words)
+    expect(stops()).toEqual([])
+    for (const order of ['tell Docs not to publish the page', 'tell Docs to stop until tomorrow', 'tell Docs to wait for the photos']) { await pass(20_000); await say(order); await say(words); expect([order, stops()]).toEqual([order, []]) }
+  })
+  it('a no over the answer to a question of theirs since is of that', async () => {
+    await say('tell Docs to add the logo'); await pass(1_000)
+    mind = async () => { await new Promise((done) => { setTimeout(done, 2_000) }); return '<say>[calm] On Monday.</say>' }
+    await say('When do the painters come?'); await pass(500); await say('No.'); await pass(5_000)
+    expect(stops()).toEqual([])
+  })
+  it('where the judge is sure that it is not for Chief they are asked, as on the phone', async () => {
+    await say('tell Docs to add the logo'); odds = -4
+    expect(await say('No.')).toBe('Stop Docs?')
+    expect(stops()).toEqual([])
+  })
+  it.each(['cancel the booking', 'keep the lights on', 'stop the print job', 'leave the key at the desk', 'wait for Dana and then print the map'])('an order that only begins like one is asked about: "%s"', async (order) => {
+    await say(`tell Docs to ${order}`)
+    expect(await say("No, don't.")).toBe('Stop Docs?')
+    await say('Yes.')
+    expect(stops()).toHaveLength(1)
+  })
+  it.each(["Don't cancel the booking.", "No, don't cancel the booking."])('and with its own words it stops at once: "%s"', async (words) => {
+    await say('tell Docs to cancel the booking'); await say(words)
+    expect(stops()).toHaveLength(1)
+  })
+  it.each(['No.', "No, don't."])('their no to a question, whatever the option is called: "%s" once more stops nothing', async (words) => {
+    const d = decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Use the blue font?').n, question: 'Use the blue font?', options: ['Blue', 'White'], facts: [], spoken: 'Shall I use the blue font?', pick: 0, why: 'x', yes: 0, no: 1 })
+    talk.line({ touch: 'next', decision: d.id }); await pass(500)
+    await say('No.'); expect(devices.sends).toHaveLength(1)
+    await say(words)
+    expect(stops()).toEqual([])
+  })
+  it.each([["Don't just add the logo.", 'not'], ["Don't add the logo there.", 'asks'], ["Don't add the logo yet.", 'asks'], ['No logo after all.', 'asks'], ['No way.', 'stops']])('"%s": %s', async (words, how) => {
+    await say('tell Docs to add the logo')
+    const said = await say(words)
+    expect([said === 'Stop Docs?', stops().length]).toEqual([how === 'asks', how === 'stops' ? 1 : 0])
+  })
+  it('of two orders in one breath the one they name is asked about', async () => {
+    await say('tell Docs to add the logo and tell Site to fix the login page')
+    if (firsts().length < 2) await say('Yes.')
+    expect(firsts()).toHaveLength(2)
+    expect(await say("Don't add the logo.")).toMatch(/^(?:Stop Docs\?|(?:It had reached Docs already\. )?I told Docs to stop\.)$/)
+    expect(stops().filter((one) => one.startsWith('Site'))).toEqual([])
+  })
+  it('and so is the one that they name', async () => {
+    await say('tell Docs to add the logo and tell Site to fix the login page')
+    if (firsts().length < 2) await say('Yes.')
+    expect(await say("Don't tell Site.")).toBe('Stop Site?')
+    await say('Yes.')
+    expect(stops()).toMatchObject([expect.stringMatching(/^Site:/)])
+  })
+  it.each(['No, keep it as a draft.'])('"%s" to a question, and "No." once more', async (first) => {
+    const d = decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Publish the page?').n, question: 'Publish the page?', options: ['Publish it', 'Keep it as a draft'], facts: [], spoken: 'Shall I publish the page?', pick: 0, why: 'x', yes: 0, no: 1 })
+    talk.line({ touch: 'next', decision: d.id }); await pass(500)
+    await say(first); expect(firsts()).toHaveLength(1)
+    expect(await say('No.')).not.toContain('?')
+    expect(stops()).toEqual([])
+  })
+  it.each(['add the logo and let me know', 'add the logo if you like'])('an offer is what Chief says, and not what the order does: "%s"', async (order) => {
+    await say(`tell Docs to ${order}`); await say('No.')
+    expect(stops()).toHaveLength(1)
+  })
+  it('a no to what was said since is of that', async () => {
+    mind = () => '<say>[calm] The painters come on Monday.</say>'
+    await say('tell Docs to add the logo'); await say('when do the painters come?')
+    await say('No.')
+    expect(firsts()).toEqual(['Docs: Add the logo.'])
+  })
+  it('a minute later a no stops nothing', async () => {
+    await say('tell Docs to add the logo'); await pass(60_000); await say('No.')
+    expect(firsts()).toEqual(['Docs: Add the logo.'])
+  })
+  it('a no to what Chief asked since is the answer to that', async () => {
+    const d = decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Blue or white?').n, question: 'Publish the page?', options: ['Publish it', 'Wait'], facts: [], spoken: 'Shall I publish the page?', pick: 0, why: 'x', yes: 0, no: 1 })
+    await say('tell Site to add the logo'); talk.line({ touch: 'next', decision: d.id }); await pass(500)
+    await say('No.')
+    expect(firsts().filter((one) => one.includes('stop that'))).toEqual([])
+  })
+  it.each(["Don't tell Docs.", "No, don't tell Docs.", "Don't tell Docs yet.", 'Đừng nhắn Docs.'])('"%s" comes too late, and they are asked', async (words) => {
+    await say('tell Docs to add the logo')
+    expect(await say(words)).toMatch(/^(?:Stop Docs|Dừng Docs nhé)\?$/)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it.each(["It's fine, never mind."])('"%s" is not: nothing goes, and it is not said that nothing went', async (words) => {
     await say('tell Docs to add the logo')
     expect(await say(words)).toBe('Docs has it.')
     expect(devices.sends).toHaveLength(1)

@@ -289,8 +289,13 @@ and what an agent did itself, asks or waits for stays. That one stops or does ot
 
 What an agent did not write is not put in its mouth. A sentence that has one say something, “Walnut says the bill is still open.”, is held to what that agent wrote of late before it is heard (`quotes.ts`), beside the check above and with no wait of its own. Where it wrote only that it can pay it now, the model is given its words and asked once more: “Walnut hasn't said so. It only says it can pay it now.”
 
-- **By a no nothing goes.** "No.", "Don't.", "Later.", "Not yet.", "Thôi.", "Để sau." right after a sending: they hear where that stands ("Shop has
-  it."), and no agent hears of it. One that waits behind a question of its agent is taken back, and then that is said. Nobody can tell: that is said. It did
+- **A flat no right behind what went stops it.** "No.", "Don't do that.", "Actually no.", "Không.", within ten seconds of their order and with nothing asked or
+  said since, is what "Stop." is: that agent is told to stop at once, and they hear so; so is "Don't add the logo." behind "Add the logo." Where others work, or the
+  judge is sure that it is not said to Chief: "Stop Shop?" "Later.", "Not yet.", "Để sau.", a "don't" of a part of it, "Don't tell Shop.", or a flat no behind what ends
+  or keeps something ("Cancel the booking."): "Stop Shop?" too. To a question or an offer before them each is the answer to that, and behind a no of theirs, or an
+  order not to do something, it is that no once more, and stops nothing (`stopsFlat` in
+  `talk/byCode.ts`).
+- **By any other no nothing goes.** Further from the sending they hear where that stands ("Shop has it."), and no agent hears of it. One that waits behind a question of its agent is taken back, and then that is said. Nobody can tell: that is said. It did
   not arrive, or was only read back: "Nothing sent." "Wait.", "Hold on.", "No, wait.", "Khoan đã." is said to Chief: it says nothing, and listens for what comes.
   With a question before them "Actually, no.", "No, sorry." is its no; "Oh no.", "Nhầm rồi." says that something is wrong and not what, so it is no answer.
 - **Taking back what went is an order, in so many words** ("Cancel that.", "Undo that.", "Take that back.", "Never mind.", "Don't send it.", "I changed my

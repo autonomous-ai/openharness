@@ -189,27 +189,36 @@ const ASKED_FOR: ReadonlyArray<[asks: RegExp, has: (order: string) => boolean]> 
 ]
 /** How it stands by now is its agent's to tell, whatever was ordered. */
 const BY_NOW = /(?:^| )(?:left|remain\w*|so far|already|still|yet|(?<!just )now|done|ready|finished|more|(?:do|does|did|will|would) .+ have|have(?! (?:we|i|you) )|has|got|when (?:was|were)|(?:was|were) (?!set |put )\w+ed|còn|rồi|xong)(?= |$)/u
-const GIVING = new Set(content('put did done make take give ask told order want wanted set pick choose chose say said where time mấy just again earlier keep save reserve add')), OVER = /^(?:(?:no|oh|well|so|ok|okay|and|please|actually|wait|sorry|we|i) )*(?:forget|drop|scrap|stop(?= (?:that|it|them)(?: |$))|don t (?:need|bother with)|don t(?! forget)|do not(?! forget)|never ?mind(?! (?:keep|leave))|cancel|none|undo|skip|leave it|put(?= .+ back(?: |$))|(?:bỏ|thôi|đừng|khỏi)(?: (?:bỏ|đừng|khỏi))*)(?= |$)/u, JUST_MS = 10 * 60_000
+const GIVING = new Set(content('put did done make take give ask told order want wanted set pick choose chose say said where time mấy just again earlier keep save reserve add')), OVER = /^(?:(?:no|oh|well|so|ok|okay|and|please|actually|wait|sorry|we|i) )*(?:forget|drop(?! .+ (?:under|in|into|on|at|by|behind|beside|with) )|scrap|scratch|call off|call(?= .+ off(?: |$))|(?:that|it) (?:s|is) off|no need for|not any ?more|(?:have |ve )?changed my mind|huỷ|hủy|stop(?= (?:that|it|them)(?: |$))|don t (?:need|bother with)|(?:don t|do not)(?! forget)(?!.* any ?more \p{L})|never ?mind(?! (?:keep|leave))|cancel|none|undo|skip|leave it(?! (?:there|here|as|like|in|on|at|under|by|with|to))|put(?= .+ back(?: |$))|(?:bỏ|thôi|đừng|khỏi)(?: (?:bỏ|đừng|khỏi))*(?! (?:cứ|để)(?= |$)))(?= |$)/u, JUST_MS = 10 * 60_000
 const firstOf = (went: string): string => went.split('\n\n')[0]!.trim()
 /** "About "eighteen whistles": forget them.": what "them" is goes with such an order (second.ts). */
 const ABOUT = /^About (.+): (?=\S)/su
+const NO_THING = /^(?:(?:oh|actually|ok|okay|sorry|well|please)[, ]+)*no (?!need )([^,.!?]+)/iu
 /** "Forget the whistles." takes back "set aside eighteen whistles"; "Forget it." names nothing, and is of the order right before it. "Don't put the whistles outside." takes nothing back. */
 function takesBack(by: string, of: string): 'named' | 'last' | undefined {
   if (isStopping(firstOf(by))) return 'last'
   const about = ABOUT.exec(firstOf(by)), text = plain(firstOf(by).replace(ABOUT, '')), found = OVER.exec(text)
+  // "No whistles after all." has no comma; "No, eighteen whistles." puts it right.
+  const none = NO_THING.exec(firstOf(by))?.[1], its_ = none === undefined ? [] : content(none.replace(/ after all| any ?more/giu, ''))
+  if (its_.length && !plain(none!).split(' ').some((word) => NUMBER.test(word)) && its_.every((word) => content(firstOf(of)).includes(word))) return 'named'
   if (!found) return undefined
-  const rest = content(text.slice(found[0].length).replace(/(?:^| )(?:none|all of|after all|any ?more|altogether|please|now|back)(?= |$)/gu, ' ')).filter((word) => !GIVING.has(word)), its = new Set(content(firstOf(of))), isIn = (word: string): boolean => its.has(word)
+  const rest = content(text.slice(found[0].length).replace(/(?:^| )(?:none|all of|after all|any ?more|altogether|please|now|back|off|đi)(?= |$)/gu, ' ')).filter((word) => !GIVING.has(word)), its = new Set(content(firstOf(of))), isIn = (word: string): boolean => its.has(word)
   if (!rest.length && about) return content(about[1]!).some(isIn) ? 'named' : undefined
   return !rest.length ? 'last' : rest.every(isIn) ? 'named' : undefined
 }
-const SAME = /(?:^| )(?:it|them|they|those|these|nó|đó|(?:that|this)(?! \p{L}))(?= |$)|(?:^| )(?:make|do) that(?= |$)|(?:^| )(?:more|fewer|less|later|earlier|sooner|away|meant|rather|instead|nữa)(?= |$)/u, OWN_THING = /(?:^| )(?:the|my|our|your|a|an) (?!(?:hour|minute|day|week|month|bit|few|couple|little)(?: |$))\p{L}+/u
+const SAME = /(?:^| )(?:it|them|they|those|these|nó|đó|(?:that|this)(?! (?!(?:to|at|by|for|on|is) )\p{L}))(?= |$)|(?:^| )(?:make|do) that(?= |$)|(?:^| )(?:more|fewer|less|later|earlier|sooner|away|meant|rather|instead|nữa)(?= |$)/u, OWN_THING = /(?:^| )(?:the|my|our|your|a|an) (?!(?:hour|minute|day|week|month|bit|few|couple|little)(?: |$))\p{L}+/u
+/** "On the shelf instead.", "No, twenty.", "One is better." */
+const COUNTS = String.raw`(?:${NUMBER.source.replace(/^\^|\$$/gu, '').replace('\\d.*', '\\d\\S*')}|${OF_TIME})`, TO = '(?:for|on|in|at|under|by|until|before|after|behind|beside)', THING = String.raw`(?:(?:the|my|our) \S+(?: \S+)?|\S+)`
+const PUTS_RIGHT = new RegExp([
+  `^(?:no|not|actually|sorry) ${TO} ${THING}(?: ${TO} ${THING})?$`, `^${TO} ${THING} (?:instead|not ${TO} ${THING})$`, '^(?:(?:the|my|our) )?\\S+ instead$', '^(?:(?:the|my|our) \\S+|(?:half|quarter) (?:past|to) \\S+|\\S+) (?:is|s|would be) better$', `^${COUNTS} (?:is|s|would be) enough$`, '^wait until \\S+$', `^(?:no|actually|sorry) ${COUNTS}(?: \\S+)?$`,
+].join('|'), 'u'), COUNTS_ONE = new RegExp(`^(?:no|actually|sorry) ${COUNTS} \\S+$`, 'u')
 /** "Move it to the shelf.", "Add five more.", "Use twenty.": of the order right before it, as it names no thing of its own ahead of "it". */
 function changes(went: string, of: string): boolean {
-  const text = plain(firstOf(went).replace(ABOUT, '')), found = SAME.exec(text), all = text.split(' ')
+  const text = plain(firstOf(went).replace(ABOUT, '')), found = PUTS_RIGHT.test(text) ? undefined : SAME.exec(text), all = text.split(' ')
   // "Set aside eighteen whistles, and do not wrap them." has its own, and so has one with an article.
-  const ahead = found ? text.slice(0, found.index).trim() : '', isCounted = ahead.split(' ').some((word, i, its) => NUMBER.test(word) && /^(?!(?:of|and|to|at|in|on|by|or)$)\p{L}{3,}$/u.test(its[i + 1] ?? '') && !NUMBER.test(its[i + 1]!))
+  const ahead = found ? text.slice(0, found.index).trim() : '', isCounted = ahead.split(' ').some((word, i, its) => NUMBER.test(word) && /^(?!(?:of|and|to|at|in|on|by|or|make|use|is|would|not)$)\p{L}{3,}$/u.test(its[i + 1] ?? '') && !NUMBER.test(its[i + 1]!))
   if (found && !isCounted && !OWN_THING.test(ahead)) return !/(?:^| )(?:more|fewer|less|later|earlier|sooner)$/u.test(found[0]) || !content(text.slice(found.index + found[0].length)).length || shares(went, firstOf(of))
-  return all.some((word) => NUMBER.test(word)) && content(all.filter((word) => !NUMBER.test(word) && !/^(?:use|only|instead)$/u.test(word)).join(' ')).every((word) => GIVING.has(word))
+  return PUTS_RIGHT.test(text) || all.some((word) => NUMBER.test(word)) && content(all.filter((word) => !NUMBER.test(word) && !/^(?:use|only|instead)$/u.test(word)).join(' ')).every((word) => GIVING.has(word))
 }
 export interface Ordered { order: Went; /** What changed it since, in turn. */ then: Went[]; back?: Went }
 /** All that they ordered lately, each with what changed it and with the order that took it back. No question of theirs is an order, nor is what never got there. */
@@ -217,8 +226,12 @@ function chains(went: readonly Went[]): Ordered[] {
   const all: Ordered[] = [], before = new Map<string, Ordered>()
   for (const order of went) {
     if (order.isLost || !order.went || firstOf(order.went).endsWith('?')) continue
-    const same = all.filter((one) => one.order.who === order.who && !one.back), next = before.get(order.who), how = same.map((one) => [one.order, ...one.then].map(({ went: of }) => takesBack(order.went, of)))
-    const over = same.filter((one, i) => how[i]!.includes('named') || (how[i]!.includes('last') && one === same.at(-1)))
+    const same = all.filter((one) => one.order.who === order.who && !one.back), its = PUTS_RIGHT.test(plain(firstOf(order.went))) ? content(firstOf(order.went)).filter((word) => !NUMBER.test(word)) : []
+    // "No, twenty whistles.", behind the gate: of the order with the whistles.
+    const named = same.findLast((one) => its.some((word) => content(firstOf(one.order.went)).includes(word))), newest = before.get(order.who)
+    // "No, three maps.", where no map was ordered: that is none of them.
+    const next = named ?? (its.length && COUNTS_ONE.test(plain(firstOf(order.went))) ? undefined : newest), how = same.map((one) => [one.order, ...one.then].map(({ went: of }) => takesBack(order.went, of)))
+    const over = same.filter((one, i) => how[i]!.includes('named') || (how[i]!.includes('last') && one === (newest ?? same.at(-1))))
     before.delete(order.who)
     // What they took back is so for them from then on, and not once it is read.
     if (over.length) for (const one of over) one.back = order
