@@ -28,7 +28,7 @@ import { STANDS } from '../refused.js'
 import { narrows, waitsForLook, wantsAll, whoLooked } from '../narrows.js'
 import { askedIn, asksNow, asTold, isRemark, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingIn, lastingOf } from '../lasting.js'
-import { askedLeft, ownWordsFor, eachAsked, eachIn, eachSaid, joined, orderedOf, owedOf, partsLeft, splitFor } from '../eachOwn.js'
+import { askedLeft, ownWordsFor, eachAsked, eachIn, eachSaid, joined, onlyOf, orderedOf, owedOf, partsLeft, splitFor } from '../eachOwn.js'
 import { goesToo, lostLimit } from '../lostLimit.js'
 import { justOf, saysIt, saysThem, talkOfWhom } from '../saidWhom.js'
 import { knowsIt } from '../lacksIt.js'
@@ -513,6 +513,17 @@ export function openAsksBack(talk: Talking): AsksBack {
     const made = hasStays.has(turn) ? undefined : madeWithStays(turn, goes, decision)
     return made && (() => { hasStays.add(turn); return made() })
   }
+  /** What was just said to stay, where that is of these [agents] or was told to nobody: "Delete the rest." behind "delete the drafts, but keep the map" had them asked what stays. It is read back, so a wrong one is heard. */
+  const justKept = (agents: readonly string[]): string | undefined => {
+    const late = talk.past.slice(-4).filter(({ t }) => talk.now() - Date.parse(t) < TABLE_MS).reverse()
+    for (const { heard, sent } of late) {
+      if (sent?.some(({ agent }) => !agents.some((id) => id === agent || talk.nameOf(id) === agent))) continue
+      const own = agents.length === 1 ? onlyOf(talk.reader.agents(), heard, agents[0]!) ?? heard : heard
+      if (isQuestion(own) || isNo(own) || takesRest(own) || !saysStays(own) || namedIn(talk.reader.agents(), heard).some(({ id }) => !agents.includes(id))) continue
+      return /^.+?, .+$/u.test(own) ? own : `that, ${lowered(own.replace(/[\s.!…]+$/u, ''))}`
+    }
+    return undefined
+  }
   const madeWithStays: AsksBack['withStays'] = (turn, { agents, words }, decision) => {
     const d = agents.length === 1 ? talk.decisions.open().find((one) => !isIdea(one) && one.agent === agents[0] && (decision === undefined || one.id === decision) && takesAway(one)) : undefined, isRest = takesRest(words) && !(d && takesRest(d.question))
     const has = d && (isRest || (decision === undefined && !mentioned(talk.reader.agents(), turn.whole ?? turn.heard).some(({ agent }) => agent.id === agents[0]) && (staysOf(words, matterOf_(d)) === 'part' || saysStays(words)))) ? staysFor(turn, d) : undefined
@@ -522,7 +533,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     }
     // "Clean up the rest of the page" takes nothing away.
     if (!isRest || asksWhatStays(turn.before) || (!d && !/(?:^| )(?:delete|remove|erase|wipe|trash|throw|get rid|xóa|xoá|gỡ|bỏ)(?= |$)/u.test(plain(words)))) return undefined
-    const was = turn.stands.offer?.words ?? turn.stands.crowd?.message, left = was === undefined || takesRest(was) ? undefined : /^.+?, (.+)$/u.exec(was.replace(/[\s.!…]+$/u, ''))?.[1]
+    const was = turn.stands.offer?.words ?? turn.stands.crowd?.message ?? justKept(agents), left = was === undefined || takesRest(was) ? undefined : /^.+?, (.+)$/u.exec(was.replace(/[\s.!…]+$/u, ''))?.[1]
     if (left !== undefined && !takesRest(`${words.replace(/[\s.!…]+$/u, '')}, ${left}`)) return () => {
       const all = withLimit(words, left), { text, stands } = secondOf(turn, { key: keyOf([...agents], all, decision), agents: [...agents], words: all, ...(decision !== undefined && { decision }) })
       return talk.finish(turn, text, { ...stands, heardBySession: true })

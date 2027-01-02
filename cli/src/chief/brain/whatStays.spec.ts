@@ -125,6 +125,20 @@ describe('what stays of a delete that is open', () => {
     await say({ heard: 'Tell Attic to delete the old drafts, but keep the map.', does: tell('Delete the old drafts, but keep the map.') })
     expect([await say({ heard: 'Delete the rest.', does: tell('Delete the rest.') }), went()]).toEqual(['Should I ask Attic to delete the rest, but keep the map?', []])
   })
+  const KEPT: Turn = { heard: 'Tell Attic to delete the old drafts, but keep the map.', does: tell('Delete the old drafts, but keep the map.') }, REST: Turn = { heard: 'Delete the rest.', does: tell('Delete the rest.') }
+  it.each<[string, Turn[], number]>([
+    ['it went with their yes', [KEPT, { heard: 'Yes.' }], 1], ['something small came in between', [KEPT, { heard: 'What is Docs doing?', says: 'Docs is done.' }], 0], ['that alone had gone', [{ heard: 'Tell Attic to keep the map.', does: tell('Keep the map.') }], 1],
+    ['they had only said it', [{ heard: 'Mum still needs the map.', says: 'I see.' }], 0],
+  ])('what was just said to stay is not asked again: %s', async (_, before, sent) => {
+    for (const turn of before) await say(turn)
+    const back = await say(REST)
+    expect([went().length, back]).toEqual([sent, expect.stringMatching(/^Should I ask Attic to delete the rest, .*map\?$/u)])
+    await say({ heard: 'Yes.' }); expect(went()[sent]).toMatch(/^Attic: Delete the rest, .*map/u)
+  })
+  it('what was said to stay for another one is none of it', async () => {
+    await say({ heard: 'Tell Docs to keep the map.', does: (turn) => delivery.tell(turn, { agents: ['Docs'], message: 'Keep the map.', words: turn.heard }) })
+    expect(await say({ heard: 'Tell Attic to delete the rest.', does: tell('Delete the rest.') })).toBe('Which ones should stay?')
+  })
   it('with no question open they are asked what stays, once', async () => {
     expect(await say({ heard: 'Tell Attic to delete the rest of the drafts.', does: tell('Delete the rest of the drafts.') })).toBe('Which ones should stay?')
     expect(await say({ heard: 'The map.' })).toBe('Should I ask Attic to delete the rest of the drafts, but keep the map?')
