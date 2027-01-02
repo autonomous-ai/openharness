@@ -1557,6 +1557,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // Their words, or the rest of them, to a question: each is read once.
     if (reads) turn.reading = (d) => talk.readingOf(turn, d)
     turn.rights = () => talk.rightsWho(turn)
+    turn.moves = (agent, message) => talk.movesTo(turn, agent, message)
     turn.sinceAsked = (d) => sinceOwn(talk.since(turn, d), d.agent)
     // While the model still writes: one question, and before it what they asked beside their order (says.ts finish).
     const asks = (doing: () => Promise<void>): void => {
@@ -1899,7 +1900,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** The last recording that was told, as it was made out then. */
   let answered: { id: string; heard: string } | undefined
   /** Behind an order, in the same breath: they do not want it after all. */
-  const isOff = (words: string, order: string): boolean => isNo(words) || wantsNone(words) || onlyStops(words) || needless(words, order) || (turnsRound(words) && mayLeave(words))
+  const isOff: Talking['isOff'] = (words, order) => isNo(words) || wantsNone(words) || onlyStops(words) || needless(words, order) || (turnsRound(words) && mayLeave(words))
   /** One recording has one answer, whatever it is made out as later. Undefined where all is done with it: it brings nothing more, or what went is put
    *  right. What did not go is as if it had never been said. */
   const anew = (its: Extract<ChiefLine, { heard: unknown }>['heard']): typeof its | undefined => {
@@ -2150,7 +2151,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return talk.trace({ id: heard.step, ...step, ms: all, spent: [{ what: 'They spoke', ms: all - made }, { what: 'Their words made out', ms: made }] })
   }
 
-  Object.assign(talk, openMakes(talk), openStandsOn(talk), openAnswers(talk), openSays(talk), openAsksBack(talk), openByList(talk), openByCode(talk), openStanding(talk), openByModel(talk), openEarly(talk), openLost(talk), openOwed(talk), openSelf(talk), openTooks(talk), openStretches(talk), { raise, nameOf, whoHas, hasHeard, stayOn, iso, isNews, namesIn, looksLike, unfinished, turnOf, isSaid, run, tellAnew, go, orderOf })
+  Object.assign(talk, openMakes(talk), openStandsOn(talk), openAnswers(talk), openSays(talk), openAsksBack(talk), openByList(talk), openByCode(talk), openStanding(talk), openByModel(talk), openEarly(talk), openLost(talk), openOwed(talk), openSelf(talk), openTooks(talk), openStretches(talk), { isOff, raise, nameOf, whoHas, hasHeard, stayOn, iso, isNews, namesIn, looksLike, unfinished, turnOf, isSaid, run, tellAnew, go, orderOf })
   talk.trace = Object.assign((step: Parameters<Trace>[0]) => talk.write({ ...(talk.talking && step.kind !== 'conversation' && { talk: talk.talking.step }), ...step }), { words: talk.write.words })
   talk.brief = openBrief({ reader: talk.reader, decisions: talk.decisions, notes: talk.notes, log: talk.log, now: talk.now })
   talk.reports = openReports({

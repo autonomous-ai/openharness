@@ -311,8 +311,14 @@ What an agent did not write is not put in its mouth. A sentence that has one say
   the lamps."" (`putsRight` in `thatOne.ts`). Only where both have a word in common, as that agent
   might drop what is still wanted: not below what they want as well ("No, the chairs too."), nor behind "No problem.", an answer, or an order that was such a change itself.
   Within the same ten seconds it is for the agent of that order, whoever else has such a thing and whichever the model picks: "Tell Docs to print the mat." "No, the map." goes to Docs, though garden
-  draws the map (`rightsOrder`). Not where it names an agent or speaks of another, only tells of something, says whom they mean ("No, the
-  designer.": none of its words is in the order), may answer a question that is open, or orders what has no word in common with the first.
+  draws the map (`rightsOrder`). Only where every word of theirs is in what goes, and it is another order than the first ("No, the map designer." says whom they mean). Behind two orders in a row the
+  model's pick stands where that one had one of them, and "Not the mat, the map." is for the one that had the mat. Not where it names an agent or speaks of another, only tells of something, may answer a
+  question that is open, or orders what has no word in common with the first.
+- **"No, Site." moves the order.** Within the same ten seconds, with the other agent's name and nothing else ("No, I said Site.", "Not Kite, Site.", "Không, Site cơ."), code sends it all of the order, and
+  the one that had it is told to stop: "I told Kite to stop. Told Site: print the mat." (`meantWhom`, `goesToMeant`). Where that one has finished they are asked whether it is to undo it. What cannot be
+  undone is stopped at once, and read back for Site before it goes there. Where it may not be said to Chief, "Shall I tell Site: print the mat?" comes first, and the yes does both. By what the other one
+  does ("No, the one who does the radio show.") the model makes out whom they mean: the same order for another goes, and the first is told to stop (`movesTo`). "No, Kite." of the one that has it sends
+  nothing: "Kite has it." Only what cannot be undone is cut off; else the one that had it reads the word to stop beside what it was at before. "No, both.", "No, not only Kite." stop nobody (`saysMore`). The stop and the order to Site are one sending (`uncut`): a word more of theirs meanwhile cuts neither, and a no, "Not Site." or "No, Shop." keeps the order from Site (`calledOff`), and for Shop they are asked. Said again it goes once.
 - **By any other no nothing goes.** Further from the sending they hear where that stands ("Shop has it."), and no agent hears of it. One that waits behind a question of its agent is taken back, and then that is said. Nobody can tell: that is said. It did
   not arrive, or was only read back: "Nothing sent." "Wait.", "Hold on.", "No, wait.", "Khoan đã." is said to Chief: it says nothing, and listens for what comes.
   With a question before them "Actually, no.", "No, sorry." is its no; "Oh no.", "Nhầm rồi." says that something is wrong and not what, so it is no answer.
