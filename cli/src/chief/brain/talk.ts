@@ -185,6 +185,8 @@ const asksSomething = (heard: string): boolean => heard.includes('?') || (!/[.!â
 const AGAIN_MS = 45_000
 /** How many of the last say how loud they mostly are. */
 const OF_LATE = 10
+/** And how many say where they are nearest, for what cannot be taken back. */
+const MEASURED = 50
 /** Somebody who calls "Stop." again and again from far away is asked no more often. */
 const STOP_ASKED_MS = 10 * 60_000, LASTING_ASKED_MS = 10_000
 /** "You sound far away." is said once in so long, over all talks, until somebody near takes it up: a loudspeaker that talks all day had it 18 times in 40 (2027-01-02). */
@@ -785,9 +787,15 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
   /** How loud they are from farther away than they mostly are, where they sit back or the Pro was moved: what they say right behind a touch teaches it, or their yes from near to "You sound far away." Of every day only. */
   let place: number | undefined
+  const isNeverNear = (loud: number | undefined): boolean => { const all = allLouds(); return all.length >= KNOWN && isNotThem(loud, all) }
   const isAtPlace = (loud: number | undefined): boolean => place !== undefined && loud !== undefined && loud > place - SAME_PLACE
   /** How loud they were known to be at this desk: another Pro of theirs hears them from elsewhere. */
-  const allLouds = (): number[] => talk.past.flatMap(({ loud, on }) => (loud === undefined || (on !== undefined && on !== talk.book.me) ? [] : [loud]))
+  const allLouds = (): number[] => {
+    for (const { t, loud, on } of talk.past) if (loud !== undefined && (on === undefined || on === talk.book.me)) measured.set(t, loud)
+    return [...measured.values()].slice(-MEASURED)
+  }
+  /** By when it was said. What was said since without a measure pushes none of it out: sixty questions of a loudspeaker left nobody known, and a "Yes." from there counted. */
+  const measured = new Map<string, number>()
   /** Of late: who moved is not measured for a day by where they had been. [loud]: of who speaks now, who may be at their other place. */
   const louds = (loud?: number): number[] => { const all = allLouds().slice(-OF_LATE); return isAtPlace(loud) && isNotThem(loud, all) ? all.map(() => place!) : all }
   /** Somebody else has asked something since, and theirs begins with a yes or a no to it: "Yes, I am coming." has nothing of what Chief had asked. */
@@ -960,7 +968,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (talk.talking?.isSent || (!does && isQuestion(all) && !isOrder(all))) return undefined
     if (fromFar?.of !== talk.talking) fromFar = { of: talk.talking, said: new Set() }
     fromFar!.said.add(plain(all)); fromFar!.loud = turn.loud; fromFar!.isTheirs = !isGrave && does === 'order'
-    const was = talk.before?.text ?? '', isOfIt = does === 'open' || does === 'beside', question = isOfIt ? questionsIn(was) : '', isToldSo = isOfIt && isSaidFar(was), isOthers = talk.now() - (talk.closerAt ?? -Infinity) < CLOSER_MS || (room.saidSince(talk.talking?.at ?? 0) && (isGrave || (does !== 'order' && !isOfIt)))
+    const was = talk.before?.text ?? '', isOfIt = does === 'open' || does === 'beside', question = isOfIt ? questionsIn(was) : '', isToldSo = isOfIt && isSaidFar(was) && !isAtPlace(turn.loud), isOthers = (!isAtPlace(turn.loud) && talk.now() - (talk.closerAt ?? -Infinity) < CLOSER_MS) || (room.saidSince(talk.talking?.at ?? 0) && (isGrave || (does !== 'order' && !isOfIt)))
     const isHeard = does === 'running' ? talk.now() - stopAt >= (talk.hasLasting(saidHere()) ? LASTING_ASKED_MS : STOP_ASKED_MS) : !does || (!isToldSo && !isOthers && !(judged && (judged.odds === undefined ? does === 'sets' : judged.odds < (turn.isByOurs ? OURS_SURELY_ROOMS : NEWS_SURELY_ROOMS))))
     if ((does === 'sets' || does === 'beside') && isHeard && !judged) return 'judge'
     turn.isMeasure = false
@@ -1058,7 +1066,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const known = louds(turn.loud), voice = nearer(turn.loud, known)
     // Their own agent by its name, or the first after a touch, or one that came from as near as theirs do. Learned from whatever was taken for
     // theirs, "how loud they mostly are" sank to the next desk's loudness, and nothing from there was far any more (2026-12-30).
-    turn.isMeasure = turn.isNamed === true || ((turn.isFresh === true || turn.isAfterTouch === true) && voice > FAR) || (turn.isSure && known.length > 0 && voice >= 0) || (isAtPlace(turn.loud) && isNotThem(turn.loud, allLouds()))
+    turn.isMeasure = turn.isNamed === true || ((turn.isFresh === true || turn.isAfterTouch === true) && voice > FAR) || (turn.isSure && known.length > 0 && voice >= 0)
+    // Nor does anything from too far away to be theirs, a place that they taught too: by twenty everyday words from there what cannot be taken back went by a "Yes." from there (2027-01-02).
+    if (isNeverNear(turn.loud)) turn.isMeasure = false
     const isBetween = room.saidSince(Math.max(talk.before?.at ?? 0, touchedAt)), isMany = room.isOfMany()
     const isOthers = (odds: number | undefined): Answering['isOthers'] => (!isMany ? undefined : voice <= FAR || (odds ?? 0) < 0 ? 'other' : odds === undefined || odds < SURELY || voice <= FARTHER ? 'unsure' : undefined)
     // Without the judge its loudness alone tells.
@@ -1112,7 +1122,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       wasEnough = isEnough && !isDoubted && !(isFar && yesOrNoIn(turn.heard) === undefined)
       // With nothing known, what they say to that is the first to learn from.
       if (!isDoubted) return void (turn.isMeasure ||= isEnough && !known.length)
-      Object.assign(turn, { unsure: turn.heard.split(/\s+/), isWhose: true, isMeasure: turn.isNamed === true || (turn.isMeasure === true && !known.length) })
+      Object.assign(turn, { unsure: turn.heard.split(/\s+/), isWhose: true, isMeasure: (turn.isNamed === true && !isNeverNear(turn.loud)) || (turn.isMeasure === true && !known.length) })
       turn.code.push(`${isToThem ? 'somebody else has just asked something, and that may be the answer to them' : known.length ? 'they were heard from much farther away than they mostly are, and that may be somebody else' : 'their voice is not known yet, in a full office'}: what that would send is asked first`)
     }
     const isAcross = voice <= FAR

@@ -429,6 +429,22 @@ describe('they themselves, farther away', () => {
     await asked(); await say('Yes.'); await say('Yes.', -29); expect(sent()).toHaveLength(2); await say('Yes.'); expect(sent()).toHaveLength(3)
     await say('Be quiet.', -29); expect(devices.clips.some((clip) => clip.quiet !== undefined)).toBe(false)
   })
+  it.each([5, 20, 60])('and stays so however much is said from the learned place: behind %d orders', async (many) => {
+    await known(); await order(0, -29); await say('Yes.'); for (let n = 1; n <= many; n++) await order(n, -29)
+    expect(sent()).toHaveLength(many + 1); await asked()
+    for (const _ of [1, 2]) await say('Yes.', -29)
+    expect(sent()).toHaveLength(many + 1); await say('Yes.'); await say('Yes.'); expect(sent()).toHaveLength(many + 2)
+  })
+  it.each([5, 20, 60])('nor is it sunk by a loudspeaker that asks about an agent of theirs %d times', async (many) => {
+    await known(); for (let n = 1; n <= many; n++) await say(n % 2 ? 'how is Garden' : 'how is Harbor', -29)
+    await asked(); for (const _ of [1, 2]) await say('Yes.', -29)
+    expect(sent()).toEqual([]); await order(1, -29); expect(sent()).toEqual([])
+  })
+  it('from the learned place they are told every time that it needs them nearer', async () => {
+    await known(); await order(0, -29); await say('Yes.')
+    for (const what of ['plan', 'list']) expect(await orders(`Tell Harbor to delete the old ${what}.`, `Delete the old ${what}.`, -29)).toMatch(CLOSER)
+    expect(sent()).toHaveLength(1)
+  })
   it('with fewer than five sentences known of them nobody is far, but for what cannot be taken back', async () => {
     await say('how is Harbor'); await order(1, -29); expect(sent()).toHaveLength(1)
     expect(await orders('Tell Harbor to delete the old plan.', 'Delete the old plan.')).toMatch(/\?$/); await say('Yes.', -29); expect(sent()).toHaveLength(1)
