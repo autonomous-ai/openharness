@@ -2153,6 +2153,18 @@ describe('it begins to speak with its first sentence', () => {
     expect(texts[1]).toContain('They asked: "When do we open the doors?"'); expect(texts[1]).toMatch(/they had Chief tell Docs: "Start the show at seven thirty\."/)
   })
 
+  // "Nobody has said" of what stood in other words, with no search of its own behind it (2027-01-02).
+  it.each([['at once', 'Nobody has said yet.', 'Site pays for it.', /Site pays for it\.$/], ['in short', "Nobody's said who pays for it.", 'Site pays for it.', /Site pays for it\.$/], ['and stands where that gives nothing', 'Nobody has said yet.', '', /Nobody has said yet\./]])('that nobody has said is heard only behind a search of its own: %s', async (_, said, then, heard) => {
+    const { now } = reader as unknown as { now: () => number }
+    Object.assign(reader, { now: () => now() - 9 * 24 * 3_600_000 })
+    reader.write(docs, 'person', 'Make the harbor page.'); reader.write(docs, 'agent', 'The harbor page is up.')
+    Object.assign(reader, { now })
+    const plain: unknown[] = []; mind = (text) => { plain.push(talk.turn()?.isPlain); return text.includes('Look now') ? then : plain.length === 1 ? 'Nobody has said yet.' : said }
+    hear('Who pays for the harbor page?')
+    expect((await devices.says()).text).toMatch(heard)
+    expect(plain.at(-1)).toBe(false)
+  })
+
   // The model looked it up itself: a call to it for the words to look for, and another behind them, 3.9 and 4.4 s of silence in the middle of its answer (2026-12-31).
   it.each([['at once, where that is of these days', 1, 0], ['once more with no tool, where it is older', 9, 1]])('a bare "Why?" is answered from what was written of what they had just heard, %s', async (_when, days, looks) => {
     const { now } = reader as unknown as { now: () => number }

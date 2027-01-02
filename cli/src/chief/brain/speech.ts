@@ -960,7 +960,7 @@ const MEANING = /\b(?:which|(?:you|that) mean|did you say|what was that|catch (?
 const DOES = /\b(?:shall|should|can|could|may) (?:I|we)\b|\b(?:want|like) me to\b|(?:^|[^\p{L}])(?:nhé|nha)\?$/iu
 /** [question] asks only what they meant: "Which one, the door or the lamp?" What it offers to do for them is an answer to them. */
 export const asksMeaning = (question: string): boolean => MEANING.test(question) && !DOES.test(question)
-const UNSEEN = /^(?:(?:I|we) (?:have not|haven['’]t|have) (?:seen|heard|read) (?:anything|nothing)|(?:nobody|no one) has (?:said|told|written)|(?:em |tôi |mình )?(?:chưa|không) (?:thấy|nghe) (?:gì|ai|có gì)|chưa (?:có )?ai (?:nói|báo|viết))/iu
+const UNSEEN = /^(?:(?:I|we) (?:have not|haven['’]t|have) (?:seen|heard|read) (?:anything|nothing)|(?:nobody|no one)(?: has|['’]s) (?:said|told|written)|(?:em |tôi |mình )?(?:chưa|không) (?:thấy|nghe) (?:gì|ai|có gì)|chưa (?:có )?ai (?:nói|báo|viết))/iu
 /** "Falcon hasn't said how long it takes.", "Nobody has said yet.", "Falcon chưa nói mất bao lâu.": what they ask nobody has told. "Falcon hasn't said anything new." is how it stands. */
 export const saysUntold = (text: string, names: string[]): boolean => {
   const who = ['it', 'they', ...names.map(plain).filter(Boolean)].join('|'), ai = ['nó', 'bên đó', ...names.map(plain).filter(Boolean)].join('|')

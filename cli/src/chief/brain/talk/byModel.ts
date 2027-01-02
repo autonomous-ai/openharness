@@ -897,6 +897,14 @@ export function openByModel(talk: Talking): ByModel {
           turn.hasFound = true
           ;(turn.found ??= []).push(...more.lines, ...ordered)
           reply = await (isAll ? askPlain : askMore)(`They asked: "${heard}" They have not heard that, and what you say now is to that question and to none before it. This is what else was written of it, the newest last:\n${[...more.lines, ...ordered].map((line) => `- ${line}`).join('\n')}\nAnswer from it at once, with no tool. ${isAll ? 'Where none of it tells that, say that nobody has said.' : 'Only where none of it tells that, look once more with other words.'} Answer ${inSay(talk.tongue)}`)
+          // That nobody has said it stands only where a search of its own found nothing: it was said of what stood there in other words (2027-01-02). One that offers to ask its agent
+          // is an answer by itself: they would wait a round of the model's for it.
+          if (!isAll && !did() && !turn.words && !reply.mark && !reply.text.includes('?') && !talk.hasLooked(turn) && saysUnseen(sentences(reply.text)[0] ?? '')) {
+            code.push('it says that nobody has said it, and has looked for nothing itself: it looks')
+            const before = reply
+            reply = await askMore(`They asked: "${heard}" They have not heard that nobody has said it, as you have not looked. Look now: call search with other words for it, or read_agent. Then answer ${inSay(talk.tongue)}`)
+            if (!reply.text && !reply.mark && !did()) reply = before
+          }
         } else if (standsInOrder(heard, went_(), names_())) code.push('nobody has written of it, and it stands in an order of theirs: no more is looked up')
         else if (isAll) code.push('nothing that it was given tells that, and nothing else was written of it')
         else {
