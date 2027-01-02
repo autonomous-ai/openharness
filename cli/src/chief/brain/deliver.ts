@@ -1648,10 +1648,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         }
         // What cannot be taken back is read back below, in their own words.
         if (all && (lastingOf(all.message, ours()) === undefined || lastingOf(input.message, ours()) !== undefined)) {
-          const { more } = all, isBack = more !== undefined && lastingOf(all.message, ours()) !== undefined
-          // A sentence of its own behind the order may be for Chief or for the room: it goes with nothing unasked, and that is read back anyway.
-          input = { ...input, message: isBack ? asOne(`${all.message} ${more}`) : all.message }
-          if (more !== undefined && !isBack) (said.turn.alsoAsks ??= []).push({ agents: to.map(({ id }) => id), words: more })
+          // A sentence of its own behind the order may be for Chief or for the room: it goes with nothing unasked.
+          const { more } = all
+          input = { ...input, message: all.message }
+          if (more !== undefined) (said.turn.alsoAsks ??= []).push({ agents: to.map(({ id }) => id), words: more })
         }
       }
       const message = isToHear ? withoutWish(input.message.trim(), input.readBack!) : righted(input.message.trim()), lines = said.turn.talk ?? [], ids = to.map((agent) => agent.id), now = aloudOf(earlier, heard)

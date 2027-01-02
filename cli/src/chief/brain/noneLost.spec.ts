@@ -557,6 +557,12 @@ describe('what stands behind an order, and names nobody', () => {
     said.push(await say('Yes.'))
     expect([said[0], before, said[1]!.endsWith('?'), sent().length]).toEqual([asks, 0, false, 1])
   })
+  it.each([['Ask garden to send the docs to Dana. Close the door, please.', 'Send the docs to Dana.', 'close the door'], ['Garden, email the plan to Dana. Count the chairs.', 'Email the plan to Dana.', 'count the chairs']])('words that may not be taken back, and the judge lets them go: what stands behind them is asked apart: "%s"', async (heard, its, asks) => {
+    tells = [['garden', its]]
+    const said = [await say(heard)], first = sent()
+    said.push(await say('Yes.'))
+    expect([said[0]!.endsWith(`Should I ask garden to ${asks}?`), first, sent()]).toEqual([true, [`garden: ${its}`], [`garden: ${its}`, `garden: ${asks.charAt(0).toUpperCase()}${asks.slice(1)}.`]])
+  })
   it.each(['Garden, ask bakery for the list and print it.', 'Tell garden to ask bakery for the list and print it.'])('so it is where another is named in the order: "%s"', async (heard) => {
     const ITS = 'garden: Ask bakery for the list and print it.'
     for (const behind of ['Skip the next question.', 'Close the door, please.']) {

@@ -28,7 +28,7 @@ import { STANDS } from '../refused.js'
 import { narrows, waitsForLook, wantsAll, whoLooked } from '../narrows.js'
 import { askedIn, asksNow, asTold, isRemark, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingIn, lastingOf } from '../lasting.js'
-import { askedLeft, ownWordsFor, eachAsked, eachIn, eachSaid, joined, onlyOf, orderedOf, owedOf, partsLeft, splitFor } from '../eachOwn.js'
+import { asOne, askedLeft, ownWordsFor, eachAsked, eachIn, eachSaid, joined, onlyOf, orderedOf, owedOf, partsLeft, splitFor } from '../eachOwn.js'
 import { goesToo, lostLimit } from '../lostLimit.js'
 import { justOf, saysIt, saysThem, talkOfWhom } from '../saidWhom.js'
 import { knowsIt } from '../lacksIt.js'
@@ -716,7 +716,18 @@ export function openAsksBack(talk: Talking): AsksBack {
     const before = d && second.option === d.yes ? await besideThis(turn, d, said) : undefined, both = before === undefined || isIn(before, all) ? all : `${before}, ${lowered(all)}`
     return d && !isIdea(d) && both !== all && isTooLong(d, withLimit(lead, lowered(both))) ? 'long' : withPart(second, lead, both)
   }
-  const askSecond: AsksBack['askSecond'] = async (turn, given_) => {
+  /** An order that cannot be taken back is read back with the sentence behind it, in one question. Only here it is known that it is read back: put to it before, "close the door" went with one that the judge let go (2027-01-02). */
+  const withAlso = (turn: Answering, one: Second): Second => {
+    const also = turn.alsoAsks?.find(({ agents, words }) => agents.join() === one.agents.join() && words !== one.words)
+    if (!also || one.decision !== undefined || turn.second || lastingOf(one.words, talk.reader.agents().map(({ name }) => name)) === undefined) return one
+    turn.alsoAsks = turn.alsoAsks!.filter((its) => its !== also)
+    const has = new Set(content(one.words)), words = asOne(`${one.words} ${also.words}`)
+    // Their own words are read back, and it stands in them.
+    if (content(also.words).every((word) => has.has(word))) return one
+    return { ...one, words, key: keyOf(one.agents, words) }
+  }
+  const askSecond: AsksBack['askSecond'] = async (turn, its_) => {
+    const given_ = withAlso(turn, its_)
     // "Yes, all of it, the map too.": what code had put there goes out again.
     const was = turn.second?.left?.split(', ') ?? [], said = turn.whole ?? turn.heard, out = was.filter((one) => goesToo(said, one, given_.words)), words__ = out.reduce((all, one) => all.replace(`, ${one}`, ''), given_.words)
     const given = words__ === given_.words ? given_ : { ...given_, words: words__, key: keyOf(given_.agents, words__, given_.decision) }
