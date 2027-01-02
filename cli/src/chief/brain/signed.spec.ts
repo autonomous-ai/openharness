@@ -35,7 +35,19 @@ describe('whose words are whose, with a sign in the names', () => {
   it.each<[string, string]>([['Crane 1.2', 'Crane 3.4'], ['Stall·2', 'Stall·3'], ['Trại-gà', 'Mai–Lan']])('%s and %s are read as with a space there', (...names) => {
     expect(differs(names, names, names.map((name) => name.replace(/[^\p{L}\p{N}]/gu, ' ')) as [string, string])).toEqual([])
   })
-  it.each<[[string, string], [string, string]]>([[['north side', 'south side'], ['north-side', 'south-side']], [['north-side', 'south-side'], ['north side', 'south side']], [["Yarrow's", "Dove's"], ['Yarrow’s', 'Dove’s']]])('%s heard as %s too', (written, heard) => {
+  it.each<[[string, string], [string, string]]>([[['north side', 'south side'], ['north-side', 'south-side']], [['north-side', 'south-side'], ['north side', 'south side']], [["Yarrow's", "Dove's"], ['Yarrow’s', 'Dove’s']],
+    // "&" is said "and".
+    [['Paint & Co', 'Oak+Den'], ['Paint and Co', 'Oak plus Den']], [['Garden', 'Paint & Co'], ['Garden', 'Paint and Co']], [['Paint and Co', 'Harbor'], ['Paint & Co', 'Harbor']], [['Paint and Co', 'Harbor'], ['Paint and Co', 'Harbor']]])('%s heard as %s too', (written, heard) => {
     expect(differs(written, heard, ['Garden', 'Harbor'])).toEqual([])
   })
+  // A recognizer that loops writes such rows. Each "-" more had doubled the time (2027-01-02).
+  it.each(['north-side', 'put-the-old-map-back-now', "Dove's", 'Ferry (new)', 'Crane - kit', 'Stall·2', '“Otter”', 'Crane++'])('%s said 22 times in a row takes no time', (name) => {
+    const agents = team(name, 'kelp-row'), ids = agents.map(({ id }) => id)
+    for (const between of [', ', ' ', ' and ', ' - ', '-']) for (const heard of [`Tell ${Array(22).fill(name).join(between)}, kelp-row to print it and tell kelp-row to wash it.`, `Don't tell ${Array(22).fill(name).join(between)} to print it, kelp-row not yet`]) {
+      const began = performance.now()
+      eachIn(agents, heard); leftAlone(agents, heard); notFor(agents, heard); toThem(agents, heard, ids); allOfOne(agents, heard); sameFor(agents, heard)
+      for (const id of ids) { partOfEach(agents, heard, [id]); ownWordsFor(agents, heard, [id]); callsAnother(agents, heard, [id]); onlyOf(agents, heard, id); orderedOf(agents, heard, id); wasTold(agents, heard, id) }
+      expect.soft([heard.slice(0, 40), between, performance.now() - began < 1_500 ? 'quick' : Math.round(performance.now() - began)]).toEqual([heard.slice(0, 40), between, 'quick'])
+    }
+  }, 60_000)
 })

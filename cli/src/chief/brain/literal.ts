@@ -3,7 +3,10 @@
  * the "-" of "north-side" or the "·" of "Stall·2", makes no pattern at all, and the whole turn broke (2027-01-02).
  */
 export const literal = (words: string): string => words.replace(/[\\^$.*+?()[\]{}|/]/gu, '\\$&')
-/** Between the words of a name: a space or "-", or a sign of its own as in "Dove's" and "Crane 1.2", also with a space before or behind it: "Ferry (new)", "Kite & Co". What ends a sentence, right behind a word and with a space behind it, is none. */
-const GAP = String.raw`(?:[\s\-]+|[^\s\p{L}\p{N}\p{M}]+|\s+[^\s\p{L}\p{N}\p{M}]+\s*)`, OPENS = String.raw`[(\[{“"‘«$@#]*`, CLOSES = String.raw`[)\]}”"»+*#]*`
+/** The signs that names have: all that `plain` makes a blank of, but the blanks. Written out, as a class of all that is no letter took most of the time that a pattern of seven names takes to build. */
+const SIGN = String.raw`[!-\/:-@\[-\x60{-©«-±´¶-¸»¿×÷\u2010-\u206f\u20a0-\u20cf\u2190-\u2bff\u3001-\u3004\u3008-\u3020\u3030\u30fb\ufe0f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65\u{1f000}-\u{1faff}]`
+/** Between the words of a name: a blank, or signs as in "Dove's" and "Crane 1.2", with a blank before them too, "Ferry (new)", and behind a "-". "Print. Shop" is no name: a sentence ends there.
+ *  Each character fits one way alone: with two for the "-", the time doubled with each in a row of names, and Chief stood still (2027-01-02). */
+const GAP = String.raw`(?:\s+(?:${SIGN}+\s*)?|${SIGN}+(?:(?<=-)\s+)?)`, OPENS = String.raw`[(\[{“"‘«$@#]*`, CLOSES = String.raw`[)\]}”"»+*#]*`
 /** A name, as it is written or as `plain` has it, wherever it stands with its signs: those in it, and those around it. For a pattern with the `u` flag. */
 export const literalName = (name: string): string => `${OPENS}${name.split(/[^\p{L}\p{N}\p{M}]+/u).filter(Boolean).map(literal).join(GAP) || literal(name)}${CLOSES}`

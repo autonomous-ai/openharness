@@ -25,6 +25,10 @@ describe('words in a pattern', () => {
   it('a name of more words is found with "-" between them too', () => {
     for (const heard of ['north side', 'north-side', 'north  side']) expect(new RegExp(`^${literalName('north side')}$`, 'u').test(heard)).toBe(true)
   })
+  it('a name ends where a sentence does', () => {
+    for (const heard of ['Print. Shop', 'Print, shop', 'Print! Shop']) expect(new RegExp(literalName('print shop'), 'iu').test(heard)).toBe(false)
+    for (const heard of ['Print-shop', 'print- shop', 'Print – shop', 'Print.shop', 'Print (shop)', 'Print’shop', 'Print 🖨 shop']) expect(new RegExp(literalName('print shop'), 'iu').test(heard), heard).toBe(true)
+  })
   it.each(NAMES)('what Chief says of who cannot do it goes out, whatever they are called: %s', (name) => {
     expect(withoutTheirs(`It opens at nine, and ${name} can't paint it.`, [name])).toBe('It opens at nine.')
   })

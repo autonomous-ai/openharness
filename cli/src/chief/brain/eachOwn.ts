@@ -55,9 +55,10 @@ const IN_ORDER = /(?:^| )(?:respectively|in that order|lần lượt|theo thứ 
 
 /** Those named in [text], and the words of it that are their names: "all three, Garden" was heard as "three garden". One that runs no more is named all the same. */
 export const namedIn = (agents: ChiefAgent[], text: string): Array<{ id: string; heard: string }> => mentioned(agents, text, () => true).filter(({ score }) => score >= NAMED).map(({ agent, heard }) => {
-  // Of "ink/well" the "well" alone is what it is called by, and the "ink" before it was no part of the name.
-  const name = plain(agent.name), isIn = (some: string, all: string): boolean => ` ${all} `.includes(` ${some} `)
-  return { id: agent.id, heard: isIn(name, heard) || (isIn(heard, name) && isIn(name, plain(text))) ? name : heard }
+  // As it stands there, whole: of "ink/well" the "well" alone is what it is called by, and of "Paint & Co" the "and" that is said is no word of the name. What was misheard for it stays as heard.
+  const parts = agent.name.split(/[&+]|\s(?:and|plus|và)\s/iu).map(plain).filter(Boolean), isIn = (some: string, all: string): boolean => ` ${all} `.includes(` ${some} `)
+  const isOfIt = [plain(agent.name), parts.join(' ')].some((name) => isIn(heard, name) || isIn(name, heard))
+  return { id: agent.id, heard: (isOfIt && new RegExp(`(?<= )${parts.join(' (?:(?:and|plus|và) )?')}(?= )`, 'u').exec(` ${plain(text)} `)?.[0]) || heard }
 })
 
 /** Nobody is told anything by it: "don't ask Docs yet", "nothing for Docs", "Docs thì khỏi". */
