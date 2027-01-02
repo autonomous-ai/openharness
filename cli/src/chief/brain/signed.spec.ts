@@ -37,6 +37,12 @@ describe('whose words are whose, with a sign in the names', () => {
     // Where the other is but a word in what the one is told, all of it is that one's either way.
     expect(differs(names, names, ['Garden', 'Harbor']).filter((one) => !/^Tell A (?:that B is done|to print the map for B)\. > (?:all|only @2|ordered @2)/u.test(one))).toEqual([])
   })
+  // "Kite in" sounds like Garden, and is no longer name that Kite is a part of: what only sounds like another takes nothing from the one they did say.
+  it.each([['Kite', 'Garden', 'Tell Kite in the morning to print the map.'], ['Tests', 'Tester', 'Tell Tests we need the map.'], ['Review', 'Ribbon', 'Bảo Review in bản đồ.']])('%s is told it beside a %s: %s', (name, other, heard) => {
+    const read = (agents: ChiefAgent[]): unknown[] => { const { id } = agents[0]!; return [onlyOf(agents, heard, id), orderedOf(agents, heard, id), looksTold(agents, heard, id)] }
+    const alone = new FakeReader(); alone.add(name)
+    expect(read(team(name, other))).toEqual(read(alone.agents()))
+  })
   // Names with a number are near each other with a space too.
   it.each<[string, string]>([['Crane 1.2', 'Crane 3.4'], ['Stall·2', 'Stall·3'], ['Trại-gà', 'Mai–Lan']])('%s and %s are read as with a space there', (...names) => {
     expect(differs(names, names, names.map((name) => name.replace(/[^\p{L}\p{N}]/gu, ' ')) as [string, string])).toEqual([])

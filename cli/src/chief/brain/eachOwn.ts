@@ -53,16 +53,18 @@ const RIGHTS = /(?:^| )(?:no|not|sorry|wait|i mean|i meant|actually|rather|or|à
 /** Which of them gets which stands in no name. */
 const IN_ORDER = /(?:^| )(?:respectively|in that order|lần lượt|theo thứ tự)(?= |$)/u
 
+/** One named: the words that are its name there, and whether they are words of it, or only sound so. */
+type Named = { id: string; heard: string; isOfIt: boolean }
 /** Those named in [text], and the words of it that are their names: "all three, Garden" was heard as "three garden". One that runs no more is named all the same. */
-export const namedIn = (agents: ChiefAgent[], text: string): Array<{ id: string; heard: string }> => mentioned(agents, text, () => true).filter(({ score }) => score >= NAMED).map(({ agent, heard }) => {
+export const namedIn = (agents: ChiefAgent[], text: string): Named[] => mentioned(agents, text, () => true).filter(({ score }) => score >= NAMED).map(({ agent, heard }) => {
   // As it stands there, whole: of "ink/well" the "well" alone is what it is called by, and of "Paint & Co" the "and" that is said is no word of the name. What was misheard for it stays as heard.
   const parts = agent.name.split(/[&+]|\s(?:and|plus|và)\s/iu).map(plain).filter(Boolean), isIn = (some: string, all: string): boolean => ` ${all} `.includes(` ${some} `)
   const isOfIt = [plain(agent.name), parts.join(' ')].some((name) => isIn(heard, name) || isIn(name, heard))
-  return { id: agent.id, heard: (isOfIt && new RegExp(`(?<= )${parts.join(' (?:(?:and|plus|và) )?')}(?= )`, 'u').exec(` ${plain(text)} `)?.[0]) || heard }
+  return { id: agent.id, isOfIt, heard: (isOfIt && new RegExp(`(?<= )${parts.join(' (?:(?:and|plus|và) )?')}(?= )`, 'u').exec(` ${plain(text)} `)?.[0]) || heard }
 })
 
-/** For a pattern: one of those named, and not where it is but a part of another that is named too. */
-const within = (named: ReadonlyArray<{ heard: string }>, one: string): string => literalName(one, named.map(({ heard }) => heard))
+/** For a pattern: one of those named, and not where it is but a part of another that is named too. What only sounds like another is no longer name: the "Kite in" of "tell Kite in the morning" sounds like Garden. */
+export const within = (named: readonly Named[], one: string): string => literalName(one, named.filter(({ isOfIt }) => isOfIt).map(({ heard }) => heard))
 /** Nobody is told anything by it: "don't ask Docs yet", "nothing for Docs", "Docs thì khỏi". */
 const NOT_TOLD = String.raw`(?:please\s+)?(?:don['’]?t|do not|no need to|đừng|khoan(?:\s+hãy)?|chưa cần|không cần|khỏi(?:\s+cần)?)\s+(?:ask|tell|bother|hỏi|bảo|nhắn|nhờ|kêu|nói với|nói)`
 const NOTHING_TO = String.raw`(?:nothing|none|not yet|không có gì|chưa có gì)\s+(?:for|to|cho)`

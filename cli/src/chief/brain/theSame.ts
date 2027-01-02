@@ -3,9 +3,8 @@
  * had said (2027-01-02). So it gets what Docs got.
  */
 import type { ChiefAgent } from '../types.js'
-import { namedIn, onlyOf, TELLING, withWait } from './eachOwn.js'
+import { namedIn, onlyOf, TELLING, withWait, within } from './eachOwn.js'
 import { content, plain, tongueOf } from './heard.js'
-import { literalName } from './literal.js'
 import { ASKS_IT, startsDoing } from './speech.js'
 
 const AROUND = '(?: (?:too|as well|please|then|now|thanks|luôn|nữa|đi|nhé|nha|nhen|nghe|giúp|với))*$'
@@ -34,7 +33,7 @@ const isOfIts = (words: string): boolean => { const said = plain(words), at = /(
  *  other did is told, and not what there is to do, or it is of an "it" that only the other knows. */
 export function theSameFor(agents: ChiefAgent[], heard: string, to: readonly string[], message: string, before?: ReadonlyArray<{ agent: string; ok: boolean; went?: string }>): string | 'unknown' | undefined {
   if (!SAME.test(plain(message))) return undefined
-  const named = namedIn(agents, heard), all = [...new Set(named.map((one) => literalName(one.heard, named.map(({ heard: other }) => other))))].sort((a, b) => b.length - a.length).join('|')
+  const named = namedIn(agents, heard), all = [...new Set(named.map((one) => within(named, one.heard)))].sort((a, b) => b.length - a.length).join('|')
   if (!to.every((id) => named.some((one) => one.id === id))) return undefined
   const some = [...heard.matchAll(new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])(?:${all})(?:\s*(?:,|and|và|với)\s*(?:the\s+)?(?:${all}))*(?![\p{L}\p{M}\p{N}])`, 'giu'))]
   const at = some.find((one) => { const its = namedIn(agents, one[0]); return to.every((id) => its.some((it) => it.id === id)) && SAME.test(plain(/^[^.!?;]*/u.exec(heard.slice(one.index + one[0].length).replace(/^[\s,:]+/u, ''))![0])) })
