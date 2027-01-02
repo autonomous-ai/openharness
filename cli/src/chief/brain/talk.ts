@@ -236,7 +236,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     tongue: 'en',
     opened: [],
     underWay: new Map<string, NonNullable<Exchange['sent']>[number]>(),
-    counted: new Set<string>(),
+    counted: new Map<string, number>(),
     queue: [],
     unheard: [],
     unsaid: [], turnedDown: new Set(),

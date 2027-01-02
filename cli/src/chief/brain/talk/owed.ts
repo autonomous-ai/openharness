@@ -15,8 +15,8 @@ import { standsOf, type Talking } from './talking.js'
 export interface OwedAnswers {
   /** Those that they were not told yet. What is done comes behind what waits for them, and is there with [isAll] only before that is through. */
   owedNow(isAll?: boolean): Report[]
-  /** What they ask of, the oldest first: those, and what they heard only as a number. [isRest]: they ask for the rest of several, which that is only right behind it, or where nothing else waits. */
-  askedNow(isRest: boolean): Report[]
+  /** What they ask of, the oldest first: those, and what they heard only as a number. [rest]: how they ask for the rest of several (opening.ts). What only points is to that number right behind it alone; "What else?" is, for an hour, where nothing else waits. [isSaid]: they ask what was said or done. */
+  askedNow(rest: 'all' | 'points' | undefined, isSaid: boolean): Report[]
   /** They are back anew: what was done the time before and is still news, which comes behind what waits, or is in the welcome where that is through by now. */
   stillDone(): Talking['finished']
   /** Which of those [text] told them, said to [heard] of [at]. */
@@ -58,6 +58,8 @@ const isNotNow = (words: string): boolean => {
 const TOLD_LETTERS = 15
 /** So long after it was done it is no news that they wait for. */
 const OLD_MS = 2 * 60 * 60_000
+/** So long they may ask for what they heard only as a number: 16 hours later "Who?" had brought it (2027-01-02). */
+const COUNTED_MS = 60 * 60_000
 
 /** The microphone is theirs behind every clip, for 20 s: with nobody speaking for so long it is a pause. Of 76 times that they spoke into it 72 had begun by then; news that came as it
  *  opened took it from them (2027-01-01). */
@@ -89,9 +91,12 @@ export function openOwed(talk: Talking): OwedAnswers {
     return [...finishedThen(rows), ...rows].filter((one) => isLeft(one) && (isAll || !wasThere(one) || !isOver(one))).sort((a, b) => a.since.localeCompare(b.since))
   }
   /** Told as a number, and never in words. */
-  const countedNow = (): Report[] => { const rows = talk.reports.rows(); return [...finishedThen(rows), ...rows].filter(({ id }) => talk.counted.has(id)) }
+  const countedNow = (): Report[] => { const rows = talk.reports.rows(); return [...finishedThen(rows), ...rows].filter(({ id }) => talk.now() - (talk.counted.get(id) ?? -Infinity) <= COUNTED_MS) }
   const withCounted = (rows: Report[]): Report[] => [...rows, ...countedNow().filter(({ id }) => !rows.some((one) => one.id === id))].sort((a, b) => a.since.localeCompare(b.since))
-  const askedNow = (isRest: boolean): Report[] => (isRest && !(talk.past.at(-1)?.counted?.length || (talk.counted.size && !talk.waits().length)) ? [] : withCounted(owedNow()))
+  const askedNow: OwedAnswers['askedNow'] = (rest, isSaid) => {
+    const isBehind = Boolean(talk.past.at(-1)?.counted?.length), isIt = rest !== undefined && countedNow().length > 0 && (isBehind || (rest === 'all' && (isSaid || !talk.waits().length)))
+    return isIt ? withCounted(owedNow()) : isSaid ? owedNow() : []
+  }
   const stillDone = (): Talking['finished'] => {
     if (!talk.then) return []
     if (isThrough(talk.then.ids)) talk.then = undefined

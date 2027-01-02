@@ -1004,6 +1004,35 @@ describe('the rest of several, of which only the newest was said', () => {
     reader.write(falcon, 'person', 'Print it once more.', { state: 'working' }); await pass(1_000); says = 'I do not know.'
     expect(await say('What else?')).toBe(line(1))
   })
+  // It was told to words of something else, up to 16 hours later (2027-01-02).
+  const POINTS = ['The other one.', 'The others.', 'And the rest?', 'What about the other one?', 'Which one?', 'Which ones?', 'Who?', 'Who else?', 'Ai?', 'Cái nào?', 'Còn lại thì sao?', 'What happened?']
+  it.each(['Do you mean the blue one or the red one?', 'Falcon or Harbor?', 'Two shops have it: the one by the station and the one at the port.'].flatMap((before) => POINTS.map((words) => [words, before] as const)))('is not meant by what only points, where Chief has said something else since: "%s" behind "%s"', async (words, before) => {
+    await end(3); await heardAll(); says = before
+    await say('Where can I buy ink?'); await heardAll(); says = 'The model answers.'
+    expect(await say(words)).not.toMatch(/ is done: /)
+    await heardAll()
+    // As they ask for it, it is.
+    expect(await say('What did they do?')).toBe(all(0, 1))
+  })
+  it.each(['What did Dana say?', 'What did the doctor say?', 'What did she say?', 'What did you say?', 'What did it say?', 'Dana nói gì?'])('is not meant where they ask of somebody else: "%s"', async (words) => {
+    await end(3); await heardAll(); says = 'The model answers.'
+    expect(await say(words)).not.toMatch(/(?:Falcon|Harbor) is done: /)
+  })
+  it.each(['What else?', 'Anything else?', 'What did they say?', 'What did all of them do?', 'Còn gì nữa không?', 'Tụi nó làm gì rồi?', 'What did Harbor do?'])('is meant later too, and for an hour at most: "%s"', async (words) => {
+    for (const [minutes, isTold] of [[50, true], [70, false]] as const) {
+      await end(3); await heardAll(); says = 'All right.'
+      await say('The roses are nice this year.'); await heardAll(); await over(); await pass(minutes * 60_000)
+      talk.line({ touch: 'talk' }); await pass(50); says = 'The model answers.'
+      const back = await say(words)
+      if (isTold) expect(back).toMatch(/Harbor (?:is done|xong rồi): /); else expect(back).not.toMatch(/ is done: | xong rồi: /)
+      await heardAll()
+    }
+  })
+  it('is not there an hour later right behind the number either', async () => {
+    await end(3); await heardAll(); await over(); await pass(16 * 60 * 60_000)
+    talk.line({ touch: 'talk' }); await pass(50); says = 'The model answers.'
+    expect(await say('Which ones?')).not.toMatch(/ is done: /)
+  })
   it('is there after a restart', async () => {
     await end(3); await heardAll(); await over(); await talk.close()
     await open(new Book(at))

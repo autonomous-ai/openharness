@@ -2111,12 +2111,12 @@ export function openByCode(talk: Talking): ByCode {
       const said = [lost.length ? sendingSaid('unknown', lost.map(talk.nameOf), talk.tongue) : '', stop?.said, isOnlyNo && gone.length ? arrivedSaid({ who: gone.map(talk.nameOf), how: after.sent!.every((one) => one.held) ? 'held' : 'has' }, talk.tongue) : ''].filter(Boolean).join(' ') || sendingSaid('not gone', '', talk.tongue)
       return did(isOnlyNo ? 'a no, right after something went: nothing goes by it, and they hear where that stands' : 'they want no more of what was just sent: who has it is told to stop, or they are asked', () => talk.finish(turn, said, stop?.stands ?? { went: true }))
     }
-    const isRest = !asksWhatSaid(whole) && asksForRest(whole)
-    if (isTheirs && !turn.isGuess && (isRest || asksWhatSaid(whole))) {
-      const of = mentioned(talk.reader.agents(), whole).map(({ agent }) => agent.id), owed = talk.askedNow(isRest).filter(({ agent }) => !of.length || of.includes(agent))
+    const rest = asksForRest(whole), isSaid = asksWhatSaid(whole)
+    if (isTheirs && !turn.isGuess && (rest || isSaid)) {
+      const of = mentioned(talk.reader.agents(), whole).map(({ agent }) => agent.id), owed = talk.askedNow(of.length ? 'all' : rest, isSaid).filter(({ agent }) => !of.length || of.includes(agent))
       if (owed.length) {
         const { said, ...its } = talk.eachOwed(owed)
-        return did(`they ask ${isRest ? 'for the rest of what was done' : 'what an agent said, and Chief had asked it for them'}: that, each by its name`, () => talk.finish(turn, said, { ...its, isWhole: true, asks: asked?.id }))
+        return did(`they ask ${!isSaid ? 'for the rest of what was done' : 'what an agent said, and Chief had asked it for them'}: that, each by its name`, () => talk.finish(turn, said, { ...its, isWhole: true, asks: asked?.id }))
       }
     }
     const each = isTheirs ? eachIn(whole) : undefined
