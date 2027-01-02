@@ -43,7 +43,7 @@ import { LIKELY } from '../toWhom.js'
 import { placeChosen } from '../readOut.js'
 import { restOf } from '../saidWhom.js'
 import { namesNoPart } from '../someStay.js'
-import { asksWhatStays, namesSaid, whatToDoSaid, andKnowsSaid, INSIDE, bareOption, askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, alongSaid, besideSaid, wentSaid, orderedSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, offersToDo, askingSaid, bothSaid, few, FEW, MOST_WHOLE, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat, withYes, sendItSaid, nothingWentSaid, list, stoppedSaid } from '../speech.js'
+import { asksWhatStays, withoutAgain, namesSaid, whatToDoSaid, andKnowsSaid, INSIDE, bareOption, askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, alongSaid, besideSaid, wentSaid, orderedSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, offersToDo, askingSaid, bothSaid, few, FEW, MOST_WHOLE, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat, withYes, sendItSaid, nothingWentSaid, list, stoppedSaid } from '../speech.js'
 import { OF_THAT } from './asksBack.js'
 import { GOT, MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
@@ -739,6 +739,8 @@ export function openSays(talk: Talking): Says {
       turn.code.push('they want a clock beside that, and there is none: they hear it')
       said_ = [...all.filter((one) => !one.endsWith('?')), SAID.noReminders[talk.tongue], ...all.filter((one) => one.endsWith('?'))].join(' ')
     }
+    // "Shall I send it again?", and nothing had gone.
+    if (isModels && !turn.sent.length && !stands.again && !/(?:^| )(?:again|lại)(?= |$)/u.test(plain(turn.heard)) && !talk.past.some((one) => one.sent?.some(({ ok, unknown }) => ok || unknown) && shares(`${one.heard} ${one.sent.map(({ went }) => went ?? '').join(' ')}`, turn.heard))) said_ = sentences(said_).map((one) => (one.endsWith('?') ? withoutAgain(one) : one)).join(' ')
     // Whatever was asked of the model in between: no yes can be to such an offer.
     if (mark && mark !== 'broken' && talk.isBareMark(turn, mark)) {
       turn.code.push('what it offers does not say what it is about: it is not asked')

@@ -1893,6 +1893,7 @@ An answer goes to the question it was given to, or nowhere. It never goes into a
 - **What is asked back names both** (`saidBackTo` in `brain/speech.ts`): what the answer is for, and whom it goes to: "Navy for the night train cover, to Shop?"
 - **Nothing sounds as if it had gone before it has** (`soundsGone` in `brain/talk/says.ts`): where Chief's own question to send is open and the model says "Docs it
   is: a lunch invitation.", they hear "Shall I send it to Docs?" in its place, and a yes to that sends it. The second time it is "Nothing went to Docs yet." "The dice it is.", "Going with the dice." and "Okay, the dice." (`settlesOn` in `brain/trueWords.ts`) are never said while nothing went: they are asked whether to tell the agent.
+  "Shall I send it again?" is asked only of what went before, or where they say "again" themselves (`withoutAgain`).
 - **A question that has its answer** is not read out as if it waited, for an hour: "Bakery has your answer: oat cookies."
 - **Where it is held to it:** on the agent's own computer, right before a key is typed (`cable/chiefAnswer.ts`), with its agents, its
   conversation and its screen read again there. That computer needs no Pro, no dial and no open window: its devices process starts as the

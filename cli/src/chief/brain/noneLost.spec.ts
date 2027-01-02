@@ -6,6 +6,7 @@ import { openDelivery, type Delivery, type Turn } from './deliver.js'
 import { openNotes } from './notes.js'
 import { filledUp } from './eachOwn.js'
 import { wholeSaid } from './second.js'
+import { withoutAgain } from './speech.js'
 import type { AskOptions, Calls } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
@@ -531,6 +532,23 @@ describe('"the same" goes as what it is', () => {
     tells = [['bakery', 'Do the same.']]
     const said = await say('Garden, when you are done, tell bakery to do the same.')
     expect([said, went().filter((one) => one.startsWith('bakery: When'))]).toEqual([said, []])
+  })
+})
+// Nothing had gone, and "Shall I send it again?" says that something had (2027-01-02).
+describe('"again" is said of what went before', () => {
+  it.each([
+    ['Shall I send it again as "sort out the shed"?', 'Shall I send it as "sort out the shed"?'], ['Shall I send that again?', 'Shall I send that?'], ['Should I tell garden again to sort out the shed?', 'Should I tell garden to sort out the shed?'], ['Gửi lại cho docs nhé?', 'Gửi cho docs nhé?'],
+    ['Should I ask garden to paint it again?', 'Should I ask garden to paint it again?'], ['Should I ask garden for the "again and again" song?', 'Should I ask garden for the "again and again" song?'],
+  ])('%s: "%s"', (asks, is) => { expect(withoutAgain(asks)).toBe(is) })
+  const ASKS = 'Shall I send it again as "sort out the shed"?'
+  it.each<[string, Tell[]]>([['Tell garden to sort out the shed.', [['walnut', 'Sort out the shed.']]], ['Sort out the shed.', []], ['What happened to the shed?', []]])('nothing went: "%s"', async (heard, all) => {
+    tells = all; writes = ASKS
+    expect([await say(heard), went()]).toEqual(['Shall I send it as "sort out the shed"?', []])
+  })
+  it.each(['What happened to the shed?', 'Sort out the shed again.'])('it went, or they say so themselves: "%s"', async (heard) => {
+    if (heard.startsWith('What')) { tells = [['garden', 'Sort out the shed.']]; await say('Tell garden to sort out the shed.') }
+    writes = ASKS
+    expect(await say(heard)).toBe(ASKS)
   })
 })
 // What "after that", "as well as" and "but first" join is for the same agent: one part went, and they heard of no other (2027-01-02). A sentence of its own behind the order may be for Chief or for the room as well: put into
