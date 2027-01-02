@@ -7,7 +7,7 @@ import { modeIn } from '../ofChief.js'
 import { askedLeft, joined, limitEach, onlyOf, partOfEach, someOf, splitFor } from '../eachOwn.js'
 import { orderAskedWhy, theirReasonSaid, type TheirOrder } from '../whyTheirs.js'
 import { inPlaceOf, isInIt, makeThat, partsOf, whoIsSaid } from '../otherPart.js'
-import { takesOne, namedAnew, thingIn, inItsPlace, soundsIn, isPutRight, isWhomAlone, notThe, saysMore, putsRight, rightsOrder, saysNotOne, answerAskedWhy } from '../thatOne.js'
+import { beginsAnew, openEnd, isOfKind, takesOne, namedAnew, thingIn, inItsPlace, soundsIn, isPutRight, isWhomAlone, notThe, saysMore, putsRight, rightsOrder, saysNotOne, answerAskedWhy } from '../thatOne.js'
 import { asksOfOne, isAllNamed, otherWay, asksWhatOther, askedForSaid, otherSaid, isAllTold, isOfLast, meantOf, pickedSaid, picksOf, pointedAt, pointsAt, whichOneSaid, twoIn } from '../thatOne.js'
 import type { Decision, Mode } from '../../types.js'
 import { asHeard, takes } from '../../decide/advice.js'
@@ -107,9 +107,6 @@ const RIGHT_BEHIND_MS = 30_000
 /** What Chief reads back ends so, whatever stands in it: 'To "All 12, or only the 2 oldest?" should I tell Lamp: only the 2 oldest?' names two ways and asks for a yes all the same (2027-01-01). */
 const READS_BACK = /(?:^|[\s"])(?:should|shall) i (?:tell|ask|have) [^?]*\?$|, đúng không\?$/iu, IT_IS = /^(?:(?:ừ|vâng|dạ) )?đúng(?: (?:rồi|vậy|thế))?$/u
 /** How long, how many, when, where, who: what is told then is a fact, and argues for nothing. */
-const UNENDED = /(?:^| )(?:very|really|uh|uhm|um|er|erm|à|ờ|ừm)$/u
-/** A thing is still to come behind it. */
-const OF_A_KIND = /(?:^| )(?:big|bigger|biggest|small|smaller|smallest|little|large|long|short|tall|old|older|new|newer|red|blue|green|yellow|black|white|grey|gray|brown|pink|purple|round|square|wooden|empty|broken|dirty|clean|heavy|nice|good|bad|other|next)$/u
 const ASKS_A_FACT = /^(?!.*(?: |^)(?:should|was|were|did|nên)(?: |$))(?:(?:and|so|okay|ok|but|và|thế) )*(?:how (?:long|much|many|big|old|far|often|soon|wide|high|heavy)|when|where|who|by when|what (?:does|would|will) (?:it|that|this) cost|mất bao lâu|bao lâu|bao nhiêu|mấy|khi nào|ở đâu|ai)(?= |$)/u
 /** A yes, with no more than "okay" before it: "okay" alone may be a nod. */
 const OKAY_YES = /^(?:(?:okay|ok|oh|well|all ?right|great|good|cool|à|rồi)[,.!]? )?(?:yes|yeah|yep|yup|ừ+|vâng|dạ)(?:,? (?:please|nhé|ạ))?[.!]?$/iu
@@ -1050,25 +1047,29 @@ export function openByCode(talk: Talking): ByCode {
     return given
   }
   /** The orders of these seconds that what they name now may be of, the newest first: one agent each, and nothing else was talked of since. That it is done was no talk of theirs. */
-  const justOrdered = (turn: Pick<Answering, 'from' | 'asked'>): Array<{ agent: string; order: string }> => {
-    const isNew = ({ t }: Exchange): boolean => turn.from - Date.parse(t) < 6 * STOP_MS, all: Array<{ agent: string; order: string }> = []
-    if (turn.asked || turn.from - behindFrom() >= STOP_MS || (talk.askedLately ?? 0) > orderedAt() || (talk.before?.went !== true && talk.before?.text.includes('?') && !asksRest(talk.before.text))) return []
+  const justOrdered = (turn: Pick<Answering, 'from' | 'spokenAt' | 'asked'>): Array<{ agent: string; order: string }> => {
+    const at = turn.spokenAt ?? turn.from, isNew = ({ t }: Exchange): boolean => at - Date.parse(t) < 6 * STOP_MS, all: Array<{ agent: string; order: string }> = []
+    if (turn.asked || at - behindFrom() >= STOP_MS || (talk.askedLately ?? 0) > orderedAt() || (talk.before?.went !== true && talk.before?.text.includes('?') && !asksRest(talk.before.text))) return []
     for (const one of talk.past.toReversed()) {
       if (!isNew(one) || all.length > 1) break
       // "No, the top of" "The top of… what?": the order is that one still.
       if (!one.sent?.length && (asksRest(one.said) || (!one.heard && !one.said.includes('?')))) continue
       const [its, ...more] = one.sent ?? [], order = its?.text?.split('\n\n')[0]!.trim() ?? (its?.went && its.went.length < 200 ? its.went : '')
-      if (!its?.ok || its.answers || more.length || !order || isChange(order) || isQuestion(order) || (all.length && turn.from - Date.parse(one.t) >= 3 * STOP_MS)) break
+      if (!its?.ok || its.answers || more.length || !order || isChange(order) || isQuestion(order) || (all.length && at - Date.parse(one.t) >= 3 * STOP_MS)) break
       all.push({ agent: its.agent, order })
     }
     return all
   }
-  /** "No, the top of": they are not through, whoever wrote a full stop there. "No, the blue." is all of it only where
-   *  the order, or what an agent asks, ends so itself. "Cái bàn to" is whole. */
-  const isOpenEnd = (words: string, all: Array<{ order: string }>): boolean => /(?:…|\.{2,})\s*$/u.test(words) || UNENDED.test(plain(words)) || (OF_A_KIND.test(plain(words)) && ![...all.map(({ order }) => order), ...talk.decisions.open().flatMap((d) => d.options)].some((one) => OF_A_KIND.test(plain(one)))) || (!/[à-ỹđ].* to[.!]?\s*$/iu.test(words) && stopsShort(words.replace(/[.!]\s*$/u, '')))
-  const standsAnew: Talking['standsAnew'] = (words) => {
-    const what = namedAnew(words, [...handles(talk.reader.agents()).values()]), all = what?.isAlone ? justOrdered({ from: talk.now() }) : []
-    return !all.length || all.some(({ order }) => isInIt(order, what!.thing)) ? undefined : isOpenEnd(words, all) ? 'open' : 'whole'
+  /** "No, the top of": they are not through, whoever wrote a full stop there. "No, the blue." is all of it where the order, or what an agent asks, has such a word. */
+  const isOpenEnd = (words: string, all: Array<{ order: string }>): boolean => {
+    const end = openEnd(words)
+    return end ? !end.isKind || !isOfKind([...all.map(({ order }) => order), ...talk.decisions.open().flatMap((d) => d.options)], end.isEnded) : !/[à-ỹđ].* to[.!]?\s*$/iu.test(words) && stopsShort(words.replace(/[.!]\s*$/u, ''))
+  }
+  const standsAnew: Talking['standsAnew'] = (words, at) => {
+    const all = justOrdered({ from: at }), names = all.length ? [...handles(talk.reader.agents()).values()] : []
+    const what = all.length ? [words, ...openEnd(words)?.bases ?? []].map((one) => namedAnew(one, names)).find((one) => one?.isAlone) : undefined
+    if (all.length && beginsAnew(words)) return 'open'
+    return !what || all.some(({ order }) => isInIt(order, what.thing)) ? undefined : isOpenEnd(words, all) ? 'open' : 'whole'
   }
   /** All that a line has beside the thing itself, where it only says that it is that now. */
   const SAYS_NO_MORE = /^(?:ok|okay|right|alright|sure|got|it|s|is|it's|that|then|so|now|instead|i|ll|ve|have|will|make|made|change|changed|switch|switched|swap|swapped|tell|told|them|to|the|a|an|not|of|for|and|vậy|thì|là|rồi|đổi|nhé|sang|thành)$/u

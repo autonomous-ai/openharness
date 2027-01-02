@@ -137,6 +137,8 @@ export interface Answering extends Turn {
   isOnQuiet?: true
   /** The end of their words: its clock runs from there. */
   from: number
+  /** When they said it, or began to, where this is the rest of it: a microphone waits twelve seconds behind a half, and `from` is behind those. */
+  spokenAt?: number
   /** Told as they were at the pause: whether the last of them are the same. Until that is known no tool does anything. */
   lastWords?: { same: Promise<boolean>; tell(are: boolean): void }
   /** For the log alone: when its words were known to be theirs, when its first sentence stood there whole, and how long the first check of one took. */
@@ -550,7 +552,7 @@ export interface State {
   /** Their orders and answers of the last day that reached an agent, the newest last. */
   ordered(): Order[]
   /** What they had begun to say when a pause cut it. */
-  short?: { text: string; said: string; at: number; /** The talk, and Chief's last line in it: behind another question, in another talk or once Chief has answered it, it is over. */ to: string; unsure?: string[]; loud?: number; /** They thought aloud: an answer that comes then stands by itself. */ isAloud?: true }
+  short?: { text: string; said: string; at: number; /** When they said it: `at` is behind the silence the devices waited through. */ spokenAt: number; /** The talk, and Chief's last line in it: behind another question, in another talk or once Chief has answered it, it is over. */ to: string; unsure?: string[]; loud?: number; /** They thought aloud: an answer that comes then stands by itself. */ isAloud?: true }
   /** What was finished while they were away, until they were told. */
   finished: Array<NewSince['finished'][number] & { isDone?: boolean; /** They heard what its agent said of it. */ isTold?: true }>
   /** And what stopped on an error meanwhile. */
@@ -643,7 +645,7 @@ export interface Turns {
   /** They do not want [order] after all. */
   isOff(words: string, order: string): boolean
   /** "No. The telescope.", right behind an order, is all of it: nobody stops in the middle there. 'open': "No, the top of". */
-  standsAnew(words: string): 'whole' | 'open' | undefined
+  standsAnew(words: string, /** When they said it. */ at: number): 'whole' | 'open' | undefined
   /** "No. The telescope.", right behind an order: that order with the telescope in it. Undefined where they say no such thing. [goes], once the model did nothing with it and would say [says]: false where that is said. */
   putsOther(turn: Answering): { /** It reads as a thing, whatever it takes the place of. */ isThing: boolean; isSure: () => Promise<boolean>; goes: (says: string) => Promise<boolean> } | undefined
   /** The order of these seconds, where they say that it is for another than the one that has it ([agent]). */

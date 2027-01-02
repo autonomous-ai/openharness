@@ -748,6 +748,71 @@ describe('another thing, right behind their order, never ends in silence, nor in
     expect([to(), devices.clips.at(-1)!.text.endsWith('… what?')]).toEqual([[], true])
     if (is < 0.5) expect(devices.read.at(-1)![1]).toBeLessThan(0.2)
   })
+  // As it is at a real Pro: the microphone waits twelve seconds behind a half, and what comes then counts from its own end.
+  const waited = async (words: string, is: number, ms = 12_400): Promise<void> => {
+    await order('Tell Kite to polish the telescope.'); through = is; part = 'the telescope'
+    talk.line({ perhaps: { id: 'h1', text: words, loud: -25 } } as never); await pass(ms)
+    talk.line({ heard: { id: 'h1', text: words, loud: -25, ms: 300 } }); await pass(1_500)
+  }
+  it.each(['No, the top of.', 'No, the top of', 'Actually, the kettle and', 'No, the big', 'No, the blue.'])('"%s", and twelve seconds of waiting: they are asked for the rest, and nothing goes', async (words) => {
+    await waited(words, 0.01)
+    expect([to(), devices.clips.at(-1)!.text.endsWith('… what?')]).toEqual([[], true])
+  })
+  it.each([4, -3])('and the rest of it, said late behind that question, is read back (%s)', async (is) => {
+    await waited('No, the big', 0.01); through = 0.9; odds = is; await pass(4_000)
+    talk.line({ perhaps: { id: 'h2', text: 'kettle.', loud: -25 } } as never); await pass(2_000)
+    talk.line({ heard: { id: 'h2', text: 'kettle.', loud: -25, ms: 300 } }); await pass(1_500)
+    expect([to(), devices.clips.at(-1)!.text]).toEqual([[], 'Shall I tell Kite: polish the big kettle, not the telescope?'])
+    await yes(); expect(to()).toEqual(['Kite: Polish the big kettle, not the telescope.'])
+  })
+  it('"No. The kettle", read as a half and waited for, goes', async () => {
+    await waited('No. The kettle', 0.3); await pass(3_000)
+    expect(to()).toEqual(['Kite: Polish the kettle, not the telescope.'])
+  })
+  it.each([['No, the top of.', 'The kettle.', 'polish the top of the kettle'], ['Actually, the kettle and', 'The teapot.', 'polish the kettle and the teapot'], ['No, the big', 'The big kettle.', 'polish the big kettle'], ['No, the steps behind.', 'the gate.', 'polish the steps behind the gate']])('"%s" "%s" is put together as they meant it', async (words, rest, order) => {
+    await waited(words, 0.01); through = 0.9; await pass(2_000)
+    expect([await say(rest), to()]).toEqual([`Shall I tell Kite: ${order}, not the telescope?`, []])
+  })
+  it.each(['Stop.', 'Wait.'])('"%s" behind that question is no rest of it', async (words) => {
+    await waited('No, the big', 0.01); through = 0.9; await pass(2_000)
+    expect([(await say(words)).toLowerCase().includes('the big'), to().some((one) => one.includes('the big'))]).toEqual([false, false])
+  })
+  it.each(['No, the steps behind.', 'No, the steps behind', 'No, the chair next to', 'No, the jar under.', 'No, the kettle with', 'No, the kettle for', 'No, the kettle on', 'No, the main'])('"%s" is open at its end', async (words) => {
+    await waited(words, 0.01)
+    expect([to(), devices.clips.at(-1)!.text.endsWith('… what?')]).toEqual([[], true])
+  })
+  it.each(['No, the top of', 'No, the big', 'No, the kettle or', 'No, the kettle and the', 'No, the page after', 'No, the one on the', 'No, my', 'No, a', 'No, not the', 'Actually, the', 'No, the kettle but', 'No, the jar in the', 'Không, cái'])('"%s" is asked for its rest also where its words speak against it, with nobody else heard', async (words) => {
+    await order('Tell Kite to polish the telescope.'); through = 0.01; odds = -3; part = null
+    talk.line({ perhaps: { id: 'h1', text: words, loud: -25 } } as never); await pass(12_400)
+    talk.line({ heard: { id: 'h1', text: words, loud: -25, ms: 300 } }); await pass(1_500)
+    expect([to(), /… (?:what|gì)\?$/u.test(devices.clips.at(-1)!.text)]).toEqual([[], true])
+  })
+  it('and among others, for the room to the judge, it is silent', async () => {
+    const n = await others(); odds = -3; part = null
+    expect([await say('No, the top of'), went().slice(n)]).toEqual(['', []])
+  })
+  it('"No, the blue." "Kettle." is put together too', async () => {
+    await waited('No, the blue.', 0.01); through = 0.9; await pass(2_000)
+    expect(await say('kettle.')).toBe('Shall I tell Kite: polish the blue kettle, not the telescope?')
+  })
+  it.each([['Tell Kite to take the red pen.', 'No, the blue.'], ['Tell Kite to pack the big box.', 'No, the small.']])('"%s" "%s" is all of it', async (words, no) => {
+    await order(words); part = 'the red pen'; await say(no)
+    expect(devices.clips.at(-1)!.text.endsWith('… what?')).toBe(false)
+  })
+  it.each([['No, the top of the kettle.', 'the top of the kettle'], ['No, the kettle and the teapot.', 'the kettle and the teapot'], ['Actually, the kettle and teapot.', 'the kettle and teapot'], ['No. The steps behind the gate.', 'the steps behind the gate']])('"%s" goes past the judge as "the kettle" does', async (words, thing) => {
+    await order('Tell Kite to polish the telescope.'); odds = -4.7; part = 'the telescope'; await say(words)
+    expect(to()).toEqual([`Kite: Polish ${thing}, not the telescope.`])
+  })
+  it.each([[-2.9, 'Shall I tell Kite: polish the top of the kettle, not the telescope?'], [-5, '']])('and among others it is asked down to the same border (%s)', async (is, said) => {
+    await others(); odds = is
+    expect(await say('No, the top of the kettle.')).toBe(said)
+  })
+  it('what they say long behind the order is no other thing for it', async () => {
+    await order('Tell Kite to polish the telescope.'); await pass(12_000); through = 0.04; part = 'the telescope'
+    talk.line({ perhaps: { id: 'h1', text: 'No, the big', loud: -25 } } as never); await pass(600)
+    talk.line({ heard: { id: 'h1', text: 'No, the big', loud: -25, ms: 300 } }); await pass(1_500)
+    expect([to(), devices.clips.at(-1)!.text]).toEqual([[], 'Told Kite: polish the telescope.'])
+  })
   it('and the rest of it is put behind it, and read back', async () => {
     await half('No, the big', 0.04); through = undefined; expect(await say('kettle.')).toBe('Shall I tell Kite: polish the big kettle, not the telescope?')
     await yes(); expect(to()).toEqual(['Kite: Polish the big kettle, not the telescope.'])
