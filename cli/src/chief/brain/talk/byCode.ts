@@ -8,7 +8,7 @@ import { takesOne, answerAskedWhy } from '../thatOne.js'
 import { asksOfOne, isAllNamed, otherWay, asksWhatOther, askedForSaid, otherSaid, isAllTold, isOfLast, meantOf, pickedSaid, picksOf, pointedAt, pointsAt, whichOneSaid, twoIn } from '../thatOne.js'
 import type { Decision, Mode } from '../../types.js'
 import { asHeard, takes } from '../../decide/advice.js'
-import { argues, leavesAsIs, isWithAnother, isYesPastNod, isPlainYes, isYesTo } from '../anew.js'
+import { argues, isForNow, leavesAsIs, isWithAnother, isYesPastNod, isPlainYes, isYesTo } from '../anew.js'
 import { isGrave } from '../../decide/final.js'
 import { yesTo } from '../../decide/yesTo.js'
 import { asksMode, MODE_SAID } from '../../decide/mode.js'
@@ -69,7 +69,7 @@ import { orderedOf, startsDoing, noStandsSaid, nothingWentSaid } from '../speech
 import { asksSaid, whoDoesSaid, askedSaid, askingSaid, areThereSaid, leaveSaid, askWhatSaid, hoursSaid, isThereSaid, toldThen, notToldSaid, asksRest, backSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, stoppedSaid, toldSaid, neverWentSaid, asksUnsent, saysUnsent, type Went, asksThemAgain, asksWhole, asksWhatStays, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer, saysUnknown } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { noneOr, otherThing, thingChosen, twoSaid } from '../otherThing.js'
-import { leavesAll, speaksOf } from '../standsWith.js'
+import { keptBy, leavesAll, speaksOf } from '../standsWith.js'
 import { withChange } from '../withChange.js'
 import { yesWords } from '../ownOffer.js'
 import { tellsOfThemselves } from '../settled.js'
@@ -1779,7 +1779,18 @@ export function openByCode(talk: Talking): ByCode {
       // So it is behind what was read back for the one that asks: "No, Harbor should pay that.".
       const ofIts = asked && turn.second?.agents.every((id) => id === asked.agent) && (turn.stands.offer === undefined || turn.stands.offer.decision === asked.id) && !turn.stands.crowd
       // "Delete the 12 old recipes?" "The neighbor is waiting for the pie." "Then the recipes stay for now." "Yes.": that brought the delete, six of eight times (2027-01-02). It is a yes to what Chief said last.
-      if (asked?.yes !== undefined && !isIdea(asked) && !turn.forRoom && !turn.isWhose && isYes(heard) && isYesOrNo(heard) && !isNo(heard) && isYesOrNo(turn.whole ?? heard) && leavesAsIs(turn.before, asked)) { turn.code.push('a yes to what Chief said last, that it stays for now: that is none to the question'); return putOff(turn, asked, did) }
+      if (asked?.yes !== undefined && !isIdea(asked) && !turn.forRoom && !turn.isWhose && isYes(heard) && isYesOrNo(heard) && !isNo(heard) && isYesOrNo(turn.whole ?? heard) && !turn.before.includes('?')) {
+        const isLeft = leavesAsIs(turn.before, asked), isNow = isForNow(turn.before)
+        if (isLeft && (isNow || asked.no === undefined)) { turn.code.push('a yes to what Chief said last, that it stays for now: that is none to the question'); return putOff(turn, asked, did) }
+        // A part that stays is read back with the rest below.
+        if (isLeft && !isNow && keptBy(turn.before, asked, talk.tongue) === undefined) {
+          Object.assign(turn, { isOf: asked.id, read: { of: heard, is: asked.no!, isSure: true } })
+          const given = await talk.delivery.choose(turn, asked.no!)
+          if (turn.asking) { await turn.asking; return true }
+          if (given.ok) return sentThen(turn, 'a yes to what Chief said last, that it stays: that is their no, and it goes', undefined, did)
+          if (given.over) return isOver(given.over)
+        }
+      }
       const isWho = /^(?:who should do it|ai làm việc đó) /u.test(plain(turn.before))
       // "Let Lamp do it, and keep quiet for an hour.": a reader took that for no answer, and the act was left to the model, which did it in two of four (2027-01-01). It is seen here without the quiet, which begins with it.
       const quiet_ = asked && turn.hush === undefined && turn.quietAfter === undefined && !turn.isLast ? quietWish(turn.whole ?? heard, talk.now(), `${turn.before} ${asked.question} ${asked.options.join(' ')}`) : undefined

@@ -64,7 +64,7 @@ export const speaksOf = (d: Asked, part: string, before: string): boolean => sha
 const TAKES_REST = /(?:^| )(?:delete|remove|erase|clear|drop|throw away|wipe|trash|xóa|xoá|gỡ|bỏ|dọn) (?:(?:all|of|the|hết|mấy|những|các|cái|phần) )*(?:rest|others?|remaining|còn lại|kia)(?= |$)/u
 /** "The rest can go", "còn lại thì xóa hết". */
 const REST_GOES = /(?:^| )(?:rest|others?|còn lại|kia)(?: thì)? (?:(?:can|may|could|should|to) )?(?:goes?|be (?:deleted|removed)|xóa|xoá|gỡ|bỏ|dọn)(?= |$)/u
-const KEEPS_WHAT = [/^(?:(?:should|shall) I |I(?:['’]ll| will) |(?:you|we) )?(?:keep|leave|spare) (?!(?:it|you|an eye|in mind|track|quiet|going|up|(?:the|this|that) question)(?: |$))(.+)$/iu, /^(?:(?:mình|em|anh|chị|cứ|chỉ|để(?: (?:mình|em|anh|chị))?) )*(?:giữ|chừa|để(?! (?:mình|em|anh|chị|nhớ|giữ)(?: |$)))(?: lại)? (?!câu hỏi)(.+?)(?: lại| ra)?$/iu]
+const KEEPS_WHAT = [/^(?:(?:should|shall) I |I(?:['’]ll| will) |(?:you|we) )?(?:keep|leave|spare) (?!(?:it|you|an eye|in mind|track|quiet|going|up|(?:the|this|that) question)(?: |$))(.+)$/iu, /^(?:(?:mình|em|anh|chị|cứ|chỉ|để(?: (?:mình|em|anh|chị))?) )*(?:giữ|chừa|để(?! (?:mình|em|anh|chị|nhớ|giữ)(?: |$)))(?: lại)? (?!câu hỏi|(?:lại|yên|nguyên|đó|đấy)$)(.+?)(?: lại| ra)?$/iu]
 const WHAT_STAYS = [/^(?!.*\b(?:says?|said|asks?|asked|whether|if)\b)(.+?) (?:should |would |will |can )?(?:stays?|remains?)$/iu, /^(.+?)(?: thì (?:giữ|để|chừa)(?: lại)?| (?:giữ|để|ở) lại)$/iu]
 /** What Chief says of its own doing keeps nothing of theirs: "I'll keep the recipes question warm for later" had gone to the agent as a part that stays (2027-01-02). Beside what is deleted, "for later" is of the part. */
 const OF_ITS_OWN = /(?:^| )(?:question|câu hỏi)(?= |$)|(?:^| )(?:for later|in mind|open|warm|on hold|ready|on (?:my|the) list|để sau)$/u
@@ -77,7 +77,7 @@ const BUT_NOT = /(?:^|\s)(?:except(?: for)?|apart from|(?:all|everything)(?: of 
 /** "Only delete the fish ones?", "Chỉ xóa mấy món mặn thôi nhé?" */
 const GOES_ALONE = /(?:^|\s)(?:(?:only|just) (?:delete|remove|erase|clear|drop|trash)|(?:delete|remove|erase|clear|drop|trash) (?:only|just)|chỉ (?:xóa|xoá|bỏ|gỡ|dọn))\s+([^,;]+?)(?: thôi)?(?=[,;]|$)/iu
 /** A thing by its name, and not "those two", "all nine for now" or "hai cái đó". */
-const NO_NAME = /^(?:the|a|an|it|them|this|that|these|those|ones?|two|three|four|some|all|both|for|now|alone|there|here|\d+|hai|ba|bốn|mấy|những|các|cái|con|đó|này|kia|ấy|nó|chúng|hết|lại|đã|thôi)$/u
+const NO_NAME = /^(?:the|a|an|it|them|this|that|these|those|ones?|two|three|four|some|all|both|for|now|alone|there|here|\d+|hai|ba|bốn|mấy|những|các|cái|con|đó|này|kia|ấy|nó|chúng|hết|lại|đã|thôi|tạm|yên)$/u
 const POINTS = /(?:^| )(?:those|these|them|that one|this one|đó|này|ấy)(?= |$)/u
 /** "But keep the meatless ones", of Chief's "So keep the meatless ones, and delete the rest?": what it said of [d] that stays, or that goes alone, by its name. A yes to that is a yes to just this, and it was read back without it: all twelve were gone (2027-01-01). */
 export function keptBy(said: string, d: Asked, tongue: Tongue): string | undefined {

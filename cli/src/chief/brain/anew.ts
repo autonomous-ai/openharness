@@ -22,8 +22,8 @@ const WHILE = '(?:$|for (?:now|today|tonight|the moment|a while)|until|till|then
 /** "The recipes stay for now", "the recipes can wait", "I'll leave them for now", "nothing gets deleted for now", and "they stay in the bin for a month" is none. */
 const LEFT = [
   new RegExp(`(?:^| )(?:stays?|remains?) ?${WHILE}`, 'u'), /(?:^| )(?:can|could|will|may|ll|should) (?:all |just |still )?wait(?! for (?:you|your)(?: |$))(?= |$)/u, new RegExp(`(?:^| )(?:(?:i|we)(?: ll| will)?|let s) (?:just )?(?:leave|keep) (?:\\S+ ){0,4}?\\S+ ?${WHILE}`, 'u'),
-  /(?:^| )(?:nothing|none|not|no|won t|don t|isn t|aren t) .*(?:delet|remov|eras|clear|drop|thr[eo]w|wip|trash|clean|paid|pay|sent|send|publish)\S* (?:.* )?(?:for now|until|till|today|tonight|first)(?= |$)/u,
-  /(?:^| )(?:cứ|tạm|vẫn|hãy|thì) (?:\S+ )?(?:để (?:đó|lại|yên|nguyên)|giữ)(?= |$)|(?:^| )(?:để (?:đó|lại|yên)|giữ (?:lại|nguyên)) (?:.* )?(?:đã|cái đã|hẵng|trước mắt|mai|tối|chiều|sáng|tuần sau)$|(?:^| )(?:chưa|không|khoan|đừng) (?:vội )?(?:xóa|xoá|gỡ|bỏ|dọn|gửi|trả|đăng)(?= ).*(?: cả| đã| vội| hết| đâu)$/u,
+  /^(?:then|so|okay|ok|all right)(?: then| so)? (?:nothing|none of them) (?:gets?|is|will be) (?:deleted|removed|erased|cleared|paid|sent|published)$/u, /(?:^| )(?:nothing|none|not|no|won t|don t|isn t|aren t) .*(?:delet|remov|eras|clear|drop|thr[eo]w|wip|trash|clean|paid|pay|sent|send|publish)\S* (?:.* )?(?:for now|until|till|today|tonight|first)(?= |$)/u,
+  /(?:^| )(?:cứ|tạm|vẫn|hãy|thì|vậy|thế) (?:\S+ )?(?:để (?:đó|lại|yên|nguyên)|giữ)(?= |$)|(?:^| )(?:để (?:đó|lại|yên)|giữ (?:lại|nguyên)) (?:.* )?(?:đã|cái đã|hẵng|trước mắt|mai|tối|chiều|sáng|tuần sau)$|(?:^| )(?:chưa|không|khoan|đừng) (?:vội )?(?:xóa|xoá|gỡ|bỏ|dọn|gửi|trả|đăng)(?= ).*(?: cả| đã| vội| hết| đâu)$/u,
 ]
 /** "Nothing gets deleted until you say so." asks for just that yes. "I'll keep it short", "I'll leave that to you" and "Nothing was paid today" tell of no rest: a yes to them had put the question off for an hour (2027-01-02).
  *  What Chief says has lost its "anh" by then. */
@@ -33,12 +33,16 @@ const NO_REST = new RegExp(`(?:^| )(?:${[
 ].join('|')})(?= |$)`, 'u')
 /** And so does the whole sentence, whatever its first half says: "Chưa xóa đâu, anh ừ thì mới xóa.", "Nothing gets deleted, not until you say so." */
 const ON_THEIR_YES = /(?:^| )(?:(?:nói|bảo|ừ|gật|đồng ý) thì mới|not until you (?:say|tell|decide|agree|approve|confirm))(?= |$)/u
-const NAMES_IT = /(?:^| )(?:they|them|it|that|those|these|everything|nothing|none|nó|chúng|tất cả|(?:mấy cái|việc|chuyện|cái) (?:đó|này)|cái nào)(?= |$)|^(?:vậy|thế|thôi) (?:thì )?(?:cứ )?để (?:đó|yên|lại)(?= |$)/u
+const NAMES_IT = /(?:^| )(?:they|them|it|that|those|these|everything|nothing|none|nó|chúng|tất cả|(?:mấy cái|việc|chuyện|cái) (?:đó|này)|cái nào)(?= |$)|^(?:vậy|thế|thôi) (?:thì )?(?:(?:cứ|tạm) )?(?:để (?:đó|yên|lại)|giữ (?:lại|nguyên))(?= |$)/u
 /** Chief [said] last that what [open] asks to do is left as it is for now. Where staying is what its yes does ("Keep the shop open?") that is its yes. */
 export const leavesAsIs = (said: string, open: Open & { spoken: string }): boolean => {
   const its = `${open.question} ${open.spoken} ${open.options.join(' ')}`, left = (one: string): boolean => !NO_REST.test(one) && LEFT.some((form) => form.test(one))
   return !said.includes('?') && !/(?:^| )(?:stay|keep|leave|remain|wait|giữ|để lại|chờ|đợi)(?= |$)/u.test(plain(`${open.question} ${open.options[open.yes ?? 0] ?? ''}`)) && sentences(said).filter((one) => !ON_THEIR_YES.test(plain(one))).flatMap((one) => one.split(/[,;:]\s+/u)).map(plain).some((one) => left(one) && (NAMES_IT.test(one) || shares(one, its)))
 }
+/** "Then they stay for now", "vậy cứ để đó đã": it comes back. "Then they stay" does not. */
+const FOR_NOW = /(?:^| )(?:now|later|moment|while|today|tonight|tomorrow|until|till|wait|first|yet|as it is|as they are|tạm|chưa|khoan|hẵng|đã|trước|mai|tối|chiều|sáng|tuần|lát|khi|tới|đến|chờ|đợi)(?= |$)/u
+/** And for good: a yes to that is their no. "Vậy thì để lại, không xóa.", "Ừ." had been put off for an hour (2027-01-02). */
+export const isForNow = (said: string): boolean => FOR_NOW.test(plain(said))
 type Told = { past: ReadonlyArray<{ t: string; sent?: ReadonlyArray<{ ok: boolean; decision?: string; went?: string }> }>; nodded?: string }
 type Open = { id: string; question: string; options: string[]; yes?: number }
 const ASKS_HOW = /^(?:how|whether|if|what|why|when|where|which|who|làm sao|làm thế nào|có nên|vì sao|tại sao|khi nào)(?= |$)/u

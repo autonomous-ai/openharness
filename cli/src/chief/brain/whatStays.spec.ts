@@ -16,16 +16,16 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 type Does = (turn: Answering) => Promise<unknown>
 /** What the model says, what it offers Attic, and what it calls. */
 interface Turn { heard: string; says?: string; offers?: string; does?: Does }
-let writes: Turn, clock: number, voices: number, reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, attic: ChiefAgent
+let judge: (() => boolean) | undefined, writes: Turn, clock: number, voices: number, reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, attic: ChiefAgent
 beforeEach(async () => {
-  clock = Date.now(); voices = 0
+  clock = Date.now(); voices = 0; judge = undefined
   const now = (): number => clock, book = new Book(folder(), now); reader = new FakeReader(now); devices = new FakeDevices()
   ;[attic] = ['Attic', 'Docs'].map((name) => reader.add(name)) as [ChiefAgent]
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
-  delivery = openDelivery({ reader, decisions, devices, lasts: async () => undefined, picks: async () => undefined, settles: async () => 'send' })
+  delivery = openDelivery({ reader, decisions, devices, lasts: async ({ chosen }) => (/^(?:Keep|Để lại|Giữ lại)/u.test(chosen) ? false : undefined), picks: async () => undefined, settles: async () => 'send' })
   const modes = openMode(book); modes.set('advice')
   const isYes = (heard: string): boolean => /^(?:Yes|Ừ)\.$/u.test(heard)
-  talk = openTalk({ book, modes, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, reads: async ({ d, heard }) => ({ options: d.options.map((_, at) => (at === 0 && isYes(heard) ? 0.99 : 0)), ways: { own: 0, later: 0, over: 0, else: isYes(heard) ? 0 : 0.2 } }), session: { ask: async (text: string, { signal, onCalls }: { signal?: AbortSignal; onCalls?: (calls: Calls) => void } = {}) => {
+  talk = openTalk({ book, modes, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, touches: async () => judge?.() ?? true, reads: async ({ d, heard }) => ({ options: d.options.map((_, at) => (at === 0 && isYes(heard) ? 0.99 : 0)), ways: { own: 0, later: 0, over: 0, else: isYes(heard) ? 0 : 0.2 } }), session: { ask: async (text: string, { signal, onCalls }: { signal?: AbortSignal; onCalls?: (calls: Calls) => void } = {}) => {
     onCalls?.({ all: [], whole: Promise.resolve(), begun: 0 } as unknown as Calls)
     const off = new Promise<never>((_, no) => { signal?.addEventListener('abort', () => no(new Error('dropped')), { once: true }) })
     const turn = talk.turn() as Answering | undefined
@@ -48,8 +48,8 @@ const say = async (turn: Turn): Promise<string> => {
 }
 const went = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]!}`)
 const EN = 'Delete the 9 old photo folders?', VI = 'Xóa 9 thư mục ảnh cũ nhé?'
-const asked = async (spoken: string): Promise<void> => {
-  const { id } = decisions.add({ kind: 'other', agent: attic.id, message: reader.write(attic, 'agent', spoken).n, question: spoken, spoken, options: spoken === EN ? ['Yes', 'No'] : ['Có', 'Không'], facts: [], pick: 0, why: '', yes: 0, no: 1 } as Parameters<Decisions['add']>[0])
+const asked = async (spoken: string, options = spoken === EN ? ['Yes', 'No'] : ['Có', 'Không']): Promise<void> => {
+  const { id } = decisions.add({ kind: 'other', agent: attic.id, message: reader.write(attic, 'agent', spoken).n, question: spoken, spoken, options, facts: [], pick: 0, why: '', yes: 0, no: 1 } as Parameters<Decisions['add']>[0])
   const from = devices.clips.length
   talk.line({ touch: 'next', decision: id })
   await devices.until(() => devices.clips.length > from)
@@ -115,6 +115,26 @@ describe('what stays of a delete that is open', () => {
   it('with no question open they are asked what stays, once', async () => {
     expect(await say({ heard: 'Tell Attic to delete the rest of the drafts.', does: tell('Delete the rest of the drafts.') })).toBe('Which ones should stay?')
     expect(await say({ heard: 'The map.' })).toBe('Should I ask Attic to delete the rest of the drafts, but keep the map?')
+  })
+})
+describe('a yes to what Chief said last', () => {
+  const ITS = ['Xóa hết', 'Để lại'], OWN = ['Delete them', 'Keep them']
+  it.each([
+    [VI, ITS, 'Mấy tấm của ông nội ở trỏng.', 'Vậy thì để lại, không xóa.'], [VI, ITS, 'Mấy tấm của ông nội ở trỏng.', 'Vậy thì để lại, mấy tấm của ông nội nằm trong đó.'], [VI, ITS, 'Mấy tấm của ông nội ở trỏng.', 'Vậy thì giữ lại.'], [VI, ITS, 'Mấy tấm của ông nội ở trỏng.', 'Vậy để yên, không xóa cái nào.'],
+    [EN, OWN, 'The ones of grandpa are in there.', 'Then they stay.'], [EN, OWN, 'The ones of grandpa are in there.', 'Then I keep them, grandpa is in there.'], [EN, OWN, 'The ones of grandpa are in there.', "Okay, I'll leave them."], [EN, OWN, 'The ones of grandpa are in there.', 'Then nothing gets deleted.'],
+  ])('"%s" %j "%s" "%s": they agree to keep them, and that answer goes', async (question, options, beside, says) => {
+    await asked(question, options); await say({ heard: beside, says })
+    await say({ heard: question === EN ? 'Yes.' : 'Ừ.' })
+    expect([went(), decisions.open()]).toEqual([[`Attic: ${options[1]}`], []])
+  })
+  it.each([[VI, ITS, 'Mấy tấm của ông nội ở trỏng.', 'Vậy thì để lại mấy tấm của ông nội.', /ông nội/u], [EN, OWN, 'The ones of grandpa are in there.', 'Then the ones of grandpa stay.', /grandpa/u]] as const)('"%s" %j "%s" "%s": a part of it stays, and the delete is read back with that', async (question, options, beside, says, its) => {
+    await asked(question, [...options]); await say({ heard: beside, says })
+    const back = await say({ heard: question === EN ? 'Yes.' : 'Ừ.' })
+    expect([went(), back, its.test(back)]).toEqual([[], back, true])
+  })
+  it.each([[VI, ITS, 'Vậy cứ để đó đã.'], [VI, ITS, 'Vậy tạm giữ lại.'], [VI, ITS, 'Vậy chưa xóa cái nào cả.'], [EN, OWN, 'Then they stay for now.'], [EN, OWN, 'We leave them until tomorrow.']])('"%s" %j "%s" is for now: nothing goes, and it stays open', async (question, options, says) => {
+    await asked(question, options); await say({ heard: question === EN ? 'The oven is still hot.' : 'Lò còn nóng.', says }); await say({ heard: question === EN ? 'Yes.' : 'Ừ.' })
+    expect([went(), decisions.all().map(({ how }) => how)]).toEqual([[], ['later']])
   })
 })
 it.each([
