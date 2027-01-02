@@ -109,6 +109,10 @@ const behindWhen = (words: string): string => (WHEN.test(plain(words)) ? words.r
 const ASKS_YOU = /^(?:have|had|did|are|were|do|can|could|will|would) you(?= )/iu
 /** "Garden, buy the seeds. Bakery, more flour.": so much of a thing is no doing. */
 const isAmount = (word: string): boolean => A_NUMBER.test(word) || /^(?:more|less|fewer|some|any|another|extra|new|both|all|half|enough|plenty|lots)$/u.test(word)
+/** "How long does it take?", behind an order to another: its agent was not told what "it" is. */
+const HOW_LONG = /(?<![\p{L}\p{M}])how long (?:(?:does|will|would) (?:it|that|this) take|(?:it|that|this) (?:takes|will take|would take))(?=[.?!]*$)/iu
+/** [words] with that in them: "how long it takes to delete the map". */
+const withTaken = (words: string, before: Own | undefined): string => (before?.isDoing && !/[.;!?]\s|(?<!\p{L})(?:it|that|this|them|not|don['’]?t)(?!\p{L})/iu.test(before.words) ? words.replace(HOW_LONG, (is) => `${is} to ${before.words.replace(/^\p{Lu}(?=\p{Ll})/u, (one) => one.toLowerCase())}`) : words)
 interface Word { raw: string; is: string; at: number; to: number; ends: boolean }
 
 /** What [heard] has for each of those it names. 'unsure': names in several parts, and whose a part is cannot be told. Undefined: one order, for whoever is named. */
@@ -181,6 +185,12 @@ export function eachIn(agents: ChiefAgent[], said_: string): Each | 'unsure' | u
     if (!last || !the || the.ends || !THE.has(the.is) || !/^\p{Ll}/u.test(words[at]!.raw)) return false
     return !(!lead || lead.ends || TELLS.has(lead.is) || TURNS.has(lead.is)) || (last.agents.length === 1 && last.agents[0] === id && !words.slice(last.from, at).some(({ raw }) => /[.!?…]$/u.test(raw)))
   }
+  /** "… and let Bakery know": to be done by the one before. Bakery had been offered "delete know" (2027-01-02). */
+  const isLetKnow = (at: number, many: number): boolean => {
+    const before = (at: number): string => words[THE.has(words[at - 1]?.is ?? '') ? at - 2 : at - 1]?.is ?? '', behind = words.slice(at + many).map(({ is }) => is), last = groups.at(-1)
+    if (last !== undefined && TELLS.has(before(at)) && /^about (?:it|that|this)$/u.test(behind.slice(0, 2).join(' ')) && (behind.length === 2 || words[at + many + 1]!.ends)) return true
+    return last !== undefined && /^(?:let|cho)$/u.test(before(at)) && !/^(?:let|cho)$/u.test(before(last.from)) && /^(?:know|biết|hay)$/u.test(behind[0] ?? '') && (words[at + many]!.ends || behind.length === 1 || /^(?:when|once|if|that|about|as|khi|là|rằng)$/u.test(behind[1]!))
+  }
   for (let at = 0; at < words.length; at++) {
     const one = found.get(at)
     if (!one) {
@@ -193,7 +203,7 @@ export function eachIn(agents: ChiefAgent[], said_: string): Each | 'unsure' | u
       continue
     }
     const last = groups.at(-1), between = last ? words.slice(last.to, at) : []
-    if (isThing(at, one.id)) { at += one.many - 1; continue }
+    if (isThing(at, one.id) || isLetKnow(at, one.many)) { at += one.many - 1; continue }
     if (last?.agents.length && between.every(({ is }) => JOINS.has(is) || TELLS.has(is))) { if (!last.agents.includes(one.id)) last.agents.push(one.id); last.to = at + one.many }
     else if (isTold(at, one.many)) groups.push({ agents: [one.id], from: at, to: at + one.many })
     at += one.many - 1
@@ -240,7 +250,7 @@ export function eachIn(agents: ChiefAgent[], said_: string): Each | 'unsure' | u
     if (same) { same.agents.push(...group.agents.filter((id) => !same.agents.includes(id))); continue }
     const again = each.find((one) => one.agents.join() === group.agents.join())
     if (again) { again.words = `${again.words}, ${its}`; again.said = `${again.said}, ${its}`; continue }
-    each.push({ agents: [...group.agents], words: its, said: cut(group.from), ...(isDoing && { isDoing: true as const }), ...((BUT.has(words[group.from - 1]?.is ?? '') || isOff(group.from) || KEEPS.test(said)) && { isBut: true as const }) })
+    each.push({ agents: [...group.agents], words: withTaken(its, before), said: cut(group.from), ...(isDoing && { isDoing: true as const }), ...((BUT.has(words[group.from - 1]?.is ?? '') || isOff(group.from) || KEEPS.test(said)) && { isBut: true as const }) })
   }
   const lead = /[^.!?…]*$/u.exec(heard.slice(0, first ? words[first.from]!.at : 0))![0].trim(), does = plain(lead).split(' ').filter((word) => !TELLS.has(word) && !TURNS.has(word) && !COUNTS.has(word) && !HEY.has(word) && !(asks.has(0) && /^(?:can|could|would|will)$/u.test(word))).join(' '), isLead = startsDoing(does, tongueOf(lead)) || content(does).length > 0
   // "… and Bakery the menu. No, Bakery not yet."
@@ -444,10 +454,27 @@ function givenTo(agents: ChiefAgent[], heard: string, to: readonly string[]): st
   const [own = '', ...more] = behind.replace(/^[\s,:]+(?:to\s+)?/iu, '').split(/(?<=[.!?])\s+/u), end = more.findIndex((one) => !goesOn(one, tongueOf(heard)))
   return [own, ...more.slice(0, end < 0 ? undefined : end)].join(' ')
 }
+/** "… and let Bakery know", at the end of what one of [to] alone is to do: to be done by that one. */
+function letKnowIn(agents: ChiefAgent[], heard: string, to: readonly string[]): string | undefined {
+  const is = /,?\s+(?:and|then|và|rồi)\s+(?:then\s+)?(?:(?:let|(?:báo\s+)?cho)\s+[^.,!?;]+?\s+(?:know|biết)(?:\s+(?:about )?(?:it|that))?|tell\s+[^.,!?;]+?\s+about (?:it|that|this))(?=[\s.!]*$)/iu.exec(heard)?.[0]
+  if (is === undefined || to.length !== 1 || eachIn(agents, heard) !== undefined) return undefined
+  const others = namedIn(agents, is), rest = namedIn(agents, heard.replace(is, ''))
+  return others.length && !others.some(({ id }) => id === to[0]) && rest.length === 1 && rest[0]!.id === to[0] ? is : undefined
+}
 /** "Ask Shop how many pages there are, then close the window.", of which the model tells Shop one alone: the other was lost without a word (2027-01-02). [message] with what is missing, in their own words and where they
  *  said it. [told]: what else goes to it in this breath. [waits]: what is open, which a part of their words may answer. 'asks': a time or a condition stands with that, so it is theirs to hear first, all of [words]. Undefined: nothing is missing, or nobody can say what. */
 export function filledUp(agents: ChiefAgent[], said: string, to: readonly string[], message: string, told: readonly string[] = [], waits: readonly string[] = []): { message: string } | { asks: string } | undefined {
-  const heard = withoutClock(agents, said), tongue = tongueOf(heard), its = to.length === 1 ? allOfOne(agents, heard) : undefined
+  const all_ = withoutClock(agents, said), know = letKnowIn(agents, all_, to)
+  if (HOW_LONG.test(message)) {
+    const own = ownIn(agents, all_, to), [, thing] = (own?.length === 1 && / take[s]? (to .+?)[.?!]*$/iu.exec(own[0]!.words)) || []
+    return thing === undefined ? undefined : { message: message.replace(HOW_LONG, (is) => `${is} ${thing}`) }
+  }
+  if (know) {
+    const rest = filledUp(agents, all_.replace(know, ''), to, message, told, waits), is = rest && 'message' in rest ? rest.message : message, last = plain(know).split(' ').at(-1)!
+    if (rest && 'asks' in rest) return { asks: order(`${rest.asks.replace(/[.!…]+$/u, '')}${know}`) }
+    return [message, ...told].some((one) => namedIn(agents, one).some(({ id }) => !to.includes(id)) && ` ${plain(one)} `.includes(` ${last} `)) ? rest : { message: order(`${is.replace(/[.!…]+$/u, '')}${know}`) }
+  }
+  const heard = all_, tongue = tongueOf(heard), its = to.length === 1 ? allOfOne(agents, heard) : undefined
   if (its?.isMore && its.agent === to[0] && !told.length && [message].flatMap((one) => thingsIn(one, tongue, true)).length < thingsIn(its.words, tongue).length && !namedIn(agents, message).some(({ id }) => id !== to[0])) return { message: its.words }
   const given = givenTo(agents, heard, to), parts = given === undefined || PUTS_RIGHT.test(given) || TELLS_AGAIN.test(given) || TELLS_ONE.test(given.replace(/^\S+/u, '')) || ONE_DOES.test(given) ? [] : thingsIn(given, tongue)
   if (parts.length < 2 || !isClean(parts) || (tongueOf(message, tongue) !== tongue && !plain(message).split(' ').every((word) => ` ${plain(heard)} `.includes(` ${word} `)))) return undefined

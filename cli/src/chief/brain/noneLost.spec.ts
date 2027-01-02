@@ -573,6 +573,32 @@ describe('all that is said to the one that is called is for that one, whoever el
   })
 })
 
+// "Should I ask garden to delete the old lists, and bakery to delete know?" (2027-01-02).
+describe('whom the one is to let know, and what "it" is that somebody is asked about', () => {
+  const sent = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]!}`).sort()
+  it.each([['and let bakery know', 'Delete the old lists', 'delete'], ['and then let bakery know', 'Print the map', ''], ['and tell bakery about it', 'Print the map', ''], ['and let bakery know about it', 'Water the plants', '']].flatMap(([ends, does, asks]) => ['Tell garden to ', 'Garden, '].flatMap((calls) => ['all', 'without it', 'both', 'nobody'].map((how) => [`${calls}${does!.toLowerCase()} ${ends}.`, how, does!, ends!, asks !== ''] as const))))('"%s", and the model tells %s', async (heard, how, does, ends, isAsked) => {
+    tells = how === 'all' ? [['garden', `${does} ${ends}.`]] : how === 'nobody' ? [] : [['garden', `${does}.`], ...(how === 'both' ? [['bakery', 'Garden does it.'] as Tell] : [])]
+    const said = await say(heard)
+    expect([said, said.endsWith('?')]).toEqual([said, isAsked || how === 'nobody'])
+    if (said.endsWith('?')) await say('Yes.')
+    expect(sent()).toEqual([`garden: ${does} ${ends}.`])
+  })
+  it.each([['Tell garden to print the map and ask bakery how long it takes.', 'How long it takes to print the map.'], ['Garden, print the map. Bakery, how long will it take?', 'How long will it take to print the map?']])('"%s"', async (heard, asks) => {
+    tells = [['garden', 'Print the map.'], ['bakery', asks.replace(' to print the map', '')]]
+    await say(heard)
+    expect(sent()).toEqual([`bakery: ${asks}`, 'garden: Print the map.'])
+    tells = [['garden', 'Print the map.']]; devices.sends.length = 0; clock += 3_600_000
+    const said = await say(heard)
+    if (said.endsWith('?')) await say('Yes.')
+    expect(sent()).toEqual([`bakery: ${asks}`, 'garden: Print the map.'])
+  })
+  it('with nothing before it, it stays as they said it', async () => {
+    tells = [['bakery', 'How long does it take?']]
+    await say('Ask bakery how long it takes.')
+    expect(sent()).toEqual(['bakery: How long does it take?'])
+  })
+})
+
 // Garden had got the timer, with its quote of all that was said, and nobody heard what became of it (2027-01-02).
 describe('a clock that they want beside an order is no agent\'s', () => {
   const sent = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text}`), CLOCK = /timer|alarm|remind|wake|báo thức|nhắc/iu, NONE = /can't set reminders yet|chưa đặt được lời nhắc/u

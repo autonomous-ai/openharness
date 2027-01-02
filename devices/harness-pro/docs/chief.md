@@ -1353,6 +1353,8 @@ Chief to devices:
 - **All of it is for the one that is called.** "Garden, when you are done, tell Bakery to start." and "Garden, ask Bakery for the list and print it." are Garden's, whole, though Bakery is named. Where the model tells
   Bakery a part of it, without the time in it or out of several things, all of it goes to Garden instead; where it tells nobody, they are asked for Garden.
   So it is without a comma ("Tell Garden to start when Bakery is done."), and with an agent called like a thing ("Ask Garden to send the docs to Dana.").
+  "… and let Bakery know" and "… and tell Bakery about it" are for Garden to do, and never lost.
+- **What "it" is.** "Tell Garden to print the map and ask Bakery how long it takes." asks Bakery how long it takes to print the map: it had heard of no map.
 - **A clock is no agent's** (`brain/ownClock.ts`): of "Garden, water the plants, and set a timer for ten minutes." Garden gets what is its own, without the timer, in the order, in what is read back and in the quote of what was said; they hear "Told Garden:
   water the plants. I can't set reminders yet." So it is with "remind me …" and "wake me …" beside an order. "Garden, set a timer for ten minutes." is for Garden, and so is a timer that belongs on a page.
 - **Words that name nobody, right behind an order, belong to that order** (`justTold`, `brain/talk/byCode.ts`): what was told last comes first, and a question of another agent that waits comes after. "Make it two." goes to the one that has just got it. Where only how many is said ("Actually, all of
