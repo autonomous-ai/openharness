@@ -575,6 +575,45 @@ describe('what it says went, and did not', () => {
           mind = [says("Eighteen at first, then you told Kite to forget them, and Kite hasn't said yet.")]
           expect([await say('How many did we put aside?'), went().length]).toEqual(["Eighteen at first, then you told Kite to forget them, and Kite hasn't said yet.", had])
         })
+        it.each(['Move the gate to one.', 'Open the gate later.', 'Delay the gate by an hour.', 'Keep the gate shut.'])('what was ordered of the same thing since leaves code nothing to tell, and stands last before the model: "%s"', async (words) => {
+          await orders('Open the gate at noon.'); await orders(words)
+          const text = await toldFor('When do we open the gate?')
+          if (text.includes(`they told Kite: "${words}"`)) expect(text.indexOf(`they told Kite: "${words}"`)).toBeGreaterThan(text.indexOf('they told Kite: "Open the gate at noon."'))
+          mind = [says("Kite hasn't said when.")]
+          expect(await say('When do we open the gate?')).not.toMatch(/noon[.] Kite/u)
+        })
+        it.each(['Print the map and send it to Dana.', 'Add more light to the start page.'])('what has a thing of its own changes nothing before it: "%s"', async (words) => {
+          await orders(words)
+          expect(await toldFor('How many did we put aside?')).not.toContain('and then:')
+          mind = [says("Kite hasn't said how many.")]
+          expect(await say('How many did we put aside?')).toContain('eighteen')
+        })
+        it.each(['Forget it.', 'Move it to one.'])('and "it" is of the order right before it: "%s"', async (words) => {
+          await orders('Open the gate at noon.'); await orders(words)
+          mind = [says("Kite hasn't said how many.")]
+          expect(await say('How many did we put aside?')).toContain('eighteen')
+        })
+        it.each(['Use twenty.', 'Make it twenty.'])('what was changed is taken back whole, by the name that it had at first: "%s"', async (change) => {
+          await orders(change); await orders('Forget the whistles.')
+          mind = [says("Kite hasn't said how many.")]
+          expect(await say('How many did we put aside?')).not.toMatch(/eighteen|twenty/u)
+        })
+        it.each(['Add five more.', 'Add five.', 'Add five more whistles.', 'Double it.', 'I meant twenty.', 'Take two away.', 'They are for the choir.'])('a part, or what differs, is not told by code as all of it: "%s"', async (change) => {
+          await orders(change)
+          const heard = change.includes('choir') ? 'Who are the whistles for?' : 'How many whistles did we put aside?', text = await toldFor(heard)
+          expect(text).toMatch(/eighteen whistles for the school group[.]", and then: /u)
+          mind = [says("Kite hasn't said that.")]
+          expect(await say(heard)).not.toContain('confirmed it yet')
+        })
+        it.each(['Keep it shut.', 'An hour later, please.'])('nor a time that was moved: "%s"', async (change) => {
+          await orders('Open the gate at noon.'); await orders(change)
+          mind = [says("Kite hasn't said when.")]
+          expect(await say('When do we open the gate?')).not.toContain('noon')
+        })
+        it('a number behind a taking back is of nothing before it', async () => {
+          await orders('Open the gate at noon.'); await orders('Forget it.'); await orders('Use twenty.')
+          expect(await toldFor('How many did we put aside?')).not.toContain('and then:')
+        })
         it('a taking back of all of it, in no word of what it was', async () => {
           await orders("Don't do that after all.")
           const text = await toldFor('How many whistles did we put aside?')

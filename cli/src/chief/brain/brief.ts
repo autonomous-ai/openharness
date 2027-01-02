@@ -585,7 +585,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       }
       // "How many did we put aside?", right behind their own "set aside eighteen": it said 5 times of 5 that Shop had not said how many (2027-01-02).
       if (asksWhatGiven(turn.heard)) {
-        const orders = ordersFor(turn.heard, wentTo(past, nameOf, at), all.map(({ id }) => nameOf(id))).slice(-ORDERS_TOLD), has = (...of: Went[]): string => of.map((one) => `"${oneLine(one.went, 160)}"`).join(', and then: ')
+        const orders = ordersFor(turn.heard, wentTo(past, nameOf, at), all.map(({ id }) => nameOf(id))).slice(-ORDERS_TOLD).sort((a, b) => a.order.at - b.order.at), has = (...of: Went[]): string => of.map((one) => `"${oneLine(one.went, 160)}"`).join(', and then: ')
         const wroteAfter = (one: Went): boolean => all.some(({ id }) => nameOf(id) === one.who && Date.parse(lastWords.get(id)?.at ?? '') > one.at)
         // Only what nothing came back on: a price of yesterday, by which its agent had long worked, was "not confirmed yet" 8 times of 8 (2027-01-02).
         const open = orders.filter(({ order, then, back }) => !back && !wroteAfter(then.at(-1) ?? order)), over = orders.filter(({ back }) => back)
