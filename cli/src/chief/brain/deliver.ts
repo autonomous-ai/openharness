@@ -27,7 +27,7 @@ import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
 import { wantsOf } from './could.js'
 import { findAgent, handles, mentioned, NAMED } from './names.js'
-import { byEar, doubtsWhom } from './nearName.js'
+import { byEar, doubtsAnswer, doubtsWhom } from './nearName.js'
 import { holdsBoth } from './withChange.js'
 import { righted } from './withChange.js'
 import { withoutClock } from './ownClock.js'
@@ -1363,7 +1363,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (!said.turn.isOffered && exact === undefined && !(isRefused && TELLS_WHO.test(plain(said.turn.heard))) && endsUnasked(said.turn.heard, d, mentioned(reader.agents(), said.turn.heard).map((one) => one.heard))) {
         return no(`"${said.turn.heard}" may end the whole project, and nobody had put that to them. Nothing was sent: ${said.turn.onEnding?.({ agent: d.agent, words: said.turn.heard, decision: d.id }) === false ? AGAIN : 'they are asked first.'}`)
       }
-      if (!said.turn.isOffered && isShaky(said.turn.heard, said.turn.unsure)) {
+      // "Navy, sent to Shop." says the very pick, so that they can put it right. What cannot be taken back is asked for any doubt.
+      if (!said.turn.isOffered && isShaky(said.turn.heard, said.turn.unsure) && (doubtsAnswer(reader.agents(), d, said.turn.heard, said.turn.unsure, picked) || isLasting(said.turn, d, picked ?? null, said.turn.heard))) {
         await said.turn.onUnclear?.(d, picked ?? undefined)
         return no(`One of these words may have been heard wrong: "${said.turn.heard}". Nothing was sent. ${back}`)
       }

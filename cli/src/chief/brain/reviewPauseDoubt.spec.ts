@@ -47,14 +47,14 @@ const beta = (): Decision => decisions.add({
 const tap = async (d: Decision): Promise<void> => { talk.line({ touch: 'next', decision: d.id }); await devices.says() }
 
 
-it('G1 a word that the recognizer doubts is doubted also where they had paused before they were done', async () => {
+it('G1 words that the recognizer doubts are doubted also where they had paused before they were done', async () => {
   const d = beta()
   await tap(d)
-  talk.line({ perhaps: { id: 'v1', text: 'could you keep it closed', unsure: ['closed'] } } as never)
+  talk.line({ perhaps: { id: 'v1', text: 'could you keep it closed', unsure: 'could you keep it closed'.split(' ') } } as never)
   await settle()
   // Thought about by now, and nothing goes on it.
   expect([asked.length, devices.sends]).toEqual([1, []])
-  talk.line({ heard: { id: 'v1', text: 'could you keep it closed', unsure: ['closed'] } } as never)
+  talk.line({ heard: { id: 'v1', text: 'could you keep it closed', unsure: 'could you keep it closed'.split(' ') } } as never)
   await settle()
   expect(await delivery.decide(talk.turn(), { decision: d.id, option: 'Keep it closed', words: 'keep it closed' })).toMatchObject({ ok: false })
   expect(devices.sends).toEqual([])
@@ -62,7 +62,7 @@ it('G1 a word that the recognizer doubts is doubted also where they had paused b
 it('G2 the same without a pause', async () => {
   const d = beta()
   await tap(d)
-  talk.line({ heard: { id: 'v1', text: 'could you keep it closed', unsure: ['closed'] } } as never)
+  talk.line({ heard: { id: 'v1', text: 'could you keep it closed', unsure: 'could you keep it closed'.split(' ') } } as never)
   await settle()
   expect(await delivery.decide(talk.turn(), { decision: d.id, option: 'Keep it closed', words: 'keep it closed' })).toMatchObject({ ok: false })
   expect(devices.sends).toEqual([])

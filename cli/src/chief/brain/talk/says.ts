@@ -22,7 +22,7 @@ import type { Again, Sent, ToGo } from '../deliver.js'
 import { lacksIt } from '../lacksIt.js'
 import { foundNothing, isOfIt, isOfNone, isTheirDoubt } from '../anew.js'
 import { missingTime } from '../back.js'
-import { asksToWeigh, asksTheQuestion, within, asksOfAll, asksWhatFirst, asksFact, onlyWhen, asksStatus, asksTaste, asksHowMuch, asksPicture, asksToHear, clauses, content, isAllDoubted, isOrder, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice, saysThanks, asksView, isForChief, isNo, beginsNo, leavesIt, doubts } from '../heard.js'
+import { afterYes, asksToWeigh, asksTheQuestion, within, asksOfAll, asksWhatFirst, asksFact, onlyWhen, asksStatus, asksTaste, asksHowMuch, asksPicture, asksToHear, clauses, content, isAllDoubted, isOrder, isQuestion, isShaky, plain, saysNot, shares, tongueOf, type Advice, saysThanks, asksView, isForChief, isNo, beginsNo, leavesIt, doubts } from '../heard.js'
 import { enoughUntil, putOffBefore } from '../opening.js'
 import { isOfTheYes, isToOther, takesYesBack, toldTo, whomTold } from '../other.js'
 import { narrows } from '../narrows.js'
@@ -443,7 +443,9 @@ export function openSays(talk: Talking): Says {
     // Both in one breath, so that a wrong one can be taken back. An order they said themselves, with all that it is.
     const its = told[0]?.decision === undefined ? undefined : talk.decisions.get(told[0].decision), sent = told[0]?.text?.split('\n')[0] ?? '', went = withoutWhatBefore(turn.asked ? withoutWhatOf(sent, turn.asked) : sent, turn.before)
     const isOneAnswer = its !== undefined && !isIdea(its) && told.every((one) => one.ok && !one.held && !one.asks && one.decision === its.id && one.text?.split('\n')[0] === sent)
-    const answer = isOneAnswer && !took ? answerSaid(went, told.map((one) => names.get(one.agent) ?? 'it'), talk.tongue) : undefined, isForAloud = answer !== undefined && !unsayable(answer)
+    // "On the thick paper, sent to Shop." leaves out their yes: where that is doubted, and no option says it, they hear it too.
+    const isYesInDoubt = its !== undefined && !its.options.some((one) => plain(one) === plain(went)) && afterYes(went) !== went && isShaky(went.slice(0, went.length - afterYes(went).length), turn.unsure)
+    const answer = isOneAnswer && !took && !isYesInDoubt ? answerSaid(went, told.map((one) => names.get(one.agent) ?? 'it'), talk.tongue) : undefined, isForAloud = answer !== undefined && !unsayable(answer)
     // "Told Shop: use navy.": whom, and what, so that a wrong one is heard and can be taken back.
     const order = !answer && !took && told.length > 0 && went !== '' && told.every((one) => one.ok && one.held === told[0]!.held && !one.asks && one.text?.split('\n')[0] === sent) ? wentSaid(went, told.map((one) => names.get(one.agent) ?? 'it'), talk.tongue, told[0]!.held) : undefined
     const withMore = (line: string, isAnswer = false): string => { const all = besideSaid(line, told[0]?.text ?? '', went, talk.tongue, isAnswer); return unsayable(all) ? line : all }

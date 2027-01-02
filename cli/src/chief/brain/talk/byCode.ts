@@ -41,6 +41,7 @@ import { namedBeside } from '../matter.js'
 import { isLeftOut, veiled, wantsKept, whoHasKept } from '../notAloud.js'
 import { keptSaid } from '../report.js'
 import { handles, type Mention, mentioned, NAMED, named, namedIn, whichOf } from '../names.js'
+import { doubtsAnswer } from '../nearName.js'
 import { stamp } from '../page.js'
 import { readRule, type Clarification } from '../rules.js'
 import { nearTo } from '../near.js'
@@ -1300,6 +1301,8 @@ export function openByCode(talk: Talking): ByCode {
     if (said.is === 'later' && !it.own && !isIdea(asked!) && turn.toldNow === 'send' && waitsForWork(turn.heard)) { said.is = 'own'; turn.code.push('they want time for it, and its agent to know that') }
     // "I want to keep the soups.", read as "Keep them": all of it would be kept, and nobody had said so.
     if (!it.own && !isIdea(asked!) && typeof said.is === 'number' && said.is !== asked!.yes && keepsPart(withoutOrders(turn.whole ?? turn.heard, talk.reader.agents(), asked!), matterOf(asked!))) { said.is = 'own'; delete said.asks; turn.code.push('they want a part of it kept, which that option does not say: their own words go') }
+    // The reader is not told which words are doubted: "Chop, navy." may be for another, and words of their own may be an option that was misheard.
+    if (!plainly && !it.own && !isIdea(asked!) && !said.asks && (typeof said.is === 'number' || said.is === 'own') && turn.put?.how !== 'back' && doubtsAnswer(talk.reader.agents(), asked!, turn.heard, turn.unsure, said.is)) { said.asks = true; turn.code.push('a word of it may have been heard wrong, and whom it is for, or which option it is, cannot be told') }
     const { is, asks } = said, { heard } = turn, { q, own } = it, rest = turn.rest || undefined
     turn.code.push(`to what they were asked, that is ${typeof is === 'number' ? `"${q.options[is]}"` : { own: 'an answer in their own words', later: 'that they want time for it', over: 'that it is not needed any more', else: 'no answer' }[is]}${asks ? ', and nobody is sure of it' : ''}`)
     const all_ = parts ? heard : turn.whole ?? heard, isSure = is === 0 && !isUnsure(all_) && !changesIt(all_, turn.before) && (repeatsDrop(heard, turn.before) || isSureYes(heard, turn.before, plainly ? 0 : (await talk.readingOf(turn, q))?.options[0]))
@@ -2971,6 +2974,8 @@ export function openByCode(talk: Talking): ByCode {
     const others = othersNamed(heard, asked, talk.reader.agents())
     const isForOther = asked !== undefined && others.length > 0 && others.every((one) => one.score >= NAMED && one.agent.id !== asked.agent) && ordersIt(heard, others.map((one) => one.heard))
     if (asked && !isForOther) {
+      /** For a doubted word it is asked back: whom it is for or what it picks cannot be told, or it cannot be taken back. */
+      const isInDoubt = (picked?: number): boolean => shaky && (doubtsAnswer(talk.reader.agents(), asked, heard, turn.unsure, picked) || (lastingOf(heard, ours) ?? lastingIn(asked, picked ?? asked.yes, ours)) !== undefined)
       const at = laterAt(heard, talk.now(), LATER_MS, turn.stands.later !== undefined)
       if (at !== undefined && !isOption) {
         const asksToRemind = /^(?:remind me|nhắc)(?= |$)/u.test(plain(heard))
@@ -3039,16 +3044,16 @@ export function openByCode(talk: Talking): ByCode {
         // "Open it, but I'm not sure."
         const isUnsure = beforeDoubt(heard) !== undefined
         // "Dark green?" may ask which that is. Said back once, and what they say to that counts.
-        const isRaised = rises && !wasBack
+        const isRaised = rises && !wasBack, isDoubted = isInDoubt(choice.option)
         // It holds more than they were told: then what they said goes, and not the option.
-        if (choice.sure && !knows && !shaky && !isUnsure && !isRaised && !isYesOrNo(heard)) {
+        if (choice.sure && !knows && !isDoubted && !isUnsure && !isRaised && !isYesOrNo(heard)) {
           const own = await talk.delivery.decide(turn, { decision: asked.id, words: heard })
           if (turn.asking) return await asks()
           if (own.ok) return did('it says more than they were told: what they said goes as it is', () => talk.finish(turn, ''))
           if (own.over) return isOver(own.over)
         }
-        if (!choice.sure || !knows || shaky || isUnsure || isRaised) {
-          if (shaky) turn.code.push('a word it rests on may have been heard wrong')
+        if (!choice.sure || !knows || isDoubted || isUnsure || isRaised) {
+          if (isDoubted) turn.code.push('a word it rests on may have been heard wrong')
           turn.code.push(isUnsure ? 'they end in doubt of it: it is said back first' : isRaised ? 'they ask it, or are not sure of it: it is said back first' : choice.sure ? 'it says more than they were told, and cannot be taken back: it is said back first' : 'it could be another: it is said back first')
           await talk.sayBack(turn, asked, choice)
           return true
@@ -3066,7 +3071,7 @@ export function openByCode(talk: Talking): ByCode {
       const isYesTo = asked.advice && !turn.put && !turn.question && !turn.isBack ? yesTo(asked, heard) === 'advice' : false
       if (isYesTo || isTheirAnswer(turn, asked)) {
         const sure = beforeDoubt(heard)
-        if (shaky || sure !== undefined) return askFirst(asked.agent, sure ?? heard, asked.id, sure === undefined ? undefined : 'they end in doubt of it')
+        if (isInDoubt() || sure !== undefined) return askFirst(asked.agent, sure ?? heard, asked.id, sure === undefined ? undefined : 'they end in doubt of it')
         if (strays(heard, asked)) return askFirst(asked.agent, heard, asked.id, 'a yes, and another time than the question\'s: it may have been to somebody else')
         const own = await talk.delivery.decide(turn, { decision: asked.id, words: heard })
         if (turn.asking) return await asks()
@@ -3116,7 +3121,7 @@ export function openByCode(talk: Talking): ByCode {
     }
     const theirs = chosenElsewhere(turn, named)
     if (theirs) {
-      if (shaky) return askFirst(theirs.d.agent, bareOption(theirs.d.options[theirs.option]), theirs.d.id)
+      if (shaky && (doubtsAnswer(talk.reader.agents(), theirs.d, heard, turn.unsure, theirs.option) || lastingIn(theirs.d, theirs.option, ours) !== undefined)) return askFirst(theirs.d.agent, bareOption(theirs.d.options[theirs.option]), theirs.d.id)
       const own = await talk.delivery.decide(turn, { decision: theirs.d.id, option: theirs.d.options[theirs.option], words: heard })
       if (turn.asking) return await asks()
       if (own.ok) return did(`they named that one, and chose "${theirs.d.options[theirs.option]}"`, () => talk.finish(turn, ''))
