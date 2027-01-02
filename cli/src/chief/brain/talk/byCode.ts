@@ -2,7 +2,7 @@
  * What needs no model: a choice, their own words for it, an order, whether it was done, why, and what they decided. In the time speech
  * takes.
  */
-import { joined, limitEach, onlyOf, partOfEach, someOf, splitFor } from '../eachOwn.js'
+import { askedLeft, joined, limitEach, onlyOf, partOfEach, someOf, splitFor } from '../eachOwn.js'
 import { orderAskedWhy, theirReasonSaid, type TheirOrder } from '../whyTheirs.js'
 import { takesOne, answerAskedWhy } from '../thatOne.js'
 import { asksOfOne, isAllNamed, otherWay, asksWhatOther, askedForSaid, otherSaid, isAllTold, isOfLast, meantOf, pickedSaid, picksOf, pointedAt, pointsAt, whichOneSaid, twoIn } from '../thatOne.js'
@@ -295,7 +295,10 @@ export function openByCode(talk: Talking): ByCode {
   }
   /** They ask what each of them got: the record says it, and who got nothing is named. Shop was told of as asked, where nothing had gone to it (2027-01-01). */
   const eachIn = (whole: string): string | undefined => {
-    const all = talk.reader.agents().filter(({ state }) => state !== 'stopped').map(({ id }) => id), last = asksWhatEach(whole) ? lastForSeveral(talk.past, [...new Set(all.map(talk.nameOf))], talk.now()) : undefined
+    const all = talk.reader.agents().filter(({ state }) => state !== 'stopped').map(({ id }) => id), told = asksWhatEach(whole) ? lastForSeveral(talk.past, [...new Set(all.map(talk.nameOf))], talk.now()) : undefined
+    // "Garden, print the map. Bakery, is the menu ready?", and Chief knew that it was: Bakery was told of as asked (2027-01-02).
+    const ofLate = asksWhatEach(whole) ? talk.past.findLast(({ t, sent }) => sent?.length && talk.now() - Date.parse(t) < LATELY_MS) : undefined, beside = ofLate ? askedLeft(talk.reader.agents(), ofLate.heard, []).flatMap(({ agents }) => agents.map(talk.nameOf)) : []
+    const last = ofLate && beside.length && !(told && told.t > ofLate.t) ? { t: ofLate.t, who: [...new Set([...(told?.t === ofLate.t ? told.who : []), ...ofLate.sent!.map(({ agent }) => talk.nameOf(agent)), ...beside])] } : told
     if (talk.delivery.isSending?.()) return undefined
     // Nothing went to anybody, and the last that they spoke of was for agents: the model told them what was to go as if it had (2027-01-02).
     const before = talk.past.at(-1)

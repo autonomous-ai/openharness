@@ -404,6 +404,13 @@ describe('what each of them got', () => {
     await order(['Docs', 'Print the map.'])
     expect(await say(asks)).toBe('I told Docs to print the map. Nothing went to Site yet.')
   })
+  it('and one of the two was only asked something, which Chief knew itself', async () => {
+    mind = async () => { await delivery.tell(talk.turn()!, { agents: ['Docs'], message: 'Print the map.', words: 'print the map' }); return '<say>[calm] Site has the intro ready.</say>' }
+    await say('Docs, print the map. Site, is the intro ready?')
+    expect(devices.sends).toHaveLength(1)
+    mind = () => '<say>[calm] I told Docs to print the map, and asked Site if the intro is ready.</say>'
+    for (const asks of ['What exactly went to each of them?', 'Who got what?']) expect(await say(asks)).toBe('I told Docs to print the map. Nothing went to Site yet.')
+  })
   it('and the model is told who got nothing of it, whatever they ask of it', async () => {
     await order(['Docs', 'Print the map.'])
     shown = ''; await say('Did you send anything else today?')
