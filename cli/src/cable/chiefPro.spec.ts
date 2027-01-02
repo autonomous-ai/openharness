@@ -2421,16 +2421,22 @@ describe('how loud what they said was', () => {
       const atOnce = lines.flatMap((line) => 'heard' in line ? [line.heard.text] : [])
       pro.pro.heard(last, 260, known)
       expect(new Set(lines.flatMap((line) => 'heard' in line ? [line.heard.id] : [])).size).toBe(1)
+      marks = lines.flatMap((line) => 'heard' in line ? [line.heard.mayChange ? 'may change' : 'is so'] : 'sure' in line ? [line.sure.id === id ? 'sure' : 'another'] : [])
       return [['at once', atOnce.join()], ['in all', lines.flatMap((line) => 'heard' in line ? [line.heard.text] : []).join(' | ')]]
     }
+    /** What Chief was told of whether its last words may still be others. */
+    let marks: string[]
     it('and the same words behind it are nothing new', () => {
       expect(ends('How is the page?', 'How is the page?', { asks: true })).toEqual([['at once', 'How is the page?'], ['in all', 'How is the page?']])
+      expect(marks).toEqual(['may change', 'sure'])
     })
     it('and other words are told by the same id', () => {
       expect(ends('How is the page?', 'How is the stage?', { asks: true })).toEqual([['at once', 'How is the page?'], ['in all', 'How is the page? | How is the stage?']])
+      expect(marks).toEqual(['may change', 'is so'])
     })
     it.each<[string, Parameters<typeof ends>[2]]>([['not once its answer calls a tool', { asks: true, calls: true }], ['not where Chief does not say that it is a question alone', {}], ['nor with a word in it that is doubted', { asks: true, unsure: ['page'] }], ['nor where a sound came behind it', { asks: true, goesOn: true }]])('%s', (_, how) => {
       expect(ends('How is the page?', 'How is the page?', how)).toEqual([['at once', ''], ['in all', 'How is the page?']])
+      expect(marks).toEqual(['is so'])
     })
   })
 

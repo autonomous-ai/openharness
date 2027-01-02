@@ -701,7 +701,7 @@ export function openByModel(talk: Talking): ByModel {
           begins: how, timeoutMs, signal: AbortSignal.any([signal, turn.over.signal, ...(early ? [early.signal] : [])]), ...(live && { onWords: (soFar: string) => live(withoutCode(withoutOffers(soFar), offerCode)) }), onCalls(calls) {
             turn.calls = calls
             // Asked anew: what this one wants done need not wait. A call of the one that was dropped may still come until now.
-            if (!early) turn.mayAct = undefined
+            if (!early) turn.mayAct = turn.lastWords?.same
             else if (calls.all.length) early.comes()
           },
           onText(...soFar) {
@@ -812,7 +812,7 @@ export function openByModel(talk: Talking): ByModel {
     // A question that code is making comes first: what the model wrote had gone out in its place, where an order of the same breath was sent on the way.
     await turn.asking
     // What is not for Chief, or has its answer from code, has none here.
-    early?.comes()
+    early?.comes(!turn.calls?.all.length)
     // What is said only once it is whole has its voice made as well: they wait for the microphone, and not for that behind it.
     if (early && !isTheirs && made === undefined && turn.likely === undefined && turn.hush === undefined && !talk.isQuiet()) {
       const first = beginningOf(reply.text)

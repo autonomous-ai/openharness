@@ -457,6 +457,43 @@ describe('it says when it has what comes next', () => {
     await settle()
     expect(devices.asks).toEqual([['v2', true], ['v2', false]])
   })
+  it('nor does it wait for the last words where its answer is all there before the microphone is shut', async () => {
+    await pauses('v1', 'How is Site?')
+    begin('Site is live. It')
+    write('Site is live. It sleeps.')
+    await settle()
+    expect([devices.readies, devices.asks]).toEqual([[['v1', false]], [['v1', true]]])
+  })
+  // A tool called in the quarter of a second before the last words are in had gone by words that were others (2027-01-02).
+  it.each<[string, () => void, boolean]>([
+    ['and goes once they are the same', () => talk.line({ sure: { id: 'v1' } }), true], ['and not where they are others', () => talk.line({ heard: { id: 'v1', text: 'How is Docs?', ms: 60 } }), false],
+    ['and goes where they bring nothing more', () => talk.line({ heard: { id: 'v1', text: 'How is Site? How is Site?', ms: 60 } }), true], ['nor where nothing is made out after all', () => talk.line({ heard: { id: 'v1', text: '', ms: 60 } }), false], ['nor where they speak on', () => { talk.line({ speaking: true }); talk.line({ heard: { id: 'v2', text: 'And how is Docs?', ms: 60 } }) }, false],
+  ])('a tool that it calls behind the shut microphone waits for the last words, %s', async (_, then, goes) => {
+    await pauses('v1', 'How is Site?')
+    begin('Let me ask')
+    talk.line({ heard: { id: 'v1', text: 'How is Site?', ms: 0, mayChange: true } })
+    await settle()
+    calls()
+    let may: boolean | undefined
+    void talk.turn()!.mayAct!.then((is) => { may = is })
+    await new Promise((done) => setTimeout(done, 60))
+    expect(may).toBeUndefined()
+    then()
+    await settle()
+    expect(may).toBe(goes)
+  })
+  it('and so does one of an answer that is asked for only then', async () => {
+    talk.line({ heard: { id: 'v1', text: 'How is Site?', ms: 0, mayChange: true } })
+    await settle()
+    calls()
+    let may: boolean | undefined
+    void talk.turn()!.mayAct!.then((is) => { may = is })
+    await settle()
+    expect(may).toBeUndefined()
+    talk.line({ sure: { id: 'v1' } })
+    await settle()
+    expect(may).toBe(true)
+  })
   it('where its last words are others, the answer begun is dropped, and it is thought about anew', async () => {
     await pauses('v1', 'How is Site?')
     begin('Site is live. It')

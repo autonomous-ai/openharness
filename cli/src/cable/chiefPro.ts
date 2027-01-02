@@ -657,7 +657,7 @@ export class ChiefPro {
   private note: Note | undefined
   private wants: { to: string; timer: NodeJS.Timeout } | undefined
   /** What [ended] said of the last recording, and the id it was told by. */
-  private told?: { id: string; text: string }
+  private told?: { id: string; text: string; /** Its last words are still being made out. */ mayChange?: true }
   /** The number of the recording under way. */
   private recording = 0
   /** The Pro shut it by itself. */
@@ -1379,13 +1379,13 @@ export class ChiefPro {
 
   /** The note is over. Its words are asked for once more, which takes a moment: when every one of them was sure at the pause,
    *  and none came after it, they are known, and Chief has them now. So has he a question as it was at the pause: where its last words are others, he thinks anew,
-   *  and nothing was sent. Not while there is a doubt whose the words behind them are. */
+   *  and nothing was sent by it (`mayChange`). Not while there is a doubt whose the words behind them are. */
   ended(): string | undefined {
     this.paused = undefined
     if (!this.perhaps || this.isDoubt) return undefined
     const { id, text, unsure, loud, isFinal, isHeard, known } = this.perhaps
     if (!isFinal && !(isHeard && known.asks && !unsure.length)) return undefined
-    this.told = { id, text }
+    this.told = { id, text, ...(!isFinal && { mayChange: true }) }
     this.heard(text, 0, undefined, unsure, false, loud, undefined, false, this.port.hasSpeech())
     return text
   }
@@ -1432,7 +1432,11 @@ export class ChiefPro {
   heard(text: string, ms?: number, known?: string, unsure: string[] = [], isLate = false, loud?: number, of: object | null = this.current, tooMany = false, hasSpeech = true): void {
     // What was told as it ended is acted on by now, and said over again it is nothing new. Chief is told all of any other under the same id, and
     // knows by that what it did already (talk.ts).
-    if (!tooMany && known !== undefined && moreIn(text, known) === '') return
+    if (!tooMany && known !== undefined && moreIn(text, known) === '') {
+      if (this.told?.mayChange && this.told.text === known) this.desk.tell({ sure: { id: this.told.id } })
+      this.told = undefined
+      return
+    }
     // That nothing was made out in the talk before says nothing to this one: it had brought what waits over their first words.
     if (!text && this.isPast(of)) {
       if (!this.talk!.hasRecorded) this.speaks(false)
@@ -1454,7 +1458,7 @@ export class ChiefPro {
     else this.speaks(false)
     if (!isBeside) this.listens = 0
     const note = isAll ? perhaps.id : known !== undefined && this.told?.text === known ? this.told.id : randomUUID()
-    const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure), ...(text && loudness(loud)), ...(text && !hasSpeech && { speechless: true as const }), ...(tooMany && { tooMany: true as const }) } })
+    const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure), ...(text && loudness(loud)), ...(text && !hasSpeech && { speechless: true as const }), ...(tooMany && { tooMany: true as const }), ...(known === undefined && this.told?.mayChange && this.told.id === note && { mayChange: true as const }) } })
     // Made out after their talk was over: Chief has them, and no talk begins with them that the Pro knows nothing of.
     if (text && !this.talk && of) return
     if (text) this.goes('they').turns++

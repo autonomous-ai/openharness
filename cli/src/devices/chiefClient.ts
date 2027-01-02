@@ -60,7 +60,7 @@ function lineOf(text: string): ChiefLine | null {
   let value: unknown
   try { value = JSON.parse(text) } catch { return null }
   if (!object(value)) return null
-  const { pro, quiet, seen, voices, opened, locked, speaking, perhaps, aside, heard, speaks, touch, decision, mode, to, screen, note, outside, recorded, nothing, over, sent, said, thinks, from, plugged, shared, words, tookBack, taken, talks, out, back } = value
+  const { pro, quiet, seen, voices, opened, locked, speaking, perhaps, aside, heard, sure, speaks, touch, decision, mode, to, screen, note, outside, recorded, nothing, over, sent, said, thinks, from, plugged, shared, words, tookBack, taken, talks, out, back } = value
   if (typeof pro === 'boolean' && typeof quiet === 'boolean') {
     const { device } = value
     return { pro, quiet, ...(pro && typeof device === 'string' && /^[0-9a-f]{16}$/.test(device) && { device }) }
@@ -69,7 +69,8 @@ function lineOf(text: string): ChiefLine | null {
   if (typeof speaking === 'boolean') return { speaking }
   if (object(perhaps) && typeof perhaps.id === 'string' && typeof perhaps.text === 'string') return { perhaps: { id: perhaps.id, text: perhaps.text, ...(typeof perhaps.silentMs === 'number' && { silentMs: perhaps.silentMs }), ...(perhaps.late === true && { late: true }), ...doubted(perhaps), ...loudness(perhaps) } }
   if (object(aside) && typeof aside.id === 'string' && typeof aside.n === 'number' && typeof aside.text === 'string') return { aside: { id: aside.id, n: aside.n, text: aside.text, ...(aside.isBefore === true && { isBefore: true }) } }
-  if (object(heard) && typeof heard.id === 'string' && typeof heard.text === 'string') return { heard: { id: heard.id, text: heard.text, ...(typeof heard.ms === 'number' && { ms: heard.ms }), ...doubted(heard), ...loudness(heard), ...(typeof heard.to === 'string' && { to: heard.to }), ...(heard.isLeft === true && { isLeft: true as const }), ...(heard.text === '' && heard.tooMany === true && { tooMany: true as const }) } }
+  if (object(heard) && typeof heard.id === 'string' && typeof heard.text === 'string') return { heard: { id: heard.id, text: heard.text, ...(typeof heard.ms === 'number' && { ms: heard.ms }), ...doubted(heard), ...loudness(heard), ...(typeof heard.to === 'string' && { to: heard.to }), ...(heard.isLeft === true && { isLeft: true as const }), ...(heard.mayChange === true && { mayChange: true as const }), ...(heard.text === '' && heard.tooMany === true && { tooMany: true as const }) } }
+  if (object(sure) && typeof sure.id === 'string') return { sure: { id: sure.id } }
   if (object(speaks) && typeof speaks.id === 'number' && typeof speaks.voice === 'number' && typeof speaks.began === 'number') return { speaks: { id: speaks.id, voice: speaks.voice, began: speaks.began } }
   if (seen === true) return { seen }
   if (typeof voices === 'boolean') return { voices }

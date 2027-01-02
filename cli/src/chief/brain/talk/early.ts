@@ -128,7 +128,7 @@ export function openEarly(talk: Talking): Early {
     let tell!: (isTheirs: boolean) => void, isKnown = false
     const isAsking = isQuestion(turn.heard) && !isOrder(turn.heard) && !wantsOf(turn.heard, talk.reader.agents())
     const its: Unheard = { isTheirs: new Promise((done) => { tell = done }), signal: stop.signal, comes, writes(soFar) { if (wholeSoFar(soFar).length || (isAsking && hasWord(soFar))) comes(true) } }
-    turn.mayAct = its.isTheirs
+    turn.mayAct = its.isTheirs.then((is) => is && turn.lastWords ? turn.lastWords.same : is)
     const doing = talk.byModel(turn, its)
     doing.catch((error) => {
       comes()
@@ -208,7 +208,8 @@ export function openEarly(talk: Talking): Early {
     const reading = turn.asked && !isQuestion(heard) ? turn.reading?.(turn.asked) : undefined
     if (turn.asked && talk.isTheirAnswer(turn, turn.asked)) return void (reading ?? Promise.resolve()).then(() => comes())
     turn.early = askEarly(turn, comes)
-    if (!turn.early) comes()
+    // What code says itself needs no tool.
+    if (!turn.early && !likely) comes()
   }
   const toldAt: Early['toldAt'] = (id) => {
     const turn = talk.guess?.turn

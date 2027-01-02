@@ -228,8 +228,10 @@ export type ChiefLine =
    *  rests on one is asked back, not sent. [loud]: how loud the voice in the recording was, in dB of full scale, to a tenth: who sits
    *  at the Pro is louder than the room, most of the time. [tooMany]: the recognizer gave too many words for the speech, or none.
    *  The words are discarded. Only the request to repeat may follow. [speechless]: words were made out, and nobody speaks in it by its sound
-   *  alone: far off, or in a very low voice. */
-  | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number; /** A note for that agent, and not to Chief (docs/live-talk.md). Without words nothing of it was made out, though somebody spoke. */ to?: string; /** Nobody ended that note: whether it was for that agent is asked. */ isLeft?: true; tooMany?: true; speechless?: true } }
+   *  alone: far off, or in a very low voice. [mayChange]: as it was at the pause; its last words are still being made out, and nothing goes by it before `sure`, or the same id told anew. */
+  | { heard: { id: string; text: string; ms?: number; unsure?: string[]; loud?: number; mayChange?: true; /** A note for that agent, and not to Chief (docs/live-talk.md). Without words nothing of it was made out, though somebody spoke. */ to?: string; /** Nobody ended that note: whether it was for that agent is asked. */ isLeft?: true; tooMany?: true; speechless?: true } }
+  /** The last words of `heard` [id] are the same that it was told with. */
+  | { sure: { id: string } }
   /** `talk`: a light was tapped. They lead and the microphone is open, so Chief says nothing. `stop`: Chief was cut off, and
    *  listens. `shut`: they tapped as they spoke, which sends what they have said: before the `heard` of it, or after that where a pause
    *  had ended it a moment before. */

@@ -200,6 +200,8 @@ const JOIN_MS = 12_000
 const MOST_STOOD = 12
 /** Of two recordings the first ended so much before the other at least. What was known of one at its pause, and all of it a moment later, have nearly the same end. */
 const EARLIER_MS = 200
+/** The last words of a recording are there within this, or never come: nothing goes by the others then. */
+const LAST_WORDS_MS = 5_000
 /** "Just the Garden one.", "Gửi cho Site thôi.": what may stand beside a name that picks one. */
 const PICKS = new Set(['just', 'only', 'send', 'still', 'go', 'one', 'order', 'chỉ', 'gửi', 'vẫn', 'thôi', 'cái', 'cho', 'của', 'bên'])
 /** "Tell them to plant tulips instead." */
@@ -614,6 +616,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const mayAskSomething = (all: string): boolean => asksSomething(all) || isQuestion(all.replace(/[.!…\s]+$/u, ''))
   /** The newest recording, where nobody speaks in it by its sound, and how loud it was: words put together with louder ones are not it. */
   let speechless: { id: string; loud?: number } | undefined
+  /** The recording that was told as it was at the pause, its last words still to come. */
+  let mayChange: string | undefined
   /** Why words of that recording are doubted. */
   let whyDoubted: { id: string; why: string } | undefined
   /** How loud the recordings of this talk were in which somebody speaks. Of other talks they say nothing here: a colleague at the same Pro may speak lower than who had it before. */
@@ -1068,6 +1072,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     turn.step = heardStep({ title: `They said: ${said}`, in: said, ...(from && { from: [from] }), ...(turn.asked && { decision: turn.asked.id }), ...(why.length && { code: why }) }, ms)
     newest = { turn, before, table }
     turn.saidAt = talk.now()
+    if (mayChange === turn.id) {
+      let tell = (_: boolean): void => {}
+      const same = new Promise<boolean>((done) => { tell = done }), late = setTimeout(() => tell(false), LAST_WORDS_MS), ends = (): void => clearTimeout(late)
+      turn.lastWords = { same, tell(are) { ends(); tell(are) } }
+      turn.release.push(ends)
+      turn.signal.addEventListener('abort', () => tell(false), { once: true })
+      if (!turn.early) turn.mayAct = same
+    }
   }
   /** Whom a yes to what is before them would go to. */
   const whomTo = (last: Before, asked: Decision | undefined): string[] => last.near ? last.near.agents : last.second?.agents ?? last.crowd?.agents ?? (last.again?.length ? [...new Set(last.again.map(({ agent }) => agent))] : undefined)
@@ -2152,11 +2164,15 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         talk.hasBegun = false
         queueMicrotask(() => talk.isThrough?.())
       }
+      if ('sure' in line) return newest?.turn.id === line.sure.id ? newest.turn.lastWords?.tell(true) : undefined
       if ('heard' in line) {
+        mayChange = line.heard.mayChange && line.heard.id
         speechless = line.heard.speechless && line.heard
         if (voicesHere.of !== talk.talking) voicesHere = { of: talk.talking, louds: [] }
         if (!speechless && line.heard.text && line.heard.loud !== undefined) voicesHere.louds = [...voicesHere.louds, line.heard.loud].slice(-VOICES)
-        const heard = anew(line.heard)
+        const was = newest?.turn.id === line.heard.id ? newest.turn.lastWords : undefined, heard = anew(line.heard)
+        // The same with a word more or less that says nothing is the same.
+        was?.tell(!heard && line.heard.text !== '')
         if (!heard) return
         line = { heard }
       }

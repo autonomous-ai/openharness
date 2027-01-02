@@ -134,6 +134,8 @@ export interface Answering extends Turn {
   isOnQuiet?: true
   /** The end of their words: its clock runs from there. */
   from: number
+  /** Told as they were at the pause: whether the last of them are the same. Until that is known no tool does anything. */
+  lastWords?: { same: Promise<boolean>; tell(are: boolean): void }
   /** For the log alone: when its words were known to be theirs, when its first sentence stood there whole, and how long the first check of one took. */
   saidAt?: number
   firstAt?: number
