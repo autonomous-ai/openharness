@@ -1581,6 +1581,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       turn.code.push(`a second reader takes their words for ${readingSaid(reading, d.options)}: nothing is sent, and they are asked`)
       asks(() => talk.askUnread(turn, d, goes, mostly(reading), to))
     }
+    turn.onMove = (agent, message, first) => {
+      if (turn.spoken || turn.asking) return
+      turn.code.push('the order of a moment ago is for another: they are asked whether that one gets it')
+      asks(() => talk.finish(turn, tellSaid(talk.nameOf(agent), message, talk.tongue), { offer: { agent, words: message, isMoved: true, ...(first && { notFor: talk.liesOpen(turn) }) }, heardBySession: true }))
+    }
     turn.onHeld = (how, { agents, decision, option, message, words }) => {
       if (turn.spoken || turn.asking) return
       const d = decision === undefined ? undefined : talk.decisions.get(decision), who = agents.map(talk.nameOf)

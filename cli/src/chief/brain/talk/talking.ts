@@ -635,6 +635,8 @@ export interface Turns {
   /** [message], that went to another in these seconds, is for [agent] by what they say now: that other is told to stop. */
   /** They do not want [order] after all. */
   isOff(words: string, order: string): boolean
+  /** The order of these seconds, where they say that it is for another than the one that has it ([agent]). */
+  liesOpen(turn: Answering): { agent: string; order: string; id?: string } | undefined
   movesTo(turn: Answering, agent: string, message: string): ReturnType<NonNullable<Answering['moves']>>
   /** They are asked whether it is for those. */
   askBehind(turn: Answering, agents: string[]): Promise<void>

@@ -7,17 +7,17 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
-let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, kite: ChiefAgent, delivery: Delivery, voices = 0, odds = 4, lasts: boolean | undefined = false, gives: { agents: string[]; message: string } | undefined
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, kite: ChiefAgent, delivery: Delivery, voices = 0, odds = 4, lasts: boolean | undefined = false, gives: { agents: string[]; message: string } | undefined, fits: () => Promise<string> = async () => 'so', settles: () => Promise<string> = async () => 'send', model: string | undefined
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 beforeEach(async () => {
-  lasts = false; odds = 4; gives = undefined
+  lasts = false; odds = 4; gives = undefined; fits = async () => 'so'; settles = async () => 'send'; model = undefined
   vi.useFakeTimers({ now: new Date(2026, 11, 30, 12, 0) })
   const dir = folder(); reader = new FakeReader(); devices = new FakeDevices()
   kite = reader.add('Kite'); reader.add('Site')
   const book = new Book(dir), notes = await openNotes({ book, log: () => {} })
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
-  talk = openTalk({ book, reader, decisions, notes, devices, log: () => {}, whom: async () => odds, delivery: (delivery = openDelivery({ reader, decisions, devices, fits: async () => 'so', lasts: async () => lasts })),
-    session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { const turn = talk.turn()!; if (gives) await delivery.tell(turn, { ...gives, words: turn.heard }); return { text: '<say>[calm] MODEL</say>', tokens: 1, run: { out: '', ms: 1 } } }), close: async () => {} } })
+  talk = openTalk({ book, reader, decisions, notes, devices, log: () => {}, whom: async () => odds, delivery: (delivery = openDelivery({ reader, decisions, devices, fits: (async () => await fits()) as never, settles: (async () => await settles()) as never, lasts: async () => lasts })),
+    session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { const turn = talk.turn()!; if (gives) await delivery.tell(turn, { ...gives, words: turn.heard }); return { text: model ?? '<say>[calm] MODEL</say>', tokens: 1, run: { out: model ?? '', ms: 1 } } }), close: async () => {} } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' }); await pass(50)
 })
@@ -384,4 +384,164 @@ describe('"No, Site." behind what went to Kite', () => {
     expect(to()).toEqual([expect.stringContaining('Kite: '), 'Site: Print the mat.'])
   })
   it('11 s after it code moves nothing', async () => { await order(MAT, { gap: 11_000 }); await say('No, Site.'); expect(to()).toEqual([]) })
+})
+
+describe('the judges of an order took a move for no order, as with the real ones', () => {
+  const MAT = 'Tell Kite to print the mat.', NOT = 'Please stop that: it was not meant for you.'
+  const to = (): string[] => devices.sends.slice(1).map(({ agentId, text }) => `${reader.agent(agentId)!.name}: ${text.split('\n')[0]}`)
+  const heard = async (): Promise<void> => { talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } }); await pass(500) }
+  const refuses = (how: string): void => { if (how === 'open' || how === 'unsure') settles = async () => how; else fits = async () => how }
+  const HOWS = ['open', 'unsure', 'against', 'before']
+  it.each(HOWS.flatMap((how) => ['No, Site.', 'No, the designer.', 'No, the one who does the radio show.'].map((no) => [no, how] as const)))('"%s", judged "%s": Site has it and Kite is stopped, and they are asked nothing', async (no, how) => {
+    await order(MAT); refuses(how); gives = no.includes('Site') ? undefined : { agents: ['Site'], message: 'Print the mat.' }; model = '<say>[curious] So it goes to Site - shall I tell Site to print it?</say>'
+    expect([await say(no), to()]).toEqual(['I told Kite to stop. Told Site: print the mat.', [`Kite: ${NOT}`, 'Site: Print the mat.']])
+  })
+  it.each(HOWS.flatMap((how) => ['No, the designer.', 'No, the one who does the radio show.'].map((no) => [no, how] as const)))('"%s", judged "%s", and it is less sure that it is to Chief: code asks for whom and what, and one yes stops Kite and sends it', async (no, how) => {
+    await order(MAT); refuses(how); odds = 1.7; gives = { agents: ['Site'], message: 'Print the mat.' }; model = '<say>[sorry] Site has it now.</say>'
+    expect([await say(no), to()]).toEqual(['Shall I tell Site: print the mat?', []])
+    gives = undefined; odds = 7; await heard(); await say('Yes.')
+    expect(to()).toEqual([`Kite: ${NOT}`, 'Site: Print the mat.'])
+  })
+  it.each(['No.', 'No, leave it.'])('"%s" to that: nothing goes', async (no) => {
+    await order(MAT); odds = 1.7; gives = { agents: ['Site'], message: 'Print the mat.' }; await say('No, the one who does the radio show.'); gives = undefined; odds = 7; await heard(); await say(no)
+    expect(to()).toEqual([])
+  })
+  it('of a delete one yes sends it, and Kite is stopped before', async () => {
+    await order('Tell Kite to delete the old photos.'); refuses('open'); lasts = true; gives = { agents: ['Site'], message: 'Delete the old photos.' }
+    expect([await say('No, the designer.'), to()]).toEqual(['I told Kite to stop. Should I ask Site to delete the old photos?', [`Kite: ${NOT}`]])
+    gives = undefined; await heard(); await say('Yes.')
+    expect(to().slice(1)).toEqual(['Site: Delete the old photos.'])
+  })
+  it.each(['Should Site print the mat?', 'Kite got it by mistake. Shall I send the mat to Site instead?'])('"%s", asked by the model in words alone: one yes sends the order that lies open', async (asks) => {
+    await order(MAT); model = `<say>[curious] ${asks}</say>`; await say('No, the designer.')
+    gives = { agents: ['Site'], message: 'Print the mat.' }; model = '<say>[calm] It is Site.</say>'; await heard(); await say('Yes.')
+    expect(to()).toEqual([`Kite: ${NOT}`, 'Site: Print the mat.'])
+  })
+  it.each([['No, we ran out of paper.', 'Should Site order paper?'], ['No, Site should close the door.', 'Should Site close the door?'], ["No, I don't like the colors.", 'Should Site pick new ones?']])('"%s" "%s" is no question about that order: a yes to it moves nothing', async (no, asks) => {
+    await order(MAT); model = `<say>[curious] ${asks}</say>`; await say(no); model = undefined; await heard(); await say('Yes.')
+    expect(to()).toEqual([])
+  })
+  it.each([['No, the designer can do it tomorrow.', 'later'], ['No, the designer should look at that.', 'hold'], ['No, the designer should wait with that.', 'send'], ['No, maybe the designer.', 'send'], ["No, don't give it to the designer.", 'send'], ['No, I think the designer.', 'send']])('"%s", judged "%s": nobody is stopped and nothing goes before they were asked', async (no, how) => {
+    await order(MAT); settles = async () => how; gives = { agents: ['Site'], message: 'Print the mat.' }
+    expect([await say(no), to()]).toEqual(['Shall I tell Site: print the mat?', []])
+  })
+  it.each(['No, Shop.', 'Yes, Shop.'])('"%s" to whether Site gets it: Shop has it at their yes, and Kite is stopped', async (no) => {
+    reader.add('Shop'); await order(MAT); odds = 1.7; gives = { agents: ['Site'], message: 'Print the mat.' }; await say('No, the designer.'); gives = undefined; odds = 7; await heard(); await say(no)
+    if (to().length === 0) { await heard(); await say('Yes.') }
+    expect(to()).toEqual([`Kite: ${NOT}`, 'Shop: Print the mat.'])
+  })
+  it('"No, Kite." to that: it has it, and nothing goes twice', async () => {
+    await order(MAT); odds = 1.7; gives = { agents: ['Site'], message: 'Print the mat.' }; await say('No, the designer.'); gives = undefined; odds = 7; await heard()
+    expect([await say('No, Kite.'), to()]).toEqual(['Kite has it.', []])
+  })
+  const slowly = (ms: number): void => { const taking = devices.taking; devices.taking = async (to) => { await new Promise((done) => setTimeout(done, ms)); return await taking.call(devices, to) } }
+  /** Asked about Site, [yes], and 700 ms later [more], while Kite takes 2 s to take the stop. */
+  const over = async (yes: string, more: string, first = MAT): Promise<string> => {
+    reader.add('Shop'); await order(first); lasts = first !== MAT; odds = 1.7; gives = { agents: ['Site'], message: first.replace('Tell Kite to p', 'P').replace('Tell Kite to d', 'D') }; await say('No, the designer.'); gives = undefined; odds = 7; await heard()
+    slowly(2_000); talk.line({ heard: { id: `v${++voices}`, text: yes, loud: -25 } }); await pass(700); const from = devices.clips.length
+    await say(more); await pass(20_000)
+    return devices.clips.slice(from).map(({ text }) => text).join(' ')
+  }
+  it.each(['Yes.', 'Yes, Shop.'].flatMap((yes) => ['Thanks.', 'How is Kite?'].map((more) => [yes, more] as const)))('"%s", and "%s" while Kite is being stopped: that one has the order all the same, once', async (yes, more) => {
+    await over(yes, more)
+    expect(to().filter((one) => !one.startsWith('Kite'))).toEqual([`${yes === 'Yes.' ? 'Site' : 'Shop'}: Print the mat.`])
+  })
+  it.each(['Yes.', 'Yes, Shop.', 'No, Shop.'])('"%s", and "Stop." while Kite is being stopped: nobody gets the order', async (yes) => {
+    await over(yes, 'Stop.')
+    expect(to().filter((one) => one.endsWith('Print the mat.'))).toEqual([])
+  })
+  it('of a delete "Yes, Shop." is asked about for Shop, and one yes stops Kite and sends it', async () => {
+    reader.add('Shop'); await order('Tell Kite to delete the old photos.'); lasts = true; odds = 1.7; gives = { agents: ['Site'], message: 'Delete the old photos.' }; await say('No, the designer.'); gives = undefined; odds = 7; await heard()
+    expect([await say('Yes, Shop.'), to()]).toEqual(['Shall I tell Shop: delete the old photos?', []])
+    await heard(); await say('Yes.')
+    expect(to()).toEqual([`Kite: ${NOT}`, 'Shop: Delete the old photos.'])
+  })
+  it('"No, the chairs." said again is no yes to whether Site gets the mat', async () => {
+    await order(MAT); gives = { agents: ['Site'], message: 'Print the mat.' }; await say('No, the chairs.'); gives = undefined; await heard(); await say('No, the chairs.')
+    expect(to()).toEqual([])
+  })
+  it('"No, the designer." said again is one', async () => {
+    await order(MAT); odds = 1.7; gives = { agents: ['Site'], message: 'Print the mat.' }; await say('No, the designer.'); gives = undefined; odds = 7; await heard(); await say('No, the designer.')
+    expect(to()).toEqual([`Kite: ${NOT}`, 'Site: Print the mat.'])
+  })
+  it.each(['Yes, Site and Kite.', 'Yes, Kite and Site.'])('"%s": Kite keeps it, and Site has it too', async (yes) => {
+    await order(MAT); odds = 1.7; gives = { agents: ['Site'], message: 'Print the mat.' }; await say('No, the designer.'); gives = undefined; odds = 7; await heard(); await say(yes)
+    if (to().length === 0) { await heard(); await say('Yes.') }
+    expect(to()).toEqual(['Site: Print the mat.'])
+  })
+  it.each(['Wait, no, the designer.', 'Hang on, no, the designer.', 'Hold on, no, the designer.', 'No, hold on, the designer.', "No, I don't mean Kite, I mean the designer.", 'No, the designer, thanks.', "No, the one who can't spell."])('"%s": that is clear, and goes', async (no) => {
+    await order(MAT); gives = { agents: ['Site'], message: 'Print the mat.' }; await say(no)
+    expect(to()).toEqual([`Kite: ${NOT}`, 'Site: Print the mat.'])
+  })
+  it.each(['No, wait for the designer.', 'No, wait with it, the designer is not here.', 'No, hold on to it, the designer is out.', "No, don't let the designer do it.", 'No, wait, let me think.', 'No, the designer might do it.', 'No, never the designer.', 'No, the designer already did it.'])('"%s": they are asked first', async (no) => {
+    await order(MAT); settles = async () => 'open'; gives = { agents: ['Site'], message: 'Print the mat.' }; await say(no)
+    expect(to()).toEqual([])
+  })
+  it('"Thanks." while it is judged whether that is now: Site has it all the same', async () => {
+    await order(MAT); settles = async () => { await new Promise((done) => setTimeout(done, 1_200)); return 'send' }; gives = { agents: ['Site'], message: 'Print the mat.' }
+    talk.line({ heard: { id: `v${++voices}`, text: 'No, the designer.', loud: -25 } }); await pass(700); gives = undefined; await say('Thanks.'); await pass(10_000)
+    expect(to()).toEqual([`Kite: ${NOT}`, 'Site: Print the mat.'])
+  })
+  it.each(['No.', 'Wait.', 'Never mind.', 'Stop.'])('"%s" while that is judged: nobody is stopped for an order that goes nowhere', async (more) => {
+    await order(MAT); settles = async () => { await new Promise((done) => setTimeout(done, 1_200)); return 'send' }; gives = { agents: ['Site'], message: 'Print the mat.' }
+    talk.line({ heard: { id: `v${++voices}`, text: 'No, the designer.', loud: -25 } }); await pass(700); gives = undefined; await say(more); await pass(10_000)
+    expect(to().filter((one) => one === `Kite: ${NOT}` || one.startsWith('Site: Print'))).toEqual([])
+  })
+  it.each(['Shall I send it to Site instead?', 'Should Site take it?', 'You mean Site?', 'Should Site do that instead?'])('"%s", asked by the model: code asks it whole, and one yes does it', async (asks) => {
+    await order(MAT); model = `<say>[curious] ${asks}</say>`; const said = await say('No, the designer.'); model = undefined; await heard(); await say('Yes.')
+    expect([said, to()]).toEqual(['Should I tell Site, ‘print the mat’?', [`Kite: ${NOT}`, 'Site: Print the mat.']])
+  })
+  it('a yes to what names nobody sends nothing by that', async () => {
+    await order(MAT); model = '<say>[curious] Is the mat ready?</say>'; await say('No, the designer.')
+    gives = { agents: ['Site'], message: 'Print the mat.' }; await heard(); await say('Yes.')
+    expect(to()).toEqual([])
+  })
+})
+describe('a thing that another agent has as well', () => {
+  const to = (from = 1): string[] => devices.sends.slice(from).map(({ agentId, text }) => `${reader.agent(agentId)!.name}: ${text.split('\n')[0]}`)
+  const has = (what: string, name = 'Site'): void => { const one = reader.agents().find((its) => its.name === name)!; reader.write(one, 'person', what); reader.write(one, 'agent', 'It is done.', { state: 'idle' }) }
+  const PICKS = [['the same order', { agents: ['Site'], message: 'Print the mat.' }], ['the new one', { agents: ['Site'], message: 'Print the map.' }], ['nothing', undefined]] as const
+  it.each(PICKS.flatMap(([what, pick]) => ['No, the map.', 'No, I said the map.', 'Not the mat, the map.', 'I meant the map.', 'No, the map, please.'].map((no) => [no, what, pick] as const)))('"%s", and the model writes %s for who has one: it stays with Kite', async (no, _, pick) => {
+    has('Draw the trail map.'); await order('Tell Kite to print the mat.'); gives = pick && { agents: [...pick.agents], message: pick.message }; model = "<say>[calm] The map is Site's.</say>"
+    expect([await say(no), to()]).toEqual(['Told Kite: print the map.', ['Kite: Print the map.']])
+    expect(devices.sends.at(-1)!.text).toContain('This puts right what I said just before: "Print the mat."')
+  })
+  it.each(PICKS)('behind two orders, and the model writes %s: it is for the one with the word that it sounds like', async (_, pick) => {
+    const shop = reader.add('Shop'); has('Draw the trail map.'); await order('Tell Kite to print the mat.', { gap: 300 }); await order('Tell Shop to count the lamps.', { gap: 1_000 })
+    gives = pick && { agents: [...pick.agents], message: pick.message }; await say('No, the map.')
+    expect([shop.name, to(2)]).toEqual(['Shop', ['Kite: Print the map.']])
+  })
+  it('and nobody is stopped by it, where code can not write the order anew either', async () => {
+    has('Draw the trail map.'); await order('Tell Kite to look at the mat for the show in the hall.'); gives = { agents: ['Site'], message: 'Look at the mat for the show in the hall.' }
+    await say('No, the map.')
+    expect(to()).toEqual(['Kite: No, the map.'])
+  })
+  it.each([['Tell Kite to make the mat bigger.', 'No, the map.'], ['Tell Kite to print the mat tomorrow.', 'No, the map.'], ['Tell Kite to check whether the mat is dry.', 'No, the map.']])('"%s" "%s": nothing that stands behind the thing is dropped', async (words, no) => {
+    has('Draw the trail map.'); await order(words); await say(no)
+    expect(to()).toEqual(['Kite: No, the map.'])
+  })
+  it.each(['No, the editor.', 'No, the architect.', 'No, the mobile app.', 'No, the volume.', 'No, the news.', 'No, the time.', 'No, the last message.', 'No, the kids want pizza.', 'No, the map can wait.'])('"%s", and another has spoken of that: code sends nothing', async (no) => {
+    has('Ask the editor and the architect about the mobile app, the volume, the news, the time, the last message, the kids, the pizza and the map.'); await order('Tell Kite to print the mat.'); await say(no)
+    expect(to()).toEqual([])
+  })
+  it.each(['No, the chairs.', 'No, the mobile app.', 'No, the editor.'])('"%s", and the model gives who has such a thing the order as it was: a thing or whom they mean nobody can tell, and they are asked once', async (no) => {
+    has('Count the chairs of the mobile app with the editor.'); await order('Tell Kite to print the mat.'); gives = { agents: ['Site'], message: 'Print the mat.' }
+    expect([await say(no), to()]).toEqual([no.includes('editor') ? 'I told Kite to stop. Told Site: print the mat.' : 'Shall I tell Site: print the mat?', no.includes('editor') ? [expect.stringContaining('Kite: '), 'Site: Print the mat.'] : []])
+  })
+  it('what cannot be undone with that thing is no change by code', async () => {
+    has('Draw the map.'); await order('Tell Kite to clear the mat.'); lasts = true; await say('No, the map.')
+    expect(to()).toEqual([])
+  })
+  it.each(['No, the website.', 'No, the designer.', 'No, the one with the map.', 'No, the map designer.', 'No, the gardener.', 'No, the chef.'])('"%s" is no thing: that says whom they mean', async (no) => {
+    has('Draw the trail map, call the chef and the gardener, and design the website.'); await order('Tell Kite to print the mat.'); gives = { agents: ['Site'], message: 'Print the mat.' }; await say(no)
+    expect(to()).toEqual(['Kite: Please stop that: it was not meant for you.', 'Site: Print the mat.'])
+  })
+  it.each(['No, the mat.', 'No, the news.', 'No, the volume.', 'No, the last thing you said.'])('"%s": code sends nothing', async (no) => {
+    has('Draw the trail map.'); await order('Tell Kite to print the mat.'); await say(no)
+    expect(to()).toEqual([])
+  })
+  it('a delete is never written anew by code', async () => {
+    has('Draw the trail map.'); lasts = true; await order('Tell Kite to delete the mat.', { yes: true }); await say('No, the map.')
+    expect(to()).toEqual([])
+  })
 })

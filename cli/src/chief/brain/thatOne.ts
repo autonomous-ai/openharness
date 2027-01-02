@@ -9,6 +9,7 @@ import { isOfThemselves } from './quickOne.js'
 import { bareOption, INSIDE, saysUntold, sentences, startsDoing } from './speech.js'
 import { hasAll } from './second.js'
 import { asksWhy, content, isOrder, isQuestion, isYesOrNo, plain, shares, tongueOf, within, type Tongue } from './heard.js'
+import { soundsLike } from './names.js'
 import type { Decision } from '../types.js'
 
 const FIRST = '(?:(?:and|so|ok|okay|but|well|then|hmm|thế|vậy|mà|ủa|ơ|rồi) )*', LAST = '(?: (?:then|though|chief|vậy|thế|nhỉ|hả))*'
@@ -292,12 +293,12 @@ export const JUST_BEFORE = 'Just before that I said to Chief: "'
 export const PUTS_RIGHT = 'This puts right what I said just before: '
 export const putsRight = (order: string): string => `${PUTS_RIGHT}"${order.replace(/["“”]/gu, "'")}"`
 /** They begin by saying that it was not so, and what they say then is no more beside it. "No problem. Tell Kite to …" begins otherwise. */
-export const isPutRight = (heard: string): boolean => /^(?:(?:oh|sorry|wait|actually|à|ơ|ấy) )*(?:no|nope|nah|not|i (?:meant|said)|không|nhầm|ý (?:là|mình|tôi|em|anh|chị))(?= )/u.test(plain(heard)) && !/^(?:no|not|không) (?:problem|worries|rush|idea|need|thanks|thank|way|hurry|bad|sure|now|yet|sao|có gì|vội|cần|biết)(?= |$)|(?:^| )(?:fine|good|okay|ok|all|also|too|as well|and|but|besides|more|after|then|next|later|cũng|nữa|thêm|và|sau|rồi|xong)(?= |$)/u.test(plain(heard))
+export const isPutRight = (heard: string): boolean => /^(?:(?:oh|sorry|wait|hold on|hang on|actually|à|ơ|ấy) )*(?:no|nope|nah|not|i (?:meant|said)|không|nhầm|ý (?:là|mình|tôi|em|anh|chị))(?= )/u.test(plain(heard)) && !/^(?:no|not|không) (?:problem|worries|rush|idea|need|thanks|thank|way|hurry|bad|sure|now|yet|sao|có gì|vội|cần|biết)(?= |$)|(?:^| )(?:fine|good|okay|ok|all|also|too|as well|and|but|besides|more|after|then|next|later|cũng|nữa|thêm|và|sau|rồi|xong)(?= |$)/u.test(plain(heard))
 const NOT_THE = /(?:^|[\s,.;])(?:not|không phải)\s+((?:the|a|my|your|cái|con|bản)\s+[^,.;!?…]+)(?:[,.;!?…]+\s*|$)/iu
 /** "Not the mat, the map.": what it is not. */
 export const notThe = (words: string): string => NOT_THE.exec(words)?.[1] ?? ''
 /** What they say behind their no: "the map" of "No, I said the map.", and of "Not the mat, the map.". */
-const putFor = (words: string): string => words.replace(NOT_THE, ' ').replace(/^[\s\p{P}]*(?:(?:oh|sorry|wait|actually|no|nope|nah|not|i (?:meant|said)|à|ơ|không|nhầm)(?!\p{L})[\s,.!…]*)+/iu, '')
+const putFor = (words: string): string => words.replace(NOT_THE, ' ').replace(/^[\s\p{P}]*(?:(?:oh|sorry|wait|hold on|hang on|actually|no|nope|nah|not|i (?:meant|said)|à|ơ|không|nhầm)(?!\p{L})[\s,.!…]*)+/iu, '')
 /** How, and not what. */
 const HOW = new Set(content('instead quickly quick fast now please again actually right away nhanh ngay giùm giúp'))
 /** Every word of that is in the order that came of it, and that is another one: "No, the map designer.", "No, the one with the mat." say whom they mean. */
@@ -305,6 +306,28 @@ export const isInOrder = (words: string, message: string, was: string): boolean 
   const known = new Set(content(message)), its = content(putFor(words)).filter((word) => !HOW.has(word))
   return its.length > 0 && its.every((word) => known.has(word)) && !` ${plain(was)} `.includes(` ${plain(message)} `)
 }
+const A_THING = /^(?:the|a|an|my|your|our|those|these) (?:[\p{L}\d]+ ){0,2}[\p{L}\d]+$/u
+/** Who somebody is, or where an agent runs, and no thing: "the designer", "the one with the map", "the laptop". */
+const IS_WHO = /(?:^| )(?:one|ones|guy|guys|man|men|woman|women|person|people|team|crew|chef|cook|nurse|clerk|pilot|coach|guide|boss|chief|artist|laptop|computer|desktop|studio|machine|mac|[\p{L}]{3,}(?:ist|ian|keeper|man|woman))s?(?= |$)/u
+const DOES_IT = /(?:^| )(?!(?:poster|paper|letter|number|order|folder|flower|water|sticker|banner|cover|corner|color|mirror|calendar|answer|timer|river|tower|counter|drawer|container|header|footer|filter|server|router|floor|door|dinner|butter|ladder|layer|power|shower|summer|winter|weather|paper|ruler|marker|speaker|charger|trailer|center|chapter|character|error|motor|sensor|monitor|tractor|elevator|projector|brochure)s?(?: |$))\p{L}{3,}(?:er|or)s?$/u
+/** "the map" of "No, the map.": a thing, and nobody. What has the name of an agent in it says whom they mean ("the gardener", "the website"). */
+export const thingIn = (words: string, names: readonly string[]): string | undefined => {
+  const what = putFor(words).replace(/[\s,]+(?:instead|please|now|again|thanks|thank you)(?=[\s,.!]*$)/iu, '').replace(/[\s\p{P}]+$/u, '').replace(/\s+/gu, ' ').trim(), all = plain(what), its = names.flatMap((name) => plain(name).split(' ')).filter((name) => name.length > 2)
+  return A_THING.test(all) && !IS_WHO.test(all) && !DOES_IT.test(all) && !all.split(' ').some((word) => word.length > 2 && its.some((name) => word.includes(name) || name.includes(word))) ? what : undefined
+}
+/** One letter apart, or taken for each other by the ear: "map" and "mat". */
+const isNear = (a: string, b: string): boolean => {
+  if (soundsLike(a, b)) return true
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a], at = [...long].findIndex((letter, i) => letter !== short[i])
+  return short.length > 2 && long.length - short.length < 2 && long.slice(at + 1) === short.slice(long.length === short.length ? at + 1 : at)
+}
+/** [order] with [thing] in the place of its own: "Print the mat." and "the map" are "Print the map.". Undefined: nobody can tell which is its own. */
+export const inItsPlace = (order: string, thing: string): string | undefined => {
+  const [, head, tail] = /^(.*?\s)((?:the|a|an|my|your|our|this|that|those|these)\s[^.!?]+)[.!]*$/iu.exec(order.trim()) ?? []
+  return head && tail && isNear(plain(tail).split(' ').at(-1)!, plain(thing).split(' ').at(-1)!) && !/\s(?:the|a|an|my|your|our|this|that|those|these|and|or|for|to|of|on|in|at|by|from|with|into|before|after|about|until)\s/iu.test(tail) ? `${head}${thing}.` : undefined
+}
+/** What the thing is, its last word, and no word before that. */
+export const soundsIn = (order: string, thing: string): boolean => content(thing).slice(-1).some((word) => plain(thing).endsWith(word) && content(order).some((one) => one !== word && isNear(one, word)))
 /** "No, both.", "No, not only Kite.": another has it as well, and nobody gives it up. "Không, chỉ Site." has a comma between, and is for Site alone. */
 export const saysMore = (words: string): boolean => /(?:^| )(?:both|all|everybody|everyone|either|plus|cả|mọi người|tất cả)(?= |$)/u.test(plain(words)) || /(?<!\p{L})(?:not|không(?: phải)?) (?:only|just|chỉ)(?!\p{L})/iu.test(words)
 /** "No, Site.", "No, not Kite, Site.", "Không, Site cơ.": they say whom they meant and nothing else, or ("No, Kite.") the one that has it. [names]: what they call each. */
