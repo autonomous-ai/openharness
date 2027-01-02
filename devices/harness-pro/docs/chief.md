@@ -278,6 +278,8 @@ that is whole: until then the door gives on none of it, and tells the talk only 
      the wish is cut from what the agent gets. "Tell Bakery to print it and ask me first." is Bakery's to ask. "Yes, send it." and "Send it.", to what was read back, are a yes.
      Said for each time ("Always ask me before you tell Bakery to bake at night."), it is a rule of theirs (`remember` with `asks_each`, their own word for "each time", which code looks for in what they said): kept with the
      agent's name in it, and an order that it is about is read back by the same field, with the rule's words. An order to an agent that a rule names never goes by code alone. Which orders a rule is about is the model's to say.
+   - A word behind the order that holds it back ("Tell Shop to add a clock to the list. Stop.", "Wait.", "No.", "Not yet.") is for Chief and never in the message: nothing goes, and they are asked once, "Should I still ask Shop to
+     add a clock to the list?" (`withoutStop`, `brain/confirmFirst.ts`). "Never mind." and "No, wait." take it back, unasked, and "Garden, stop." is the order itself.
    - A wait to what was read back ("Khoan, Thông, để mai.", "Not now, tomorrow.") sends nothing: a question of an agent's waits until then, an order stays before them, and a
      yes after that hears it read back anew.
    - Who answers one before it was read out ("Buy more storage.") and is read back the whole of it has heard it: their yes to that sends it.
@@ -611,7 +613,7 @@ terminal to see.
   "Your answer to Site did not arrive. Send it again?" Where that agent took something else of theirs since, typed or by Chief at any
   computer, it is not taken for granted: "'Use the short title' never reached Docs. Still send it?", one at a time. A warning held back comes before all else then. The quiet holds from their word on,
   also where they speak on at once or the model fails. What
-  code does not know for such a wish the model tells by its tool (`quiet`), and from then on nothing it writes is said. A wish
+  code does not know for such a wish the model tells by its tool (`quiet`), and from then on nothing it writes is said. That tool does nothing where no word of theirs may be of quiet (`maySayQuiet`, `brain/quiet.ts`): "Turn off the lights." behind an order is asked as a part of it. A wish
   for quiet never shortens one that stands. They take it back aloud too, "You can talk again.", or are free again, "My call is over.":
   while it is quiet, one word is asked of the model about each thing they say, before anything is made of it (`quiet-over`,
   `brain/quietOver.ts`, 0.3 s). It is over with that: what they ask is answered as at any time, what waits comes behind it, and what is

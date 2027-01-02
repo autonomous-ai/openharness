@@ -6,6 +6,7 @@
  */
 import { isYesOrNo, plain, type Tongue } from './heard.js'
 import { whenIn } from './opening.js'
+import { sentences } from './speech.js'
 import { whenSaid } from './when.js'
 import { led } from './words.js'
 
@@ -152,3 +153,9 @@ export const asksChief = (words: string): boolean => ASKS_CHIEF.test(plain(words
 /** What they said beside it was an answer or an order, and none of it, or not all, is done: to send it, or to take one back, Chief would have had to
  * ask first. */
 export const unsentSaid = (isRest: boolean, tongue: Tongue): string => (tongue === 'vi' ? (isRest ? 'Phần còn lại chưa làm.' : 'Việc đó chưa làm.') : isRest ? "The rest isn't done yet." : "That isn't done yet.")
+/** What a wish for quiet may have in it, however it is said: of talk and sound, of who is there or asleep, and of an end to it. */
+const OF_QUIET = new RegExp(String.raw`(?:^| )(?:quiet\p{L}*|silen\p{L}*|mute\p{L}*|hush|sh+|whisper\p{L}*|nois\p{L}*|loud\p{L}*|aloud|sounds?|voice|volume|talk\p{L}*|speak\p{L}*|say|read\p{L}* (?:\S+ )?(?:out|aloud|loud)|interrupt\p{L}*|disturb\p{L}*|bother\p{L}*|priva\p{L}*|peace|alone|listen\p{L}*|(?:over)?hear|meetings?|(?:on|in|have|got|taking) (?:a|an|the|another) call|on the phone|asleep|sleep\p{L}*|nap\p{L}*|enough|good ?night|yourself|go away|not now|later|busy`
+  + String.raw`|(?:walked|came|come|coming|walks|comes) in|(?:s|is|are|m|am|re) (?:\S+ )?(?:here|in the room)|with me|next to me|beside me|${WHO}|(?:switch|turn|power) off(?: (?:now|please|chief|for .+|until .+))?$`
+  + String.raw`|im|yên|lặng|nói|ồn|nhỏ|khẽ|tiếng|ngủ|họp|phiền|nghỉ|để sau|${KHÁCH}|suỵt|xuỵt)(?= |$)`, 'u')
+/** Whether they said anything that may be a wish for quiet. "Turn off the lights." behind an order had the talk over and an hour of silence, as the model took its tool for that (2027-01-02). */
+export const maySayQuiet = (heard: string, now: number, isOrder: (one: string) => boolean): boolean => quietWish(heard, now) !== undefined || sentences(heard).some((one) => !isOrder(one) && OF_QUIET.test(plain(one)))

@@ -32,6 +32,8 @@ import { untraced } from './steps.js'
 import type { Mind } from './session.js'
 import { asksOnly } from './deadline.js'
 import { setsTime } from './opening.js'
+import { whomTold } from './other.js'
+import { maySayQuiet } from './quiet.js'
 import { againAt } from './time.js'
 import { putsOff, timeIn } from './when.js'
 import { tellsUndone } from './undone.js'
@@ -417,6 +419,8 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       required: [],
       async run(input) {
         const turn = spokenTurn(), minutes = typeof input.minutes === 'number' && input.minutes > 0 ? Math.min(input.minutes, 24 * 60) : 60
+        const said = turn.whole ?? turn.heard
+        if (!maySayQuiet(said, now(), (one) => whomTold(one, reader.agents()).length > 0)) throw new Refused(`Nothing in "${said}" asks you to be quiet. Nothing was changed. Answer what they said.`)
         turn.hush ??= now() + minutes * 60_000
         return 'It is quiet from here on. Write nothing.'
       },

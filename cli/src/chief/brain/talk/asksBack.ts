@@ -372,7 +372,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     if (words === undefined) return { text: whatToDoSaid(namesSaid(second.agents.map(talk.nameOf), talk.tongue), talk.tongue), stands: {} }
     return readsBack(turn, words === second.words ? second : { ...second, words, key: keyOf(second.agents, words, second.decision) })
   }
-  const readsBack: AsksBack['secondOf'] = (turn, { key: key__, agents, words: theirs, decision, option: option_, to, blind, instead }) => {
+  const readsBack: AsksBack['secondOf'] = (turn, { key: key__, agents, words: theirs, decision, option: option_, to, blind, instead, isHeld }) => {
     const picked = decision === undefined || option_ === undefined ? undefined : talk.decisions.get(decision)?.options[option_], words__ = picked !== undefined && isMisheard(picked, theirs) ? bareOption(picked) : theirs
     // Their "Yes." was English, and what goes is not: one question is in one language, and that is the one of what goes.
     if (decision === undefined && wrongTongue(words__, 'en')) talk.tongue = 'vi'
@@ -394,7 +394,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     const back = act === undefined ? whole_ : asksIt && !isLong(asksIt) && lastingOf(asksIt) !== undefined ? sureSaid(asksIt, talk.tongue) : wholeSaid(who, { heard: act.split(' ').reduce((some, word) => (`${some} ${word}`.length > MOST_ACT ? some : `${some} ${word}`)) }, talk.tongue)
     // What goes is what was read back. An option says nothing of what stands beside it: "delete the ones from May" had gone as "Yes".
     const isMore = option_ !== undefined && !idea && act === undefined && read(isVi ? 'Có' : 'Yes', option_) !== back, option = isMore ? undefined : idea ? option_ ?? idea.yes ?? 0 : option_
-    const text = blind ? blindSaid(namesSaid(blind.who.map(talk.nameOf), talk.tongue), who, !blind.isAll ? undefined : option === undefined ? words_ : bareOption(d!.options[option]!), back, talk.tongue) : back
+    const text = blind ? blindSaid(namesSaid(blind.who.map(talk.nameOf), talk.tongue), who, !blind.isAll ? undefined : option === undefined ? words_ : bareOption(d!.options[option]!), back, talk.tongue) : isHeld ? back.replace(/^Should I ask/u, 'Should I still ask').replace(/^Bảo/u, 'Vẫn bảo') : back
     // "No, then let it wait" is read back as "wait with it, then let it wait": that goes, without its no.
     const words = isMore && !isYes(yesOrNoIn(words_) ?? '') && !hasAll(text, words_) && hasAll(text, behindAnswer(words_)) ? behindAnswer(words_) : shownBeside(back, isMore ? d!.options[option_!]! : '', words_) ?? words_, key = isMore ? keyOf(agents, words, decision) : key_
     // What Chief took for them stays as it is until then (talk/tooks.ts).

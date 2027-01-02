@@ -13,7 +13,7 @@ import { theSameFor } from './theSame.js'
 import { isUnnamed, isBareOrder, justBefore, namesIt, quotesIt, sameAs, takesOne, whichThingSaid, withWhatBefore, withWhatOf } from './thatOne.js'
 import { ideaText, saysToIdea, sinceSaid } from './initiative.js'
 import { goesAhead } from './choice.js'
-import { withoutWish } from './confirmFirst.js'
+import { isStop, withoutStop, withoutWish } from './confirmFirst.js'
 import { forYou } from './forYou.js'
 import type { Left } from './page.js'
 import type { Decisions } from './decisions.js'
@@ -35,7 +35,7 @@ import { withoutClock } from './ownClock.js'
 import { waitsInApp } from '../blocked.js'
 import { otherMeant } from './behindIt.js'
 import { isOldOne, type NewOrder } from './newOrder.js'
-import { allOfOne, asOne, askedLeft, callsAnother, ownWordsFor, eachAsked, eachIn, filledUp, hasWait, isAnothersToo, partOfEach, splitFor, toThem, withThing, notFor } from './eachOwn.js'
+import { allOfOne, asOne, askedLeft, callsAnother, ownWordsFor, eachAsked, eachIn, filledUp, hasWait, isAnothersToo, partOfEach, splitFor, toThem, withThing, notFor, onlyOf } from './eachOwn.js'
 import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, notItsAsker, saysIt, saysMany, saysThem } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
@@ -1656,21 +1656,25 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       // The order is as the model wrote it, and what they said stands beneath: the agent sees where the two are apart. Code changes no word of it, and another reader says first
       // whether it is what they want now. Where it is not the model hears why, and may say it again.
       const isToHear = !isOffered && !input.isSure && input.readBack !== undefined && (input.isRule === true || quotedIn(said.turn, input.readBack) !== undefined)
+      // "Tell Shop to add a clock to the list. Stop.": the "Stop." had gone with it, as a part of the message (2027-01-02). It is to Chief, and holds the order back: they are asked whether it still is one.
+      const held = isOffered || input.isSure || input.isById || earlier ? undefined : withoutStop(said.turn.whole ?? heard, reader.agents().map(({ name }) => name))
+      if (held !== undefined) input = { ...input, message: withoutStop(input.message, []) ?? (isStop(input.message) ? onlyOf(reader.agents(), held, whose[0]!) ?? held : input.message) }
       // All that they gave it in that breath goes, or is asked: of "ask Shop how many pages there are, then close the window" the model had told it one, and nobody heard of the other (2027-01-02).
       // Only where it is known what else the model does in that message, and that is telling alone: "… and go with the blue one" was the answer to Bakery, by a call of its own, and Garden had it too.
       if (!isAgreed && !input.isById && !isToHear && !earlier && said.turn.calls?.all.every(({ name }) => name === 'tell') && !said.turn.sent.some(({ decision }) => decision !== undefined)) {
         const its = said.turn.calls.all.flatMap(({ name, input: of }) => { const { agents: whom, message: what } = (name === 'tell' ? of : {}) as { agents?: unknown; message?: unknown }; return Array.isArray(whom) && typeof what === 'string' && whom.some((one) => { const found = findAgent(reader.agents(), String(one)); return found.ok && to.includes(found.agent) }) ? what : [] })
-        const all = filledUp(reader.agents(), heard, to.map(({ id }) => id), input.message, [...its.filter((one) => one !== input.message), ...said.turn.sent.flatMap(({ agent, text }) => (text && to.some(({ id }) => id === agent) ? text.split('\n\n')[0]! : []))], decisions.open().map(wordsOfOne))
+        const all = filledUp(reader.agents(), held ?? heard, to.map(({ id }) => id), input.message, [...its.filter((one) => one !== input.message), ...said.turn.sent.flatMap(({ agent, text }) => (text && to.some(({ id }) => id === agent) ? text.split('\n\n')[0]! : []))], decisions.open().map(wordsOfOne))
         if (all && 'asks' in all) {
           said.turn.onSecond?.({ key: keyOf(to.map(({ id }) => id), all.asks), agents: to.map(({ id }) => id), words: all.asks })
           return no(`"${input.message}" leaves out a part of "${heard}". Nothing was sent: their own words are read back to them. Say nothing of it.`)
         }
         // What cannot be taken back is read back below, in their own words.
-        if (all && (lastingOf(all.message, ours()) === undefined || lastingOf(input.message, ours()) !== undefined)) {
+        if (all && (held !== undefined || lastingOf(all.message, ours()) === undefined || lastingOf(input.message, ours()) !== undefined)) {
           // A sentence of its own behind the order may be for Chief or for the room: it goes with nothing unasked.
           const { more } = all
           input = { ...input, message: all.message }
-          if (more !== undefined) (said.turn.alsoAsks ??= []).push({ agents: to.map(({ id }) => id), words: more })
+          if (more !== undefined && held !== undefined) input = { ...input, message: `${all.message} ${more}` }
+          else if (more !== undefined) (said.turn.alsoAsks ??= []).push({ agents: to.map(({ id }) => id), words: more })
         }
       }
       const message = isToHear ? withoutWish(input.message.trim(), input.readBack!) : righted(input.message.trim()), lines = said.turn.talk ?? [], ids = to.map((agent) => agent.id), now = aloudOf(earlier, heard)
@@ -1702,6 +1706,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         if (holdsBoth(message) && holdsBoth(heard) && !said.turn.putRight) { said.turn.putRight = true; return no('They put a word of it right in the same breath, and both stand in that message. Nothing was sent. Write it again as they want it now, with the last of the two alone, and send that.') }
       }
       // Before any judge of whether it is to go: that one had it for a "not yet", and nobody asked them anything.
+      if (held !== undefined) {
+        said.turn.onSecond?.({ key: keyOf(ids, message), agents: ids, words: message, isHeld: true })
+        return no('They held it back in the same breath. Nothing was sent: they are asked whether it still is to go. Say nothing of it.')
+      }
       if (isToHear) {
         said.turn.onSecond?.({ key: keyOf(ids, message), agents: ids, words: message })
         return no('They want to hear it before it goes. Nothing was sent: it is read back to them, and goes with their yes. Say nothing of it.')

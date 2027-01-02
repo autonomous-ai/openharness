@@ -405,8 +405,8 @@ const JOINED = new RegExp(String.raw`^(?:${THEN})[\s,]`, 'iu'), NO_ORDER = /^(?:
 const OF_THE_ORDER = /^(?:(?:cancel|stop|forget|scratch|undo|drop|skip|hold|leave|thôi|bỏ|hủy|huỷ|khoan)(?: (?:it|that|this|them|đi|nó))?|(?:cancel|scratch|undo|forget) (?:the|that|this) (?:(?:last|first|second|other) )?(?:one|order|message)|never ?mind(?: .*)?)$/u
 /** What is not to be done, or stays as it is, in a sentence of its own: "Don't touch the roses." */
 const STAYS = /^(?:(?:don['’]?t|do not|never|đừng)\s+(?!(?:worry|bother|lo)(?!\p{L}))|(?:keep|leave)\s+(?!(?:me|us|it|that|this)(?!\p{L})))\p{L}/iu
-/** "Use the blue can." is how it is done. "Use the blue one" may be an answer. */
-const isMine = (said: string): boolean => MAY_BE_MINE.test(said) && !/^use (?!.* ones?$)/u.test(said)
+/** "Use the blue can." is how it is done. "Use the blue one" may be an answer. "Turn down the heating." is not of how loud Chief is. */
+const isMine = (said: string): boolean => MAY_BE_MINE.test(said) && !/^use (?!.* ones?$)|^turn (?:up|down) (?:the|all|both|my|our|those|these) (?!volume|sound|voice)/u.test(said)
 /** "Skip the next question.", "Switch to auto mode.", "Put milk on my list.": of Chief, its questions and its talk. What is missing here is asked about, and sent to nobody. */
 const OF_CHIEF = /(?:^| )(?:(?:the |that |this |your )?(?:next|last|other|first|previous) (?:questions?|one|ones|message|agent)|(?:that|this|the|your) questions?|the others|me|us|my (?:phone|notes?|list|calendar|day))(?= |$)|^(?:switch|change|go|turn) (?:back )?(?:in)?to (?:the )?(?:quiet|silent|voice)(?: mode)?$|^keep an eye /u
 const LEADS = new RegExp(String.raw`^(?:(?:${THEN}),?\s+)?(?:please\s+)?`, 'iu')
