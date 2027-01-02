@@ -269,8 +269,9 @@ that is whole: until then the door gives on none of it, and tells the talk only 
      Chief offered to. It never goes to that agent as a message.
    - A yes with a limit never loses it: "Yes, but not before Monday." goes with it, or is said back whole first.
      So it is before Chief has read the question out, as they see it on the list (`brain/limitAhead.ts`): "Yes, but keep the third one.", "Go ahead, except the other ones." and
-     "Keep the third one." are read back with the whole of it, and one yes to that sends it: "Should I ask Docs to clear out the notes, but keep the third one?" Where all of it is to
-     stay, or nothing is left out ("Yes, mum."), the question itself is put to them.
+     "Keep the third one." are read back with the whole of it, and one yes to that sends it: "Should I ask Docs to clear out the notes, but keep the third one?" Every way in which code
+     puts a question of an agent's to them goes through it (`answeredAhead` in `brain/talk/asksBack.ts`), also where the model took it for the answer. "No, keep them." and "Keep them." are
+     the no to a question that would take something away. With nothing of that in it ("Yes, mum."), or a "but not now", the question itself is put to them.
      One rule tells what an answer is, for all of these (`yesIn` in `brain/second.ts`): a yes, a yes with a limit, or neither. A yes has nothing beside it but what stands in a short closed list ("please", "all of them", "go ahead", "just do it"), the words of the
      question itself, a question ("Yes. Is it ready?"), or a sentence of their own that holds nothing back ("Yes, they only take up space."). All else is its limit, in their own words, whoever's name they sound like: "Go ahead, but not the left one.", "Yes, if it is the
      old one.", "Yes, just that one.", and a part of what was asked: "Yes, the videos." An everyday order goes with it in the order itself, and they hear it: "Told Garden: wash the cans, but not the left one." What cannot be taken back is read back with it first.

@@ -41,8 +41,7 @@ import { asksFirst, asksWhatWaits, stuckSaid, topicsSaid, wantsTopic } from '../
 import { newOrderIn } from '../newOrder.js'
 import { onlyNames, othersNamed, whomTold } from '../other.js'
 import { SessionFailed, type Run } from '../session.js'
-import { limitAhead } from '../limitAhead.js'
-import { keyOf, limitsIt, lowered, withLimit } from '../second.js'
+import { keyOf, limitsIt } from '../second.js'
 import { namesTwoWays, questionOf } from '../sound.js'
 import { ADVISES } from './says.js'
 import { wantsAll, wantsRead } from '../readOut.js'
@@ -944,7 +943,7 @@ export function openByModel(talk: Talking): ByModel {
       // What waits for them is put again: they said something, and hear something.
       const before = !reply.text && !turn.spoken && !turn.words && isYes(heard) ? talk.asBefore(turn, asked, '') : undefined
       if (before) return await before()
-      if (!reply.text && !turn.spoken && !turn.words) return await talk.bring([asked], '', { answers: turn.id, from: turn.step, heard })
+      if (!reply.text && !turn.spoken && !turn.words) return await talk.bring([asked], '', { turn, answers: turn.id, from: turn.step, heard })
     }
     /** Whom they told something by name: that goes, whatever question stands. */
     const told_ = !isYesOrNo(heard) && isOrder(heard) && !isReported() ? whomTold(heard, talk.reader.agents()) : []
@@ -1193,13 +1192,13 @@ export function openByModel(talk: Talking): ByModel {
           if (toldOf && await talk.still(toldOf.id, STILL_MS)) {
             code.push(`what it said of "${toldOf.topic ?? toldOf.question}" was taken out: the question itself is read out`)
             turn.spoken = true
-            return await talk.bring([toldOf], SAID.settled[talk.tongue], { answers: turn.id, from: turn.step, heard })
+            return await talk.bring([toldOf], SAID.settled[talk.tongue], { turn, answers: turn.id, from: turn.step, heard })
           }
           // What they told behind "Got a minute?" is no order that did not go: what Chief came for comes.
           if (!reply.text && !isSo && !verdict && !turn.words && !did() && turn.stands.opens && isStated && !isOrder(heard) && !wishesForWork(heard) && !reply.mark) {
             code.push('they only told something, and wanted nothing sent: what Chief came for is read out')
             turn.spoken = true
-            return await talk.bring(talk.openOf(turn.stands.opens), SAID.settled[talk.tongue], { answers: turn.id, from: turn.step, heard })
+            return await talk.bring(talk.openOf(turn.stands.opens), SAID.settled[talk.tongue], { turn, answers: turn.id, from: turn.step, heard })
           }
           const wants = wantsRead(heard, talk.reader.agents(), false)
           if (!reply.text && !isSo && !turn.words && wants) {
@@ -1344,17 +1343,6 @@ export function openByModel(talk: Talking): ByModel {
       if (told.length && (!left.length || (wantsAll(heard) && namedOf(its, heard).length === 0))) {
         code.push(left.length ? `of what that agent asks its answer left out ${left.length}: that is said behind it` : 'it told all that this agent asks: that is their answer')
         return await talk.finish(turn, [reply.text, leftOutSaid(left, talk.tongue)].filter(Boolean).join(' '), { heardBySession: true, isModels: true, several: its.map(({ id }) => id) })
-      }
-    }
-    // They saw it on the list and answer before Chief has read it out: "Yes, but keep the third one." It was only put to them then, and the yes to that cleared out the third one too (2027-01-02).
-    if (!asked && !did() && !background && !turn.spoken && !turn.second && !turn.put && !putsOwn(turn.stands) && reply.text && !reply.mark && !isQuestion(heard)) {
-      const named = mentioned(talk.reader.agents(), heard).filter(({ score }) => score >= NAMED), near = nearTo(talk.decisions.open().filter((d) => !isIdea(d) && d.yes !== undefined && tongueOf(d.spoken) === talk.tongue), questionsIn(reply.text), 2)
-      // Two that ask the same: the read-back says whose it is.
-      const its = near.find((d) => named.every(({ agent }) => agent.id === d.agent)), limit = its && limitAhead(heard, its)
-      if (its && limit !== undefined && await talk.still(its.id, STILL_MS)) {
-        const words = withLimit(its.options[its.yes!]!, lowered(limit))
-        code.push('they answer what nobody had put to them, with a limit: it is read back with that, and nothing goes')
-        return await talk.askSecond(turn, { key: keyOf([its.agent], words, its.id), agents: [its.agent], words, decision: its.id })
       }
     }
     const { opens } = turn.stands

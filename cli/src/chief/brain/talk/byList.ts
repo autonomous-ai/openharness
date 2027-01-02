@@ -2,6 +2,7 @@
 import { oneLine } from '../brief.js'
 import { isIdea } from '../check.js'
 import { afterYes, asksAgain, asksElse, asksMore, isNo, isYes, letsItBe, plain, shares } from '../heard.js'
+import { limitsIt } from '../second.js'
 import { mentioned } from '../names.js'
 import { asksWhatSaid, asksWhichOnes, BUSY_MS, busyUntil, isBusy, opensIt, setsTime, wantsIt, whenIn, whoseSaid } from '../opening.js'
 import { laterSaid, offSaid, pick, restSaid, topicIn, whatWaits, whichTopicSaid } from '../picking.js'
@@ -59,6 +60,8 @@ export function openByList(talk: Talking): ByList {
   const byList = async (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean> => {
     const { heard, asked, stands: { opens, picks, rest } } = turn
     if (isOfAnswer(turn, talk.queue)) return false
+    // "Yes, but only the first two.", where Chief has named none of them: of what one of them asks (limitAhead.ts), and no pick from the list.
+    if (!asked && !opens && !picks && !rest && !talk.queue.length && afterYes(heard) !== heard && limitsIt(heard)) return false
     const all = talk.waits(), got = pick(heard, [...all, ...talk.ideaRows()], { offered: picks, asked, queue: talk.queue, about: rest ?? (opens && { ids: opens }) }, talk.now())
     const some = (n: number): string => (n === 1 ? 'one' : String(n))
     if ((turn.stands.did || talk.then) && talk.finished.length) {
@@ -84,7 +87,7 @@ export function openByList(talk: Talking): ByList {
       const [first] = talk.openOf(ids), isOfTheirs = first !== undefined && placeChosen(heard, first.options.length) !== undefined && mentioned(talk.reader.agents(), heard).some(({ agent }) => agent.id === first.agent)
       // What Chief had come for, and they did not take up, waits behind it: "The guest pass." lost the other one.
       const cameFor = picks ? [] : talk.openOf(opens ?? turn.stands.cameFor ?? []).map(({ id }) => id).filter((id) => !ids.includes(id))
-      await talk.bring(talk.openOf(ids), SAID.settled[talk.tongue], { answers: turn.id, from: turn.step, ...((opens || isRead || isOfTheirs) && { heard }), ...(isRead && { isRead }), cameFor, after })
+      await talk.bring(talk.openOf(ids), SAID.settled[talk.tongue], { turn, answers: turn.id, from: turn.step, ...((opens || isRead || isOfTheirs) && { heard }), ...(isRead && { isRead }), cameFor, after })
     })
     // "Yes, read me Shop's question.": code has the words of it, and no model is asked. A yes to "Got a minute?" has what else the same agent asks come after that one, and "Okay," only opens.
     // With no yes they want this one alone: another agent's question had come right behind "sent to Shop." (2026-12-31).
@@ -138,7 +141,7 @@ export function openByList(talk: Talking): ByList {
       }
       if (all.length > 1) return did('they ask what waits: how many, and which matter most', () => talk.finish(turn, whatWaits(all, talk.tongue), { picks: all.slice(0, 3).map(({ id }) => id), told: talk.toldFirst('found') }))
       turn.spoken = true
-      return did('they ask what waits: the one there is, or that there is none', () => talk.bring(talk.decisions.open(), nothingSaid(talk.behind(), talk.tongue), { answers: turn.id, from: turn.step, told: talk.toldFirst('found'), isAsked: true }))
+      return did('they ask what waits: the one there is, or that there is none', () => talk.bring(talk.decisions.open(), nothingSaid(talk.behind(), talk.tongue), { turn, answers: turn.id, from: turn.step, told: talk.toldFirst('found'), isAsked: true }))
     }
     if ('next' in got) { turn.spoken = true; return did('they ask for the next one', () => talk.next(turn)) }
     if ('which' in got) return did('their words fit more than one: they are asked which', () => talk.finish(turn, whichTopicSaid(all.filter(({ id }) => got.which.includes(id)).map((row, _, some) => (new Set(some.map((one) => topicIn(one, talk.tongue))).size === some.length ? topicIn(row, talk.tongue) : row.topic)), talk.tongue), { picks: got.which, asks: asked?.id }))
