@@ -604,7 +604,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isGone = turn.sent.length > 0 || turn.underway !== undefined, isOthers = turn.isRooms || turn.isCall || turn.isChiefs || turn.forRoom !== undefined || (!turn.verdict && nearer(turn.loud, louds()) <= FAR)
     const isAsked = !isGone && !isOthers && !turn.words && !turn.isAnswered && turn.hush === undefined && !talk.isQuiet()
     const at = placeOf(error)
-    talk.log(`talk: a turn failed: ${errorKind(error)}${at && ` at ${at}`}`)
+    talk.log(`talk: a turn failed: ${errorKind(error)}`)
     talk.trace({ kind: 'fault', title: 'Something of Chief\'s own broke in this turn', from: [turn.step], code: [`${errorKind(error)}${at && ` at ${at}`}`, isAsked ? 'they are asked to say it again' : 'nothing more is said of it'] })
     if (turn.signal.aborted || talk.closed) return
     if (!isAsked && !isGone) return await talk.listenOn(isOthers ? undefined : true)
@@ -1941,8 +1941,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
   const go = (doing: Promise<unknown>): void => {
     void doing.catch(async (error) => {
-      talk.log(`talk: something of Chief's own failed: ${errorKind(error)}${placeOf(error) && ` at ${placeOf(error)}`}`)
-      talk.trace({ kind: 'fault', title: 'Something of Chief\'s own broke in this turn', code: [errorKind(error), 'nothing is said, and the light stops thinking'] })
+      talk.log(`talk: something of Chief's own failed: ${errorKind(error)}`)
+      talk.trace({ kind: 'fault', title: 'Something of Chief\'s own broke in this turn', code: [`${errorKind(error)}${placeOf(error) && ` at ${placeOf(error)}`}`, 'nothing is said, and the light stops thinking'] })
       await talk.listenOn(true).catch(() => { /* no Pro */ })
     })
   }
