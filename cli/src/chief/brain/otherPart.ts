@@ -6,6 +6,7 @@ import { plain, type Tongue } from './heard.js'
 import { redact } from '../listen/redact.js'
 import { prompt } from './prompts.js'
 import { literal } from './literal.js'
+import { isToldBy } from './thatOne.js'
 import { chancesOf, type LookAccess } from './reason.js'
 
 /** What ends one part of an order and begins the next. */
@@ -31,11 +32,23 @@ export const partsOf = (order: string): string[] => {
   const parts = [...new Set(all.map((one) => one.slice(Math.max(0, one.findIndex((word) => BEGINS.test(word))))).filter((one) => one.length > 0 && one.length <= MOST_WORDS).map((one) => one.join(' ')))]
   return parts.length <= MOST_PARTS ? parts : []
 }
-/** [order] with [thing] in the place of [part], and what it is instead of. Undefined where that part stands in it twice, or nobody can tell where it ends. */
-export const inPlaceOf = (order: string, part: string, thing: string, tongue: Tongue): string | undefined => {
-  if (FORBIDS.test(order) || !(IS_ONE.test(part) || IS_ONE_VI.test(part))) return undefined
+/** [order] with [thing] in the place of [part]. Undefined where that part stands in it twice, or nobody can tell where it ends. */
+const swapped = (order: string, part: string, thing: string, tongue: Tongue, isOne = (text: string): boolean => IS_ONE.test(text) || IS_ONE_VI.test(text)): string | undefined => {
+  if (FORBIDS.test(order) || !isOne(part)) return undefined
   const [head, tail, ...more] = order.trim().replace(/[.!…]+$/u, '').split(new RegExp(`(?<![\\p{L}\\p{N}])${literal(part)}(?![\\p{L}\\p{N}])`, 'u'))
-  return head === undefined || tail === undefined || more.length ? undefined : `${head}${tongue === 'en' && !/\s/u.test(thing) ? `the ${thing}` : thing}${tail}, ${tongue === 'vi' ? 'không phải' : 'not'} ${part}.`
+  return head === undefined || tail === undefined || more.length ? undefined : `${head}${tongue === 'en' && !/\s/u.test(thing) ? `the ${thing}` : thing}${tail}`
+}
+/** The same for an order that went, with what it is instead of. */
+export const inPlaceOf = (order: string, part: string, thing: string, tongue: Tongue): string | undefined => {
+  const its = swapped(order, part, thing, tongue)
+  return its && `${its}, ${tongue === 'vi' ? 'không phải' : 'not'} ${part}.`
+}
+/** An order that waits for their yes, and behind it what it is instead of, where it puts right one that went. */
+export const openParts = (order: string): { own: string; not: string } => { const [, own = order, not = ''] = /^([^]*?)((?:, (?:not|không phải) [^,]+?)?)[.!…]*$/iu.exec(order.trim()) ?? []; return { own, not } }
+/** That one with [thing] in the place of [part]. Nobody has had it, so nothing is taken back in it, and they hear all of it before it goes: "the photo album" is one thing here. Undefined where nobody can tell how it reads then. */
+export const askedWith = (order: string, part: string | undefined, thing: string, tongue: Tongue): string | undefined => {
+  const { own, not } = openParts(order), its = part === undefined ? undefined : swapped(own, part, thing, tongue, (text) => BEGINS.test(text.split(' ')[0]!) && !isToldBy(text))
+  return its && `${its}${not}.`
 }
 /** They named who should have it, and the model had nothing to say to that. */
 export const whoIsSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `[curious] ${who.replace(/^\p{Ll}/u, (first) => first.toUpperCase())} là bên nào?` : `[curious] Which agent is ${who}?`

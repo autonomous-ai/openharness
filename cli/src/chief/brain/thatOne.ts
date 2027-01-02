@@ -310,10 +310,21 @@ const A_THING = /^(?:the|a|an|my|your|our|those|these) (?:[\p{L}\d]+ ){0,2}[\p{L
 /** Who somebody is, or where an agent runs, and no thing: "the designer", "the one with the map", "the laptop". */
 const IS_WHO = /(?:^| )(?:one|ones|guy|guys|man|men|woman|women|person|people|team|crew|chef|cook|nurse|clerk|pilot|coach|guide|boss|chief|artist|laptop|computer|desktop|studio|machine|mac|[\p{L}]{3,}(?:ist|ian|keeper|man|woman))s?(?= |$)/u
 const DOES_IT = /(?:^| )(?!(?:poster|paper|letter|number|order|folder|flower|water|sticker|banner|cover|corner|color|mirror|calendar|answer|timer|river|tower|counter|drawer|container|header|footer|filter|server|router|floor|door|dinner|butter|ladder|layer|power|shower|summer|winter|weather|paper|ruler|marker|speaker|charger|trailer|center|chapter|character|error|motor|sensor|monitor|tractor|elevator|projector|brochure)s?(?: |$))\p{L}{3,}(?:er|or)s?$/u
+/** What only tells which of a name it is, and what joins its words: "the other old Kite", "number 6 of old Site", "Salt and Pepper". */
+const TELLS_WHICH = /^(?:the|an?|my|our|old|new|other|second|third|fourth|fifth|number|\d+|of|and|or|on|in|at|to|for|with|agent|của|và|cái|con)$/u
+/** Whether a thing, [all] in plain words, is the name of an agent. 'it': it is, said whole. 'name': by a word made of it ("the website", of Site) it says whom they mean. 'part': a name is in it ("the site map"), or it is a word of one ("the map", of Trail Map Studio): it may be either.
+ *  A colour or a "the" of a name says nothing: where "the old Kite" was among them every "the kettle" was refused, and by Blue Ledger every "the blue cup" (2027-01-02). */
+const namesWhom = (all: string, names: readonly string[]): 'it' | 'name' | 'part' | undefined => {
+  const own = (text: string): string[] => plain(text).split(' ').filter((word) => word.length > 1 && !TELLS_WHICH.test(word)), said = own(all), [only = '', ...more] = said
+  const each = [...new Set(names.map((name) => own(name).join(' ')))].filter(Boolean).map((name) => name.split(' ')), isOne = only !== '' && !more.length && !ENDS_IN_KIND.test(only)
+  if (each.some((name) => name.join(' ') === said.join(' '))) return 'it'
+  if (isOne && each.some((name) => name.length === 1 && name[0]!.length > 3 && (only.startsWith(name[0]!) || only.endsWith(name[0]!)))) return 'name'
+  return each.some((name) => (said.some((word) => !ENDS_IN_KIND.test(word)) && said.every((word) => name.includes(word))) || (name.every((word) => said.includes(word)) && !name.every((word) => ENDS_IN_KIND.test(word)))) ? 'part' : undefined
+}
 /** "the map" of "No, the map.": a thing, and nobody. What has the name of an agent in it says whom they mean ("the gardener", "the website"). */
 export const thingIn = (words: string, names: readonly string[]): string | undefined => {
-  const what = putFor(words).replace(/[\s,]+(?:instead|please|now|again|thanks|thank you)(?=[\s,.!]*$)/iu, '').replace(/[\s\p{P}]+$/u, '').replace(/\s+/gu, ' ').trim(), all = plain(what), its = names.flatMap((name) => plain(name).split(' ')).filter((name) => name.length > 2)
-  return A_THING.test(all) && !IS_WHO.test(all) && !DOES_IT.test(all) && !all.split(' ').some((word) => word.length > 2 && its.some((name) => word.includes(name) || name.includes(word))) ? what : undefined
+  const what = putFor(words).replace(/[\s,]+(?:instead|please|now|again|thanks|thank you)(?=[\s,.!]*$)/iu, '').replace(/[\s\p{P}]+$/u, '').replace(/\s+/gu, ' ').trim(), all = plain(what)
+  return A_THING.test(all) && !IS_WHO.test(all) && !DOES_IT.test(all) && !['it', 'name'].includes(namesWhom(all, names) ?? '') ? what : undefined
 }
 const A_THING_VI = /^(?:cái|con|chiếc|bản|quyển|cuốn|tấm|bức|cây|quả|trái|tờ|bộ|món|hộp|chai|bó|chậu) (?:[\p{L}\d]+ ){0,3}[\p{L}\d]+$/u, IS_WHO_VI = /(?:^| )(?:máy|máy tính|laptop|người|bạn|anh|chị|em|bên|đội|nhóm)(?= |$)/u
 /** What Chief has itself, and no agent: "No, the volume." */
@@ -321,6 +332,12 @@ const OF_CHIEF = /(?:^| )(?:volume|news|time|date|day|weather|question|answer|me
 /** A word that stands in no name of a thing: "the door is open", "you too", "on the vase". */
 const IN_NO_THING_VI = /(?:^| )(?:đang|bị|đã|sẽ|là|thì|tôi|mình|nó|gì|nào|sao|trên|trong|đó|này|kia|ấy|vậy|thế|không)(?= |$)/u
 const IN_NO_THING = new RegExp(`${IN_NO_THING_VI.source}|(?:^| )(?:i|you|he|she|it|we|they|this|that|is|are|was|were|am|be|has|have|had|do|does|did|can|will|would|should|yes|no|not|what|who|why|when|where|how|in|on|at|to|for|from|with|by|(?:a|one) (?:minute|moment|sec|second|while)|ở)(?= |$)`, 'u')
+/** "No, not page number two.": only what it is not. That was read as page number two (2027-01-02). */
+const ONLY_NOT = /^[\s\p{P}]*(?:(?:oh|sorry|wait|hold on|hang on|actually|no|nope|nah|i (?:meant|mean|said)|à|ơ|không)(?!\p{L})[\s,.!…]*)*(?:not|never|không phải|đừng|chưa)(?!\p{L})[^,.;!?…]*[\s\p{P}]*(?:please|thanks|thank you|nhé)?[\s\p{P}]*$/iu
+/** "Hang up the bell.", "print the card": an article behind the first word, and that says what is to be done. "Both the lamps" is a thing. */
+const DOES_TO = /^(?!both |all |only |just |half |the |an? |my |your |our |his |her |their |these |those )\S+ (?:\S+ )?(?:the|an?|my|your|our|his|her|their|these|those) /u
+/** "No, never mind.", "No, both.", "No, him.", "No, later.": none of those is a thing. "Her letter", "both lamps" and "today's menu" are. */
+const NAMES_NONE = /^(?:(?:both|all|her|hers|him|them|me|us|mine|yours|ours|theirs|today|tomorrow|tonight|here|there|someone|somebody|everyone|everybody|stop|enough|some|whatever|cả hai|tất cả|(?:mon|tues|wednes|thurs|fri|satur|sun)day(?: morning| afternoon| evening| night)?)$|(?:before|after|until|till|without|if|unless|once|during|by|when|while|except|trước|sau|đến|nếu|khi|never mind|forget|nothing|none|neither|nobody|no one|everything|anything|something|(?:all|both) of (?:it|them|those|these|that|this)|later|now|yet|soon|anyway|maybe|perhaps|sorry|thôi|bỏ đi)(?= |$))/u
 /** "The top of the kettle", "the steps behind the gate", "the kettle and teapot": two things in one. */
 const TWO_THINGS = /^((?:the|a|an|my|your|our|those|these) (?:\S+ )??\S+) (?:(?:of|and|or) |(?:with|without|in|on|at|from|for|by|behind|under|above|below|beneath|beside|near|between|next to|in front of|on top of) (?=(?:the|a|an|my|your|our|those|these) ))((?:the |a |an |my |your |our |those |these )?\S+(?: \S+)?)$/u
 const NO_LAST = '(?:rang|rings|broke|came|comes|fell|went|goes|left|stopped|stops|hurts|works|looks|got|ran|runs|said|says|won|want|wants|need|needs)$|\\S+(?:ed|ing)$', THE_THING = new RegExp(`^(?:the|these|those) \\S+(?: (?!${NO_LAST})\\S+)?$`, 'u')
@@ -338,6 +355,10 @@ export const openEnd = (words: string): { bases: string[]; isKind: boolean; isEn
 /** "No, the blue." is all of it behind "Take the red pen", and without a full stop only where that ends so itself. */
 export const isOfKind = (of: readonly string[], isEnded: boolean): boolean => of.some((one) => (isEnded ? HAS_KIND : ENDS_IN_KIND).test(plain(one)))
 const LEFT_OPEN = new RegExp(`(?:^|(?<=[\\s,]))(?:the|an?|my|your|our|cái|con|chiếc|bản)(?:\\s+(?:very|really|uhm?|um|erm?|${TOLD_BY}))*$`, 'iu')
+/** "The fence green" ends in how it is to be, and is no one thing. */
+export const isToldBy = (text: string): boolean => ENDS_IN_KIND.test(plain(text))
+/** "The bell, not the lantern." says what it is not, and no more: one word, "the small one", or what stands in an order of [orders]. "Not the lantern on Friday" and "not the lantern tonight" may be a limit, and that went nowhere (2027-01-02). */
+export const saysOnlyNot = (words: string, orders: readonly string[]): boolean => { const its = plain(notThe(words)); return its.split(' ').length < 3 || /^\S+ \S+(?: \S+)? ones?$/u.test(its) || orders.some((one) => ` ${plain(one)} `.includes(` ${its} `)) }
 /** They only began to name it: "No, the", "No, not my". */
 export const beginsAnew = (words: string): boolean => /^(?:(?:oh|sorry|wait|actually|no|nope|not|i (?:meant|mean|said)|không|nhầm|à) )+(?:the|an?|my|your|our|cái|con|chiếc|bản)$/u.test(plain(words))
 /** The half and its rest as one: "No, the top of." "The kettle.", and "No, the big" "The big kettle.", which says the thing once more. */
@@ -351,13 +372,16 @@ export const withRest = (half: string, rest: string): string => {
   return `${left} ${isAnew ? `${rest.charAt(0).toLowerCase()}${rest.slice(1)}` : rest}`.trim()
 }
 /** The thing that they name behind their no, as it was said. [isAlone]: it is one also where nobody can tell what it is instead of: not "my phone rang", nor "Oh, the phone.", which may be said to the room. [isPerhaps]: it may be somebody, no thing, or is Chief's own. [isWho]: it reads as somebody ("the designer"), as "the hammer" does too. */
-export const namedAnew = (words: string, names: readonly string[]): { thing: string; /** "The dog and the cat fight." reads as two things too. */ isTwo?: true; isAlone: boolean; isPerhaps: boolean; isWho: boolean } | undefined => {
+export const namedAnew = (words: string, names: readonly string[]): { thing: string; /** "The dog and the cat fight." reads as two things too. */ isTwo?: true; /** A word of it is in the name of an agent: they are asked. */ mayBeWhom?: true; isAlone: boolean; isPerhaps: boolean; isWho: boolean } | undefined => {
   // "Actually, the telescope.", "The telescope, not the compass.": right behind an order that is as much as a no.
   if (!(isPutRight(words.replace(/ and (?=\S+(?: \S+){0,2}$)/iu, ' ')) || notThe(words) || /^(?:(?:oh|sorry|wait|hold on|hang on|actually|à|ơ|ý (?:là|mình|tôi|em|anh|chị)(?: là)?) )+(?:the|a|an|cái|con|chiếc|bản|quyển|cuốn|tấm|bức) /u.test(plain(words))) || /\?\s*$/u.test(words)) return undefined
-  const what = putFor(words).replace(/[\s,]+(?:instead|please|now|again|thanks|thank you|nhé|cơ)(?=[\s,.!]*$)/iu, '').replace(/[\s\p{P}]+$/u, '').replace(/\s+/gu, ' ').trim(), all = plain(what), each = names.flatMap((name) => plain(name).split(' ')).filter((name) => name.length > 2), count = all.split(' ').length, two = A_THING_VI.test(all) ? undefined : TWO_THINGS.exec(all)?.slice(1)
-  if (!all || (two ? two.some((one) => one.split(' ').length > 3) : count > 4) || /[.!?…,;]/u.test(what) || (A_THING_VI.test(all) ? IN_NO_THING_VI : IN_NO_THING).test(two ? two.join(' ') : all) || all.split(' ').some((word) => word.length > 2 && each.some((name) => word.includes(name) || name.includes(word)))) return undefined
-  const isVi = A_THING_VI.test(all), isWho = isVi ? IS_WHO_VI.test(all) : IS_WHO.test(all) || DOES_IT.test(all), isPerhaps = isWho || OF_CHIEF.test(all) || !(isVi || (two ? A_THING.test(two[0]!) : count <= 3 && A_THING.test(all)))
-  return { ...(two && { isTwo: true as const }), thing: what.replace(/^\p{Lu}(?!\p{Lu})/u, (first) => first.toLowerCase()), isAlone: (notThe(words) !== '' || !/^(?:(?:oh|wait|hold on|hang on|à|ơ) )+(?:the|a|an|these|those|cái|con|chiếc|bản|quyển|cuốn|tấm|bức) /u.test(plain(words))) && (isVi ? count <= 3 && !isPerhaps : two ? THE_THING.test(two[0]!) && THE_THING.test(`the ${two[1]!.replace(/^(?:the|an?|my|your|our|those|these) /u, '')}`) : THE_THING.test(all)), isPerhaps, isWho }
+  const what = putFor(words).replace(/[\s,]+(?:instead|please|now|again|thanks|thank you|nhé|cơ)(?=[\s,.!]*$)/iu, '').replace(/[\s\p{P}]+$/u, '').replace(/\s+/gu, ' ').trim(), all = plain(what), whom = namesWhom(all, names), count = all.split(' ').length, two = A_THING_VI.test(all) ? undefined : TWO_THINGS.exec(all)?.slice(1)
+  if (!all || (two ? two.some((one) => one.split(' ').length > 3) : count > 4) || /[.!?…,;]/u.test(what) || (A_THING_VI.test(all) ? IN_NO_THING_VI : IN_NO_THING).test(two ? two.join(' ') : all) || whom === 'it') return undefined
+  if (ONLY_NOT.test(words) || NAMES_NONE.test(all) || (!two && DOES_TO.test(all))) return undefined
+  // "No, print the card." says what is to be done: as a thing it was "print print the card".
+  if (count > 1 && !A_THING.test(all) && !A_THING_VI.test(all) && (isOrder(what) || startsDoing(what, tongueOf(words)))) return undefined
+  const isVi = A_THING_VI.test(all), isWho = isVi ? IS_WHO_VI.test(all) : IS_WHO.test(all) || DOES_IT.test(all), isPerhaps = isWho || whom === 'name' || OF_CHIEF.test(all) || !(isVi || (two ? A_THING.test(two[0]!) : count <= 3 && A_THING.test(all)))
+  return { ...(two && { isTwo: true as const }), ...(whom && { mayBeWhom: true as const }), thing: what.replace(/^\p{Lu}(?!\p{Lu})/u, (first) => first.toLowerCase()), isAlone: (notThe(words) !== '' || !/^(?:(?:oh|wait|hold on|hang on|à|ơ) )+(?:the|a|an|these|those|cái|con|chiếc|bản|quyển|cuốn|tấm|bức) /u.test(plain(words))) && (isVi ? count <= 3 && !isPerhaps : two ? THE_THING.test(two[0]!) && THE_THING.test(`the ${two[1]!.replace(/^(?:the|an?|my|your|our|those|these) /u, '')}`) : THE_THING.test(all)), isPerhaps, isWho }
 }
 /** One letter apart, or taken for each other by the ear: "map" and "mat". */
 const isNear = (a: string, b: string): boolean => {
