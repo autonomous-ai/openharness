@@ -498,10 +498,14 @@ export function openAsksBack(talk: Talking): AsksBack {
       return asLimited(turn, d, now)
     }
   }
+  /** "Remove the 12 old drafts from the page?" and "Take down the posters?" can be put back, and are no delete for the rule of what cannot. What they want kept is lost by a yes to them all the same. */
+  const TAKES_AWAY = /(?:^| )(?:take|pull) (?:\S+ ){0,6}?(?:down|off|away|out)(?= |$)|(?:^| )(?:get rid of|hạ|vứt)(?= |$)/u
+  const SOME = /(?:^| )(?:\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|all|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|mấy|những|các|hết)(?= |$)/u
+  const takesAway = (d: Decision): boolean => d.yes !== undefined && (REMOVES.test(plain(matterOf_(d))) || TAKES_AWAY.test(plain(matterOf_(d))))
   /** What is to stay of [d], as it was said since it was put to them, and in the words of now. */
   const staysFor = (turn: Answering, d: Decision): string | undefined => {
     const now: Exchange = { t: new Date(talk.now()).toISOString(), heard: turn.whole ?? turn.heard, said: '' }
-    return saidWith(d, [...heardSince(Math.max(fromOf(d), 0), d), now].filter((one) => !takesRest(one.heard)), true)
+    return saidWith(d, [...heardSince(Math.max(fromOf(d), 0), d), now].filter((one) => !takesRest(one.heard)), true, true)
   }
   /** What was made with what stays has "the others can all go" in it again, and was made anew without end, until the process was gone (2027-01-02). */
   const hasStays = new WeakSet<Answering>()
@@ -510,7 +514,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     return made && (() => { hasStays.add(turn); return made() })
   }
   const madeWithStays: AsksBack['withStays'] = (turn, { agents, words }, decision) => {
-    const d = agents.length === 1 ? talk.decisions.open().find((one) => !isIdea(one) && one.agent === agents[0] && (decision === undefined || one.id === decision) && isFinal(one) && REMOVES.test(plain(matterOf_(one)))) : undefined, isRest = takesRest(words) && !(d && takesRest(d.question))
+    const d = agents.length === 1 ? talk.decisions.open().find((one) => !isIdea(one) && one.agent === agents[0] && (decision === undefined || one.id === decision) && takesAway(one)) : undefined, isRest = takesRest(words) && !(d && takesRest(d.question))
     const has = d && (isRest || (decision === undefined && !mentioned(talk.reader.agents(), turn.whole ?? turn.heard).some(({ agent }) => agent.id === agents[0]) && (staysOf(words, matterOf_(d)) === 'part' || saysStays(words)))) ? staysFor(turn, d) : undefined
     if (d && has !== undefined) return () => {
       turn.code.push('something of what is deleted is to stay: that is read back with the delete itself, and is no order of its own')
@@ -533,8 +537,8 @@ export function openAsksBack(talk: Talking): AsksBack {
   /** "Louder", "Lamp, use only the first two." and "The rest tomorrow." are of something else, and half a limit is none. So is "sorry, white", put to them for the one who got the last answer. */
   /** "Send Ben the ski ones first." is no word for an agent: none is called Ben. */
   const GIVES = /^(?:(?:please|and|but) )*(?:send|give|gửi|đưa) /u
-  const saidWith = (d: Decision, past: Exchange[], isAll: boolean): string | undefined => {
-    const others = othersThan(talk.reader.agents(), d), isFinal_ = isFinal(d), isLooked = (heard: string): boolean => looksFirst(heard, others, d.spoken) !== undefined, isOfIt = (heard: string): boolean => (isFinal_ && (hasToDo(heard, others) || (isLedByAnswer(heard) && !isNo(heard) && hangsOn(behindAnswer(heard), others, matterOf_(d))))) || isLooked(heard) || whoLooked(heard) !== undefined, limits = (heard: string): boolean => isFinal_ && (limitsByOther(heard, others, matterOf_(d)) || hasToDo(heard, others))
+  const saidWith = (d: Decision, past: Exchange[], isAll: boolean, isAway = false): string | undefined => {
+    const others = othersThan(talk.reader.agents(), d), isFinal_ = isAway || isFinal(d) || (takesAway(d) && SOME.test(plain(d.question))), isLooked = (heard: string): boolean => looksFirst(heard, others, d.spoken) !== undefined, isOfIt = (heard: string): boolean => (isFinal_ && (hasToDo(heard, others) || (isLedByAnswer(heard) && !isNo(heard) && hangsOn(behindAnswer(heard), others, matterOf_(d))))) || isLooked(heard) || whoLooked(heard) !== undefined, limits = (heard: string): boolean => isFinal_ && (limitsByOther(heard, others, matterOf_(d)) || hasToDo(heard, others))
     // "Docs still needs the boat folder" has another's name, and is of what is asked: only an order to that one is not. And "Ask Docs first." is done once Docs was asked. What stays for it stays.
     const isTold = ({ heard }: Exchange): boolean => !keepsIts(heard, others, matterOf_(d)) && !isOfIt(heard) && (orderToOne(heard, others, matterOf_(d)) !== undefined || isNoWithAnother(heard, others, matterOf_(d)) || (isToAnother(heard, d) && (!GIVES.test(plain(heard)) || mentioned(others, heard).some(({ score }) => score >= NAMED)) && !limits(heard) && !saysOfOne(heard, others, matterOf_(d))))
     const isDone = ({ heard, sent }: Exchange): boolean => sent?.some(({ ok, agent }) => ok && others.some((one) => agent === one.id || agent === talk.nameOf(one.id))) === true && !saysWhatStays(heard, matterOf_(d))

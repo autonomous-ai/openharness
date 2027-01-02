@@ -98,6 +98,19 @@ describe('what stays of a delete that is open', () => {
     await say({ heard: question === EN ? 'Yes.' : 'Ừ.' })
     expect([went().length, its.test(went()[0] ?? '')]).toEqual([1, true])
   })
+  // It can be put back, and is no delete for the rule of what cannot. What they want kept is lost by it all the same (2027-01-02).
+  const AWAY: Array<[question: string, options: string[], beside: string, others: string, its: RegExp]> = [
+    ['Remove the 12 old drafts from the page?', ['Yes', 'No'], 'Mum still needs the map one.', 'The others can all go.', /map/u], ['Remove the 12 old drafts from the page?', ['Remove them', 'Leave them'], 'Ben asked for a copy of the map one.', 'Delete the rest.', /map/u],
+    ['Take down the 6 old posters?', ['Take them down', 'Leave them up'], 'Mum still needs the wedding one.', 'The others can all go.', /wedding/u], ['Throw out the 12 old drafts?', ['Yes', 'No'], 'Mum still needs the wedding one.', 'The others can go.', /wedding/u],
+    ['Gỡ 12 bản nháp cũ khỏi trang nhé?', ['Có', 'Không'], 'Mẹ còn cần bản có ảnh cưới.', 'Mấy cái khác thì bỏ hết.', /ảnh cưới/u],
+  ]
+  it.each(AWAY.flatMap(([question, options, beside, others, its]) => [beside, undefined].flatMap((offers) => HOW.map(([how, does]) => [question, options, beside, offers, others, how, does(others), its] as const))))('"%s" %j takes them away too: "%s", offered as "%s", then "%s", and the model %s', async (question, options, beside, offers, others, _, does, its) => {
+    await asked(question, options); await say({ heard: beside, ...(offers ? { offers } : { says: 'I see.' }) })
+    const back = await say({ heard: others, ...does })
+    expect([went(), its.test(back), back.endsWith('?'), back]).toEqual([[], true, true, back])
+    await say({ heard: /[ưạấ]/u.test(others) ? 'Ừ.' : 'Yes.' })
+    expect([went().length, its.test(went()[0] ?? '')]).toEqual([1, true])
+  })
   it('"None." to that is all of it, and they are not asked again', async () => {
     await asked(EN)
     await say({ heard: 'Delete the rest.', does: decide })
@@ -134,7 +147,7 @@ describe('a yes to what Chief said last', () => {
   })
   it.each([
     [EN, ['Yes', 'No'], 'Mum still needs the wedding pictures.', 'Okay, that stays.', 'Yes.', /wedding/u], [EN, OWN, 'Mum still needs the wedding pictures.', "I'll keep those.", 'Go ahead.', /wedding/u],
-    [VI, ITS, 'Mẹ còn cần ảnh cưới.', 'Vậy cái đó thì để lại.', 'Ừ.', /ảnh cưới/u],
+    [VI, ITS, 'Mẹ còn cần ảnh cưới.', 'Vậy cái đó thì để lại.', 'Ừ.', /ảnh cưới/u], ['Remove the 12 old drafts from the page?', ['Yes', 'No'], 'Ben asked for a copy of the ski trip.', 'Okay.', 'Yes.', /ski trip/u],
   ] as const)('"%s" %j "%s" "%s" "%s": that one stays, and the yes is for the rest, with it', async (question, options, beside, says, yes, its) => {
     await asked(question, [...options]); await say({ heard: beside, says })
     const back = await say({ heard: yes }), more = its.test(back) ? '' : await say({ heard: question === VI ? 'Ừ.' : 'Yes.' })
