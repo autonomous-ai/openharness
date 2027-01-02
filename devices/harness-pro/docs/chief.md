@@ -1375,6 +1375,7 @@ Chief to devices:
   It ends with a question to Chief, with what is taken back, and where another is named: "How is Site doing?" behind it is none of Garden's. What stands in a sentence of its own behind it is asked about, as above.
   "…, and tell Bakery to do the same", "and Bakery too" and "and the same for Bakery" are told to Bakery as well (`sameTold`); "send it to Bakery too" is Garden's.
   Where the model tells one of them alone, or nobody, they are asked for who is left (`sameFor`): "Should I ask Bakery to print the map?".
+  Only who stands behind the order counts: in "send the map to Shop, and Bakery too" Shop is whom it goes to, and "the docs too" is one more thing.
   Bakery hears nothing of Garden, so "the same" goes to it as what it is (`theSameFor`, `brain/theSame.ts`): "print the map", also where the model wrote "Do the same." or "Làm y vậy.", and where Garden was told that
   in what they said just before, within two minutes. With more behind it ("the same with the menu") it goes as they said it.
   "… and let Bakery know" and "… and tell Bakery about it" are for Garden to do, and never lost.
