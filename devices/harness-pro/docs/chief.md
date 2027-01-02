@@ -1370,7 +1370,8 @@ Chief to devices:
   Bakery a part of it, without the time in it or out of several things, all of it goes to Garden instead; where it tells nobody, they are asked for Garden.
   So it is without a comma ("Tell Garden to start when Bakery is done."), and with an agent called like a thing ("Ask Garden to send the docs to Dana.").
   It ends with a question to Chief, with what is taken back, and where another is named: "How is Site doing?" behind it is none of Garden's. What stands in a sentence of its own behind it is asked about, as above.
-  "…, and tell Bakery to do the same", "and Bakery too" and "and the same for Bakery" are told to Bakery as well (`isSameTold`); "send it to Bakery too" is Garden's.
+  "…, and tell Bakery to do the same", "and Bakery too" and "and the same for Bakery" are told to Bakery as well (`sameTold`); "send it to Bakery too" is Garden's.
+  Where the model tells one of them alone, or nobody, they are asked for who is left (`sameFor`): "Should I ask Bakery to print the map?".
   "… and let Bakery know" and "… and tell Bakery about it" are for Garden to do, and never lost.
 - **What "it" is.** "Tell Garden to print the map and ask Bakery how long it takes." asks Bakery how long it takes to print the map: it had heard of no map. Behind a question ("Ask Garden how many pages there are and ask Bakery how long it takes.") it is left as they said it.
 - **A clock is no agent's** (`brain/ownClock.ts`): of "Garden, water the plants, and set a timer for ten minutes." Garden gets what is its own, without the timer, in the order, in what is read back and in the quote of what was said; they hear "Told Garden:

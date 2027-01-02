@@ -28,7 +28,7 @@ import { STANDS } from '../refused.js'
 import { narrows, waitsForLook, wantsAll, whoLooked } from '../narrows.js'
 import { askedIn, asksNow, asTold, isRemark, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingIn, lastingOf } from '../lasting.js'
-import { asOne, askedLeft, ownWordsFor, eachAsked, eachIn, eachSaid, joined, onlyOf, orderedOf, owedOf, partsLeft, splitFor } from '../eachOwn.js'
+import { asOne, askedLeft, ownWordsFor, eachAsked, eachIn, eachSaid, joined, onlyOf, orderedOf, owedOf, partsLeft, sameFor, splitFor } from '../eachOwn.js'
 import { goesToo, lostLimit } from '../lostLimit.js'
 import { justOf, saysIt, saysThem, talkOfWhom } from '../saidWhom.js'
 import { knowsIt } from '../lacksIt.js'
@@ -788,7 +788,7 @@ export function openAsksBack(talk: Talking): AsksBack {
     // What is not in that question is asked behind its answer: they had been told to say it again, and where the first was long not even that (2027-01-01).
     const seconds = [...rest, ...[...(turn.seconds?.all ?? []).slice(1), ...(turn.alsoAsks ?? []).filter((one) => !(turn.seconds?.all ?? []).slice(1).some(({ words }) => words === one.words))].filter((one) => !isIn(one) && !rest.some((its) => its.agents.join() === one.agents.join()))]
     const had = [...all_.agents, ...turn.sent.map(({ agent }) => agent), ...seconds.flatMap((one) => one.agents)], beside = isFirst ? askedLeft(talk.reader.agents(), said, had) : []
-    let next = isFirst && (isOrder(said) || askedLeft(talk.reader.agents(), said, []).length) ? [...seconds, ...beside, ...partsLeft(talk.reader.agents(), said, [...had, ...beside.flatMap((one) => one.agents)])] : [...seconds, ...(turn.second?.next ?? [])]
+    let next = isFirst && (isOrder(said) || askedLeft(talk.reader.agents(), said, []).length || sameFor(talk.reader.agents(), said)) ? [...seconds, ...beside, ...partsLeft(talk.reader.agents(), said, [...had, ...beside.flatMap((one) => one.agents)])] : [...seconds, ...(turn.second?.next ?? [])]
     // Where nobody can tell what the first is to do, they are asked that behind the others.
     const canAsk = (one: { agents: string[]; words: string }): boolean => ownWordsFor(talk.reader.agents(), one.words, one.agents) !== undefined, first = stands.second ? undefined : next.find(canAsk)
     if (first) {

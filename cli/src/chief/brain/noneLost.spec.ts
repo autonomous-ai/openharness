@@ -582,19 +582,27 @@ describe('"the same" is told to the other as well', () => {
     [', and tell bakery to do the same.', TWO], [', and tell bakery the same.', TWO], [', and tell bakery too.', TWO], [' and tell bakery to do it too.', TWO], [', and ask bakery as well.', TWO], [', and have bakery do the same.', TWO], [', and tell bakery and harbor to do the same.', THREE], [', and ask bakery and harbor too.', THREE],
   ]
   const ROWS = ASKS.flatMap((ask) => ['print the map', 'delete the old lists'].flatMap((does) => TOO.map(([behind, whom]) => [`${ask.replace('DO', does)}${behind}`, `${does.charAt(0).toUpperCase()}${does.slice(1)}.`, whom] as const)))
-  const told = async (heard: string, does: string): Promise<string[]> => { await say(heard); for (let n = 0; does.startsWith('Delete') && n < 3 && devices.clips.at(-1)!.text.endsWith('?'); n++) await say('Yes.'); return went() }
+  const told = async (heard: string): Promise<string[]> => { await say(heard); for (let n = 0; n < 3 && devices.clips.at(-1)!.text.endsWith('?'); n++) await say('Yes.'); return went() }
   it.each(ROWS)('one call for all of them: "%s"', async (heard, does, whom) => {
     tells = [[whom.join(','), does]]
-    expect(await told(heard, does)).toEqual(whom.map((one) => `${one}: ${does}`).sort())
+    expect(await told(heard)).toEqual(whom.map((one) => `${one}: ${does}`).sort())
   })
   it.each(ROWS)('a call for each: "%s"', async (heard, does, whom) => {
     tells = whom.map((one): Tell => [one, does])
-    expect(await told(heard, does)).toEqual(whom.map((one) => `${one}: ${does}`).sort())
+    expect(await told(heard)).toEqual(whom.map((one) => `${one}: ${does}`).sort())
   })
-  it.each(ROWS)('the first alone is told its own, and nothing of the other: "%s"', async (heard, does) => {
-    tells = [['garden', does]]
-    await told(heard, does)
-    expect(went().filter((one) => one.startsWith('garden'))).toEqual([`garden: ${does}`])
+  it.each(ROWS.flatMap(([heard, does, whom]) => [['garden'], ['bakery'], []].map((some) => [heard, some.join() || 'nobody', does, whom] as const)))('whom the model left out is asked about, or is told, once: "%s", told %s', async (heard, some, does, whom) => {
+    tells = some === 'nobody' ? [] : [[some, does]]
+    expect(await told(heard)).toEqual(whom.map((one) => `${one}: ${does}`).sort())
+  })
+  it('"Bakery too" may be one more to be written to: it gets nothing unasked', async () => {
+    tells = [['garden', 'Email the plan to Dana.']]
+    const said = await say('Garden, email the plan to Dana, and bakery too.')
+    expect([said, went(), /bakery[^?]*\?$/u.test(said)]).toEqual([said, ['garden: Email the plan to Dana.'], true])
+  })
+  it('taken back in that breath, nobody is asked about', async () => {
+    tells = []
+    expect(await say('Tell garden to print the map, and bakery too. Cancel that.')).not.toMatch(/bakery to print/u)
   })
   it.each(['Garden, send the map to bakery too.', 'Tell garden to send the map to Dana, and to bakery too.', 'Garden, print the map, and do the same for bakery.', 'Garden, start when bakery does too.'])('but what the one that is called is to do with the other is its own: "%s"', async (heard) => {
     const its = heard.replace(/^(?:Tell garden to|Garden,) (.)/u, (_, one: string) => one.toUpperCase())

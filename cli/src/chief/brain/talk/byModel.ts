@@ -1,5 +1,5 @@
 /** What only the model can answer, held to what was done: nothing of it is said that code did not see happen. */
-import { allOfOne, askedLeft, eachAsked, eachIn, joined, looksTold, onlyOf, orderedOf, owedOf, partsLeft, wasTold, withWait } from '../eachOwn.js'
+import { allOfOne, askedLeft, eachAsked, eachIn, joined, looksTold, onlyOf, orderedOf, owedOf, partsLeft, sameFor, wasTold, withWait } from '../eachOwn.js'
 import { isUntold, heardOpenSaid } from '../speech.js'
 import { callsSomebody } from '../room.js'
 import { standsWith } from '../standsWith.js'
@@ -224,7 +224,7 @@ export function openByModel(talk: Talking): ByModel {
     const owes = (): Array<{ agents: string[]; words: string }> => {
       const agents = talk.reader.agents(), had = turn.sent.map(({ agent }) => agent)
       if (turn.orderToOne || turn.seconds || turn.earlier !== undefined) return []
-      return eachAsked(agents, heard, talk.nameOf) ? owedOf(agents, heard, talk.nameOf, had) : (isOrder(heard) && !isQuestion(heard)) || askedLeft(agents, heard, []).length ? partsLeft(agents, heard, had) : []
+      return eachAsked(agents, heard, talk.nameOf) ? owedOf(agents, heard, talk.nameOf, had) : (isOrder(heard) && !isQuestion(heard)) || askedLeft(agents, heard, []).length || sameFor(agents, heard) ? partsLeft(agents, heard, had) : []
     }
     onceTheirs(() => {
       // Said as soon as it is known, when that was all they said: what the model would add is only that it was sent.
