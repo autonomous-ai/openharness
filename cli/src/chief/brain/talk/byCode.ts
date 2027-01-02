@@ -179,7 +179,7 @@ const questionBehind = (heard: string, before: string): string | undefined => {
 /** What may stand for the thing in a yes that says the act: "Delete them." */
 const THEM = new Set('it that this them those these all please now then yes ok okay nó chúng đi luôn hết nhé'.split(' '))
 /** What only leads up to an answer: "Actually, yes." */
-const LEADS_UP = new Set('sorry actually alright listen look know what honestly chief thật ra này'.split(' '))
+const LEADS_UP = new Set('actually alright listen look know what honestly chief thật ra này'.split(' '))
 /** What stands before a yes to [before] that does not begin their words: "How is the map going?" of "How is the map going? Delete them." In one recording nobody can tell whether the end is theirs: a loudspeaker right behind them had deleted it (2027-01-02).
  *  [isOther]: it is of another matter. Undefined where the yes begins it, only words that lead up to it stand before it, or a limit does. [isNo]: a no, a doubt or a word to wait, which has readers of its own: a yes behind it is none. A comma parts them only behind a question: "Garden checked them, go ahead." is one breath. */
 const aheadOfYes = (heard: string, before: string): { ahead: string; isOther: boolean; isNo?: true } | undefined => {
@@ -191,7 +191,8 @@ const aheadOfYes = (heard: string, before: string): { ahead: string; isOther: bo
   if (/[,;]$/u.test(parts[at - 1]!) && !(isQuestion(ahead) || BEGINS_ASKING.test(bare))) return undefined
   if (limitsIt(ahead) || limitOf(ahead) !== undefined || ONLY_URGES.test(bare)) return undefined
   if (isUnsure(ahead) || beginsNo(ahead) || neverMinds(bare) || wantsNone(ahead) || takenBack(ahead, undefined, before)) return { ahead, isOther: false, isNo: true }
-  const leads = new Set(content([...LEADS_UP].join(' '))), isOther = !isWait(ahead) && content(ahead).some((word) => !its.has(word) && !leads.has(word))
+  // "Sorry. Delete them." says what it is to, and "Sorry. Yes." may be to somebody else.
+  const leads = new Set(content([...LEADS_UP, ...(lastingOf(parts.slice(at).join(' ')) !== undefined ? ['sorry'] : [])].join(' '))), isOther = !isWait(ahead) && content(ahead).some((word) => !its.has(word) && !leads.has(word))
   return isOther || isWait(ahead) || (isQuestion(ahead) && !plain(ahead).split(' ').every((word) => LEADS_UP.has(word) || word === 'you')) ? { ahead, isOther } : undefined
 }
 /** What comes right behind an answer, and holds it back. */

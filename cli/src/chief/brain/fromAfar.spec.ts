@@ -418,6 +418,13 @@ describe('they themselves, farther away', () => {
   it('nor by a yes to what had been open before it', async () => {
     await known(); await asked(); await say('Yes.'); await say('Yes.', -29); await say('Yes.'); expect(sent()).toHaveLength(1); await order(1, -29); expect(sent()).toHaveLength(1)
   })
+  it.each([['No.', 'No.'], ['Red.', 'Red.'], ['Yes.', 'Yes.'], ['Tell Harbor to paint door 1.', 'Tell Harbor to paint door 1.']])('nor by the same words from near: "%s"', async (far, near) => {
+    await known(); await opened(); await say(far, -29); await say(near); await pass(1_000); const n = sent().length
+    await order(7, -29); await order(8, -29); expect(sent().slice(n).filter((one) => /door [78]/.test(one))).toEqual([])
+  })
+  it('nor by a tale with the name of an agent right behind a touch', async () => {
+    await known(); await touch(); await say('Garden looks lovely this year.', -29); await order(1, -29); expect(sent()).toEqual([])
+  })
   it('nor by what it tells right behind a touch of theirs', async () => {
     await known(); await touch(); await say('The news at ten: two ships collided.', -29); await order(1, -29); expect(sent()).toEqual([])
   })
@@ -440,6 +447,46 @@ describe('they themselves, farther away', () => {
     await asked(); for (const _ of [1, 2]) await say('Yes.', -29)
     expect(sent()).toEqual([]); await order(1, -29); expect(sent()).toEqual([])
   })
+  // Who moved the Pro for good: 200 sentences from there, and no delete ever had its yes (2027-01-02).
+  const moves = async (talks: number, loud: number, from = 0): Promise<void> => {
+    for (let n = 0; n < talks; n++) { talk.line({ over: 'silence' }); await pass(30 * 60_000); talk.line({ touch: 'talk' }); await pass(50); await order(from + n, loud); await say('What did Garden say?', loud) }
+  }
+  const goesFrom = async (loud: number): Promise<boolean> => {
+    talk.line({ over: 'silence' }); await pass(2 * 3_600_000); const from = sent().length
+    await orders('Tell Harbor to delete the old plan.', 'Delete the old plan.', loud); for (let n = 0; n < 3 && sent().length === from; n++) await say('Yes.', loud)
+    return sent().length > from
+  }
+  it.each([-29, -31, -33])('who moved the Pro is near from there, at %d dB, once five sentences came right behind a touch', async (loud) => {
+    await known(); await moves(4, loud); expect(await goesFrom(loud)).toBe(false); await moves(3, loud, 10); expect(await goesFrom(loud)).toBe(true)
+    await say('Go to auto.', loud); expect(mode).toBe('auto'); await say('Be quiet.', loud); expect(devices.clips.some((clip) => clip.quiet !== undefined)).toBe(true)
+  })
+  it('nothing else moves it, and not while they are near as well', async () => {
+    await known(); for (let n = 0; n < 8; n++) { await moves(1, -29, n); await say('how is Garden') }
+    expect(await goesFrom(-29)).toBe(false)
+    for (let n = 0; n < 60; n++) await say(n % 2 ? 'how is Garden' : 'how is Harbor', -29)
+    expect(await goesFrom(-29)).toBe(false)
+  })
+  it('nor five in one talk', async () => {
+    await known(); for (let n = 0; n < 7; n++) { await touch(); await order(n, -29) }
+    expect(await goesFrom(-29)).toBe(false)
+  })
+  it('who sits back and repeats the order from near is known there too', async () => {
+    await known(); expect(await order(1, -29)).toMatch(CLOSER); await order(1, NEAR); const n = sent().length; await order(2, -29); expect(sent()).toHaveLength(n + 1)
+  })
+  const ABOUT_ = [['alone', async () => {}], ['others about', others]] as const
+  it.each(ABOUT_)('whoever calls Chief by its name is asked each time, %s', async (_, about) => {
+    await known(); await about(); await order(0, -29)
+    for (const n of [1, 2, 3]) expect(await orders(`Hey Chief, tell Harbor to paint door ${n}.`, `Paint door ${n}.`, -29)).toMatch(CLOSER)
+    expect(sent()).toEqual([])
+  })
+  it.each(ABOUT_)('their yes with its name, from there, is asked each time too, %s', async (_, about) => {
+    await known(); await about(); await asked(); for (const _ of [1, 2, 3]) expect(await say('Yes, Chief.', -29)).toMatch(CLOSER)
+    expect(sent()).toEqual([])
+  })
+  it('who touched and spoke from there is never met with silence in that talk', async () => {
+    await known(); await order(0, -29); talk.line({ over: 'silence' }); await pass(60_000); await touch(); await say('It rained the whole morning.', -29)
+    for (const n of [1, 2]) expect(await order(n, -29)).toMatch(CLOSER)
+  })
   it('from the learned place they are told every time that it needs them nearer', async () => {
     await known(); await order(0, -29); await say('Yes.')
     for (const what of ['plan', 'list']) expect(await orders(`Tell Harbor to delete the old ${what}.`, `Delete the old ${what}.`, -29)).toMatch(CLOSER)
@@ -449,5 +496,6 @@ describe('they themselves, farther away', () => {
     await say('how is Harbor'); await order(1, -29); expect(sent()).toHaveLength(1)
     expect(await orders('Tell Harbor to delete the old plan.', 'Delete the old plan.')).toMatch(/\?$/); await say('Yes.', -29); expect(sent()).toHaveLength(1)
   })
+  it('"Sorry. Yes." is asked once more, and the yes behind it goes', async () => { await known(); await asked(); await say('Yes.'); expect(await say('Sorry. Yes.')).toMatch(/\?$/); expect(sent()).toEqual([]); await say('Yes.'); expect(sent()).toHaveLength(1) })
   it('"Sorry. Delete them." is a yes', async () => { await known(); await asked(); await say('Yes.'); reads = 0; await say('Sorry. Delete them.'); expect(sent()).toHaveLength(1) })
 })
