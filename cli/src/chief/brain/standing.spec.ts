@@ -446,8 +446,8 @@ it('in Vietnamese too', () => {
   expect(wholeSaid('Mây', { heard: 'Bảo Mây đăng cả mười hai trang.' }, 'vi')).toBe('Bảo Mây đăng cả mười hai trang, đúng không?')
 })
 
-it.each([['tell Docs, Shop and Mail to use the short title', 'All three, use the short title?', 'Short and sweet, one, two, three, off you go.', 'Yes.', 'Use the short title.', 'short'], ['bảo Docs, Shop với Mail dùng tiêu đề ngắn', 'Cả ba, dùng tiêu đề ngắn nhé?', 'Cả ba, công bằng mà.', 'Ừ.', 'Dùng tiêu đề ngắn.', 'ngắn']])('"%s", with a word that may be wrong: a yes in other words costs one question for a crowd too, and what goes says nobody\'s name', async (order, question, words, yes, message, unsure) => {
-  expect(await say(order, unsure)).toBe(question)
+it.each([['tell Docs, Shop and Mail to use the short title', 'All three, use the short title?', 'Short and sweet, one, two, three, off you go.', 'Yes.', 'Use the short title.'], ['bảo Docs, Shop với Mail dùng tiêu đề ngắn', 'Cả ba, dùng tiêu đề ngắn nhé?', 'Cả ba, công bằng mà.', 'Ừ.', 'Dùng tiêu đề ngắn.']])('"%s", with words that may be missing: a yes in other words costs one question for a crowd too, and what goes says nobody\'s name', async (order, question, words, yes, message) => {
+  expect(await say(order, ...order.split(/[ ,]+/))).toBe(question)
   mind = async () => { await delivery.tell(talk.turn(), { agents: ['Docs', 'Shop', 'Mail'], message, words: talk.turn()!.heard }); return '<say></say>' }
   expect(await say(words)).toBe(question)
   await say(yes)

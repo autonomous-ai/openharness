@@ -469,12 +469,12 @@ export function openSays(talk: Talking): Says {
     return undefined
   }
   /** One of their words may be another. Where the doubt is whose they are, that is asked by itself (talk.ts). */
-  const isDoubted = ({ heard, unsure, isWhose }: Answering): boolean => !isWhose && (isShaky(heard, unsure) || isAllDoubted(heard, unsure))
+  const doubtOf = ({ heard, unsure, isWhose }: Answering): { isDoubted: true | 'all' } | undefined => (isWhose || !isShaky(heard, unsure) ? undefined : { isDoubted: isAllDoubted(heard, unsure) ? 'all' : true })
   const exchange = (turn: Answering, said: string): Exchange => {
     const rest = turn.missed?.length && turn.sent.length ? restOf(talk.reader.agents(), turn.whole ?? turn.heard, turn.missed, new Set(turn.sent.map(({ agent }) => agent)), questionsIn(said)) : undefined
     if (turn.sent.length) talk.lastOrder = { t: talk.iso(turn.since), from: turn.from, of: turn.sent.flatMap(({ decision }) => decision ?? []) }
     return {
-      t: talk.iso(turn.since), heard: turn.saidAs ?? turn.whole ?? turn.heard, said, ...(turn.isMeasure && turn.loud !== undefined && { loud: turn.loud }), ...(turn.asked && { table: turn.asked.id }), ...(turn.wished && { wished: true }), ...(isDoubted(turn) && { isDoubted: true }), ...(turn.isFound && { isOrder: true }), ...(rest !== undefined && { rest }),
+      t: talk.iso(turn.since), heard: turn.saidAs ?? turn.whole ?? turn.heard, said, ...(turn.isMeasure && turn.loud !== undefined && { loud: turn.loud }), ...(turn.asked && { table: turn.asked.id }), ...(turn.wished && { wished: true }), ...doubtOf(turn), ...(turn.isFound && { isOrder: true }), ...(rest !== undefined && { rest }),
       ...(turn.sent.length && { sent: sentOf(turn.sent, turn.currentFact !== undefined) }), ...(turn.knows && { knows: sentOf(turn.knows.sent) }), ...(turn.instead && { instead: turn.instead }),
     }
   }
@@ -1005,7 +1005,7 @@ export function openSays(talk: Talking): Says {
     // Held only where they hear all of it.
     const isHeard = !brought && kept.asks !== undefined && text.includes(talk.feelings.words(kept.asks).replace(/^\[\w+\] /, ''))
     if (kept.quote) turn.code.push(`that is what ${talk.nameOf(kept.quote.agent)} asks, and no offer of Chief's: a yes is read back as the answer to it`)
-    const offer = withAdvice(turn, stands.offer) ?? (isHeard ? kept.offer : undefined), quote = stands.quote ?? (isHeard ? kept.quote : undefined), doubt = isDoubted(turn) && { isDoubted: true as const }
+    const offer = withAdvice(turn, stands.offer) ?? (isHeard ? kept.offer : undefined), quote = stands.quote ?? (isHeard ? kept.quote : undefined), doubt = doubtOf(turn)
     const its: Stands = standsOf(heardOf({ ...stands, put, asks, ...(!brought && kept.which && text.trimEnd().endsWith('?') && { which: kept.which }), ...(again.length && { again }), ...(turn.asked && !brought && !put && !offer && !quote && !stands.crowd && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: offer && { ...offer, ...doubt }, ...(quote && { quote }), ...(talk.queue.length && { queue: talk.queue }) }))
     // It is put to them in its own words, and nothing else is asked: what Chief would do comes behind it. That stands as long as the question does: put
     // again without it, a yes is to the question alone.

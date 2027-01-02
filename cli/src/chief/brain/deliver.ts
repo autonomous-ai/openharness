@@ -27,7 +27,7 @@ import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
 import { wantsOf } from './could.js'
 import { findAgent, handles, mentioned, NAMED } from './names.js'
-import { byEar, hasNear } from './nearName.js'
+import { byEar, doubtsWhom } from './nearName.js'
 import { holdsBoth } from './withChange.js'
 import { righted } from './withChange.js'
 import { waitsInApp } from '../blocked.js'
@@ -231,7 +231,7 @@ export interface Turn {
   asker?: string
   /** Whose question is open still, where others came up since: "it" is not that one. */
   passed?: string
-  talk?: ReadonlyArray<{ t?: string; heard: string; said: string; /** One of its words may be another. */ isDoubted?: true; sent?: ReadonlyArray<{ agent: string; ok: boolean; went?: string }> }>
+  talk?: ReadonlyArray<{ t?: string; heard: string; said: string; /** One of its words may be another, or some are missing. */ isDoubted?: true | 'all'; sent?: ReadonlyArray<{ agent: string; ok: boolean; went?: string }> }>
   /** What the model calls in the message that it writes now. */
   calls?: Calls
   /** Their words say nothing of what was asked: with nothing else to say, Chief says nothing. */
@@ -1782,9 +1782,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       // It counts for the very same question alone, also where what a word of it names has changed since.
       const answered = early?.of === keyOfGoing(going) ? early.says : undefined
       if (isByWords) { if (!lasts && waits(said.turn, second)) return no(SECOND); const why = await mayWait(said.turn, second, going, answered); if (why) return no(why) }
-      // "Shop", where it is one of theirs to the letter, is what they said: an order was asked back for a doubt about its name alone. Not where "Ship" is open too: it may be that one.
-      const isNamed = (one: string): boolean => to.some((agent) => plain(nameOf(agent)) === plain(one) && !hasNear(reader.agents(), agent, to))
-      if (!input.isSure && !isOffered && (isAllDoubted(heard, said.turn.unsure) || isShaky(heard, said.turn.unsure?.filter((one) => !isNamed(one))) || said.turn.isEarlierDoubted || gave?.isDoubted)) {
+      // Asked back only for a doubt about whom it is for, or where words may be missing. "Ask garden for a four word sign" was read back for the "four" (2027-01-02): what can be taken back goes,
+      // and "Told garden: …" says the words that went. What cannot was read back above, with that word in it.
+      if (!input.isSure && !isOffered && (isAllDoubted(heard, said.turn.unsure) || doubtsWhom(reader.agents(), to, { heard, message, unsure: said.turn.unsure }) || said.turn.isEarlierDoubted || gave?.isDoubted === 'all')) {
         return no(`One of these words may have been heard wrong: "${aloud}". Nothing was sent: ${said.turn.onShaky?.({ agents: ids, message, words: aloud }) === false ? AGAIN : 'they are asked first.'}`)
       }
       const isEnding = !input.isSure && !isOffered && endsUnasked(withoutAll(message), undefined, named)

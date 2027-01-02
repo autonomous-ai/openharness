@@ -106,7 +106,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    is put to them again.
 11. What they ordered and nobody did is Chief's own open work, and no news of an agent's failure: that agent is told
    again, once, and they hear so (`brain/undone.ts`). Of what cannot be taken back they are asked.
-12. An answer that rests on a word the recognizer itself doubts (`unsure`) is asked back in a few words, and not sent. A doubt about an agent's name alone stops no order, but where another that is open sounds near it: "Shall I tell Otter: print the menu?", with one called Order beside it (`hasNear` in `brain/nearName.ts`). "No, Order." to that is asked for that one (`onlyOther` in `brain/other.ts`). A sure
+12. An answer that rests on a word the recognizer itself doubts (`unsure`) is asked back in a few words, and not sent. An order that can be taken back goes with such a word in it, a number or a time too, and "Told garden: …" says the very words that went, so that they can put them right. It is asked back only where the doubt may be about whom it is for (`doubtsWhom` in `brain/nearName.ts`), or where every word is doubted, as some may be missing. What cannot be taken back is read back as ever, with that word in it. A name that is written right is sure, but where another that is open sounds near it: "Shall I tell Otter: print the menu?", with one called Order beside it (`hasNear` in `brain/nearName.ts`). "No, Order." to that is asked for that one (`onlyOther` in `brain/other.ts`). A sure
    yes stays one ([Heard right](#heard-right)).
 13. What is for Chief never ends in silence. Where code is sure whose the words are, or the model that is asked says that they are
    for Chief (`brain/toWhom.ts`), the talk's model is asked once more when it gave nothing to be heard, and with no tool to choose
@@ -1404,7 +1404,7 @@ Chief to devices:
 - **A question beside an order** ("How many tests are red? And tell Lamp to go on.") is answered once the order went, also where the model looked it up in the same breath. Where nobody
   has said it, "Shall I ask Lamp?" is of that question alone: a yes sends it, and never the order again. Where the order is read back
   first, the question is answered before that (`Turn.answer`, `brain/talk/says.ts`): "It closes at six. Should I ask Garden to publish the map?" The model's answer is waited for only where they asked something, for 2.5 s at most; what
-  its sources do not bear out, or what is of the order, is not said. Where a word of the order may have been heard wrong, it is answered behind their yes. Where nobody can judge in time, the order alone is asked about, in its own words, and never the question with it.
+  its sources do not bear out, or what is of the order, is not said. Where words of the order may be missing, it is answered behind their yes. Where nobody can judge in time, the order alone is asked about, in its own words, and never the question with it.
   What the model answers is then said where it speaks of what they asked: no judge had called it wrong (`borne.ts`). Where the model
   only answers, the order behind it is asked about all the same (`besideAsk`), with its time, and never goes as a question. What they tell of an agent is no order: "I told Garden to print it",
   "anh bảo Garden in rồi" (`wasTold`; with "rồi nhé" it is one), "Garden keeps printing it" (`looksTold`).
@@ -1506,7 +1506,7 @@ Chief to devices:
   the talk, and people call an agent by its work, by "him" or by half a name that was misheard. No code picks one by a name (anh Dee,
   2026-12-30). What code holds back is what no reading makes good: words that are not theirs or say
   nothing to do ("Site", a "yes" to something else), the same twice, one that does not run. An order goes at once, to one or to all of them, and is read back first only where
-  nobody can take it back (`brain/effect.ts`), where a word of it may have been heard wrong, or where it may be no order at all. A doubt, a question, how something looks, and words nobody can follow are
+  nobody can take it back (`brain/effect.ts`), where whom it is for may have been heard wrong, or words of it may be missing, or where it may be no order at all. A doubt, a question, how something looks, and words nobody can follow are
   never sent, whatever the model calls. Where it had tried to send something, nothing that it states after
   that is heard; only its answer to a question of theirs is, sentence by sentence, as far as what it was told bears it out
   (`brain/borne.ts`, asked with their question, one word back). An answer that ends in a question mark ("Dark green?", "Go ahead?") may ask what that is: it is said

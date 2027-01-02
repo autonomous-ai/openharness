@@ -109,14 +109,14 @@ describe('what another Chief says beside this one', () => {
     expect(devices.sends.map(({ agentId, text }) => [reader.agent(agentId)!.name, text])).toEqual([['Shelf', expect.stringMatching(/draft a lunch invitation for noon/i)]])
   })
 
-  // Only what stands whole goes so: cut in the sentence, half said, to nobody of theirs, doubted by the recognizer or past taking back, it is said back first.
-  it.each<[string, string, string[]?]>([
+  // Only what stands whole goes so: cut in the sentence, half said, to nobody of theirs or past taking back, it is said back first.
+  it.each<[string, string]>([
     ['it was cut in the sentence', "Shelf to draft a lunch invitation for noon. I'm passing that on. Sent to Docs!"], ['it is to nobody of theirs', "I'm passing that on. Sent to Docs! Tell Paper to draft a lunch invitation for noon."],
-    ['the recognizer doubts a word of it', "I'm passing that on. Sent to Docs! Tell Shelf to draft a lunch invitation for noon.", ['noon']], ['it cannot be taken back', "I'm passing that on. Sent to Docs! Tell Shelf to delete all the photos."],
-  ])('but not where %s', async (_, words, unsure) => {
+    ['it was cut behind a word of theirs', "Tell Shelf to draft a lunch invitation I'm passing that on. Sent to Docs!"], ['it cannot be taken back', "I'm passing that on. Sent to Docs! Tell Shelf to delete all the photos."],
+  ])('but not where %s', async (_, words) => {
     await heard('how is Site')
     const from = devices.clips.length, ends = devices.ends
-    talk.line({ heard: { id: 'w1', text: words, loud: -22, ...(unsure && { unsure }) } })
+    talk.line({ heard: { id: 'w1', text: words, loud: -22 } })
     await devices.until(() => devices.clips.length > from || devices.ends > ends)
     while (talk.turn()) await new Promise((done) => setImmediate(done))
     expect(devices.sends).toEqual([])
@@ -168,7 +168,8 @@ describe('what another Chief says beside this one', () => {
     for (const words of new Set([...STANDBY[tongue], ...MADE(tongue), tongue === 'vi' ? 'Có?' : 'Yes?'].map((text) => bare(withoutAnswer(text))))) for (const is of [-5, 5]) {
       await heard(tongue === 'vi' ? 'Site sao rồi' : 'how is Site')
       const from = devices.clips.length
-      talk.line({ heard: { id: `o${++voices}`, text: tongue === 'vi' ? 'nhắn Shelf dùng tên ngắn' : 'tell Shelf to use the short title', unsure: [tongue === 'vi' ? 'ngắn' : 'short'], loud: -22 } })
+      const order = tongue === 'vi' ? 'nhắn Shelf dùng tên ngắn' : 'tell Shelf to use the short title'
+      talk.line({ heard: { id: `o${++voices}`, text: order, unsure: order.split(' '), loud: -22 } })
       await devices.until(() => devices.clips.slice(from).some(({ text }) => text.includes('Shelf') && text.endsWith('?')))
       odds = is
       const answer = await heard(words)

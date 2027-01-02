@@ -472,9 +472,15 @@ describe('they call off an order that has not gone', () => {
     expect(went()).toEqual([])
     expect(said().at(-1)).toMatch(/Not sent to Site\.$/)
   })
-  it('a word of the other order was doubted: it is asked about still', async () => {
+  it('a word of the other order was doubted: it goes all the same', async () => {
     judgeMs = siteMs = 14_000
     talk.line({ heard: { id: randomUUID(), text: BOTH, ms: 2_000, unsure: ['lunch'] } }); await pass(11_000)
+    hear('Cancel the Garden one.'); await pass(60_000)
+    expect(went()).toEqual([expect.stringMatching(/draft a lunch invitation for noon/i)])
+  })
+  it('every word was doubted: the other order is asked about still', async () => {
+    judgeMs = siteMs = 14_000
+    talk.line({ heard: { id: randomUUID(), text: BOTH, ms: 2_000, unsure: BOTH.split(' ') } }); await pass(11_000)
     hear('Cancel the Garden one.'); await pass(60_000)
     expect(went()).toEqual([])
     expect(said().at(-1)).toMatch(/Site: draft a lunch invitation for noon\?$/)
@@ -534,9 +540,15 @@ describe('the talk is taken from them before an order went', () => {
     hear('Yes.'); await pass(60_000)
     expect(went()).toEqual([ORDERS[1].message, 'Feed the fish.'])
   })
-  it('a word of it was doubted: a yes to "send it" does not make that word theirs', async () => {
+  it('a word of it was doubted: it goes with their yes', async () => {
     judgeMs = 20_000
     talk.line({ heard: { id: randomUUID(), text: GARDEN, ms: 2_000, unsure: ['roses'] } }); await pass(12_000); await lost()
+    hear('Yes.'); await pass(60_000)
+    expect(went()).toEqual(['Water the roses.'])
+  })
+  it('every word of it was doubted: a yes to "send it" does not make them theirs', async () => {
+    judgeMs = 20_000
+    talk.line({ heard: { id: randomUUID(), text: GARDEN, ms: 2_000, unsure: GARDEN.split(' ') } }); await pass(12_000); await lost()
     hear('Yes.'); await pass(60_000)
     expect(went()).toEqual([])
     expect(said().at(-1)).toMatch(/Garden: water the roses\?$/)

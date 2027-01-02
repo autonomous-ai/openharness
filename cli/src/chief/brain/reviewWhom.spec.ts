@@ -314,7 +314,7 @@ describe('a judge that is wrong as it can be', () => {
   })
   it('Q4 an order that Chief asked back about is no other', async () => {
     await known(false); expect(await say('tell Shelf to stop', -34)).toBe('Shall I tell Shelf: stop?'); expect(await say('Yes.', -34)).toMatch(/[Ss]ent|Told|Done|have your/)
-    talk.line({ heard: { id: 'half', text: 'tell Shelf to use the short title', unsure: ['short'], loud: -20 } })
+    talk.line({ heard: { id: 'half', text: 'tell Shelf to use the short title', unsure: 'tell Shelf to use the short title'.split(' '), loud: -20 } })
     await devices.until(() => devices.clips.some(({ text }) => /^Shall I tell Shelf.*title/.test(text)))
     odds = -5; expect(await say('Do you want some lunch?', -24)).toBe(''); odds = 6
     expect(await say('Yes.', -20)).toMatch(/^Shall I tell Shelf/); expect(whose()).toHaveLength(1)
@@ -344,7 +344,7 @@ describe('a judge that is wrong as it can be', () => {
   // "Shall I tell Shelf to wait?", and the other Chief said "Yes?" three metres away: Shelf was told to wait (e2e/chiefBeside.e2e.ts, 2026-12-30).
   it('N12 a yes from much farther away to what Chief offered is asked once more, until it says what it is to', async () => {
     await known(false); odds = -6; expect(await say('they sat there for an hour', -33)).toBe(''); odds = 6
-    talk.line({ heard: { id: 'half', text: 'tell Shelf to use the short title', unsure: ['short'], loud: -20 } })
+    talk.line({ heard: { id: 'half', text: 'tell Shelf to use the short title', unsure: 'tell Shelf to use the short title'.split(' '), loud: -20 } })
     await devices.until(() => devices.clips.some(({ text }) => /^Shall I tell Shelf/.test(text)))
     for (const _ of [1, 2]) expect(await say('Yes.', -34)).toMatch(/^Shall I tell Shelf/)
     expect(whose()).toEqual([])

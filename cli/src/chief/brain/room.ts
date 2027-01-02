@@ -7,7 +7,7 @@
  */
 import { ANYBODYS, GOT, STANDBY } from '../standby.js'
 import type { ChiefAgent, Decision } from '../types.js'
-import { saysThere, stopsShort, afterYes, asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isBare, isOrder, isForChief, isGlad, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
+import { isShaky, saysThere, stopsShort, afterYes, asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isBare, isOrder, isForChief, isGlad, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
 import { EXACT, mentioned, NAMED, SURE } from './names.js'
 import { pick, type Waits } from './picking.js'
 import { isWait, OF_ITSELF_SAID } from './opening.js'
@@ -219,6 +219,8 @@ export function doubtedBeside(heard: string, left: string, unsure: readonly stri
   if (!names.length || !isOrder(left) || stopsShort(left, names)) return { unsure: words, why: 'another Chief spoke beside it, and what is left is no whole order to an agent of theirs: every word of it is doubted' }
   const all = heard.trim().split(/\s+/).join(' '), kept = words.join(' '), at = all.indexOf(kept), isWhole = (text: string): boolean => text === '' || /[.!?…]$/u.test(text)
   const seams = [...(isWhole(all.slice(0, at).trimEnd()) ? [] : [words[0]!]), ...(at + kept.length === all.length || isWhole(kept) ? [] : [words.at(-1)!])]
+  // "Tell Docs to draft a lunch", and there the other one's words began: more of theirs may have stood behind it.
+  if (isShaky(kept, seams)) return { unsure: words, why: `another Chief spoke beside it, in the same sentence: cut at "${seams.join('" and "')}", so every word of it is doubted` }
   const doubted = [...seams, ...(unsure ?? []).filter((one) => plain(kept).split(' ').includes(plain(one)))]
   return doubted.length ? { unsure: doubted, why: seams.length ? `another Chief spoke beside it, in the same sentence: doubted where it was cut, at "${seams.join('" and "')}"` : recognizerDoubts(doubted) } : {}
 }

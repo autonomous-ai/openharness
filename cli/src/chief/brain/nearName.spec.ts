@@ -186,9 +186,41 @@ describe('an order for a name that is none here, and sounds like one', () => {
     })
   })
   // "Tell Shop to draft a sign." was asked back, as the recognizer had a doubt about "Shop".
-  it('a name that is written right is not asked back for a doubt about it, and any other word is', async () => {
-    const tells = async (unsure: string[]): Promise<string[]> => { await four(); wrote = '<say></say>'; picks = ['Shop']; order = 'Draft a sign for the market.'; doubt = unsure; await say('Tell Shop to draft a sign for the market.'); doubt = undefined; return got() }
-    expect([await tells(['Shop']), await tells(['Shop', 'to']), await tells(['market'])]).toEqual([['Shop'], ['Shop'], []])
+  // And a doubt about any other word is no reason to ask either: "Told garden: …" says the very words that went, and they can put them right (2027-01-02).
+  describe('an order with a word that the recognizer doubts', () => {
+    const tells = async (heard: string, name: string, message: string, unsure: string[]): Promise<[string, string[]]> => {
+      await four(); wrote = '<say></say>'; picks = [name]; order = message; doubt = unsure
+      const said = await say(heard); doubt = undefined
+      return [said, got()]
+    }
+    it.each([
+      ['Ask Garden for a four word sign for the rose tunnel.', 'Garden', 'Write a four word sign for the rose tunnel.', ['four'], /^Told Garden: write a four word sign for the rose tunnel\.$/],
+      ['Tell Docs the first train leaves at ten, sorry, ten twenty.', 'Docs', 'The first train leaves at ten twenty.', ['twenty.'], /^Told Docs: the first train leaves at ten twenty\.$/],
+      ['Tell Docs the first train leaves at ten, sorry, ten twenty.', 'Docs', 'The first train leaves at ten twenty.', ['sorry,', 'ten', 'twenty.'], /^Told Docs: .*ten twenty/],
+      ['Tell Shop to draft a sign for the market.', 'Shop', 'Draft a sign for the market.', ['Shop'], /^Told Shop: /], ['Tell Shop to draft a sign for the market.', 'Shop', 'Draft a sign for the market.', ['Shop', 'market.'], /^Told Shop: /],
+      ['Tell Shop to cut 60 tickets.', 'Shop', 'Cut 60 tickets.', ['60'], /^Told Shop: cut 60 tickets\.$/], ['Tell Bakery not to use the old font.', 'Bakery', 'Do not use the old font.', ['not'], /^Told Bakery: /],
+      ['Nhắn Shop cắt sáu mươi tấm vé.', 'Shop', 'Cắt sáu mươi tấm vé.', ['sáu', 'mươi'], /Shop.*sáu mươi tấm vé/],
+    ])('"%s", told to %s, goes at once, and they hear the words that went: "%s", doubted %j', async (heard, name, message, unsure, says) => {
+      expect(await tells(heard, name, message, unsure)).toEqual([expect.stringMatching(says), [name]])
+    })
+    it('is read back with that word where it cannot be taken back', async () => {
+      await four(); lasts = true; wrote = '<say></say>'; picks = ['Shop']; order = 'Delete the forty old photos.'; doubt = ['forty']
+      const said = await say('Tell Shop to delete the forty old photos.'); doubt = undefined
+      expect([said, got()]).toEqual([expect.stringMatching(/Shop.*delete the forty old photos\?$/i), []])
+    })
+    it('is read back where every word of it is doubted, as some may be missing', async () => {
+      const heard = 'Tell Shop to draft a sign for the market.'
+      expect(await tells(heard, 'Shop', 'Draft a sign for the market.', heard.split(' '))).toEqual([expect.stringMatching(/\?$/), []])
+    })
+    it('is read back where the doubted word may be the name', async () => {
+      is = false
+      expect(await tells('Tell the shock to draft a sign for the market.', 'Shop', 'Draft a sign for the market.', ['shock'])).toEqual([expect.stringMatching(/Shop.*\?$/), []])
+    })
+    it('goes with the name alone to "Which one?"', async () => {
+      await four(); wrote = '<say>Which one, Docs or Shop?</say>'; doubt = ['60']; await say('Tell them to cut 60 tickets.'); doubt = undefined
+      wrote = '<say></say>'; picks = ['Shop']; order = 'Cut 60 tickets.'
+      expect([await say('Shop.'), got()]).toEqual([expect.stringMatching(/^Told Shop: cut 60 tickets\.$/), ['Shop']])
+    })
   })
   // It went at once to whoever the word is written as, and that is the one place where one misheard name is another's (2027-01-01).
   it.each([['Otter', 'Order'], ['Shop', 'Ship'], ['Dock', 'Docs']])('a doubted %s is read back with the name where %s is open too, and their yes sends it', async (name, other) => {

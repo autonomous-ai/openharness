@@ -76,9 +76,9 @@ it('an order that is a question itself is no question beside it', async () => {
   expect(await say('Can you ask Otter when the fair is?')).not.toContain('Eleven')
 })
 it('where the order is read back first, the question is answered after their yes, and once', async () => {
-  // One word of it may have been heard wrong.
+  // Words of it may be missing.
   tells = { agents: ['Otter'], message: 'The small gate in green.', words: 'Otter, the small gate in green' }; unseen = 'Eleven of them, by its last word.'
-  expect(await say('How many gates are drawn? Otter, the small gate in green.', ['green'])).toMatch(/Otter.*\?$/)
+  expect(await say('How many gates are drawn? Otter, the small gate in green.', 'How many gates are drawn Otter the small gate in green'.split(' '))).toMatch(/Otter.*\?$/)
   expect(devices.sends).toEqual([])
   expect(await say('Yes.')).toMatch(/Otter.*Eleven of them/)
   expect(devices.sends).toHaveLength(1)

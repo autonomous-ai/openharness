@@ -51,7 +51,7 @@ beforeEach(async () => {
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
 
-/** [unsure]: words of it that the recognizer doubts, so that what would be sent of it is asked first. */
+/** [unsure]: words of it that the recognizer doubts. Where it doubts every one, what would be sent of it is asked first. */
 const say = async (text: string, unsure?: string[]): Promise<string> => {
   const from = devices.clips.length, ends = devices.ends
   talk.line({ heard: { id: `v${++voices}`, text, ...(unsure && { unsure }) } })
@@ -206,11 +206,11 @@ it('says no sentence twice in one clip, whoever wrote it', async () => {
 it('a yes before a full stop is the yes to what was said back, and what comes after it is heard on', async () => {
   decisions.close(note.id, 'later', {}, 'x')
   talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
-  expect(await say('Tell Shelf to wait', ['wait'])).toMatch(/Shelf: wait\?$/)
+  expect(await say('Tell Shelf to wait', ['Tell', 'Shelf', 'to', 'wait'])).toMatch(/Shelf: wait\?$/)
   expect(await say('Yes. You know what?')).toBe('Told Shelf: wait.')
   expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^Wait\./) }])
   // What is something by itself is done as well.
-  expect(await say('Tell Van to wait', ['wait'])).toMatch(/Van: wait\?$/)
+  expect(await say('Tell Van to wait', ['Tell', 'Van', 'to', 'wait'])).toMatch(/Van: wait\?$/)
   mind = () => '<say>[cheerful] Shelf has stopped.</say>'
   expect(await say('Yes. And what is Shelf doing?')).toMatch(/Van.*Shelf has stopped\.$/)
   expect(devices.sends).toHaveLength(2)

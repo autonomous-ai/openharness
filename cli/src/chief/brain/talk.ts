@@ -492,8 +492,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return its.length > 0 && content(heard).every((word) => known.has(word)) && unfinished() !== undefined
   }
 
-  /** Whether a word of what they had begun may have been heard wrong. */
-  const earlierDoubted = (earlier: string): boolean => talk.past.slice(-earlier.split(' … ').length).some((one) => one.isDoubted)
+  /** Whether words of what they had begun may be missing. */
+  const earlierDoubted = (earlier: string): boolean => talk.past.slice(-earlier.split(' … ').length).some((one) => one.isDoubted === 'all')
 
   /** The agents that "it" or "them" can mean: those Chief just spoke of, else the one whose question is before them, else whom
    *  their own last words were for or about. */

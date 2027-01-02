@@ -299,7 +299,7 @@ export function sameAs(order: string, others: ReadonlyArray<{ name: string; word
 /** What they and Chief had said just before an order that points: it stands below the order, for whoever gets it. "How much is a ticket for a child?", "Five euros.", "Have Tickets make it six.": Tickets got
  *  "Make it six." and no word of what, one time in three (2027-01-01). Only where the two are surely of one thing, a sum behind a sum or a word in both: "Run it again.", behind the weather, is of that
  *  agent's own work, and nobody's blood test goes with "Make it shorter.". What Chief had asked is left out, and an answer that went to another agent: that is that one's. */
-export function justBefore(order: string, last: { heard: string; said: string; isDoubted?: true; sent?: ReadonlyArray<unknown> } | undefined): string | undefined {
+export function justBefore(order: string, last: { heard: string; said: string; isDoubted?: true | 'all'; sent?: ReadonlyArray<unknown> } | undefined): string | undefined {
   const said = plain(order), at = POINTS.exec(said)?.index
   if (at === undefined || isQuestion(order) || content(said.slice(0, at)).length > 1 || !last || last.isDoubted || (isOrder(last.heard) ? !/(?:^| )(?:the same|giống vậy|y vậy)(?= |$)/u.test(said) : last.sent?.length || !(isQuestion(last.heard) || /^(?:please |so |and )*tell me (?:what|how|when|where|who|which)(?= )/u.test(plain(last.heard))))) return undefined
   const told = sentences(last.said.replace(/\[\w+\]\s*/gu, '')).filter((one) => !one.endsWith('?') && plain(one) !== '').join(' '), quoted = (text: string): string => `"${text.replace(/["“”]/gu, "'")}"`

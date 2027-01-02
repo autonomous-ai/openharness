@@ -6,7 +6,7 @@
  */
 import { redact } from '../listen/redact.js'
 import type { ChiefAgent } from '../types.js'
-import { afterYes, asksToHear, asksTold, isLedByAnswer, isNo, isOrder, isQuestion, isYes, isYesOrNo, plain, shares } from './heard.js'
+import { afterYes, asksToHear, asksTold, content, isLedByAnswer, isNo, isOrder, isQuestion, isYes, isYesOrNo, plain, shares } from './heard.js'
 import { whenIn } from './opening.js'
 import { holdsLimit } from './second.js'
 import { isItsName, mentioned, NAMED, namesOf, soundsLike, SURE } from './names.js'
@@ -66,7 +66,7 @@ const NEAR = 0.72, NEAR_ENGLISH = 0.66, CLEAR = 0.08
 /** So near that one may be heard as the other whatever its letters are, "Otter" as "Order"; and so near where their letters sound alike too, "Shop" as "Ship". Of 20 agents none to three have such a one beside them (measured with made-up names, 2027-01-01). */
 const SAME = 0.9, ALIKE = 0.75
 /** Whether another that is open has a name so near to [agent]'s that a doubt about it may be one about which of them they said. */
-export function hasNear(agents: ChiefAgent[], agent: ChiefAgent, but: readonly ChiefAgent[] = []): boolean {
+function hasNear(agents: ChiefAgent[], agent: ChiefAgent, but: readonly ChiefAgent[] = []): boolean {
   // One called as a word of theirs is said as "agent Ship", and heard as "Ship".
   const names = namesOf(agents), bare = (one: ChiefAgent): string => (names.get(one.id)?.say ?? one.name).replace(/^agent /iu, ''), numberOf = (name: string): string => name.replace(/\D+/gu, ' ').trim(), its = bare(agent)
   return agents.some((one) => {
@@ -75,6 +75,19 @@ export function hasNear(agents: ChiefAgent[], agent: ChiefAgent, but: readonly C
     // "Builder07" is no "Builder13", though the rest is the same.
     if (numberOf(its) !== numberOf(other)) return false
     return near >= SAME || (near >= ALIKE && soundsLike(plain(its), plain(other)))
+  })
+}
+
+/** Whether a word that the recognizer doubts may be the one that says whom [heard] is for. A name that is written right is sure, but where another that is open sounds like it. With no name
+ *  of theirs in it, any word that [message] does not have may be that name. A doubt about what they are to do stops nothing that can be taken back: they hear the words that went. */
+export function doubtsWhom(agents: ChiefAgent[], to: readonly ChiefAgent[], { heard, message, unsure }: { heard: string; message: string; unsure: readonly string[] | undefined }): boolean {
+  const said = plain(heard).split(' '), doubted = [...new Set(unsure?.flatMap((one) => plain(one).split(' ')))].filter((one) => one !== '' && said.includes(one))
+  if (!doubted.length) return false
+  const names = namesOf(agents), named = mentioned(agents, heard)
+  return to.some((agent) => {
+    const its = named.find((one) => one.agent.id === agent.id)
+    if (!its) return doubted.some((one) => content(one).length > 0 && !shares(message, one))
+    return plain(its.heard).split(' ').some((one) => doubted.includes(one)) && (plain(its.heard) !== plain(names.get(agent.id)?.say ?? agent.name) || hasNear(agents, agent, to))
   })
 }
 

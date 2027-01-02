@@ -58,10 +58,10 @@ const say = async (text: string): Promise<string> => {
   while (talk.turn()) await new Promise((done) => setImmediate(done))
   return devices.clips.length > from ? devices.clips.at(-1)!.text : ''
 }
-/** [text], with [unsure] in it: what they want told is said back, as those may have been heard wrong. */
-const saidBack = async (text: string, ...unsure: string[]): Promise<string> => {
+/** [text], with every word of it doubted: what they want told is said back, as some may be missing. */
+const saidBack = async (text: string): Promise<string> => {
   const from = devices.clips.length
-  talk.line({ heard: { id: `v${++voices}`, text, unsure } })
+  talk.line({ heard: { id: `v${++voices}`, text, unsure: text.split(' ') } })
   await devices.until(() => devices.clips.length > from)
   while (talk.turn()) await new Promise((done) => setImmediate(done))
   return devices.clips.at(-1)!.text
@@ -587,22 +587,22 @@ describe('a word that the recognizer itself doubts', () => {
     expect(devices.sends).toEqual([])
     expect(await say('yes')).toMatch(/^(?:Sent|Done|They have|[^.?!]+, sent to )/)
     expect(decisions.get(d.id)).toMatchObject({ how: 'said', call: 0 })
-    // Their own words for it, an order, and one that a model would send.
+    // Their own words for it. An order goes with such a word, and is said back only where every one is doubted.
     const e = beta()
     await tap()
     expect(await doubt('only for the US', 'US')).toBe('Shall I tell Site: only for the US?')
     expect(await say('yes')).toMatch(/^(?:Sent|Told|Done|They have|[^.?!]+, sent to )/)
     expect(decisions.get(e.id)!.how).toBe('said')
     expect(devices.sends.at(-1)!.text).toMatch(/^only for the US\n/)
-    expect(await doubt('tell Docs to wait until tomorrow', 'wait')).toBe('Shall I tell Docs: wait until tomorrow?')
+    expect(await doubt('tell Docs to wait until tomorrow', 'wait')).toBe('Told Docs: wait until tomorrow.')
     tries = async () => { await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Wait until Friday.', words: 'Docs should wait until Friday' }) }
-    expect(await doubt('Docs should wait until Friday', 'Friday')).toBe('Shall I tell Docs: wait until Friday?')
-    expect(devices.sends).toHaveLength(2)
+    expect(await saidBack('Docs should wait until Friday')).toBe('Shall I tell Docs: wait until Friday?')
+    expect(devices.sends).toHaveLength(3)
     // An unsure yes to that is asked again, and a sure one sends.
     expect(await doubt('yes', 'yes')).toBe('Shall I tell Docs: wait until Friday?')
-    expect(devices.sends).toHaveLength(2)
-    expect(await say('yes')).toMatch(/Docs/)
     expect(devices.sends).toHaveLength(3)
+    expect(await say('yes')).toMatch(/Docs/)
+    expect(devices.sends).toHaveLength(4)
   })
 
   // Far fewer words than speech: something of it is missing, and nobody knows what (cableSession.ts).
@@ -625,7 +625,7 @@ describe('a word that the recognizer itself doubts', () => {
   })
 
   it.each(['Yes.', 'Right.', 'Tell them.', 'Perfect.', 'Đúng rồi.'])('nor on what they say to an offer of Chief\'s, nor by saying it twice: "%s"', async (words) => {
-    const asked = await saidBack('tell Docs to wait until tomorrow', 'wait')
+    const asked = await saidBack('tell Docs to wait until tomorrow')
     expect(asked).toMatch(/^Shall I tell Docs/)
     expect(await doubt(words, ...words.split(' '))).toBe(asked)
     expect(devices.sends).toEqual([])
@@ -797,7 +797,7 @@ describe('a yes with a limit behind it', () => {
     'Yes. Unless it rains.', 'Okay. But wait for me.', 'Sure, go ahead. But not all of it.', 'Yes, do it, only not today.', 'Yes. Except the blue one.', 'Yes. But.', 'Yes. But okay.',
     'Ừ. Nhưng ừ.', 'Được. Nhưng không phải hôm nay.', 'Ừ. Chỉ cái đầu thôi.', 'Vâng. Trừ cái màu xanh.',
   ]
-  const offers = (): Promise<string> => saidBack('tell Docs to print the menu', 'print')
+  const offers = (): Promise<string> => saidBack('tell Docs to print the menu')
   const firsts = (): string[] => devices.sends.map((one) => one.text.split('\n')[0]!)
   it.each(LIMITED)('to an order said back sends nothing, and they are asked once: "%s"', async (words) => {
     expect(await offers()).toBe('Shall I tell Docs: print the menu?')
@@ -838,8 +838,8 @@ describe('a yes with a limit behind it', () => {
   })
   it.each(['Yes. But Yes.', 'Yes. But.', 'Yes, but okay.'])('and the same garble again is no yes to it: "%s"', async (words) => {
     await offers()
-    for (let i = 0; i < 2; i++) expect([await say(words), devices.sends]).toEqual([expect.stringMatching(/\?$/), []])
-    // A third time what waits stays on the screen, as with words that are doubted.
+    expect([await say(words), devices.sends]).toEqual([expect.stringMatching(/\?$/), []])
+    // Words of the order were missing too: a third time what waits stays on the screen, as with words that are doubted.
     expect([await say(words), devices.sends]).toEqual(["It's too noisy for me to hear clearly. I'll pause here.", []])
   })
   it('is one too where its words are part of the order: "not" may be what is missing', async () => {
@@ -956,7 +956,7 @@ describe('a yes with a limit behind it', () => {
     expect(devices.sends).toHaveLength(1)
   })
   describe('to "Stop Docs?"', () => {
-    const doubted = (): Promise<string> => saidBack('tell Docs to stop', 'stop')
+    const doubted = (): Promise<string> => saidBack('tell Docs to stop')
     it.each(['Yes.', 'Yes, please.', 'Okay, go ahead.', 'Yes. Thanks.', 'Yes, not a problem.', 'Yes, stop it.', 'Stop Docs.', 'Ừ, làm đi.'])('"%s" stops it, and nothing is asked a second time', async (words) => {
       expect(await doubted()).toBe('Stop Docs?')
       expect(await say(words)).not.toMatch(/\?/)
