@@ -90,6 +90,51 @@ describe('kept beside the order', () => {
   }
   const toldFor = async (heard: string): Promise<string> => { await say(heard); return text }
 
+  // Search finds the order, and not what has none of its words: "On the shelf", 5 times of 6 (2027-01-02).
+  it.each([['changed', 'The drawer is better.', ' They changed that since: "The drawer is better."'], ['back', 'The party is over.', ' They took that back, as they told Kite since: "The party is over."']] as const)('what search finds of it says so too: %s', async (is, words, told) => {
+    becomes = async () => [is]
+    await order('Put the wax on the shelf.')
+    reader.write(reader.agents().find(({ name }) => name === 'Kite')!, 'person', 'Put the wax on the shelf.')
+    await order(words)
+    const found = (await toldFor('Where did we put the wax?')).split('\n').filter((line) => line.startsWith('- ') && line.includes('wax on the shelf'))
+    expect(found).toHaveLength(1)
+    expect(found[0]).toContain(`Kite: "Put the wax on the shelf."${told}`)
+  })
+  const wrote = (words: string): void => { reader.write(reader.agents().find(({ name }) => name === 'Kite')!, 'person', words) }
+  /** What search found of their words to Kite, in turn. */
+  const found = async (heard: string): Promise<string[]> => (await toldFor(heard)).split('\n').flatMap((line) => /^- .*?they wrote to Kite: (.*)$/u.exec(line)?.[1] ?? [])
+  it('said once more behind what took it back, it stands', async () => {
+    becomes = async ({ orders, said }) => orders.map(() => said === 'Forget it.' ? 'back' : 'stands')
+    for (const one of ['Open the gate at noon.', 'Forget it.', 'Open the gate at noon.']) { await order(one); wrote(one) }
+    const all = await found('When do we open the gate?')
+    expect([all.length > 0, all.some((line) => line.includes('took that back'))]).toEqual([true, false])
+  })
+  it('a change has only what came after it, and one that begins alike has nothing', async () => {
+    becomes = async ({ said }) => [said.startsWith('The gate') ? 'changed' : 'stands']
+    for (const one of ['Open the gate at noon', 'The gate opens at one.']) { await order(one); wrote(one) }
+    wrote('Open the gate at noon on Friday, for the circus.')
+    expect((await found('When do we open the gate?')).sort()).toEqual([
+      '"Open the gate at noon on Friday, for the circus."',
+      '"Open the gate at noon" They changed that since: "The gate opens at one." What was said last counts; what no later word replaces still stands.',
+      '"The gate opens at one."',
+    ])
+  })
+  it('of several changes each goes with its own order, and the last counts', async () => {
+    becomes = async ({ orders, said }) => orders.map((one) => one.includes('gate') && said.startsWith('No,') ? 'changed' : 'stands')
+    for (const one of ['Open the gate at noon.', 'Paint the gate at three.', 'No, at one.', 'No, leave it at noon.']) await order(one, one.startsWith('Paint') ? 'Site' : 'Kite')
+    const all = await toldFor('When do we open the gate?')
+    expect(all).toContain('they told Kite: "Open the gate at noon." They changed that since: "No, at one.", and then: "No, leave it at noon." What was said last counts; what no later word replaces still stands.')
+    expect(all).not.toMatch(/Paint the gate at three\."[^\n]*What was said last/u)
+  })
+  // The first of two in one minute was told anew at every turn, and nothing came back on it: ten turns later it was what held (2027-01-02).
+  const LONG = 'Paint the long wooden shelf at the back of the garden house in'
+  it.each([['Put the wax on the shelf.', 'The drawer is better.'], [`${LONG} white.`, `${LONG} blue.`]])('two of one minute are each told once: "%s", "%s"', async (one, other) => {
+    becomes = async () => ['changed']
+    await order(one)
+    await order(other)
+    expect(await toldFor('Good morning to you.')).toContain(`"Tell Kite: ${other}"`)
+    expect(await toldFor('I had a long walk today.')).not.toContain('<done>')
+  })
   // No list had these words (2027-01-02).
   it('a change that no list knows, and one that is none though it sounds so', async () => {
     becomes = async ({ said }) => [said.startsWith('Tomorrow') ? 'changed' : 'stands']
@@ -99,7 +144,7 @@ describe('kept beside the order', () => {
     expect(await toldFor('When do we dust the piano?')).toContain('they told Kite: "Dust the piano at two." They changed that since: "Tomorrow morning is better."')
     await order('Put the wax on the shelf.', 'Site')
     await order('The blue wax is better.', 'Site')
-    expect(await toldFor('Where did we put the wax?')).not.toContain('"Put the wax on the shelf.", and then:')
+    expect(await toldFor('Where did we put the wax?')).not.toContain('They changed that since:')
   })
   it('a taking back that no list knows', async () => {
     becomes = async () => ['back']

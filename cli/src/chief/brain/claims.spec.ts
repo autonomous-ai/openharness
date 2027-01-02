@@ -623,7 +623,7 @@ describe('what it says went, and did not', () => {
         })
         it.each(['Print the map and send it to Dana.', 'Add more light to the start page.'])('what has a thing of its own changes nothing before it: "%s"', async (words) => {
           await orders(words)
-          expect(await toldFor('How many did we put aside?')).not.toContain('and then:')
+          expect(await toldFor('How many did we put aside?')).not.toContain('They changed that since:')
           mind = [says("Kite hasn't said how many.")]
           expect(await say('How many did we put aside?')).toContain('eighteen')
         })
@@ -662,7 +662,7 @@ describe('what it says went, and did not', () => {
         })
         it('a number behind a taking back is of nothing before it', async () => {
           await orders('Open the gate at noon.'); await orders('Forget it.'); await orders('Use twenty.')
-          expect(await toldFor('How many did we put aside?')).not.toContain('and then:')
+          expect(await toldFor('How many did we put aside?')).not.toContain('They changed that since:')
         })
         it('a taking back of all of it, in no word of what it was', async () => {
           await orders("Don't do that after all.")
