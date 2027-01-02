@@ -41,7 +41,8 @@ import { asksFirst, asksWhatWaits, stuckSaid, topicsSaid, wantsTopic } from '../
 import { newOrderIn } from '../newOrder.js'
 import { onlyNames, othersNamed, whomTold } from '../other.js'
 import { SessionFailed, type Run } from '../session.js'
-import { keyOf, limitsIt } from '../second.js'
+import { limitAhead } from '../limitAhead.js'
+import { keyOf, limitsIt, lowered, withLimit } from '../second.js'
 import { namesTwoWays, questionOf } from '../sound.js'
 import { ADVISES } from './says.js'
 import { wantsAll, wantsRead } from '../readOut.js'
@@ -1343,6 +1344,17 @@ export function openByModel(talk: Talking): ByModel {
       if (told.length && (!left.length || (wantsAll(heard) && namedOf(its, heard).length === 0))) {
         code.push(left.length ? `of what that agent asks its answer left out ${left.length}: that is said behind it` : 'it told all that this agent asks: that is their answer')
         return await talk.finish(turn, [reply.text, leftOutSaid(left, talk.tongue)].filter(Boolean).join(' '), { heardBySession: true, isModels: true, several: its.map(({ id }) => id) })
+      }
+    }
+    // They saw it on the list and answer before Chief has read it out: "Yes, but keep the third one." It was only put to them then, and the yes to that cleared out the third one too (2027-01-02).
+    if (!asked && !did() && !background && !turn.spoken && !turn.second && !turn.put && !putsOwn(turn.stands) && reply.text && !reply.mark && !isQuestion(heard)) {
+      const named = mentioned(talk.reader.agents(), heard).filter(({ score }) => score >= NAMED), near = nearTo(talk.decisions.open().filter((d) => !isIdea(d) && d.yes !== undefined && tongueOf(d.spoken) === talk.tongue), questionsIn(reply.text), 2)
+      // Two that ask the same: the read-back says whose it is.
+      const its = near.find((d) => named.every(({ agent }) => agent.id === d.agent)), limit = its && limitAhead(heard, its)
+      if (its && limit !== undefined && await talk.still(its.id, STILL_MS)) {
+        const words = withLimit(its.options[its.yes!]!, lowered(limit))
+        code.push('they answer what nobody had put to them, with a limit: it is read back with that, and nothing goes')
+        return await talk.askSecond(turn, { key: keyOf([its.agent], words, its.id), agents: [its.agent], words, decision: its.id })
       }
     }
     const { opens } = turn.stands

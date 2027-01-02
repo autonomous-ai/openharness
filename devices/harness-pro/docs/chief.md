@@ -268,6 +268,9 @@ that is whole: until then the door gives on none of it, and tells the talk only 
      day, another agent, a "but" or something else to do it is an order, or somebody else's talk. "Send it to Shop." is a yes by itself where
      Chief offered to. It never goes to that agent as a message.
    - A yes with a limit never loses it: "Yes, but not before Monday." goes with it, or is said back whole first.
+     So it is before Chief has read the question out, as they see it on the list (`brain/limitAhead.ts`): "Yes, but keep the third one.", "Go ahead, except the other ones." and
+     "Keep the third one." are read back with the whole of it, and one yes to that sends it: "Should I ask Docs to clear out the notes, but keep the third one?" Where all of it is to
+     stay, or nothing is left out ("Yes, mum."), the question itself is put to them.
    - A yes that names fewer than were asked about is for those alone (`fewerOf` in `brain/byName.ts`): "Yes, only for Shop.", "Yes, give it to Shop.", "Yes, all but
      Docs.", "Yes, Shop.", "Ừ, chỉ Shop thôi.", "Ừ, trừ Docs.", to an order for several and to a question that several ask. The others get nothing, and their question waits on. What
      cannot be taken back is read back once more, with just these names, and goes with their next yes. Where others are about, "Yes, Shop." with nothing else in it, to what was read back for more,
