@@ -69,7 +69,7 @@ import { orderedOf, startsDoing, noStandsSaid, nothingWentSaid } from '../speech
 import { asksSaid, whoDoesSaid, askedSaid, askingSaid, areThereSaid, leaveSaid, askWhatSaid, hoursSaid, isThereSaid, toldThen, notToldSaid, asksRest, backSaid, MOST_LETTERS, asksHalf, awaySaid, anotherSaid, halfHeard, sentences, arrivedSaid, canceledSaid, notSentSaid, offerSaid, sendingSaid, stoppedSaid, toldSaid, neverWentSaid, asksUnsent, saysUnsent, type Went, asksThemAgain, asksWhole, asksWhatStays, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, knowsSaid, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, saysWaits, takesYes, tellSaid, thatOneSaid, viewSaid, waitsSaid, waitsYet, whichSaid, whySaid, hadNoAnswer, saysUnknown } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { noneOr, otherThing, thingChosen, twoSaid } from '../otherThing.js'
-import { keptBy, leavesAll, speaksOf } from '../standsWith.js'
+import { goesOrStays, keptBy, leavesAll, speaksOf } from '../standsWith.js'
 import { withChange } from '../withChange.js'
 import { yesWords } from '../ownOffer.js'
 import { tellsOfThemselves } from '../settled.js'
@@ -1768,8 +1768,8 @@ export function openByCode(talk: Talking): ByCode {
       // "All 12, or only the 2 oldest?", "Yes.": that is neither, before a reader takes it for the first. So to one that the model put in its own words.
       const ways = questionsIn(turn.before), isBareYes = isYes(heard) && isYesOrNo(heard) && !isNo(heard) && !turn.forRoom && !turn.isWhose && !turn.second && !turn.put && turn.before.trimEnd().endsWith('?') && namesTwoWays(ways) && !asksWhichOf(ways, talk.reader.agents().map(({ id }) => talk.nameOf(id)))
       // "Do it.", to "Fix it, or leave it?", is to fix it. And two ways that are none of what an agent asked, as how far a limit goes or whom an order is for, are the model's.
-      const isIts = asked !== undefined && isAllNamed(asked, ways, talk.nameOf(asked.agent)), doesIt = /(?:^| )(?:do|làm)(?= |$)/u.test(plain(heard)) && asked?.options.filter(isResting).length === 1
-      if (isBareYes && isIts && !doesIt && !asked.advice && !isIdea(asked)) return did('they said yes to two ways: they are asked which, and nothing goes', () => talk.askOptions(turn, asked, true))
+      const isIts = asked !== undefined && (isAllNamed(asked, ways, talk.nameOf(asked.agent)) || goesOrStays(ways, asked)), doesIt = /(?:^| )(?:do|làm)(?= |$)/u.test(plain(heard)) && asked?.options.filter(isResting).length === 1
+      if (isBareYes && isIts && !doesIt && !asked.advice && !isIdea(asked)) return did('they said yes to two ways: they are asked which, and nothing goes', () => (goesOrStays(ways, asked) && asked.options.some(isYesOrNo) ? talk.finish(turn, ways, { asks: asked.id }) : talk.askOptions(turn, asked, true)))
       // "My boss has to say that… what?" "Yes.": before a reader takes it for no answer.
       if (asked && !isIdea(asked) && asksRest(turn.before) && isPlainYes(heard) && !turn.forRoom && !turn.isWhose) {
         talk.short = undefined

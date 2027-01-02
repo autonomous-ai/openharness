@@ -572,7 +572,10 @@ export function openAsksBack(talk: Talking): AsksBack {
     for (const one of news) judged.add(one)
     await Promise.all(news.map(async (one) => { if (await isOfElse(turn, d, one)) bearsNot.add(one) }))
   }
+  /** "The neighbor is waiting for the pie.", to "delete the 12 recipes?": a judge had been sure that it is of something else, and all twelve went (2027-01-02). What they wait for themselves is their own day. */
+  const WAITED_FOR = /^(?!(?:i|we|tôi|mình|tớ)(?: |$)).*(?:^| )(?:wait(?:s|ing)? (?:for|on)|needs?|wants?|uses?|using|chờ|đợi|cần|dùng|xài) (?!(?:me|you|us|him|her|it|that|this|to|mình|anh|em|chị|tôi|bạn|nó)(?: |$))\S/u
   const isOfElse = async (turn: Answering, d: Decision, { heard, said }: Pick<Exchange, 'heard' | 'said'>): Promise<boolean> => {
+    if (sentences(heard).some((one) => WAITED_FOR.test(plain(one)))) return false
     if (await talk.touches?.({ question: questionsIn(d.spoken) || d.question, options: d.options, heard, said }, turn.signal).catch(() => undefined) !== false) return false
     turn.code.push(`"${heard}" is surely of something else than what is asked: it is left out`)
     return true

@@ -118,7 +118,7 @@ describe('what stays of a delete that is open', () => {
   })
 })
 describe('a yes to what Chief said last', () => {
-  const ITS = ['Xóa hết', 'Để lại'], OWN = ['Delete them', 'Keep them']
+  const ITS = ['Xóa hết', 'Để lại'], OWN = ['Delete them', 'Keep them'], RECIPES = 'Delete the 12 old recipes?', CÔNG = 'Xóa 12 công thức nấu ăn cũ nhé?'
   it.each([
     [VI, ITS, 'Mấy tấm của ông nội ở trỏng.', 'Vậy thì để lại, không xóa.'], [VI, ITS, 'Mấy tấm của ông nội ở trỏng.', 'Vậy thì để lại, mấy tấm của ông nội nằm trong đó.'], [VI, ITS, 'Mấy tấm của ông nội ở trỏng.', 'Vậy thì giữ lại.'], [VI, ITS, 'Mấy tấm của ông nội ở trỏng.', 'Vậy để yên, không xóa cái nào.'],
     [EN, OWN, 'The ones of grandpa are in there.', 'Then they stay.'], [EN, OWN, 'The ones of grandpa are in there.', 'Then I keep them, grandpa is in there.'], [EN, OWN, 'The ones of grandpa are in there.', "Okay, I'll leave them."], [EN, OWN, 'The ones of grandpa are in there.', 'Then nothing gets deleted.'],
@@ -135,6 +135,24 @@ describe('a yes to what Chief said last', () => {
   it.each([[VI, ITS, 'Vậy cứ để đó đã.'], [VI, ITS, 'Vậy tạm giữ lại.'], [VI, ITS, 'Vậy chưa xóa cái nào cả.'], [EN, OWN, 'Then they stay for now.'], [EN, OWN, 'We leave them until tomorrow.']])('"%s" %j "%s" is for now: nothing goes, and it stays open', async (question, options, says) => {
     await asked(question, options); await say({ heard: question === EN ? 'The oven is still hot.' : 'Lò còn nóng.', says }); await say({ heard: question === EN ? 'Yes.' : 'Ừ.' })
     expect([went(), decisions.all().map(({ how }) => how)]).toEqual([[], ['later']])
+  })
+  const PIE = 'The neighbor is waiting for the pie.', CHÈ = 'Nhà hàng xóm đang chờ món chè.'
+  it.each([
+    [CÔNG, ['Xóa hết', 'Giữ lại'], CHÈ, 'Chuyện nhà hàng xóm thì mình chịu, còn 12 công thức cũ thì xóa hay để lại?', 'Ừ.'], [CÔNG, ['Có', 'Không'], CHÈ, 'Xóa luôn hay giữ lại?', 'Ừ.'], [RECIPES, ['Yes', 'No'], PIE, 'Delete them, or leave them?', 'Yes.'], [RECIPES, OWN, PIE, 'Should the old ones stay, or get deleted?', 'Yes.'],
+  ])('"%s" %j "%s" "%s" "%s" picks neither: they are asked which, and nothing is read back', async (question, options, beside, says, yes) => {
+    await asked(question, options); await say({ heard: beside, says })
+    const back = await say({ heard: yes })
+    expect([went(), decisions.open().length]).toEqual([[], 1]); expect(back).toMatch(/ (?:or|hay) .*\?$/u); expect(back).not.toMatch(/Should I ask|đúng không/u)
+  })
+  it.each([[CÔNG, ['Xóa hết', 'Giữ lại'], CHÈ, 'Chuyện đó thì mình chịu. Xóa 12 công thức cũ nhé?', 'Ừ.'], [RECIPES, OWN, PIE, 'The pie can wait a moment — delete the 12 old recipes?', 'Yes.'], [RECIPES, OWN, 'My sister still wants the pie.', 'Delete the 12 old recipes?', 'Yes.']])('"%s" %j "%s": somebody waits for a thing, and no judge leaves that out of what is read back and sent', async (question, options, beside, says, yes) => {
+    judge = () => false; await asked(question, options); await say({ heard: beside, says })
+    const its = new RegExp(beside.slice(1, -1), 'u'), back = await say({ heard: yes })
+    expect([went(), its.test(back), back]).toEqual([[], true, back])
+    await say({ heard: yes }); expect([went().length, its.test(went()[0] ?? '')]).toEqual([1, true])
+  })
+  it.each(['My knee still hurts.', 'I had noodles for lunch.', 'The soup is nearly ready.'])('"%s", which the judge is sure is of something else, is in neither', async (beside) => {
+    judge = () => false; await asked(EN, OWN); await say({ heard: beside, says: 'I see. Delete the 9 old photo folders?' })
+    expect(await say({ heard: 'Yes.' })).not.toMatch(/knee|noodles|soup/u); await say({ heard: 'Yes.' }); expect(went()).toEqual(['Attic: Delete them'])
   })
 })
 it.each([

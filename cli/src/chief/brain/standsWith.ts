@@ -107,6 +107,11 @@ export function keptBy(said: string, d: Asked, tongue: Tongue): string | undefin
 }
 /** Chief's own sentence [before] leaves all of it as it is, or for later: a yes to that is a yes to no part of the order. */
 export const leavesAll = (d: Asked, before: string): boolean => !saysStillOpen(before) && keptBy(lastOf(before), d, 'en') === undefined && (LEAVES.test(plain(lastOf(before))) || (!TAKES_REST.test(plain(lastOf(before))) && !REST_GOES.test(plain(lastOf(before))) && ['all', 'unsure'].includes(staysOf(lastOf(before), ofIt(d)) ?? '')))
+/** "Delete them, or leave them?", "xóa hay để lại?", however its agent put the two: a yes is to neither. */
+export const goesOrStays = (ways: string, d: Asked): boolean => {
+  const sides = plain(ways).split(/ (?:or|hay|hoặc) /u), goes = sides.map((one) => REMOVES.test(one) || /(?:^| )(?:deleted|removed|erased|cleared|dropped|wiped|trashed|go|gone)(?= |$)/u.test(one)), stays = sides.map((one) => /(?:^| )(?:keep|leave|stay|remain|giữ|chừa|để (?:lại|yên|đó))(?= |$)/u.test(one))
+  return sides.length > 1 && REMOVES.test(plain(ofIt(d))) && goes.some((is, at) => is && !stays[at]) && stays.some((is, at) => is && !goes[at])
+}
 /** "Pay half of it." */
 const HALF = /^(?:(?:please|just|only) )*(?:pay|send|publish|post|trả|gửi|đăng) ((?:half|part|some|một nửa|một phần)(?= |$).*)$/iu
 const ALL_OF = /^(?:them|it|those|these|chúng|nó|luôn|hết)(?: all| hết| luôn)*(?= |$)(.*)$/iu

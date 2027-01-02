@@ -346,7 +346,8 @@ describe('a part that stays, said as the first answer, where the model asks it b
   // No rule knows it for a part, and nobody guesses what it means: it stands in what is read back, word for word.
   it.each(['Sam is still using the boat pictures.', 'The wedding ones are precious to me.', 'Ben wanted a copy of the ski trip.', "I'm done with lunch."].flatMap((words) => [['Delete them, or leave them?', 0], ['Delete them, or leave them?', undefined], ['What should I tell Shop?', 0], ['I only got part of that.', 0], ['I only got part of that. Should they go?', undefined]].map(([wrote, how]) => [words, wrote as string, how as 0 | undefined] as const)))('"%s" is in the read-back, though "%s" says nothing of it (the yes read as %s)', async (words, wrote, how) => {
     await start(FOLDERS, words, wrote); isWeighty = true; takes = how; sure = 0.95; ways = how === undefined ? { own: 0.01, else: 0.97 } : undefined; reply = 'I see.'; const own = words.replace(/[.]$/u, '').slice(1)
-    let back = ''; for (let n = 0; n < 3 && !back.includes(own); n++) { back = await say('Yes.'); expect(went()).toEqual([]); takes = 0; ways = undefined }
+    // "Yes." is none to "delete them, or leave them?": they are asked which, and say it.
+    let back = ''; for (let n = 0; n < 3 && !back.includes(own); n++) { back = await say(/, or keep them\?$/u.test(back) ? 'Delete them.' : 'Yes.'); expect(went()).toEqual([]); takes = 0; ways = undefined }
     expect([went(), back]).toEqual([[], expect.stringContaining(own)]); await say('Yes.'); expect(went()).toEqual([expect.stringContaining(own)])
   })
   it('what is surely of something else is none of it', async () => {
