@@ -551,6 +551,41 @@ describe('"again" is said of what went before', () => {
     expect(await say(heard)).toBe(ASKS)
   })
 })
+// "Garden, water the plants. Skip the next question.": the order went, and of the rest they heard nothing (2027-01-02).
+describe('what is for Chief beside an order', () => {
+  const OWN = ['Skip the next question.', 'Move on to the next question.', 'Switch to quiet mode.', 'Read me the news.', 'Put milk on my list.', 'Please skip the next question.']
+  it.each(OWN.flatMap((own) => [[`Garden, water the plants. ${own}`, own], [`${own} Garden, water the plants.`, own]]))('they hear that it cannot: "%s"', async (heard, own) => {
+    tells = [['garden', 'Water the plants.']]
+    const said = await say(heard)
+    expect([said, went()]).toEqual([`Told garden: water the plants. As for "${own.replace(/^Please /u, '').replace(/^./u, (one) => one.toLowerCase()).replace(/[.]$/u, '')}", I can't do that yet.`, ['garden: Water the plants.']])
+  })
+  it('and in Vietnamese', async () => {
+    tells = [['garden', 'Tưới cây.']]
+    expect(await say('Bảo garden tưới cây. Bỏ qua câu hỏi tiếp theo đi.')).toMatch(/chưa làm được/u)
+  })
+  it.each([['Turn it up.', 'Louder now.'], ['Louder, please.', 'Louder now.']])('how loud it is, it does: "%s"', async (own, does) => {
+    tells = [['garden', 'Water the plants.']]
+    expect([await say(`Garden, water the plants. ${own}`), went()]).toEqual([`Told garden: water the plants. ${does}`, ['garden: Water the plants.']])
+  })
+  it.each(['Thanks a lot.', "Don't worry.", 'Tell me when it is done.', 'Let me know how it goes.', 'Keep me posted.', 'Be quiet.', 'Stop.', 'Leave it to me.', 'Skip the first one.', 'It is on my list.', 'The next question is mine.', 'I read the news.', "Don't skip the next question."])('nothing is said to what asks nothing of it, or is of the order: "%s"', async (own) => {
+    tells = [['garden', 'Water the plants.']]
+    expect(await say(`Garden, water the plants. ${own}`)).toBe('Told garden: water the plants.')
+  })
+  it('nor where it went with the order', async () => {
+    tells = [['docs', 'Print the quiz, and skip the last question.']]
+    expect([await say('Docs, print the quiz. Skip the last question.'), went().length]).toEqual(['Told docs: print the quiz, and skip the last question.', 1])
+  })
+  it('behind an order that waits for their yes they hear it at once, with what is asked', async () => {
+    tells = [['garden', 'Delete the old lists.']]
+    const said = [await say('Garden, delete the old lists. Skip the next question.')]
+    said.push(await say('Yes.'))
+    expect([said, went()]).toEqual([[`As for "skip the next question", I can't do that yet. Should I ask garden to delete the old lists?`, 'Told garden: delete the old lists.'], ['garden: Delete the old lists.']])
+  })
+  it('nor where a tool did it', async () => {
+    tells = [['garden', 'Water the plants.']]; others = ['later']
+    expect(await say('Garden, water the plants. Skip the next question.')).toBe('Told garden: water the plants.')
+  })
+})
 // What "after that", "as well as" and "but first" join is for the same agent: one part went, and they heard of no other (2027-01-02). A sentence of its own behind the order may be for Chief or for the room as well: put into
 // the order, "Skip the next question." went to Garden. So the order goes, and that is asked.
 describe('what stands behind an order, and names nobody', () => {

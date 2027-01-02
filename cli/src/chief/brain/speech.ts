@@ -804,6 +804,11 @@ export const endsUntold = (text: string, names: string[]): boolean => text.split
 export const untoldSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `${who} chưa nói.` : `${who} hasn't said.`
 /** Nothing carried an order of theirs: said before they are asked for it. */
 export const nothingWentSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `[calm] Chưa gửi gì cho ${who}.` : `[calm] Nothing went to ${who} yet.`
+/** What they wanted of Chief itself beside an order, and it has no way to do. */
+export const cannotSaid = (what: string, tongue: Tongue): string => {
+  const its = what.replace(/[\s.!…]+$/u, '').replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase())
+  return its.length > 60 ? (tongue === 'vi' ? '[sorry] Phần còn lại thì chưa làm được.' : "[sorry] The rest of that I can't do yet.") : tongue === 'vi' ? `[sorry] Còn "${its}" thì chưa làm được.` : `[sorry] As for "${its}", I can't do that yet.`
+}
 const AGAIN = /(?<=(?:^|[^\p{L}])(?:send|tell|ask|pass|try)(?: (?!to )[^\s?"“]+){0,2})\s+again(?![\p{L}])(?! and again)|(?<=(?:^|[^\p{L}])(?:gửi|nhắn|bảo|hỏi))\s+lại(?![\p{L}])/giu
 /** [asks], of what never went: "Shall I send it again?" says that it had. */
 export const withoutAgain = (asks: string): string => asks.replace(AGAIN, '')

@@ -31,6 +31,8 @@ import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
 import { givesIt, standsInOrder, tookItBack, tellsWhatWent, wentTo } from '../trueWords.js'
 import { ownWordsFor } from '../eachOwn.js'
 import { asksClock } from '../ownClock.js'
+import { ofChief } from '../ofChief.js'
+import { loudness, setLoudness } from '../volume.js'
 import { isOfLast, isUnnamed, wentAlong, whichThingSaid, withoutWhatBefore, withoutWhatOf } from '../thatOne.js'
 import { asksWhatWaits, leftSaid, thoseSaid } from '../picking.js'
 import { bringsUp, nearTo } from '../near.js'
@@ -43,7 +45,7 @@ import { LIKELY } from '../toWhom.js'
 import { placeChosen } from '../readOut.js'
 import { restOf } from '../saidWhom.js'
 import { namesNoPart } from '../someStay.js'
-import { asksWhatStays, withoutAgain, namesSaid, whatToDoSaid, andKnowsSaid, INSIDE, bareOption, askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, alongSaid, besideSaid, wentSaid, orderedSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, offersToDo, askingSaid, bothSaid, few, FEW, MOST_WHOLE, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat, withYes, sendItSaid, nothingWentSaid, list, stoppedSaid } from '../speech.js'
+import { asksWhatStays, cannotSaid, withoutAgain, namesSaid, whatToDoSaid, andKnowsSaid, INSIDE, bareOption, askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, alongSaid, besideSaid, wentSaid, orderedSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, offersToDo, askingSaid, bothSaid, few, FEW, MOST_WHOLE, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat, withYes, sendItSaid, nothingWentSaid, list, stoppedSaid } from '../speech.js'
 import { OF_THAT } from './asksBack.js'
 import { GOT, MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
@@ -145,6 +147,8 @@ const MAY_BEGIN = 1 / 4
 const YOUNG_MS = 4_000
 
 /** That there is no clock is said already, or asked about. */
+/** What the model calls to look something up, or to tell an agent: none of it is for the person themselves. */
+const ONLY_SENDS = new Set(['tell', 'read_agent', 'search', 'look_back'])
 const OF_A_CLOCK = /(?:^| )(?:reminders?|remind|timers?|alarms?|nhắc|báo thức|hẹn giờ)(?= |$)/u
 export function openSays(talk: Talking): Says {
   /** What Chief had said before the clip of this step. */
@@ -738,6 +742,15 @@ export function openSays(talk: Talking): Says {
       turn.isClockTold = true
       turn.code.push('they want a clock beside that, and there is none: they hear it')
       said_ = [...all.filter((one) => !one.endsWith('?')), SAID.noReminders[talk.tongue], ...all.filter((one) => one.endsWith('?'))].join(' ')
+    }
+    // "Garden, water the plants. Skip the next question.": the same of what else is for Chief alone. What a tool did it has said, or says now.
+    const forChief = turn.isOwnTold || (!turn.sent.length && (isModels || ![stands.second, stands.offer, stands.crowd].some(Boolean))) || turn.calls?.all.some(({ name }) => !ONLY_SENDS.has(name)) ? [] : ofChief(talk.reader.agents(), turn.whole ?? turn.heard).filter((one) => !shares(one, `${turn.words} ${questionsIn(said_)}`) && !turn.sent.some(({ text }) => plain(text?.split('\n\n')[0] ?? '').includes(plain(one))))
+    if (forChief.length) {
+      turn.isOwnTold = true
+      const wanted = loudness(forChief[0]!), does = wanted === undefined ? cannotSaid(forChief[0]!, talk.tongue) : (await setLoudness(talk.devices, wanted, talk.tongue)).said, all = sentences(said_)
+      if (turn.spoken || turn.signal.aborted) return
+      turn.code.push(wanted === undefined ? 'they want something of Chief beside that, and no tool did it: they hear that it cannot' : 'they want it louder or quieter beside that: code does it')
+      said_ = [...all.filter((one) => !one.endsWith('?')), does, ...all.filter((one) => one.endsWith('?'))].join(' ')
     }
     // "Shall I send it again?", and nothing had gone.
     if (isModels && !turn.sent.length && !stands.again && !/(?:^| )(?:again|lại)(?= |$)/u.test(plain(turn.heard)) && !talk.past.some((one) => one.sent?.some(({ ok, unknown }) => ok || unknown) && shares(`${one.heard} ${one.sent.map(({ went }) => went ?? '').join(' ')}`, turn.heard))) said_ = sentences(said_).map((one) => (one.endsWith('?') ? withoutAgain(one) : one)).join(' ')
