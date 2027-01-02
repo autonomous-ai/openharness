@@ -295,7 +295,7 @@ export const isPutRight = (heard: string): boolean => /^(?:(?:oh|sorry|wait|actu
 /** "No, the map." puts "Print the mat." right, and so does "No, print the map.". An order of something else, another agent, a question or what only tells of something does not. */
 export const rightsOrder = (words: string, order: string): boolean => {
   const what = words.replace(/^[\s\p{P}]*(?:(?:oh|sorry|wait|actually|no|nope|nah|not|i (?:meant|said)|à|ơ|không|nhầm)(?!\p{L})[\s,.!…]*)+/iu, '')
-  return isPutRight(words) && !isQuestion(words) && !/(?:^| )(?:other|others|another|else|agent|one on|someone|somebody|everybody|everyone|both|them|is|are|was|were|has|have|had|needs?|looks?|khác|kia|cả hai|họ|ai|bị|đang|vẫn)(?= |$)/u.test(plain(what)) && (!(isOrder(what) || startsDoing(what, tongueOf(words))) || shares(what, order))
+  return isPutRight(words) && !isQuestion(words) && sentences(what).length < 2 && !/(?:^| )(?:other|others|another|else|agent|one on|someone|somebody|everybody|everyone|both|them|is|are|was|were|has|have|had|needs?|looks?|khác|kia|cả hai|họ|ai|bị|đang|vẫn)(?= |$)/u.test(plain(what)) && (!(isOrder(what) || startsDoing(what, tongueOf(words))) || shares(what, order))
 }
 /** Which of [orders] to one agent [message] puts right: the newest that has a word of it. Of none it says nothing, as that agent might drop what is still wanted. */
 export const putRightOf = (message: string, orders: readonly string[]): string | undefined => orders.findLast((one) => plain(one) !== plain(message) && shares(one, message))

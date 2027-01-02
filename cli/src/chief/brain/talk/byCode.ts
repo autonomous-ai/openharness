@@ -864,7 +864,7 @@ export function openByCode(talk: Talking): ByCode {
   /** Whose order "No, the map." puts right, in the seconds behind "Told Docs: print the mat.". */
   const rightsWho: Talking['rightsWho'] = (turn) => {
     const [one, ...more] = talk.past.at(-1)?.sent ?? [], words = turn.whole ?? turn.heard
-    if (!one?.ok || !one.went || more.length || turn.from - behindFrom() >= STOP_MS || (talk.askedLately ?? 0) > orderedAt() || talk.before?.went !== true) return undefined
+    if (!one?.ok || !one.went || more.length || turn.asked || turn.from - behindFrom() >= STOP_MS || (talk.askedLately ?? 0) > orderedAt() || talk.before?.went !== true) return undefined
     return rightsOrder(words, firstOf(one.went)) && !mentioned(talk.reader.agents(), words).some(({ score }) => score >= NAMED) ? one.agent : undefined
   }
   /** They were asked which should stop: what had gone to these, or what the open question ([asks]) is about. */

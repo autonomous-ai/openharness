@@ -1511,7 +1511,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       }
       // "Tell Docs to print the mat." "No, the map.": garden has a map, and it was to have that order (2027-01-02). It is Docs that had it.
       const rights = input.isById || input.isSure || said.turn.isOffered || isAll || to.length + resting.length !== 1 ? undefined : rightedIn(reader.agents(), heard) ?? said.turn.rights?.()
-      if (rights !== undefined && rights !== (to[0] ?? resting[0])!.id) return delivery.tell(said.turn, { ...input, agents: [rights] })
+      // "No, the designer." says whom, and nothing of that is in the order. What the other has asked of it may be answered by it.
+      const other_ = (to[0] ?? resting[0])?.id, isOfIts = decisions.open().some((d) => d.agent === other_ && shares(input.message, `${d.question} ${d.options.join(' ')}`))
+      if (rights !== undefined && rights !== other_ && !isOfIts && shares(sentences(heard).at(-1) ?? heard, input.message)) return delivery.tell(said.turn, { ...input, agents: [rights] })
       // Whom they leave out gets nothing, whoever the model wrote it for: "Ask everybody except Garden" had gone to Garden too (2027-01-01).
       const none = input.isById || input.isSure ? [] : notFor(reader.agents(), aloudOf(earlier, heard))
       if ([...to, ...resting].some(({ id }) => none.includes(id))) {

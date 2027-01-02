@@ -174,8 +174,23 @@ describe('what puts an order right and names nobody is for the agent of that ord
   })
   it.each([
     ['No, tell Site to print the map.', 'Print the map.'], ['No, the other one.', 'Print the mat.'], ['No, another agent.', 'Print the mat.'], ['No, wash the van.', 'Wash the van.'], ['No, the map is wrong.', 'The map is wrong.'], ['Không, bên kia.', 'In bản đồ.'],
+    // Whom they mean, by what that one is, or by a name that was heard a little wrong.
+    ['No, the designer.', 'Print the mat.'], ['No, I meant the designer.', 'Print the mat.'], ['No, on the laptop.', 'Print the mat.'], ['No, sight.', 'Print the mat.'], ['No, the website.', 'Print the mat.'], ['Không, cái máy tính.', 'In bản nhạc.'],
+    ['No, leave it. Print the map.', 'Print the map.'], ['No, perfect. Print the map.', 'Print the map.'],
   ])('"%s" is not', async (no, message) => {
     await order('Tell Kite to print the mat.'); gives = { agents: ['Site'], message }; await say(no)
+    expect(to().filter((one) => one.startsWith('Kite'))).toEqual([])
+  })
+  it('"Tell Kite to print the mat. No, sight.", in one breath, is not for Kite by code', async () => {
+    const words = 'Tell Kite to print the mat. No, sight.', turn = { heard: words, before: '', stands: {}, signal: new AbortController().signal, sent: [], done: new Map(), talk: [], code: [], step: '', since: Date.now() }
+    await delivery.tell(turn as never, { agents: ['Site'], message: 'Print the mat.', words })
+    expect(devices.sends).toEqual([])
+  })
+  it('with the question of another open it is not by code', async () => {
+    await order('Tell Kite to print the mat.')
+    const site = reader.agents().find(({ name }) => name === 'Site')!
+    decisions.add({ kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'Should I put up the map?').n, question: 'Should I put up the map?', options: ['Put it up', 'Leave it'], facts: [], spoken: 'Should I put up the map?', pick: 0, why: '' })
+    await pass(1_500); gives = { agents: ['Site'], message: 'Put up the map.' }; await say('No, the map.')
     expect(to().filter((one) => one.startsWith('Kite'))).toEqual([])
   })
   it('later than those seconds it is not by code', async () => {
