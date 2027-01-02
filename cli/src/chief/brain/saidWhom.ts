@@ -6,7 +6,7 @@ import type { ChiefAgent } from '../types.js'
 import { leftAlone, partOfEach } from './eachOwn.js'
 import { afterYes, content, isQuestion, isYes, isYesOrNo, plain, saysNot, tongueOf } from './heard.js'
 import { literal } from './literal.js'
-import { handles, mentioned, NAMED, SURE } from './names.js'
+import { apartIn, handles, mentioned, NAMED, nameWords, SURE } from './names.js'
 import { questionsIn } from './speech.js'
 
 /** All of them, or several that they do not name. "Đừng sửa gì hết" says nothing of whom. */
@@ -177,8 +177,10 @@ export function restOf(agents: ChiefAgent[], heard: string, missed: ReadonlyArra
   if (from < 0) return undefined
   const to = parts.findIndex((part, n) => n > from && namesIn(agents, part).named.some((id) => got.has(id)))
   const part = parts.slice(from, to < 0 ? undefined : to).join(' ').trim()
-  return namesIn(agents, part).named.some((id) => got.has(id)) || !asksOnlyWhom(question, `${part} ${agents.map(({ name }) => name).join(' ')} ${[...handles(agents).values()].join(' ')}`) ? undefined : part
+  return namesIn(agents, part).named.some((id) => got.has(id)) || !asksOnlyWhom(question, `${part} ${wordsOfNames(agents, question).join(' ')}`) ? undefined : part
 }
+/** The words of their names, as far as [texts] have them for somebody. */
+export const wordsOfNames = (agents: ChiefAgent[], ...texts: string[]): string[] => [...agents.map(({ name }) => name), ...nameWords(agents), ...texts.flatMap((text) => apartIn(agents, text))]
 /** Chief asks only for whom something is. [known]: what they had said, and the names. */
 export const asksOnlyWhom = (question: string, known: string): boolean => { const has = new Set([...ASKS_WHOM, ...content(known)]); return content(question).every((word) => has.has(word)) }
 const ASKS_WHOM = content('do did you mean is that this for the one agent right just both of them two other isn t it s which who whom should i tell and what say send either only ý là cho con đó phải không hay chỉ một trong hai cả hả đúng đứa kia rồi chứ nào ai vậy thế nhắn gì đều lẫn gửi bảo')
@@ -190,7 +192,7 @@ const NOT_TOLD = /^(?:\S+ ){0,2}(?:don t|do not|never|đừng|khoan|chưa)(?= )|
 export function saidYesToWhom(agents: ChiefAgent[], order: string, question: string): { agents: string[]; message: string } | undefined {
   const { named, not } = namesIn(agents, question), asks = plain(question)
   // "Not Site and Docs?" is of neither. "Site and Docs, not Shop?" is of these two.
-  if (!named.length || not.includes(inOrderIn(agents, question)[0]!) || order.includes('…') || isQuestion(order) || NOT_TOLD.test(plain(order)) || !asksOnlyWhom(question, `${order} ${agents.map(({ name }) => name).join(' ')} ${[...handles(agents).values()].join(' ')}`)) return undefined
+  if (!named.length || not.includes(inOrderIn(agents, question)[0]!) || order.includes('…') || isQuestion(order) || NOT_TOLD.test(plain(order)) || !asksOnlyWhom(question, `${order} ${wordsOfNames(agents, question).join(' ')}`)) return undefined
   if (named.length > 1 && !/(?:^| )(?:and|both|all|và|với|lẫn|cả)(?= |$)/u.test(asks)) return undefined
   const [, tells, to, does] = FOR_WHOM.exec(order.trim()) ?? []
   if (does === undefined) return undefined

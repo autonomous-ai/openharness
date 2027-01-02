@@ -37,7 +37,7 @@ import { waitsInApp } from '../blocked.js'
 import { otherMeant } from './behindIt.js'
 import { holdsOpen, isOldOne, withoutOpen, type NewOrder } from './newOrder.js'
 import { allOfOne, asOne, askedLeft, callsAnother, ownWordsFor, eachAsked, eachIn, filledUp, hasWait, isAnothersToo, partOfEach, splitFor, toThem, withThing, notFor, onlyOf } from './eachOwn.js'
-import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, notItsAsker, saysIt, saysMany, saysThem } from './saidWhom.js'
+import { isToAll, justOf, wordsOfNames, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, notItsAsker, saysIt, saysMany, saysThem } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import type { Fit, Written } from './fits.js'
@@ -677,7 +677,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     || !!(turn.second && turn.isOffered && turn.earlier && hasAll(turn.before ?? '', turn.earlier) && repeatsLimit(turn.whole, turn.earlier)))
   /** Their yes is to a question with a limit of theirs in it, and [goes] has it not: they are asked again, with their own words for it. */
   const forgetsLimit = (turn: Turn, goes: string, d?: Decision, to: string[] = []): boolean => {
-    if (turn.last === undefined || isRead(turn) || !isBareYes(turn.heard) || !forgets(withoutWhom(turn.last), turn.before ?? '', goes, `${d ? `${d.question} ${d.options.join(' ')}` : ''} ${[...ours(), ...handles(reader.agents()).values()].join(' ')}`)) return false
+    if (turn.last === undefined || isRead(turn) || !isBareYes(turn.heard) || !forgets(withoutWhom(turn.last), turn.before ?? '', goes, `${d ? `${d.question} ${d.options.join(' ')}` : ''} ${wordsOfNames(reader.agents(), turn.last, turn.before ?? '').join(' ')}`)) return false
     if (!d) {
       const words = [goes.trim().replace(/[.!…]+$/u, ''), limitOf(turn.last) ?? afterYes(turn.last)].join(', ')
       turn.onSecond?.({ key: keyOf(to, words), agents: to, words })
@@ -710,7 +710,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     // "No, the other one.": whom it is for, and that stands in it by its name.
     if (!d && turn.last !== undefined && goes.agents.length === 1 && reader.agents().some(({ id }) => otherMeant(turn.last!, id, reader.agents()) === goes.agents[0])) return true
     // "Oh no, sorry." says nothing that would have to stand in it.
-    if (turn.last !== undefined && !startles(turn.last) && leavesOut(turn.last, question, [...ours(), ...handles(reader.agents()).values()])) { turn.onAsked?.(undefined, d); return false }
+    if (turn.last !== undefined && !startles(turn.last) && leavesOut(turn.last, question, wordsOfNames(reader.agents(), turn.last, question))) { turn.onAsked?.(undefined, d); return false }
     if (forgetsLimit(turn, d && option !== undefined && !isIdea(d) ? option : d ? `${goes.words} ${turn.earlier ?? ''}` : goes.words, d, goes.agents)) return false
     if (d && option !== undefined) {
       // Read back whole just now, and in other words than its own where its agent cannot see what it asks.

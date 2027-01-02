@@ -6,6 +6,7 @@
  * aloud it has no path, host, date, id or shortcut, and no more than about four words.
  */
 import type { ChiefAgent } from '../types.js'
+import { literalName } from './literal.js'
 import { BEFORE_A_THING, isEveryday } from './words.js'
 
 /** [say]: in every answer and every list. [full]: the whole title, tidied, to know it by when they say more or other words of it. */
@@ -184,6 +185,19 @@ function namedAnew(agents: ChiefAgent[]): Map<string, Name> {
 
 /** What each agent is called, by id. */
 export const handles = (agents: ChiefAgent[]): ReadonlyMap<string, string> => { const names = namesOf(agents); return made[0]!.says ??= new Map([...names].map(([id, name]) => [id, name.say])) }
+/** What only tells one from its namesakes: "the old Garden", "the other web on Mac 3", "number 6 of old Garden". */
+const TOLD_APART = /^(?:the (?:(?:other|third|fourth|fifth) )?(?:old )?|number \d+ of (?:old )?)/u
+export const bareName = (say: string): string => say.replace(TOLD_APART, '')
+/** What all [agents] are called, without that: for who looks at each word of it. With one closed Kite "old" was a word of a name, and "but not the old can" was lost behind a yes (2027-01-02). */
+export const nameWords = (agents: ChiefAgent[]): string[] => [...new Set([...handles(agents).values()].map(bareName))]
+/** Behind the name of somebody, and not of a thing: "the old garden photos" are no agent's. Nor is "in the old garden" somebody. */
+const ENDS_NAME = "(?=\\s*(?:[,.;:!?…]|$)|['’]s |\\s+(?:is|was|isn|has|needs?|can|could|should|shouldn|must|may|will|would|to|and|or|not|but|for|on|in|please|again|this|instead|và|mà|thì|nhé)(?![\\p{L}\\p{N}]))", NO_PLACE = '(?<!(?<![\\p{L}\\p{N}])(?:in|on|at|near|by|from|behind|around|inside|outside|into|trong|ở) (?:the |that |this |my |our )?)'
+/** Where they do call one of those apart by that, it is a word of its name: "old" of "Not that old Kite, the new one.", "other" of "the other web". */
+export const apartIn = (agents: ChiefAgent[], text: string): string[] => {
+  if (!/(?:old|other|third|fourth|fifth|number \d+ of) /iu.test(text)) return []
+  const names = new Set([...namesOf(agents).values()].flatMap(({ say, full }) => (bareName(say) === say ? [] : [bareName(say), full, shorten(full)])))
+  return names.size ? [...text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${NO_PLACE}((?:old|other|third|fourth|fifth|number \\d+ of)(?: old)?) (?:${[...names].map((name) => literalName(name)).join('|')})${ENDS_NAME}`, 'giu'))].map(([, its]) => its!) : []
+}
 const COUNTED = /^(?:number \d+ of|the (?:third|fourth|fifth)) /
 /** Those of [handles] that a person can be told by: "number 6 of old Shop" says to nobody which. */
 export const tellable = (agents: ChiefAgent[]): Map<string, string> => new Map([...namesOf(agents)].filter(([, { say, full }]) => !COUNTED.test(say) || COUNTED.test(full)).map(([id, { say }]) => [id, say]))

@@ -10,7 +10,7 @@ import { isIdea } from './check.js'
 import { afterYes, asksToHear, asksTold, content, isAllDoubted, isLedByAnswer, isNo, isOrder, isQuestion, isShaky, isYes, isYesOrNo, plain, shares } from './heard.js'
 import { whenIn } from './opening.js'
 import { holdsLimit } from './second.js'
-import { isItsName, mentioned, NAMED, namesOf, soundsLike, SURE } from './names.js'
+import { bareName, isItsName, mentioned, NAMED, namesOf, nameWords, soundsLike, SURE } from './names.js'
 import { prompt } from './prompts.js'
 import { chancesOf, type LookAccess } from './reason.js'
 import { withDigits } from './sound.js'
@@ -202,11 +202,11 @@ export function nearAsked(agents: ChiefAgent[], heard: string, said: string): Ne
 function nearest(agents: ChiefAgent[], heard: string): Near | undefined {
   const running = agents.filter(({ state }) => state !== 'gone' && state !== 'stopped'), names = namesOf(agents)
   // Of a longer name each word may be what they said, but not one that others have too.
-  const wordsOf = ({ id }: ChiefAgent): string[] => names.get(id)!.say.split(' ').filter((one) => /\p{L}{2}/u.test(one)), lower = (one: string): string => one.normalize('NFC').toLowerCase()
+  const wordsOf = ({ id }: ChiefAgent): string[] => bareName(names.get(id)!.say).split(' ').filter((one) => /\p{L}{2}/u.test(one)), lower = (one: string): string => one.normalize('NFC').toLowerCase()
   const own = new Map(running.map((agent) => [agent.id, wordsOf(agent).filter((one) => !isEveryday(lower(one)) && !running.some((other) => other !== agent && wordsOf(other).includes(one)))]))
   const found = (ways: readonly RegExp[]): string[] => ways.flatMap((way) => way.exec(heard)?.slice(1) ?? []), english = found(ENGLISH)
   // A name that stands there right is no other one: "Read me shops question" has it, and so has "nói Sóng", which sounds like Nhãn.
-  const isTheirs = (word: string): boolean => agents.some(({ id }) => names.get(id)!.say.split(' ').some((one) => /[\p{L}\p{N}]{2}/u.test(one) && [lower(one), `${lower(one)}s`].includes(lower(word))))
+  const theirs = nameWords(agents).flatMap((name) => name.split(' ')).filter((one) => /[\p{L}\p{N}]{2}/u.test(one)).map(lower), isTheirs = (word: string): boolean => theirs.some((one) => [one, `${one}s`].includes(lower(word)))
   const isBefore = (word: string): boolean => {
     if (!BEFORE_NAME.has(lower(word))) return false
     const behind = heard.slice(heard.search(new RegExp(`${START}${word} `, 'u'))).trim().split(/[^\p{L}\p{M}\p{N}]+/u).slice(1)
@@ -214,7 +214,7 @@ function nearest(agents: ChiefAgent[], heard: string): Near | undefined {
   }
   const stands = [...english, ...found(VIETNAMESE)], all = stands.filter((word) => !KIN.has(lower(word)) && !ONE_OF_US.test(word) && !word.split(' ').some(isTheirs) && !isBefore(word))
   // "Docs, wait for Jorge." and "Have Docs ask Jorge" call one of them: whoever else is in it is theirs.
-  if (stands.some(isTheirs) || agents.some((agent) => wordsOf(agent).some((one) => lower(heard).startsWith(`${lower(one)}, `)))) return undefined
+  if (stands.some(isTheirs) || theirs.some((one) => /\p{L}{2}/u.test(one) && lower(heard).startsWith(`${one}, `))) return undefined
   const least = (word: string): number => (english.includes(word) ? NEAR_ENGLISH : NEAR)
   const near = all.map((word) => ({ word, its: running.map(({ id }) => ({ id, score: Math.max(0, ...own.get(id)!.map((one) => heardAs(word, one))) })).sort((a, b) => b.score - a.score) })).filter(({ word, its }) => (its[0]?.score ?? 0) >= least(word))
   const best = near.reduce<(typeof near)[number] | undefined>((most, one) => (most && most.its[0]!.score >= one.its[0]!.score ? most : one), undefined)
