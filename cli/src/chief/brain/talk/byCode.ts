@@ -1054,6 +1054,8 @@ export function openByCode(talk: Talking): ByCode {
     }
     return all
   }
+  /** All that a line has beside the thing itself, where it only says that it is that now. */
+  const SAYS_NO_MORE = /^(?:ok|okay|right|alright|sure|got|it|s|is|it's|that|then|so|now|instead|i|ll|ve|have|will|make|made|change|changed|switch|switched|swap|swapped|tell|told|them|to|the|a|an|not|of|for|and|vậy|thì|là|rồi|đổi|nhé|sang|thành)$/u
   /** Asked once a turn, whoever wants to know. */
   const putsOther: Talking['putsOther'] = (turn) => {
     if (!others.has(turn)) others.set(turn, otherOf(turn))
@@ -1073,9 +1075,11 @@ export function openByCode(talk: Talking): ByCode {
       goes: async (says) => {
         const [{ its, isSure }, how] = await Promise.all([ofWhich(), howToStop(turn)]), { agent, order, part } = its
         if (how === 'others' || turn.signal.aborted) return turn.signal.aborted
-        const isPart = typeof part === 'string', { thing, isWho } = what, isOne = /^the \S+$/iu.test(thing), text = talk.feelings.words(says).trim(), isNoted = !text || isBareNoted(text)
+        const isPart = typeof part === 'string', { thing, isWho, isPerhaps, isAlone } = what, text = talk.feelings.words(says).trim()
+        // "Okay, the telescope it is.", and nothing went: that is no more than "Noted.". "The volume is at forty." says something.
+        const known = new Set(plain(`${thing} ${order} ${talk.nameOf(agent)}`).split(' ')), isNoted = !text || isBareNoted(text) || (!text.includes('?') && !isPerhaps && plain(text).split(' ').every((word) => known.has(word) || SAYS_NO_MORE.test(word)))
         // "No, my phone rang." is nothing for anybody, and "No, the calendar." may be for Chief: what the model says to it is heard.
-        if (!isPart && (!(what.how === 'surely' || isOne) || (!isNoted && (isWho || !text.includes('?') || ((await reads).every((one) => one.part === null) && asksWhomOnly(text, agent)))))) return false
+        if (!isPart && (!isAlone || (!isNoted && (isWho || !text.includes('?') || ((await reads).every((one) => one.part === null) && asksWhomOnly(text, agent)))))) return false
         if (part === null && isWho) {
           await talk.finish(turn, whoIsSaid(thing, talk.tongue), { heardBySession: true })
           return true
@@ -1084,7 +1088,7 @@ export function openByCode(talk: Talking): ByCode {
         // "Clear the table.", "No, the database.": what goes is as grave as both together.
         const whole = await talk.delivery.whole(turn, { agents: [agent], words: anew ?? `${order} ${message}` })
         if (turn.signal.aborted) return true
-        if (whole || how === 'asks' || what.how === 'perhaps' || part === null || (!isSure && all.length > 1)) {
+        if (whole || how === 'asks' || isPerhaps || part === null || (!isSure && all.length > 1)) {
           turn.code.push('right behind an order they name another thing, and it is not sure, or cannot be undone: they are asked whether it goes so')
           await talk.finish(turn, tellSaid(talk.nameOf(agent), message, talk.tongue), { offer: { agent, words: message, isMoved: true }, heardBySession: true })
           return true

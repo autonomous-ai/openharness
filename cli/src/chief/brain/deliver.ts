@@ -23,6 +23,7 @@ import type { Going, Lasts } from './effect.js'
 import { isFree, isNotAdded, isResting, lastingIn, lastingOf, lastingOfIdea, toAgents } from './lasting.js'
 import { isSameOrder } from './sameOrder.js'
 import { isCondition, forgets, hasAll, holdsLimit, isHeardWhole, isNoToIt, namesSaid, wholeSaid, isYesAlone, leavesOut, otherAct, repeatsLimit, stands, keyOf, type ReadBack, type Second, limitOf, saysWhatStays, limitsIt, withLimit } from './second.js'
+import { lastPart } from './frontWords.js'
 import { isBareHum, withoutYes, afterYes, against, agrees, ordersToAsk, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, asSpoken, beforeDoubt, beginsNo, chooses, clauses, content, handsOver, leavesIt, doubts, endsAsking, isAbout, isAllDoubted, isBare, isHalf, isLimitAlone, isNo, isOrder, isQuestion, isRetry, isShaky, anyBut, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, plain, type PutOf, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysNot, saysThere, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen, saysTheOther } from './heard.js'
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
@@ -1783,7 +1784,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         const of = its.find(({ id }) => id === said.turn.table)
         if (of && isInstead(of, null, heard)) return delivery.decide(said.turn, { decision: of.id, words })
         // What cannot be taken back is theirs to hear, also where the message says nothing of it.
-        const theirs_ = partFor(reader.agents(), heard, to), isFinal = (one: string): boolean => {
+        // "We should delete the old photos. Tell Kite to print the menu.", and it may be a colleague who said the first: of that they are asked nothing, as it names no agent.
+        const own = isAllDoubted(heard, said.turn.unsure) ? lastPart(heard, reader.agents())?.own : undefined, front = own === undefined ? '' : heard.slice(0, heard.lastIndexOf(own)), isOwn = own !== undefined && !mentioned(reader.agents(), front).length && !sentences(front).some((one) => isOrder(one) || startsDoing(one, tongueOf(one)))
+        const theirs_ = partFor(reader.agents(), isOwn ? own : heard, to), isFinal = (one: string): boolean => {
           const its = withoutAll(isAll ? one.replace(/^\s*(?:have|let|get|cho|để)\s/iu, '') : one)
           return lastingOf(its, ours()) !== undefined || endsUnasked(its, undefined, named)
         }

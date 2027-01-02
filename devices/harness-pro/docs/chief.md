@@ -323,7 +323,7 @@ What an agent did not write is not put in its mouth. A sentence that has one say
   "No, the map." is a thing and nobody (`thingIn`): where another has a map as well and it sounds like a word of the order ("mat"), code writes it in there, and nobody is stopped (`putsThing`). Any other thing (`namedAnew`) waits for the model only to see whether it picks another
   agent: it asked what about the telescope, and nothing went (2027-01-02). Where it calls no tool code sends, within ten seconds, also where that agent is through (`putsOther`): a small question tells which part of the order it takes the place of
   (`otherPart.ts`), and "Put the telescope in the drawer, not the compass." goes and is said so. It is written in only where that part is one thing ("the compass", not "the fence green"): else
-  "Make that the gate." goes, with the order below it. "No, my phone rang." is nothing for that agent. Asked first is what cannot be undone, what may be said to
+  "Make that the gate." goes, with the order below it. "No, my phone rang." is nothing for that agent. "Actually, the telescope." and "The telescope, not the compass." are the same. Asked first is what cannot be undone, what may be said to
   somebody else, and a word that may be somebody ("the hammer").
 - **By any other no nothing goes.** Further from the sending they hear where that stands ("Shop has it."), and no agent hears of it. One that waits behind a question of its agent is taken back, and then that is said. Nobody can tell: that is said. It did
   not arrive, or was only read back: "Nothing sent." "Wait.", "Hold on.", "No, wait.", "Khoan đã." is said to Chief: it says nothing, and listens for what comes.
@@ -435,6 +435,7 @@ said; one more puts it to rest.
   what they wanted. So does "and …" behind what was not whole yet. Within one look no pause is ever seen: the fading end of their own voice counts there as the next sound, so what came in that look stays as in one breath.
   What came before their near voice is theirs just so where it goes on into that in one breath (`runsIn`): "You can talk again." had been "again." (2027-01-02). Chief is asked
   whose it was and nothing waits for that. Once it is another's a whole sentence is left out, and what may as well be theirs stays: every word is doubted then, and so it is where nobody could tell of a whole sentence.
+  What is read back then is their own order, without what stood in front of it and named no agent.
   That count is left so: with it mended 390 of 2,016 plays lost words of theirs. Where nobody
   could tell whose they were, or words were left out right behind theirs, every word is doubted: a send is read back, a question is answered. What was known at the pause is not told ahead then. In a room where others are known to speak
   what they say later is no doubt. How many words were kept and left out, and why, is in the log. With no reading at all it is over
