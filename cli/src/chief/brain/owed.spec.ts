@@ -1430,6 +1430,43 @@ describe('a turn in which Chief itself breaks', () => {
     expect(logged.filter((one) => /failed/.test(one))).toHaveLength(1)
     expect(clips(from)).toBe("I couldn't make that out. Once more?")
   })
+  describe('before a turn of it begins', () => {
+    /** The next that asks who is there breaks, once. */
+    const breaksOnce = (): void => {
+      const agents = reader.agents.bind(reader)
+      let isBroken = false
+      vi.spyOn(reader, 'agents').mockImplementation(() => { if (isBroken) return agents(); isBroken = true; throw new TypeError('the barn is red') })
+    }
+    it.each([['How much is a ticket for a child?', "I couldn't make that out. Once more?"], ['Vé cho trẻ em bao nhiêu tiền?', 'Chưa nghe ra câu đó. Nói lại giúp nhé?'], ['Tell Harbor to paint the gate green.', "I couldn't make that out. Once more?"]])('asks for their words once more too, and nothing goes: "%s"', async (words, said) => {
+      talk.line({ touch: 'talk' }); breaksOnce()
+      expect(await say(words)).toBe(said)
+      expect(devices.sends).toEqual([])
+      expect(logged.filter((one) => /failed|could not be taken/u.test(one))).toEqual(['talk: what came in could not be taken: TypeError'])
+      expect(`${logged.join(' ')} ${JSON.stringify(steps.filter(({ kind }) => kind === 'fault'))}`).not.toMatch(/barn|ticket|trẻ em|gate/)
+      await heardAll(); says = 'Nine euros.'
+      expect(await say('How much is a ticket for a child?')).toBe('Nine euros.')
+    })
+    it('and lets nothing go that is still thought about, as the words may have called it off', async () => {
+      talk.line({ touch: 'talk' })
+      does = async () => { await new Promise((done) => setTimeout(done, 3_000)); await delivery.tell(talk.turn(), { agents: ['Harbor'], message: 'Paint the gate green.', words: talk.turn()?.heard ?? '' }) }
+      talk.line({ heard: { id: `o${++voices}`, text: 'Could Harbor maybe paint the gate green?' } }); await pass(200)
+      breaksOnce()
+      expect(await say("No, don't.")).toBe("I couldn't make that out. Once more?")
+      await pass(5_000)
+      expect(devices.sends).toEqual([])
+    })
+    it('but says nothing where nobody was in a talk, or nothing was made out', async () => {
+      breaksOnce()
+      talk.line({ touch: 'talk' })
+      expect(await say('')).toBe('')
+      await over(); await pass(60_000)
+      const from = devices.clips.length
+      breaksOnce()
+      expect(() => { talk.line({ heard: { id: `o${++voices}`, text: 'How much is a ticket?' } }) }).not.toThrow()
+      await pass(1_000)
+      expect(clips(from)).toBe('')
+    })
+  })
 })
 
 describe('a wish for quiet that they never heard the answer of', () => {

@@ -71,7 +71,7 @@ describe('a whole talk', () => {
     ] as const) {
       says = model
       const said = await say(heard)
-      expect.soft(logged.filter((one) => /failed/u.test(one)), heard).toEqual([])
+      expect.soft(logged.filter((one) => /failed|could not be taken/u.test(one)), heard).toEqual([])
       // A bare yes or no to nothing open may have none.
       if (!/^(?:Yes|No)\.$/u.test(heard)) expect.soft(said, heard).not.toBe('')
       logged.length = 0

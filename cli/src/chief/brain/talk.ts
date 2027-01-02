@@ -2446,7 +2446,19 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const unfollowHands = talk.reader.followHands?.((one) => { talk.moment.hands(one); talk.opening.moved() })
   talk.unfollow = () => { unfollowPrompts(); unfollowPresence(); unfollowDesk?.(); unfollowHands?.(); judges.abort() }
 
-  return {
+  /** What came in could not be taken, and no turn had begun. With nobody to catch it the words were gone without a sound. In a talk of theirs they are asked for them once more, and what was still
+   *  thought about does not go: they may have called it off. */
+  const notTaken = async (line: ChiefLine, error: unknown): Promise<void> => {
+    const at = placeOf(error), its = 'heard' in line && line.heard.text.trim() ? line.heard : undefined, isAsked = its !== undefined && talk.talking !== undefined && (!talk.isQuiet() || talk.talking.isFresh === true) && nearer(its.loud, louds(its.loud)) > FAR
+    talk.log(`talk: what came in could not be taken: ${errorKind(error)}`)
+    talk.trace({ kind: 'fault', title: 'Something of Chief\'s own broke as it took what came in', code: [`${errorKind(error)}${at && ` at ${at}`}`, isAsked ? 'they are asked to say it again' : 'nothing is said of it'] })
+    if (!isAsked) return 'heard' in line ? await talk.listenOn(undefined, line.heard.id) : undefined
+    talk.listening = undefined
+    cut()
+    const text = SAID.sorry[talk.tongue = tongueOf(its.text, talk.tongue)]
+    if (await talk.speak({ text, answers: its.id, from: [], ...(talk.before && { keeps: talk.before }) }) !== undefined) talk.keep({ t: iso(talk.now()), heard: '', said: text }, false)
+  }
+  const taking: Talk = {
     line(line) {
       if (talk.closed) return
       if ('speaking' in line || 'heard' in line || 'over' in line) pause.over()
@@ -2767,6 +2779,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       talk.brief.close()
     },
   }
+  const { line: takes } = taking
+  return Object.assign(taking, { line(line: ChiefLine) { try { takes(line) } catch (error) { go(notTaken(line, error)) } } })
 }
 
 
