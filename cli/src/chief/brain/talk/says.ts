@@ -28,7 +28,7 @@ import { isOfTheYes, isToOther, takesYesBack, toldTo, whomTold } from '../other.
 import { narrows } from '../narrows.js'
 import { behindAnswer, insteadSaid, inside, keyOf, isMore, limitsIt as limitsYes } from '../second.js'
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
-import { tellsWhatWent, wentTo } from '../trueWords.js'
+import { standsInOrder, tellsWhatWent, wentTo } from '../trueWords.js'
 import { ownWordsFor } from '../eachOwn.js'
 import { isOfLast, isUnnamed, wentAlong, whichThingSaid, withoutWhatBefore, withoutWhatOf } from '../thatOne.js'
 import { asksWhatWaits, leftSaid, thoseSaid } from '../picking.js'
@@ -42,7 +42,7 @@ import { LIKELY } from '../toWhom.js'
 import { placeChosen } from '../readOut.js'
 import { restOf } from '../saidWhom.js'
 import { namesNoPart } from '../someStay.js'
-import { asksWhatStays, namesSaid, whatToDoSaid, andKnowsSaid, INSIDE, bareOption, askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, alongSaid, besideSaid, wentSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, offersToDo, askingSaid, bothSaid, few, FEW, MOST_WHOLE, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat, withYes, sendItSaid, nothingWentSaid, list, stoppedSaid } from '../speech.js'
+import { asksWhatStays, namesSaid, whatToDoSaid, andKnowsSaid, INSIDE, bareOption, askSaid, hasThemDo, offersToAsk, passesOn, saysUntold, endsUntold, answerSaid, alongSaid, besideSaid, wentSaid, orderedSaid, chosenSaid, isBareNoted, waitsSaid, asksThemAgain, behindSaid, askedSaid, offersToDo, askingSaid, bothSaid, few, FEW, MOST_WHOLE, hardToSay, isUntold, MORE, MOST_LETTERS, nothingSaid, notSentSaid, offersLater, once, optionsSaid, othersWaitSaid, outcomeSaid, questionsIn, SAID, sayable, sentences, takesYes, promisedAsk, untoldWhat, withYes, sendItSaid, nothingWentSaid, list, stoppedSaid } from '../speech.js'
 import { OF_THAT } from './asksBack.js'
 import { GOT, MOMENTS } from '../../standby.js'
 import type { Clip } from '../voice.js'
@@ -566,11 +566,14 @@ export function openSays(talk: Talking): Says {
     if (isIts) return agents.find(({ id }) => id === whose)
     return d && (offers !== undefined || OF_THAT.test(plain(heard)) || shares(heard, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`)) ? agents.find(({ id }) => id === d.agent) : undefined
   }
+  /** The order of theirs that tells what they ask. */
+  const ownOrder = (turn: Answering): ReturnType<typeof standsInOrder> => (ordersNothing(turn) && !turn.sent.length ? standsInOrder(turn.heard, wentTo(talk.past, talk.nameOf, talk.now()), [...handles(talk.reader.agents()).values()]) : undefined)
   /** What Chief would offer to ask is what they have just asked themselves: it goes at once, to three at most, and they hear so. Undefined: it stays an offer. */
   /** [offers]: the sentence of the model's that offers it. Else code took one for who may know: "Where do swallows go in winter?" is none for the winter catalogue. */
   const asksIt = async (turn: Answering, said: string, { offer, crowd }: Stands, { offers, knows }: { offers?: string; knows?: true }): Promise<string | undefined> => {
     // "Can you ask Garden to print the map?" is an order that code asks them about: it had gone to Garden as a question, "Print the map?".
     if (turn.isAsking && offer?.isLeft) return undefined
+    if (ownOrder(turn)) return undefined
     // Of a question that waits only its own agent knows more, and that knows what "it" is: their own words go, whatever the model makes of them.
     const isIts = offers !== undefined && offer !== undefined && turn.asked !== undefined && !isIdea(turn.asked) && [turn.asked, ...turn.asked.also ?? []].some(({ agent }) => agent === offer.agent) && isQuestion(offer.words) && !/[,;:–—]\s/u.test(questionsIn(turn.heard).replace(/^(?:so|and|but|okay|ok|hmm?|well|oh|right|chief)[,\s]+/iu, '')) && !sentences(turn.heard).some((one) => !one.endsWith('?') && sentences(turn.heard).length > 1 && content(one).length > 0)
       && (isQuestion(turn.heard.replace(/[?\s]+$/u, '')) || asksHowMuch(turn.heard.replace(/[?\s]+$/u, '')))
@@ -850,7 +853,14 @@ export function openSays(talk: Talking): Says {
     const ahead = turn.words.replace(/\[\w+\]\s*/gu, ''), isByCode = isModels && !isOwn && !stands.quote && stands.second === undefined && turn.asked !== undefined && stands.offer?.agent === turn.asked.agent && stands.offer.decision === undefined && within(stands.offer.words, turn.heard)
     // Of what code offers only that nobody has said it counts: its "Should I ask Falcon?" may be for one word that Falcon wrote, and what they asked of another matter waits for their yes.
     const knowsIt = (isOwn || isByCode) && mayAsk && !kept.quote && !stands.crowd && mark === undefined ? whoKnows(turn, `${withoutQuestions(ahead)} ${isByCode ? sentences(said_).filter((one) => !one.endsWith('?')).join(' ') : said_}`.trim()) : undefined
-    if (knowsIt && (kept.offer?.agent ?? (isByCode ? turn.asked!.agent : knowsIt.id)) === knowsIt.id) {
+    // "How many did we put aside?", right behind "set aside eighteen whistles": they gave that themselves, and it had gone to Shop as a question (2027-01-02).
+    const ordered = isOwn || isByCode ? ownOrder(turn) : undefined, tellsOwn = ordered && (knowsIt || sentences(said_).some((one) => !one.endsWith('?') && leavesUntold(one, agents_.map(({ id }) => talk.nameOf(id))))) ? orderedSaid(ordered.went, ordered.who, talk.tongue) : undefined
+    if (tellsOwn) {
+      turn.code.push('nobody has said what they ask, and it stands in an order of theirs: that is told, and no agent is asked')
+      if (isByCode) { const { offer: _, ...rest } = stands; stands = rest }
+      for (const key of ['offer', 'asks', 'crowd'] as const) delete (kept as Record<string, unknown>)[key]
+      kept.text = tellsOwn
+    } else if (knowsIt && (kept.offer?.agent ?? (isByCode ? turn.asked!.agent : knowsIt.id)) === knowsIt.id) {
       turn.code.push('nobody has said what they ask, and it offers nobody: code knows whose matter that is')
       const asks = askSaid(talk.nameOf(knowsIt.id), talk.tongue)
       // "Hỏi Falcon nhé?", which code put behind "Chưa ai nói.": of the question before them its own agent is asked at once.

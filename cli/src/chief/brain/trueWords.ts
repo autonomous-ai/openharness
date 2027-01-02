@@ -177,6 +177,33 @@ export function tellsOfOrder(one: string, went: readonly Went[], names: readonly
   const isOver = (at: number): boolean => went.slice(at + 1).some((later) => later.who === who && (/(?:^| )(?:it|that|them|instead|not|no|don t|nó|đừng)(?= |$)/u.test(plain(later.went)) || words(later.went).some((word) => NUMBER.test(word)) || content(later.went).some((word) => its.includes(word))))
   return its.length > 0 && went.some((order, at) => { const has = new Set(content(order.went)), all = words(order.went); return order.isThere && order.who === who && !isOver(at) && !all.some((word) => JOINS.has(word)) && its.every((word) => has.has(word)) && turns.every((word) => all.includes(word)) })
 }
+const OF_TIME = String.raw`(?:at|by|before|until|till|from|around|lúc|trước) (?:\d|noon|midnight|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|half|quarter)|\d+ ?(?:am|pm|giờ|h)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|today|tonight|tomorrow|next week|hôm nay|ngày mai|tuần sau|thứ \p{L}+`
+/** What an answer to it has in it: a number that is no time, a time, a place, or for whom. */
+const ASKED_FOR: ReadonlyArray<[asks: RegExp, has: (order: string) => boolean]> = [
+  [/(?:^| )(?:how (?:many|much|long)|bao nhiêu|mấy)(?= |$)(?! giờ)/u, (order) => order.replace(new RegExp(`(?:^| )(?:${OF_TIME})(?= |$)`, 'gu'), ' ').split(' ').some((word) => NUMBER.test(word) && !/^(?:first|second|third|fourth|fifth)$/u.test(word))],
+  [/(?:^| )(?:when|what (?:time|day)|mấy giờ|khi nào|lúc nào|hôm nào)(?= |$)/u, (order) => new RegExp(`(?:^| )(?:${OF_TIME})(?= |$)`, 'u').test(order)],
+  [/(?:^| )(?:where|ở đâu)(?= |$)/u, (order) => /(?:^| )(?:in|on|under|behind|beside|near|into|inside) (?:the|a|my|our) /u.test(order)],
+  [/^(?:(?:so|and|but|ok|okay|well) )*(?:who|whom) .+ for$|^(?:(?:so|and) )*for whom |cho ai(?= |$)/u, (order) => /(?:^| )(?:for (?!it|that|this|now|them)|cho )\p{L}/u.test(order)],
+]
+/** How it stands by now is its agent's to tell, whatever was ordered. */
+const BY_NOW = /(?:^| )(?:left|remain\w*|so far|already|still|yet|now|done|ready|finished|more|have|has|got|còn|rồi|xong)(?= |$)/u
+const GIVING = new Set(content('put did done make take give ask told order want wanted set pick choose chose say said')), IT = /(?:^| )(?:it|that|them|those|these|nó|đó)(?= |$)/u, JUST_MS = 10 * 60_000
+/** They ask for a number, a time, a place or whom something is for, and not how that stands by now. */
+export const asksWhatGiven = (question: string): boolean => { const asks = plain(question); return !BY_NOW.test(asks) && ASKED_FOR.some(([kind]) => kind.test(asks)) }
+/** The order of theirs in which what they ask for stands: they gave it themselves, and no agent is asked for it (2027-01-02). The newest that tells it, and none where a newer one did not get there. */
+export function standsInOrder(question: string, went: readonly Went[], names: readonly string[]): Went | undefined {
+  const asks = plain(question), has = ASKED_FOR.find(([kind]) => kind.test(asks))?.[1], who = names.filter((name) => named(question, name))
+  if (!has || !asksWhatGiven(question) || who.length > 1) return undefined
+  const own = new Set(who.flatMap((name) => content(name))), of = content(question).filter((word) => !GIVING.has(word) && !own.has(word))
+  let found: Went | undefined, last: Went | undefined
+  for (const order of went) {
+    const text = plain(order.went.split('\n\n')[0]!), its = new Set(content(text)), isNext = last?.who === order.who
+    if ((who.length && order.who !== who[0]) || order.went.split('\n\n')[0]!.trim().endsWith('?')) continue
+    const isOfIt = of.length ? of.every((word) => its.has(word)) : order.ago < JUST_MS
+    if (isOfIt || (isNext && IT.test(text))) { last = order; if (has(text)) found = order.isThere ? order : undefined }
+  }
+  return found
+}
 /** All of [one] stands in one of [known]: what Chief has just said, or an agent wrote. */
 export const standsIn = (one: string, known: readonly string[]): boolean => { const its = content(one); return its.length > 0 && known.some((text) => { const has = new Set(content(text)); return its.every((word) => has.has(word)) }) }
 

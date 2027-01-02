@@ -1261,6 +1261,8 @@ Chief to devices:
   "How long does it take?": its own agent is asked, and the decision stays open. What looks right, is nicer or worth it (`asksTaste`) is theirs to weigh: it goes to nobody, and Chief talks on. "Why not turn it off?" has something done, and is offered. Who only thinks aloud ("or was it
   the other one.") hears nothing (`thinksAloud`, `brain/heard.ts`), and a plain no to what would be added goes at once (`isNotAdded`, `brain/lasting.ts`). The answer comes by itself. The "có" of "Có bản sao không?" is no yes (`asksIfAny`, `brain/heard.ts`);
   that of "Có, sao không" is one.
+  A number, a time, a place or for whom something is, which stands in an order of theirs of the last day, goes to nobody either (`standsInOrder` in `brain/trueWords.ts`): "How many did we put aside?" has "Eighteen, as you told Shop; it has not confirmed that yet.",
+  and where the model only says that nobody has said, code tells that order. How many are left, or whether it is done, is still its agent's to say.
   Who says that an agent is asked has asked it (`promisedAsk` in `brain/speech.ts`): and where there is none to ask, that is not said.
   An order and a question in one breath both go, the question to who would know: "Sent to Docs! I'm asking Shop what it is called."
   What they lean to, want, chose or said themselves goes to no agent, and Chief does not offer to ask (`asksOwnMind` in `brain/ownMind.ts`): it answers from the talk, or says "You have not told me that yet." Nor is it a gap in an

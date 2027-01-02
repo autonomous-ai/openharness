@@ -50,7 +50,7 @@ import { speaksOfIt } from '../could.js'
 import { inTime, ORDER_WAIT_MS } from '../orders.js'
 import type { Missed } from '../saidWhom.js'
 import { picksOne } from '../choice.js'
-import { type Fell, type Went, everTold, fellOf, leftToJudge, givesView, gotOfLate, hasItNow, isBack, isWrittenThere, mayBeUntold, mayTell, mayTellOfOrder, saysAsTold, tellsNotWent, tellsWhatWent, standsIn, tellsOfOrder, toldIn, wentTo, withoutTold, settlesOn } from '../trueWords.js'
+import { type Fell, type Went, everTold, fellOf, leftToJudge, givesView, gotOfLate, hasItNow, isBack, isWrittenThere, mayBeUntold, mayTell, mayTellOfOrder, saysAsTold, standsInOrder, tellsNotWent, tellsWhatWent, standsIn, tellsOfOrder, toldIn, wentTo, withoutTold, settlesOn } from '../trueWords.js'
 import { undoneIn, undoneSaid } from '../undone.js'
 import { loudness } from '../volume.js'
 import type { Unheard } from './early.js'
@@ -890,7 +890,8 @@ export function openByModel(talk: Talking): ByModel {
           turn.hasFound = true
           ;(turn.found ??= []).push(...more.lines, ...ordered)
           reply = await (isAll ? askPlain : askMore)(`They asked: "${heard}" They have not heard that, and what you say now is to that question and to none before it. This is what else was written of it, the newest last:\n${[...more.lines, ...ordered].map((line) => `- ${line}`).join('\n')}\nAnswer from it at once, with no tool. ${isAll ? 'Where none of it tells that, say that nobody has said.' : 'Only where none of it tells that, look once more with other words.'} Answer ${inSay(talk.tongue)}`)
-        } else if (isAll) code.push('nothing that it was given tells that, and nothing else was written of it')
+        } else if (standsInOrder(heard, went_(), names_())) code.push('nobody has written of it, and it stands in an order of theirs: no more is looked up')
+        else if (isAll) code.push('nothing that it was given tells that, and nothing else was written of it')
         else {
           code.push('nothing that it was given tells that: it looks further')
           talk.hold(turn, true)

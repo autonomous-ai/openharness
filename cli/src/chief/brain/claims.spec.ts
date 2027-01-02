@@ -452,6 +452,37 @@ describe('what it says went, and did not', () => {
       if (hears) expect([said, asked.length]).toEqual([hears, 1])
       else expect(said).not.toContain('twenty')
     })
+    // "How many did we put aside?" went to Shop before it had written anything, 5 times of 5: they had given the number themselves (2027-01-02).
+    describe('what they ask stands in their own order', () => {
+      beforeEach(() => { reads = async () => true; mind = [says("Kite hasn't said yet how many it set aside.")] })
+      const OWN = "You told Kite: set aside eighteen whistles for the school group. Kite hasn't confirmed it yet."
+      it.each(['How many did we put aside?', 'How many whistles did we set aside?', 'How many was it?', 'So how many whistles are for the school group?'])('it is told from there, and no agent is asked: "%s"', async (heard) => {
+        expect([await say(heard), went().length]).toEqual([OWN, 1])
+      })
+      it.each(["Nobody has said. Should I ask Kite?", "Kite hasn't said how many. Should I ask Kite how many we put aside?"])('nor where the model would ask it: "%s"', async (answer) => {
+        mind = [says(answer)]
+        expect([await say('How many did we put aside?'), went().length]).toEqual([OWN, 1])
+      })
+      it('the newest of it counts', async () => {
+        mind = [tells('Kite', 'Make it twenty.')]
+        await say('Tell Kite to make it twenty.')
+        mind = [says("Kite hasn't said how many.")]
+        expect([await say('How many did we put aside?'), went().length]).toEqual(["You told Kite: make it twenty. Kite hasn't confirmed it yet.", 2])
+      })
+      it('whoever it is for, and by when', async () => {
+        mind = [says("Kite hasn't said who they are for.")]
+        expect(await say('Who are the whistles for?')).toBe(OWN)
+        mind = [tells('Site', 'Open the gate at noon.')]
+        await say('Tell Site to open the gate at noon.')
+        mind = [says("Site hasn't said when.")]
+        expect([await say('When do we open the gate?'), went().length]).toEqual(["You told Site: open the gate at noon. Site hasn't confirmed it yet.", 2])
+      })
+      it.each(['How many whistles does Kite have left?', 'How many drums did we put aside?', 'When did we set the whistles aside?', 'How many whistles did we sell?'])('what it does not tell is asked as ever: "%s"', async (heard) => {
+        mind = [says("Kite hasn't said that yet.")]
+        expect(await say(heard)).toContain("I'm asking Kite.")
+        expect(went()).toHaveLength(2)
+      })
+    })
     it.each(['Make it twenty.', 'Use twenty.'])('nor what was changed since: "%s"', async (change) => {
       mind = [tells('Kite', change)]
       await say(`Tell Kite: ${change}`)

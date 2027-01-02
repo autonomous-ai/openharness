@@ -33,7 +33,7 @@ import { isBehind, type Behind } from './speech.js'
 import { makeRoom, sectionsOf, stamp, type Left, type Section } from './page.js'
 import { aloudOf } from './passing.js'
 import { asksOfSending } from './claims.js'
-import { fellOf } from './trueWords.js'
+import { asksWhatGiven, fellOf } from './trueWords.js'
 
 /** How many exchanges a new session is told. */
 export const EXCHANGES = 6
@@ -581,6 +581,8 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
           + (isPast ? '' : 'Answer from it at once, with no tool: from the newest that tells it, as an older one may be over. Only where none of it tells what they ask, and nothing else you were given does, look further.\n')
           + (asksReason(turn.heard) ? 'They ask why. What was written that speaks for it or against it is the answer, also where nobody calls it the reason: say that. Only where nothing of the kind was written has nobody said why.\n' : '')
       }
+      // "How many did we put aside?", right behind their own "set aside eighteen": it said 5 times of 5 that Shop had not said how many (2027-01-02).
+      if (done.length && asksWhatGiven(turn.heard)) text += 'What they ordered they know: where what they ask for stands in an order of theirs in <done>, a number, a time, a place or for whom, that is the answer, also where nothing came back since. Say it, and that its agent has not confirmed it yet: "Ten, as you told Otter; it has not confirmed that yet." Say that nobody has said only of what stands in no order of theirs.\n'
       // Of two that one agent waited for only the first was told, 2 times of 15 (2027-01-01).
       if (WAITS_FOR.test(plain(turn.heard))) text += 'They ask what it waits for: where that is more than one thing, your sentence names each of them, with what there is to choose from.\n'
       // What was written stands before the model from the turn before: it is not found anew for this one.
