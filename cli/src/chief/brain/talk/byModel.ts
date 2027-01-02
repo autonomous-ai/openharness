@@ -383,6 +383,11 @@ export function openByModel(talk: Talking): ByModel {
         return (!isQuestion(one) || ASKS_TO_TELL.test(plain(one))) && its_.length > 0 && plain(one).split(' ').every((word) => known.has(word) || ORDERS_IT.test(word))
       })
     }
+    /** "Garden, print the map. Bakery, is the menu ready?": what is left beside the order is a question to Bakery, and Bakery got it. It had been offered once more, and a yes asked it twice (2027-01-02). */
+    const isLeftAsked = (): boolean => {
+      const asks = turn.left === undefined || turn.orderToOne ? [] : askedLeft(talk.reader.agents(), heard, []), said = sentences(turn.left ?? '')
+      return asks.length > 0 && said.every((one) => asks.some(({ agents, words }) => plain(one).includes(plain(words)) && agents.every((id) => turn.sent.some(({ agent, ok, text }) => { const went = text?.split('\n')[0] ?? ''; return ok && agent === id && (shares(went, words) || isQuestion(went)) }))))
+    }
     /** It asks for a yes to their own order, and adds nothing: not one of two agents, no time and no number. */
     const asksTheirs = (text: string): boolean => {
       const all = talk.reader.agents().filter(({ state }) => state !== 'gone' && state !== 'stopped'), named = mentioned(all, text), asks = sentences(text).filter((one) => one.endsWith('?'))
@@ -1068,7 +1073,16 @@ export function openByModel(talk: Talking): ByModel {
       const { says, isAll } = toldOfIt(reply.text)
       if (!await isAll && await asksOrder((await says).join(' '))) return
     }
-    if (turn.left && !isLeftSent() && did() && !turn.spoken && !turn.words && !reply.text) {
+    if (did() && !turn.spoken && reply.text && isLeftAsked()) {
+      const all = sentences(reply.text), isOffer = (one: string): boolean => offersToAsk(one) || asksTheirs(one)
+      // "I have not seen that. Shall I ask Bakery?": with the offer goes what only led up to it. "Bakery had it this morning." stays.
+      const kept = all.filter((one) => !saysUnseen(one) && !isOffer(one) && (!all.some(isOffer) || (shares(one, turn.left!) && !endsUntold(one, names_()))))
+      if (kept.length < all.length) {
+        code.push('it offered to ask what that agent was asked already: that is left out')
+        reply = { ...reply, text: kept.join(' '), mark: undefined }
+      }
+    }
+    if (turn.left && !isLeftSent() && !isLeftAsked() && did() && !turn.spoken && !turn.words && !reply.text) {
       code.push('it did what they ordered, and said nothing to what they asked with it: it is asked for that')
       reply = await askMore(`They also said: "${turn.left}" Answer that now, from what you know, in one short sentence. Answer ${inSay(talk.tongue)}`)
       if (!reply.text && isQuestion(turn.left) && !turn.spoken && !turn.words) {

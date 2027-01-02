@@ -599,6 +599,34 @@ describe('whom the one is to let know, and what "it" is that somebody is asked a
   })
 })
 
+// Bakery had its question, and they were asked whether it should be asked: with their yes it got it twice (2027-01-02).
+describe('what one was asked beside an order to another is not offered again', () => {
+  const HEARD = 'Garden, print the map. Bakery, is the menu ready?', BOTH: Tell[] = [['garden', 'Print the map.'], ['bakery', 'Is the menu ready?']]
+  const sent = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]!}`).sort()
+  it.each([[false, 'first', ''], [true, 'first', ''], [false, 'last', ''], [true, 'last', ''], [false, 'first', 'I have not seen that. Shall I ask Bakery?'], [false, 'first', 'Shall I ask Bakery if the menu is ready?']] as const)('each told alone: %s, Garden %s, and the model writes "%s"', async (apart, garden, text) => {
+    isApart = apart; tells = garden === 'first' ? [...BOTH] : [...BOTH].reverse(); writes = text
+    const said = await say(HEARD)
+    expect([said, said.includes('?'), /not seen/u.test(said), sent()]).toEqual([said, false, false, ['bakery: Is the menu ready?', 'garden: Print the map.']])
+  })
+  it('what it knows of it is still said', async () => {
+    tells = [...BOTH]; writes = 'Bakery had the menu on its list this morning. Shall I ask Bakery?'
+    const said = await say(HEARD)
+    expect([said, said.includes('?'), said.includes('this morning'), sent().length]).toEqual([said, false, true, 2])
+  })
+  it('asked in other words it was asked too', async () => {
+    tells = [BOTH[0]!, ['bakery', 'Have you finished the menu?']]
+    const said = await say(HEARD)
+    expect([said, said.includes('?'), sent()]).toEqual([said, false, ['bakery: Have you finished the menu?', 'garden: Print the map.']])
+  })
+  it('and where it got nothing, they are still asked, and it gets it once', async () => {
+    tells = [BOTH[0]!]
+    const said = await say(HEARD)
+    expect([said, said.endsWith('?')]).toEqual([said, true])
+    await say('Yes.')
+    expect(sent()).toEqual([expect.stringMatching(/^bakery: .*is the menu ready\?$/iu), 'garden: Print the map.'])
+  })
+})
+
 // Garden had got the timer, with its quote of all that was said, and nobody heard what became of it (2027-01-02).
 describe('a clock that they want beside an order is no agent\'s', () => {
   const sent = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text}`), CLOCK = /timer|alarm|remind|wake|báo thức|nhắc/iu, NONE = /can't set reminders yet|chưa đặt được lời nhắc/u
