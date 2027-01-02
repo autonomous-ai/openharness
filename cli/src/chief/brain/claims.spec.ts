@@ -233,7 +233,7 @@ it.each([...NEVER, 'Switched to red.', 'Added to the map.', 'Reminder set.', 'Qu
 
 // It said that it had asked, and nobody was: 3 of 340 orders with the real model (2026-12-30).
 describe('what it says went, and did not', () => {
-  let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, delivery: Delivery, asked: string[], reads: (one: string) => Promise<boolean>, isLate: boolean
+  let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, delivery: Delivery, asked: string[], reads: (one: string) => Promise<boolean>, isLate: boolean, onClaims: ((one: Claimed) => void) | undefined
   /** What it does with the nth request: it may write in pieces, and call its tool. */
   let mind: Array<(more: { onText(soFar: string): void }) => Promise<string>>
   const says = (text: string) => async ({ onText }: { onText(soFar: string): void }): Promise<string> => { onText(`<say>${text}`); return `<say>${text}</say>` }
@@ -251,6 +251,7 @@ describe('what it says went, and did not', () => {
     decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
     delivery = openDelivery({ reader, decisions, devices })
     asked = []
+    onClaims = undefined
     isLate = false
     const goes = readsSent((one) => one.startsWith("I've asked"))
     reads = async (one) => (await goes({ said: '', sentences: [one] })).length > 0
@@ -258,6 +259,7 @@ describe('what it says went, and did not', () => {
     talk = openTalk({
       book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: (line) => { logs.push(line) }, whom: async () => 4,
       claims: async (said, signal) => {
+        onClaims?.(said)
         if (isLate) return unclaimed(said, { baseUrl: 'http://127.0.0.1:1', model: 'm', key: async () => 'k' }, signal, 40)
         const open = await Promise.all(said.sentences.map(reads))
         return said.sentences.filter((_, i) => open[i])
@@ -427,6 +429,59 @@ describe('what it says went, and did not', () => {
     // No yes to that sends anything.
     await say('Yeah, go ahead.')
     expect(went()).toEqual([])
+  })
+  // "They're for the school group, as you asked Shop." was struck twice as if it told of a new sending, though that order had gone to Shop: "I can't say that for sure." (2027-01-02)
+  describe('what went before, and what was just said, is no claim', () => {
+    const given: Claimed[] = []
+    beforeEach(async () => {
+      given.length = 0
+      mind = [tells('Kite', 'Set aside eighteen whistles for the school group.')]
+      await say('Tell Kite to set aside eighteen whistles for the school group.')
+      mind = [says('Eighteen whistles, set aside for the school group.')]
+      await say('How many whistles are there?')
+      onClaims = (one) => { given.push(one) }
+      // The judge would strike each of them.
+      reads = async () => false
+    })
+    it.each([
+      ['Who are they for?', "They're for the school group, as you asked Kite.", "They're for the school group, as you asked Kite."], ['Who are they for?', "They're for the school group, as you asked Site.", "They're for the school group."], ['Who are they for?', 'As you asked Site, they are for the school group.', 'They are for the school group.'],
+      ['Who are they for?', 'For the school group.', 'For the school group.'], ['How many are there?', 'There are twenty, as you asked Kite.', undefined],
+    ])('"%s" "%s": they hear "%s"', async (heard, answer, hears) => {
+      mind = [says(answer)]
+      const said = await say(heard)
+      if (hears) expect([said, asked.length]).toEqual([hears, 1])
+      else expect(said).not.toContain('twenty')
+    })
+    it.each(['Make it twenty.', 'Use twenty.'])('nor what was changed since: "%s"', async (change) => {
+      mind = [tells('Kite', change)]
+      await say(`Tell Kite: ${change}`)
+      mind = [says('Eighteen, and Kite has that.')]
+      expect(await say('How many whistles are there?')).not.toContain('Eighteen')
+    })
+    it('what Chief only asked or passed on is not how it stands', async () => {
+      mind = [tells('Kite', 'Paint the gate green.')]
+      await say('Tell Kite to paint the gate green.')
+      mind = [says('The gate they use is green.')]
+      given.length = 0
+      await say('Who has the gate?')
+      expect(given.length).toBeGreaterThan(0)
+    })
+    it.each([
+      'You asked Kite to set aside eighteen.', 'Eighteen, and Kite has that.', 'You had Kite set them aside for the school group.', 'Eighteen, I told Kite so.',
+    ])('an order that went is told of with no judge: "%s"', async (answer) => {
+      mind = [says(answer)]
+      expect([await say('How many whistles are there?'), asked.length]).toEqual([answer, 1])
+    })
+    it.each([
+      'You asked Kite to set aside twenty.', 'You asked Kite to set aside eighty.', 'Kite has it painted eighteen.', 'Twenty, and Kite has that.', 'You asked Site to set aside eighteen.', "I've just told Kite to set aside eighteen.", 'Kite was told not to set aside eighteen.', 'Eighteen, and I told Kite and Site so.', 'Kite was told to set them aside from the school group.',
+    ])('and what differs from it is not: "%s"', async (answer) => {
+      mind = [says(answer)]
+      expect(await say('How many whistles are there?')).not.toContain(answer.slice(0, -1))
+    })
+    it.each([['Who are they for?', "I've told Site they're for the school group."], ['Who are they for?', 'Site has the whistles for the school group now.'], ['Tell Site they are for the school group.', "They're for the school group."]])('and what would tell of more is read as ever: "%s" "%s"', async (heard, answer) => {
+      mind = [says(answer)]
+      expect(await say(heard)).not.toContain(answer.slice(0, -1))
+    })
   })
   // Chief was offline, nothing had gone, and "Garden was to delete the old lists, and bakery was told not to pay Dana." was heard: the judge is not told that nothing went (2027-01-02).
   it.each([

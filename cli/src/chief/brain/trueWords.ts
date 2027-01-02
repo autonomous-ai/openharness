@@ -114,6 +114,7 @@ const TOLD_TO = [
 const [OF_IT, OF_THEM] = [['it|they', 'it|them'], ['both(?: of them)?|they(?: (?:both|all))?', 'them(?: both| all)?|both']].map(([who, whom]) => new RegExp(`(?:^| )(?:(?:${who}) ${WAS}(?:told|asked))|(?:i|we|you|chief)(?: (?:ve|have|had|just|already|also|then))* (?:told|asked) (?:${whom}))${NOT_SO_MUCH}(?= |$)`, 'u')) as [RegExp, RegExp]
 /** Hardly a sentence has one of these: the names are looked for only then. */
 const MAY_TELL = /(?:^| )(?:told|asked|instructed|(?:was|were|been) (?:\p{L}+ )?to|got|sent|let|order|message|word|note|passed|heard|received|nhắn|bảo|báo|dặn|hỏi|giao|nói với|nhận được|yêu cầu)(?= |$)/u
+export const mayTell = (one: string): boolean => MAY_TELL.test(plain(one))
 /** That nothing went is no such thing, nor is what still waits for their yes, or went on another day: the judge has these. */
 const NONE_YET = /(?:^| )(?:nothing|never|nobody|yet|(?:did|has|have|was|were) not|unless|(?:once|if|when|until) you|you said|yes first|your yes|on hold|called (?:it |that )?off|(?:that|it|which|still|and)(?: is| s)? wait(?:s|ing)|(?:didn|hasn|haven|wasn|weren|couldn|can) t(?! (?:said|written|answered|replied|started))|failed|lost|offline|(?:is|was) down|chưa|chờ|đợi|nếu)(?= |$)/u
 const OLDER = /(?:^| )(?:yesterday|last (?:night|week|month|time)|(?:days?|weeks?) ago|(?:on|since|last) (?:mon|tues|wednes|thurs|fri|satur|sun)day|earlier this|hôm qua|hôm trước|tuần trước)(?= |$)/u
@@ -147,6 +148,37 @@ export function gotOfLate(past: readonly Exchange[], decisions: ReadonlyArray<Pi
   if (past.length >= REMEMBERED && isLate(past[0]!.t)) return undefined
   return new Set([...past.filter(({ t }) => isLate(t)).flatMap(({ sent, knows }) => [...(sent ?? []), ...(knows ?? [])]), ...decisions.filter(({ called }) => isLate(called)).flatMap(({ sent }) => (sent ?? []).map((one) => ({ ...one, unknown: undefined })))].filter(({ ok, unknown }) => ok || unknown).map(({ agent }) => agent))
 }
+
+const AS_TOLD = String.raw`(?:just )?(?:as|like) (?:you|i|we) (?:(?:had|have|just|already) )?(?:asked|told|wanted|said|ordered)(?<of>(?: \p{L}[\p{L}\d'’-]*){0,8})|như (?:anh|chị|em|bạn|mình) (?:đã |vừa |mới )?(?:nhắn|bảo|dặn|hỏi|nói|yêu cầu)(?<cho>(?: \p{L}+){0,8})`, [TAIL_TOLD, HEAD_TOLD] = [new RegExp(`\\s*[,–—-]\\s*(?:${AS_TOLD})\\s*(?=[.!]?$)`, 'iu'), new RegExp(`^(?:${AS_TOLD})\\s*,\\s*`, 'iu')]
+/** Looked for first: the names of all agents are worked out only for these. */
+export const saysAsTold = (one: string): boolean => TAIL_TOLD.test(one) || HEAD_TOLD.test(one)
+export const mayTellOfOrder = (one: string): boolean => mayTell(one) || saysAsTold(one) || /(?:^| )(?:has|have|had|knows|wanted)(?= )/u.test(plain(one))
+/** "They're for the school group, as you asked Shop.": where that is not just what went there only these words are left out, and the answer before them was lost with them (2027-01-02). */
+export function withoutTold(one: string, went: readonly Went[], names: readonly string[]): string {
+  const found = TAIL_TOLD.exec(one) ?? HEAD_TOLD.exec(one), to = found?.groups!.of ?? found?.groups!.cho ?? ''
+  // "…, as you asked." names nobody: that one is read.
+  if (!found || !names.some((name) => named(to, name)) || tellsOfOrder(one, went, names)) return one
+  const left = one.replace(found[0], ''), at = left.search(/\p{L}/u)
+  return at < 0 ? one : left.slice(0, at) + left[at]!.toUpperCase() + left.slice(at + 1)
+}
+/** An order with one of these is of two things, and told the wrong way round with the same words. */
+const JOINS = new Set('and from instead not unless except và từ'.split(' '))
+const HAS_THAT = /(?:^| )(?:x (?:has|have|had|got|knows) (?:it|that|this|them|those)$|(?:you|i|we) had x(?= )|you wanted x to(?= ))/u, ANEW = /(?:^| )(?:now|(?<!you )just|too|also|again|more|as well|instead|cũng|nữa|lại|vừa)(?= |$)/u
+/** "Eight", "eighteen" and "eighty" have one stem. */
+const NUMBER = /^(?:\d.*|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\p{L}+teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand|first|second|third|fourth|fifth|half|double|twice)$/u
+/** "Forty, and bakery has that.", "You asked Shop to set aside eighteen.": an order that went, told of to whom it went, with not a word that is not in it. By code: told what went, the judge took twenty for
+ *  eighteen in 3 of 3, and of what never went it let 9 of 95 through where it had let 3 (2027-01-02). */
+export function tellsOfOrder(one: string, went: readonly Went[], names: readonly string[]): boolean {
+  const said = plain(one), inIt = names.filter((who) => named(one, who)), [who] = inIt
+  if (who === undefined || inIt.length > 1 || one.trim().endsWith('?') || ANEW.test(said)) return false
+  if (!toldIn(one, names, true).length && !HAS_THAT.test(` ${said} `.replace(` ${plain(who)} `, ' x ').trim()) && !TAIL_TOLD.test(one) && !HEAD_TOLD.test(one)) return false
+  const own = new Set([...content(who), ...content('told asked tell ask wanted ordered said had has got know')]), its = content(one).filter((word) => !own.has(word)), turns = said.split(' ').filter((word) => TURNS.has(word) || NUMBER.test(word))
+  // "Make it red." went there since: what it was before is not told as if it stood.
+  const isOver = (at: number): boolean => went.slice(at + 1).some((later) => later.who === who && (/(?:^| )(?:it|that|them|instead|not|no|don t|nó|đừng)(?= |$)/u.test(plain(later.went)) || words(later.went).some((word) => NUMBER.test(word)) || content(later.went).some((word) => its.includes(word))))
+  return its.length > 0 && went.some((order, at) => { const has = new Set(content(order.went)), all = words(order.went); return order.isThere && order.who === who && !isOver(at) && !all.some((word) => JOINS.has(word)) && its.every((word) => has.has(word)) && turns.every((word) => all.includes(word)) })
+}
+/** All of [one] stands in one of [known]: what Chief has just said, or an agent wrote. */
+export const standsIn = (one: string, known: readonly string[]): boolean => { const its = content(one); return its.length > 0 && known.some((text) => { const has = new Set(content(text)); return its.every((word) => has.has(word)) }) }
 
 /** Who was ever sent or told anything, as far back as is known: that nothing went there is not so. */
 export const everTold = (past: readonly Exchange[], nameOf: (id: string) => string): string[] => past.flatMap(({ sent, knows }) => [...(sent ?? []), ...(knows ?? [])].map(({ agent }) => nameOf(agent)))
