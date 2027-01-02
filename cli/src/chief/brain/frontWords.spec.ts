@@ -72,6 +72,11 @@ describe('words of somebody else in front of theirs, in a talk they opened with 
     await inTalk(); gives = '<say>It is all quiet.</say>'; odds = -5
     expect(await say(`${RADIO} ${question}`)).toBe('')
   })
+  it.each(['Maybe ask Kite to stop the print.', 'You guys always ask Kite to stop the print.', 'We have Kite print the mat every week.', 'Did you tell Kite to stop the print?'])('and what one of them says to another of an agent has silence: "%s"', async (words) => {
+    await inTalk(); odds = -5
+    for (const all of [words, `${RADIO} ${words}`]) expect([all, await say(all)]).toEqual([all, ''])
+    expect(devices.sends).toEqual([])
+  })
   it('not from farther away than they are', async () => {
     await inTalk(); odds = -5
     expect(await say(`${RADIO} ${ORDER}`, -40)).toBe(''); expect(devices.sends).toEqual([])
@@ -99,6 +104,8 @@ describe('the last part of what was heard', () => {
   it.each([
     // Nothing stands in front of it.
     ORDER,
+    // One of them says it to another.
+    ...['Maybe ask Kite to stop the print.', 'Somebody tell Kite to stop the print.', 'You guys always ask Kite to stop the print.', "Why don't we ask Kite to stop the print?", 'We have Kite print the mat every week.', "I'd ask Kite to stop the print.", 'Better ask Kite to stop the print.', 'Go ask Kite to stop the print.', 'She always tells me to ask Kite for it.', 'Did somebody tell Kite to stop the print?', 'Did you tell Kite to stop the print?', 'Have you asked Kite about the mat?'].flatMap((one) => [one, `${RADIO} ${one}`]),
     // It is to somebody else, a thought, or held back.
     'The soup is ready. Ben, tell Kite to stop the print.', 'The soup is ready. Tell Kite to stop the print, Ben.', 'Tell Peter to tell Kite to stop the print.', 'I think we should tell Kite to stop the print.', "It is late. Don't tell Kite to stop the print.", 'It is late and I will ask Kite about it.',
     'He said that they tell Kite nothing.', 'Tell Kite to stop the print. The soup is ready.', 'The kite is in the tree.', 'And now the weather.', 'I wonder what Kite needs from me?', 'What is still open?',
