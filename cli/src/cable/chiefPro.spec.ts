@@ -3137,12 +3137,13 @@ describe('others are heard farther off', () => {
     expect(pro.pro.theirs(true)(pro.words!.text)).toBe('And tell her that it can wait.')
   })
 
-  it('in the middle of something, with no word from Chief on it, it is theirs', async () => {
+  // A short question read as half of one, and ten seconds of somebody farther off were taken for its rest, as nobody had told (2027-01-02).
+  it('in the middle of something, with no word from Chief on it, what comes after a pause stays out, and is read back', async () => {
     const { desk, lines, pro } = await asked('And tell her that')
     desk.through(perhapsIn(lines)[0]!.id, { chance: 0.1 })
     adds(pro, 'it can wait.', 3_400)
     await pass(750)
-    expect(perhapsIn(lines).at(-1)!.text).toBe('And tell her that it can wait.')
+    expect([perhapsIn(lines).map(({ text }) => text), pro.pro.theirs(true)(pro.words!.text), pro.pro.doubted()('And tell her that') !== undefined]).toEqual([['And tell her that'], 'And tell her that', true])
   })
 
   // An order stood whole, and what others said behind it was taken for theirs, each word of it on the strength of the one before: the microphone was open for 38.7 s, and nothing was answered (2027-01-01).

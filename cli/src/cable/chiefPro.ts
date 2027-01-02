@@ -1154,7 +1154,7 @@ export class ChiefPro {
     if (!aside || aside.askedAt !== undefined || !this.perhaps || !text || this.isOverBy || this.isShut) return
     aside.askedAt = performance.now()
     const { id, known } = this.perhaps
-    aside.timer = setTimeout(() => this.settles(aside, aside.isBefore === true || (this.stoodAt === undefined && isMiddle(known)) || this.isLikely(aside)), ASIDE_MS).unref()
+    aside.timer = setTimeout(() => this.settles(aside, aside.isBefore === true || (aside.isNext === true && this.stoodAt === undefined && isMiddle(known)) || this.isLikely(aside)), ASIDE_MS).unref()
     this.desk.tell({ aside: { id, n: aside.n, text: wordsOf(text).slice(aside.from, aside.to).join(' '), ...(aside.isBefore && { isBefore: true as const }) } })
   }
 
@@ -1220,7 +1220,7 @@ export class ChiefPro {
       if (aside.isTold && aside.isTheirs) return true
       if (!isOver || aside.isBefore) return aside.isTheirs ?? (isOver && aside.isBefore === true)
       if (aside.isNext && !this.hearsOthers) return this.isLikely(aside)
-      return aside.isTheirs ?? (inMiddle && !goesOn(aside))
+      return aside.isTheirs ?? (inMiddle && aside.isNext === true && !goesOn(aside))
     }
     const isOut = this.asides.filter((aside) => !isIn(aside)), last = this.asides.at(-1)
     if (isOver) this.tellsLeft(isOut)
