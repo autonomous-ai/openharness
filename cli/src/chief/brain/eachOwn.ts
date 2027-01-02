@@ -6,6 +6,7 @@ import type { ChiefAgent } from '../types.js'
 import { content, isQuestion, plain, shares, saysWhen, tongueOf, type Tongue } from './heard.js'
 import { mentioned, NAMED } from './names.js'
 import { withoutClock } from './ownClock.js'
+import { modeIn } from './ofChief.js'
 import { asksToKnow, withLimit } from './second.js'
 import { ASKS_IT, namesSaid, startsDoing, toDo } from './speech.js'
 import { A_NUMBER } from './withChange.js'
@@ -407,11 +408,11 @@ const STAYS = /^(?:(?:don['’]?t|do not|never|đừng)\s+(?!(?:worry|bother|lo)
 /** "Use the blue can." is how it is done. "Use the blue one" may be an answer. */
 const isMine = (said: string): boolean => MAY_BE_MINE.test(said) && !/^use (?!.* ones?$)/u.test(said)
 /** "Skip the next question.", "Switch to auto mode.", "Put milk on my list.": of Chief, its questions and its talk. What is missing here is asked about, and sent to nobody. */
-const OF_CHIEF = /(?:^| )(?:(?:the |that |this |your )?(?:next|last|other|first|previous) (?:questions?|one|ones|message|agent)|(?:that|this|the|your) questions?|the others|me|us|my (?:phone|notes?|list|calendar|day))(?= |$)|^(?:switch|change|go|turn) (?:back )?(?:in)?to (?:the )?\S+(?: mode)?$|^keep an eye /u
+const OF_CHIEF = /(?:^| )(?:(?:the |that |this |your )?(?:next|last|other|first|previous) (?:questions?|one|ones|message|agent)|(?:that|this|the|your) questions?|the others|me|us|my (?:phone|notes?|list|calendar|day))(?= |$)|^(?:switch|change|go|turn) (?:back )?(?:in)?to (?:the )?(?:quiet|silent|voice)(?: mode)?$|^keep an eye /u
 const LEADS = new RegExp(String.raw`^(?:(?:${THEN}),?\s+)?(?:please\s+)?`, 'iu')
 function goesOn(one: string, tongue: Tongue): boolean {
   const its = one.replace(/^please\s+/iu, ''), said = plain(its)
-  return !one.endsWith('?') && !OF_CHIEF.test(plain(one.replace(LEADS, ''))) && (JOINED.test(one) || (/ /u.test(said) && !NO_ORDER.test(its) && !isQuestion(its) && !OF_THE_ORDER.test(said) && !TO_ME.test(said) && !isMine(said) && (startsDoing(its, tongue) || STAYS.test(its))))
+  return !one.endsWith('?') && !OF_CHIEF.test(plain(one.replace(LEADS, ''))) && modeIn(one.replace(LEADS, ''), 'auto') === undefined && (JOINED.test(one) || (/ /u.test(said) && !NO_ORDER.test(its) && !isQuestion(its) && !OF_THE_ORDER.test(said) && !TO_ME.test(said) && !isMine(said) && (startsDoing(its, tongue) || STAYS.test(its))))
 }
 /** "After that, count the chairs.", "Then close the window.": said of the order itself, so it is a part of it. */
 const TIED = /^(?:(?:and|but|then)\s+)?(?:(?:after|before) that|then|first|(?:và |rồi |nhưng )?(?:sau đó|trước (?:tiên|đó)|xong rồi|rồi|xong))[\s,]/iu

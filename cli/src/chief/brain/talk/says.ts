@@ -31,7 +31,8 @@ import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
 import { givesIt, standsInOrder, tookItBack, tellsWhatWent, wentTo } from '../trueWords.js'
 import { ownWordsFor } from '../eachOwn.js'
 import { asksClock } from '../ownClock.js'
-import { ofChief } from '../ofChief.js'
+import { MODE_SAID } from '../../decide/mode.js'
+import { modeIn, ofChief } from '../ofChief.js'
 import { loudness, setLoudness } from '../volume.js'
 import { isOfLast, isUnnamed, wentAlong, whichThingSaid, withoutWhatBefore, withoutWhatOf } from '../thatOne.js'
 import { asksWhatWaits, leftSaid, thoseSaid } from '../picking.js'
@@ -754,10 +755,13 @@ export function openSays(talk: Talking): Says {
     const forChief = turn.isOwnTold || (!turn.sent.length && (isModels || ![stands.second, stands.offer, stands.crowd].some(Boolean))) || turn.calls?.all.some(({ name }) => !ONLY_SENDS.has(name)) ? [] : ofChief(talk.reader.agents(), turn.whole ?? turn.heard).filter((one) => !shares(one, `${turn.words} ${questionsIn(said_)}`) && !turn.sent.some(({ text }) => plain(text?.split('\n\n')[0] ?? '').includes(plain(one))))
     if (forChief.length) {
       turn.isOwnTold = true
-      const wanted = loudness(forChief[0]!), does = wanted === undefined ? cannotSaid(forChief[0]!, talk.tongue) : (await setLoudness(talk.devices, wanted, talk.tongue)).said, all = sentences(said_)
+      // As it is said alone: where others are about, only what is surely theirs changes how it answers.
+      const wanted = loudness(forChief[0]!), mode = wanted === undefined ? modeIn(forChief[0]!, talk.modes.get()) : undefined, isTheirs = mode === undefined || await talk.whoseWish(turn) === 'theirs'
+      const does = wanted !== undefined ? (await setLoudness(talk.devices, wanted, talk.tongue)).said : mode === undefined ? cannotSaid(forChief[0]!, talk.tongue) : isTheirs ? MODE_SAID[mode][talk.tongue] : '', all = sentences(said_)
       if (turn.spoken || turn.signal.aborted) return
-      turn.code.push(wanted === undefined ? 'they want something of Chief beside that, and no tool did it: they hear that it cannot' : 'they want it louder or quieter beside that: code does it')
-      said_ = [...all.filter((one) => !one.endsWith('?')), does, ...all.filter((one) => one.endsWith('?'))].join(' ')
+      if (mode !== undefined && isTheirs) talk.modes.set(mode)
+      turn.code.push(wanted !== undefined ? 'they want it louder or quieter beside that: code does it' : mode === undefined ? 'they want something of Chief beside that, and no tool did it: they hear that it cannot' : isTheirs ? `from now on, said beside that: ${mode}` : `unclear who asked for ${mode}: nothing changes`)
+      said_ = [...all.filter((one) => !one.endsWith('?')), does, ...all.filter((one) => one.endsWith('?'))].filter(Boolean).join(' ')
     }
     // "Shall I send it again?", and nothing had gone.
     if (isModels && !turn.sent.length && !stands.again && !/(?:^| )(?:again|lại)(?= |$)/u.test(plain(turn.heard)) && !talk.past.some((one) => one.sent?.some(({ ok, unknown }) => ok || unknown) && shares(`${one.heard} ${one.sent.map(({ went }) => went ?? '').join(' ')}`, turn.heard))) said_ = sentences(said_).map((one) => (one.endsWith('?') ? withoutAgain(one) : one)).join(' ')

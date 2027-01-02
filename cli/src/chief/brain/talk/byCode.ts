@@ -3,6 +3,7 @@
  * takes.
  */
 import { newOrderIn } from '../newOrder.js'
+import { modeIn } from '../ofChief.js'
 import { askedLeft, joined, limitEach, onlyOf, partOfEach, someOf, splitFor } from '../eachOwn.js'
 import { orderAskedWhy, theirReasonSaid, type TheirOrder } from '../whyTheirs.js'
 import { takesOne, answerAskedWhy } from '../thatOne.js'
@@ -692,7 +693,7 @@ export function openByCode(talk: Talking): ByCode {
     return did(line, () => talk.finish(turn, [MODE_SAID[mode][talk.tongue], question].filter(Boolean).join(' '), { asks: asked?.id }))
   }
   const wantsMode: ByCode['wantsMode'] = (turn) => {
-    const { asked, heard } = turn, mode = turn.mayBeCall || (turn.forRoom && !turn.isFresh) ? undefined : asksMode(heard, talk.modes.get(), turn.before)
+    const { asked, heard } = turn, mode = turn.mayBeCall || (turn.forRoom && !turn.isFresh) ? undefined : asksMode(heard, talk.modes.get(), turn.before) ?? modeIn(heard, talk.modes.get())
     // "Which one, auto or by hand?" "Auto.": that is what they were asked.
     return mode && asked && (optionOf(asked.options, heard) !== undefined || typeof understood({ ...asked, advice: undefined }, heard, turn.put, turn.before, turn.isBack) === 'object') ? undefined : mode
   }

@@ -567,6 +567,19 @@ describe('what is for Chief beside an order', () => {
     tells = [['garden', 'Water the plants.']]
     expect([await say(`Garden, water the plants. ${own}`), went()]).toEqual([`Told garden: water the plants. ${does}`, ['garden: Water the plants.']])
   })
+  // Said alone it did that, and beside an order "I can't do that yet." (2027-01-02).
+  it.each([['Switch to auto mode.', "Auto. I ask only where I'm not sure."], ['Ask mode.', 'Just the question, then.'], ['Go to advice mode, please.', "Advice. I ask, and say what I'd do."], ['Turn on auto.', "Auto. I ask only where I'm not sure."], ['Turn auto mode on.', "Auto. I ask only where I'm not sure."]].flatMap(([own, does]) => [[`Garden, water the plants. ${own}`, does!], [`${own} Garden, water the plants.`, does!]]))('how it goes about what waits, it does: "%s"', async (heard, does) => {
+    tells = [['garden', 'Water the plants.']]
+    expect([await say(heard), went()]).toEqual([`Told garden: water the plants. ${does}`, ['garden: Water the plants.']])
+  })
+  it('so it is alone', async () => { expect(await say('Turn auto mode on.')).toBe("Auto. I ask only where I'm not sure.") })
+  it('a mode of what the agent makes is its own', async () => {
+    tells = [['garden', 'Water the plants.']]
+    const said = [await say('Garden, water the plants. Switch to dark mode.')]
+    expect(said[0]).not.toContain("can't")
+    said.push(await say('Yes.'))
+    expect([said, went()]).toEqual([said, ['garden: Switch to dark mode.', 'garden: Water the plants.']])
+  })
   it.each(['Thanks a lot.', "Don't worry.", 'Tell me when it is done.', 'Let me know how it goes.', 'Keep me posted.', 'Be quiet.', 'Stop.', 'Leave it to me.', 'Skip the first one.', 'It is on my list.', 'The next question is mine.', 'I read the news.', "Don't skip the next question."])('nothing is said to what asks nothing of it, or is of the order: "%s"', async (own) => {
     tells = [['garden', 'Water the plants.']]
     expect(await say(`Garden, water the plants. ${own}`)).toBe('Told garden: water the plants.')
