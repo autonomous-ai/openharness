@@ -240,6 +240,8 @@ export interface Answering extends Turn {
   odds?: Promise<number | undefined>
   /** What the model was asked for it before all else was known. */
   early?: AskedEarly
+  /** That was at their pause, and these were their last words too. */
+  isSincePause?: true
   /** What code will most likely say to it: its voice is made since their pause, and none of the model's in its place. */
   likely?: string
   /** The language of the talk before it. */

@@ -223,7 +223,7 @@ export function openEarly(talk: Talking): Early {
     const { turn } = talk.guess!
     talk.guess = talk.short = undefined
     // What the end of the note doubts is doubted, whatever its pause said.
-    Object.assign(turn, { isGuess: undefined, heard, ...(whole && { whole }), ...(unsure?.length && { unsure }), ...(loud !== undefined && { loud }) })
+    Object.assign(turn, { isGuess: undefined, ...(turn.early && { isSincePause: true as const }), heard, ...(whole && { whole }), ...(unsure?.length && { unsure }), ...(loud !== undefined && { loud }) })
     talk.isSaid(turn, { ms, code: ['thought about since they paused, and it was all they said'] })
     talk.go(talk.run(turn))
   }

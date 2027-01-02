@@ -16,3 +16,13 @@ export function moreIn(text: string, known: string): string | undefined {
   }
   return undefined
 }
+
+/** How many words of [last] are others than in [known], and whether the last one alone is: numbers for a log, and no word of it. */
+export function othersIn(last: string, known: string): { words: number; others: number; isLastAlone: boolean } {
+  const [now, was] = [last, known].map((text) => plain(text).split(' ').filter(Boolean)) as [string[], string[]]
+  let from = 0, behind = 0
+  while (from < Math.min(now.length, was.length) && now[from] === was[from]) from++
+  while (behind < Math.min(now.length, was.length) - from && now.at(-1 - behind) === was.at(-1 - behind)) behind++
+  const others = Math.max(now.length, was.length) - from - behind
+  return { words: now.length, others, isLastAlone: others === 1 && now.length === was.length && from === now.length - 1 }
+}

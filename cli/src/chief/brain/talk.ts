@@ -20,7 +20,7 @@ import { asksMode } from '../decide/mode.js'
 import { errorKind } from '../../lib/log.js'
 import { finishOf, newSince } from '../listen/presence.js'
 import { redact } from '../listen/redact.js'
-import { moreIn } from '../shared/toldAgain.js'
+import { moreIn, othersIn } from '../shared/toldAgain.js'
 import type { ChiefAgent, ChiefLine, Decision, Trace } from '../types.js'
 import { asHeard } from '../decide/advice.js'
 import { waitingFor } from './stillWaits.js'
@@ -1510,8 +1510,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       else if (!await asksNear(turn) && !await readByCode(turn)) {
         if (talk.isOut()) await talk.toldOut(turn)
         else if (await talk.toStanding(turn)) { /* it is answered, and no model is asked for an answer */ }
-        else if (turn.early?.fits()) await turn.early.stand()
+        else if (turn.early?.fits()) {
+          if (turn.isSincePause) saysReady('stood', turn.heard, turn.heard)
+          await turn.early.stand()
+        }
         else {
+          if (turn.isSincePause) saysReady('dropped', turn.heard, turn.heard)
           turn.early?.drop()
           await talk.byModel(turn)
         }
@@ -1614,6 +1618,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const last = talk.past.findLast(({ sent }) => sent?.length), still = turn ?? (talk.stillSending && !(last && Date.parse(last.t) >= talk.stillSending.since) ? talk.stillSending : undefined)
     return still ? `${still.whole ?? still.heard} ${still.asked?.question ?? ''}` : [last?.heard, ...last?.sent?.map(({ went }) => went) ?? []].join(' ')
   }
+  /** What became of the answer that was begun at their pause, as the last words came: in numbers alone. None other and dropped: something else had changed by then. */
+  const saysReady = (how: 'stood' | 'dropped', heard: string, known: string): void => {
+    const { words, others, isLastAlone } = othersIn(heard, known)
+    talk.log(`talk: begun at their pause · ${how} words=${words} other=${others}${isLastAlone ? ' the last' : ''}`)
+  }
   /** The last recording that was told, as it was made out then. */
   let answered: { id: string; heard: string } | undefined
   /** Behind an order, in the same breath: they do not want it after all. */
@@ -1635,6 +1644,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     talk.short = undefined
     if (!first) return its
     if (!hasGone(first)) {
+      if (first.isSincePause) saysReady('dropped', heard, first.whole ?? first.heard)
       first.isWithNext = true
       cut()
       forgetTurn(first)
@@ -2289,7 +2299,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         const { cutOff, whole, all } = joined(heard, said, isAnother), stops = isHalf && !isPickAlone(heard)
         // What was thought about since they paused is what they said, and all of it. Else nothing of that is left.
         const isStill = heard !== '' && !stops && !isAnother && talk.isGuessed(line.heard.id, whole)
-        if (!isStill) talk.drop()
+        if (!isStill) {
+          if (heard && talk.guess?.turn.early) saysReady('dropped', whole, talk.guess.turn.heard)
+          talk.drop()
+        }
         if (its && !text) {
           // "Got a minute?" was answered by the lamp beside it, and that by Chief. What is being answered to them goes on.
           spoke()?.()

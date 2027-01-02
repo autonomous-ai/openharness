@@ -11,11 +11,13 @@ import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, dir: string, site: ChiefAgent
-let steps: Map<string, Step>, asked: string[], stopped: number
+let steps: Map<string, Step>, asked: string[], stopped: number, logged: string[]
 /** The model writes when it is let to, a sentence and all of it. */
 let write: (words: string) => void, begin: (words: string) => void, calls: () => void
 /** How sure the model is that they spoke to Chief: told when it is let to. Nobody is asked while there is none. */
 let whose: ((odds: number) => void) | undefined, judged: string[], isJudged: boolean
+/** What they say while it is quiet ends that. */
+let isQuietOver: boolean
 /** Whether an order is in what they said, by the judge of that. */
 let isOrder: boolean
 /** What that judge was asked, and its answer, which is there at once or when it is let to. */
@@ -34,9 +36,11 @@ beforeEach(async () => {
   reader.add('Docs')
   steps = new Map()
   asked = []
+  logged = []
   stopped = 0
   judged = []
   isJudged = false
+  isQuietOver = false
   isOrder = false
   ordersAsked = []
   answers = undefined
@@ -54,7 +58,7 @@ beforeEach(async () => {
     close: async () => {},
   }
   const whom = ({ heard }: { heard: string }): Promise<number | undefined> => { judged.push(heard); return isJudged ? new Promise((tell) => { whose = tell }) : Promise.resolve(undefined) }
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, trace, whom, orders: ({ heard }) => { ordersAsked.push(heard); return new Promise((done) => { if (answers) answers.push(() => { done(isOrder) }); else done(isOrder) }) } })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: (line) => { logged.push(line) }, trace, whom, isQuietOver: () => Promise.resolve(isQuietOver), orders: ({ heard }) => { ordersAsked.push(heard); return new Promise((done) => { if (answers) answers.push(() => { done(isOrder) }); else done(isOrder) }) } })
 })
 afterEach(async () => { await talk.close(); decisions.stop() })
 const beta = (): Decision => decisions.add({
@@ -493,6 +497,45 @@ describe('it says when it has what comes next', () => {
     talk.line({ sure: { id: 'v1' } })
     await settle()
     expect(may).toBe(true)
+  })
+  // Two answers of eighteen were thought about anew for their last word, and no log said so (2027-01-02).
+  it.each<[string, string, string, string]>([
+    ['the same', 'How is Site?', 'How is Site?', 'stood words=3 other=0'],
+    ['the same but for marks and big letters', 'how is site', 'How is Site?', 'stood words=3 other=0'],
+    ['their last word another', 'When does the first train live?', 'When does the first train leave?', 'dropped words=6 other=1 the last'],
+    ['one letter more', 'How are the page?', 'How are the pages?', 'dropped words=4 other=1 the last'],
+    ['a word within', 'How is the red page?', 'How is the read page?', 'dropped words=5 other=1'],
+    ['more behind them', 'How is the page?', 'How is the page and the label?', 'dropped words=7 other=3'],
+  ])('the log says in numbers what became of it, the last words being %s', async (_, paused, last, says) => {
+    await pauses('v1', paused)
+    begin('It is')
+    talk.line({ heard: { id: 'v1', text: last, ms: 60 } })
+    await settle()
+    write('It is fine.')
+    await settle()
+    expect(logged.filter((line) => line.includes('at their pause'))).toEqual([`talk: begun at their pause · ${says}`])
+    expect(asked).toHaveLength(says.startsWith('stood') ? 1 : 2)
+  })
+  it('and so it does where they were told as they were at the pause, and the last ones were others', async () => {
+    await pauses('v1', 'How is Site?')
+    begin('Site is live. It')
+    talk.line({ heard: { id: 'v1', text: 'How is Site?', ms: 0, mayChange: true } })
+    await settle()
+    talk.line({ heard: { id: 'v1', text: 'How is Docs?', ms: 60 } })
+    await settle()
+    expect(logged.filter((line) => line.includes('at their pause'))).toEqual(['stood words=3 other=0', 'dropped words=3 other=1 the last'].map((says) => `talk: begun at their pause · ${says}`))
+  })
+  // What was begun while it was quiet was written as such.
+  it('and that the words were the same, where something else had changed', async () => {
+    talk.line({ heard: { id: 'v0', text: 'Be quiet until Monday at eight.', ms: 60 } })
+    await settle()
+    isQuietOver = true
+    await pauses('v1', 'How is Site?')
+    begin('It is')
+    talk.line({ heard: { id: 'v1', text: 'How is Site?', ms: 60 } })
+    await settle()
+    expect(logged.filter((line) => line.includes('at their pause'))).toEqual(['talk: begun at their pause · dropped words=3 other=0'])
+    expect(asked).toHaveLength(2)
   })
   it('where its last words are others, the answer begun is dropped, and it is thought about anew', async () => {
     await pauses('v1', 'How is Site?')
