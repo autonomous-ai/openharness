@@ -1185,7 +1185,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       // With nothing known, what they say to that is the first to learn from.
       if (!isDoubted) return void (turn.isMeasure ||= isEnough && !known.length)
       Object.assign(turn, { unsure: turn.heard.split(/\s+/), isWhose: true, isMeasure: (turn.isNamed === true && !isNeverNear(turn.loud)) || (turn.isMeasure === true && !known.length) })
-      turn.code.push(`${isToThem ? 'somebody else has just asked something, and that may be the answer to them' : known.length ? 'they were heard from much farther away than they mostly are, and that may be somebody else' : 'their voice is not known yet, in a full office'}: what that would send is asked first`)
+      turn.code.push(`${isToThem ? 'somebody else has just asked something, and that may be the answer to them' : known.length ? (isUnjudged && !isFar && !isNew ? 'the judge is not sure that it is for Chief' : 'they were heard from much farther away than they mostly are, and that may be somebody else') : 'their voice is not known yet, in a full office'}: what that would send is asked first`)
     }
     const isAcross = voice <= FAR
     // "Stop." or "Actually, no need.", right behind their own order, the judge takes for the room's wherever it is said. Alone it is to that order. With others about, whoever it is from, that agent is
@@ -1215,6 +1215,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       return true
     }
     const weights = weighed(turn, wasPassed), judged = talk.oddsOf(turn)
+    // "No. The kettle.", right behind their order: what it takes the place of is asked beside the judge.
+    const anew = !isToAnother && !isToThem && voice > FAR ? talk.putsOther(turn) : undefined
+    if (anew && !isMany && !room.hasOthers()) turn.isByThem = true
     passed = undefined
     const odds = await judged
     turn.whomOdds = odds ?? 'late'
@@ -1263,6 +1266,15 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       turn.forRoom = turn.isDoubt = turn.isCall = turn.mayBeCall = undefined
       turn.isMine = true
       doubtsWhose(true)
+      return true
+    }
+    // "No. The kettle." had silence for its words alone, 4 s behind "Tell Shop to polish the telescope.", with nobody else heard (2027-01-02). With others about it is theirs only where it is surely a part of that order, and the judge not sure.
+    if (sure < 0 && anew && (turn.isByThem ? anew.isThing || await anew.isSure() : odds > AGAINST && await anew.isSure())) {
+      if (turn.signal.aborted) return true
+      turn.code.push(`its words alone speak against it (${odds.toFixed(1)}), and right behind an order they name another thing for it: it is for Chief`)
+      turn.isToChief = turn.isMine = true
+      turn.vague = turn.forRoom = turn.isDoubt = turn.isCall = turn.mayBeCall = undefined
+      if (!turn.isByThem) doubtsWhose(true)
       return true
     }
     // "Shall I ask bakery to draft a caption?" had silence for its words alone, in a talk with nobody else heard (2026-12-31).

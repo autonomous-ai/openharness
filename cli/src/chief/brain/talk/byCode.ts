@@ -1065,30 +1065,34 @@ export function openByCode(talk: Talking): ByCode {
   const otherOf: Talking['putsOther'] = (turn) => {
     const words = turn.whole ?? turn.heard, { stands } = turn, what = turn.second || stands.offer || stands.crowd || stands.opens || stands.later || stands.leaves ? undefined : namedAnew(words, [...handles(talk.reader.agents()).values()]), all = what ? justOrdered(turn) : []
     if (!what || !all.length || all.some(({ order }) => isInIt(order, what.thing))) return undefined
-    /** It asks who that is, or speaks of another agent. */
-    const asksWhomOnly = (text: string, agent: string): boolean => /(?:^| )(?:which|who|whom|ai|bên nào)(?= |$)/u.test(plain(text)) || mentioned(talk.reader.agents(), text).some((one) => one.agent.id !== agent)
     if (talk.decisions.open().some((d) => shares(what.thing, `${d.question} ${d.options.join(' ')}`))) return undefined
     const reads = Promise.all(all.map(async (one) => { const parts = partsOf(one.order); return { ...one, part: parts.length ? await talk.otherPart?.({ order: one.order, heard: words, parts }, turn.signal).catch(() => undefined) : undefined } }))
     const ofWhich = async () => { const its = await reads, sure = its.filter(({ part }) => typeof part === 'string'); return { its: sure.length === 1 ? sure[0]! : its[0]!, isSure: sure.length === 1 } }
     return {
+      isThing: what.isAlone,
       isSure: async () => (await ofWhich()).isSure,
       goes: async (says) => {
-        const [{ its, isSure }, how] = await Promise.all([ofWhich(), howToStop(turn)]), { agent, order, part } = its
+        const { its, isSure } = await ofWhich(), { agent, order, part } = its
+        // Where nobody else was heard, a part of their own order says enough, whatever the judge makes of two words.
+        const how = isSure && turn.isByThem && !mayBeOthers(turn) ? 'goes' : await howToStop(turn)
         if (how === 'others' || turn.signal.aborted) return turn.signal.aborted
         const isPart = typeof part === 'string', { thing, isWho, isPerhaps, isAlone } = what, text = talk.feelings.words(says).trim()
         // "Okay, the telescope it is.", and nothing went: that is no more than "Noted.". "The volume is at forty." says something.
         const known = new Set(plain(`${thing} ${order} ${talk.nameOf(agent)}`).split(' ')), isNoted = !text || isBareNoted(text) || (!text.includes('?') && !isPerhaps && plain(text).split(' ').every((word) => known.has(word) || SAYS_NO_MORE.test(word)))
-        // "No, my phone rang." is nothing for anybody, and "No, the calendar." may be for Chief: what the model says to it is heard.
-        if (!isPart && (!isAlone || (!isNoted && (isWho || !text.includes('?') || ((await reads).every((one) => one.part === null) && asksWhomOnly(text, agent)))))) return false
+        // "No, my phone rang." is nothing for anybody, "No, the calendar." may be for Chief, and who somebody is the model may ask: what it says to those is heard.
+        // To "No. The trail map." it told how that one is, and the order stood as it was (2027-01-02): that is never the end of it.
+        if (!isPart && (!isAlone || (!isNoted && (isWho || (isPerhaps && !text.includes('?')))))) return false
         if (part === null && isWho) {
           await talk.finish(turn, whoIsSaid(thing, talk.tongue), { heardBySession: true })
           return true
         }
-        const anew = isPart ? inPlaceOf(order, part, thing, talk.tongue) : undefined, message = anew ?? makeThat(thing, talk.tongue)
+        // With one part alone it can only be that one, and they are asked.
+        const [only, ...others] = partsOf(order), at = isPart ? part : others.length || isWho ? undefined : only
+        const anew = at === undefined ? undefined : inPlaceOf(order, at, thing, talk.tongue), message = anew ?? makeThat(thing, talk.tongue)
         // "Clear the table.", "No, the database.": what goes is as grave as both together.
         const whole = await talk.delivery.whole(turn, { agents: [agent], words: anew ?? `${order} ${message}` })
         if (turn.signal.aborted) return true
-        if (whole || how === 'asks' || isPerhaps || part === null || (!isSure && all.length > 1)) {
+        if (whole || how === 'asks' || isPerhaps || !isSure) {
           turn.code.push('right behind an order they name another thing, and it is not sure, or cannot be undone: they are asked whether it goes so')
           await talk.finish(turn, tellSaid(talk.nameOf(agent), message, talk.tongue), { offer: { agent, words: message, isMoved: true }, heardBySession: true })
           return true

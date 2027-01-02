@@ -579,16 +579,17 @@ describe('"No. The telescope.", right behind an order: that order goes again wit
     expect(to()).toEqual(['Kite: Put a green sticker on the vase, not the base.'])
   })
   it.each(['Oh wait, no, the telescope.', 'Wait, I meant the telescope.', 'Oh, not the compass, the telescope.', 'Oh, the telescope, not the compass.'])('"%s" says that it was not so, also where nobody can tell the part', async (no) => {
-    await order(COMPASS); part = ''; await say(no)
-    expect(to()).toEqual(['Kite: Make that the telescope.'])
+    await order(COMPASS); part = ''
+    expect([await say(no), to()]).toEqual(['Shall I tell Kite: make that the telescope?', []])
   })
   it('"No, the minutes." are a thing', async () => {
     await order('Tell Kite to print the agenda.'); part = 'the agenda'; await say('No, the minutes.')
     expect(to()).toEqual(['Kite: Print the minutes, not the agenda.'])
   })
-  it('where nobody can tell the part it goes all the same, with the order below it', async () => {
+  it('where nobody can tell the part they are asked, and one yes sends it', async () => {
     await order(COMPASS); part = ''
-    expect([await say('No. The telescope.'), to()]).toEqual(['Told Kite: make that the telescope.', ['Kite: Make that the telescope.']])
+    expect([await say('No. The telescope.'), to()]).toEqual(['Shall I tell Kite: make that the telescope?', []])
+    await heard(); await say('Yes.'); expect(to()).toEqual(['Kite: Make that the telescope.'])
   })
   it('where it takes the place of none, and the model says nothing of use, they are asked for all of it', async () => {
     await order(COMPASS); part = null; model = '<say>[calm] Noted.</say>'
@@ -610,14 +611,14 @@ describe('"No. The telescope.", right behind an order: that order goes again wit
     await order(COMPASS); gives = { agents: ['Kite'], message: 'Put the telescope in the drawer.' }; await say('No. The telescope.')
     expect(to()).toEqual(['Kite: Put the telescope in the drawer.'])
   })
-  it.each([-1.6, 1])('where it may be said to somebody else (%d) they are asked for all of it, and one yes sends it', async (is) => {
-    await order(COMPASS); odds = is; const said = await say('No. The telescope.'); expect(to()).toEqual([])
-    if (said === '') return
-    expect(said).toBe('Shall I tell Kite: put the telescope in the drawer, not the compass?')
-    odds = 7; await heard(); await say('Yes.'); expect(to()).toEqual([TELESCOPE])
+  const others = async (): Promise<void> => { await say('Chief, hello.'); odds = -5; for (const words of ['What time is the meeting this afternoon?', 'Three, in the small room.', 'I will bring the cake.']) await say(words, -33); odds = 7 }
+  it.each([-1.6, 1])('with others heard, where it may be said to one of them (%d), they are asked for all of it, and one yes sends it', async (is) => {
+    await others(); await order(COMPASS); const n = went().length; odds = is
+    expect([await say('No. The telescope.'), went().slice(n)]).toEqual(['Shall I tell Kite: put the telescope in the drawer, not the compass?', []])
+    odds = 7; await heard(); await say('Yes.'); expect(went().slice(n)).toEqual(['Put the telescope in the drawer, not the compass.'])
   })
   it('a no to that sends nothing', async () => {
-    await order(COMPASS); odds = 1; await say('No. The telescope.'); odds = 7; await heard(); await say('No.')
+    await order(COMPASS); part = null; await say('No. The telescope.'); await heard(); await say('No.')
     expect(to()).toEqual([])
   })
   it('what cannot be undone is read back first', async () => {
@@ -642,13 +643,13 @@ describe('"No. The telescope.", right behind an order: that order goes again wit
   it.each(['Okay, the telescope it is.', 'I changed it to the telescope.'])('"%s" from the model, and nothing went: it goes, or is asked', async (says) => {
     await order(COMPASS); model = `<say>[calm] ${says}</say>`; await say('No. The telescope.'); expect(to()).toEqual([TELESCOPE])
     await pass(60_000); await order('Tell Kite to put the lamp in the box.'); part = ''; model = `<say>[calm] ${says.replace('telescope', 'fan')}</say>`; await say('No. The fan.')
-    expect(to().at(-1)).toBe('Kite: Make that the fan.')
+    expect(devices.clips.at(-1)!.text).toContain('tell Kite: make that the fan?')
   })
   it('"No. The designer." with no word of use from the model asks who that is', async () => {
     await order(COMPASS); model = '<say>[calm] Noted.</say>'
     expect([await say('No. The designer.'), to()]).toEqual(['Which agent is the designer?', []])
   })
-  it.each([['No, the calendar.', 'You meet Anna at nine.'], ['No, the volume.', 'The volume is at forty.'], ['No. The telescope.', 'I know no agent with the telescope.']].flatMap((one) => [[...one, null], [...one, '']] as Array<[string, string, string | null]>))('"%s": what Chief itself can say to it is heard, "%s" (%j)', async (no, says, is) => {
+  it.each([['No, the calendar.', 'You meet Anna at nine.'], ['No, the volume.', 'The volume is at forty.'], ['No, the red boat telescope.', 'I know no agent with that.']].flatMap((one) => [[...one, null], [...one, '']] as Array<[string, string, string | null]>))('"%s": what Chief itself can say to it is heard, "%s" (%j)', async (no, says, is) => {
     await order(COMPASS); part = is; model = `<say>[calm] ${says}</say>`
     expect([await say(no), to()]).toEqual([says, []])
   })
@@ -658,7 +659,7 @@ describe('"No. The telescope.", right behind an order: that order goes again wit
   })
   it('the old order with the new thing is what may not be undone', async () => {
     await order('Tell Kite to clear the table.'); part = ''; lastsIf = (one) => one.includes('database')
-    expect([await say('No. The database.'), to()]).toEqual(['Shall I tell Kite: make that the database?', []])
+    expect([await say('No. The database.'), to()]).toEqual(['Shall I tell Kite: clear the database, not the table?', []])
   })
   it('a thing that may be somebody is asked about', async () => {
     await order(COMPASS); const said = await say('No. The hammer.')
@@ -696,4 +697,38 @@ it.each([['We should delete the old photos.', 'Shall I tell Kite: print the menu
   expect(went()).toEqual([])
   if (asks === undefined) expect(said).toContain('delete the old photos')
   else expect(said).not.toContain('photos')
+})
+
+// Both with real models: each letter as it was played, in a talk with nobody else heard (2027-01-02).
+describe('another thing, right behind their order, never ends in silence, nor in what somebody else has of it', () => {
+  const to = (): string[] => devices.sends.slice(1).map(({ agentId, text }) => `${reader.agent(agentId)!.name}: ${text.split('\n')[0]}`)
+  const yes = async (): Promise<void> => { odds = 7; talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } }); await pass(500); await say('Yes.') }
+  it.each([-2.2, -5])('"No. The kettle." that the judge has for the room (%d), and it is surely a part of the order: it goes', async (is) => {
+    await order('Tell Kite to polish the telescope.'); odds = is
+    expect([await say('No. The kettle.'), to(), asked]).toEqual(['Told Kite: polish the kettle, not the telescope.', ['Kite: Polish the kettle, not the telescope.'], [['the telescope']]])
+  })
+  it.each([[-2.2, null], [-2.2, ''], [4, null]])('and where it is not sure of a part they are asked, never silence (%d, %j)', async (is, which) => {
+    await order('Tell Kite to polish the telescope.'); odds = is; part = which
+    expect([await say('No. The kettle.'), to()]).toEqual(['Shall I tell Kite: polish the kettle, not the telescope?', []])
+    await yes(); expect(to()).toEqual(['Kite: Polish the kettle, not the telescope.'])
+  })
+  it.each(['No, my phone rang.', 'No, the kettle is fine.'])('"%s", for the room to the judge, is the room\'s', async (words) => {
+    await order('Tell Kite to polish the telescope.'); odds = -5; part = null
+    expect([await say(words), to()]).toEqual(['', []])
+  })
+  it('with others heard, and the judge sure of the room, it is silent as ever', async () => {
+    await say('Chief, hello.'); odds = -5; for (const words of ['What time is the meeting this afternoon?', 'Three, in the small room.', 'I will bring the cake.']) await say(words, -33)
+    odds = 4; await order('Tell Kite to polish the telescope.'); const n = went().length; odds = -5
+    expect([await say('No. The kettle.', -25), went().slice(n)]).toEqual(['', []])
+  })
+  it.each([
+    ['Tell Kite to copy the letter.', 'No, the trail map.', '', 'The trail map is drawn, with two bridges, and nothing is published yet.', 'copy the trail map, not the letter'],
+    ['Tell Kite to copy the letter.', 'No. The trail map.', null, 'The trail map is drawn, with two bridges, and nothing is published yet.', 'copy the trail map, not the letter'],
+    ['Tell Kite to fold the napkins.', 'No. The muffin menu.', null, 'The muffin menu is drafted, six muffins, and nothing is published yet.', 'fold the muffin menu, not the napkins'],
+  ])('"%s" "%s" (%j): what the model tells of it is not the end, and one yes sends it', async (words, no, which, says, asks) => {
+    const site = reader.agents().find(({ name }) => name === 'Site')!; reader.write(site, 'agent', says)
+    await order(words); part = which; model = `<say>${says}</say>`
+    expect([await say(no), to()]).toEqual([`Shall I tell Kite: ${asks}?`, []])
+    model = undefined; await yes(); expect(to()).toEqual([`Kite: ${asks[0]!.toUpperCase()}${asks.slice(1)}.`])
+  })
 })
