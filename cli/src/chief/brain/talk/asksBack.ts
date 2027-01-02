@@ -503,7 +503,13 @@ export function openAsksBack(talk: Talking): AsksBack {
     const now: Exchange = { t: new Date(talk.now()).toISOString(), heard: turn.whole ?? turn.heard, said: '' }
     return saidWith(d, [...heardSince(Math.max(fromOf(d), 0), d), now].filter((one) => !takesRest(one.heard)), true)
   }
-  const withStays: AsksBack['withStays'] = (turn, { agents, words }, decision) => {
+  /** What was made with what stays has "the others can all go" in it again, and was made anew without end, until the process was gone (2027-01-02). */
+  const hasStays = new WeakSet<Answering>()
+  const withStays: AsksBack['withStays'] = (turn, goes, decision) => {
+    const made = hasStays.has(turn) ? undefined : madeWithStays(turn, goes, decision)
+    return made && (() => { hasStays.add(turn); return made() })
+  }
+  const madeWithStays: AsksBack['withStays'] = (turn, { agents, words }, decision) => {
     const d = agents.length === 1 ? talk.decisions.open().find((one) => !isIdea(one) && one.agent === agents[0] && (decision === undefined || one.id === decision) && isFinal(one) && REMOVES.test(plain(matterOf_(one)))) : undefined, isRest = takesRest(words) && !(d && takesRest(d.question))
     const has = d && (isRest || (decision === undefined && !mentioned(talk.reader.agents(), turn.whole ?? turn.heard).some(({ agent }) => agent.id === agents[0]) && (staysOf(words, matterOf_(d)) === 'part' || saysStays(words)))) ? staysFor(turn, d) : undefined
     if (d && has !== undefined) return () => {

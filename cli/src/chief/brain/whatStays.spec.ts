@@ -89,6 +89,15 @@ describe('what stays of a delete that is open', () => {
     await say({ heard: yes })
     expect([went().length, its.test(went()[0] ?? '')]).toEqual([1, true])
   })
+  // No rule knows the first for a limit: what was made of both took the others again, and was made anew without end, until the process was gone (2027-01-02).
+  const LOOSE: Array<[question: string, beside: string, others: string, its: RegExp]> = [[EN, 'Ben asked for a copy of the ski trip.', 'The others can all go.', /ski trip/u], [EN, 'Our dog is in the snow folder.', 'Delete the rest.', /snow folder/u], [VI, 'Con chó ở trong thư mục tuyết.', 'Mấy tấm khác thì bỏ hết.', /tuyết/u]]
+  it.each(LOOSE.flatMap(([question, beside, others, its]) => [beside, undefined].flatMap((offers) => HOW.map(([how, does]) => [beside, offers, others, how, question, does(others), its] as const))))('"%s", offered as "%s", then "%s", and the model %s: it is read back once, with that', async (beside, offers, others, _, question, does, its) => {
+    await asked(question); await say({ heard: beside, ...(offers ? { offers } : { says: 'I see.' }) })
+    const back = await say({ heard: others, ...does })
+    expect([went(), back.match(new RegExp(its, 'gu'))?.length, back.endsWith('?')]).toEqual([[], 1, true])
+    await say({ heard: question === EN ? 'Yes.' : 'Ừ.' })
+    expect([went().length, its.test(went()[0] ?? '')]).toEqual([1, true])
+  })
   it('"None." to that is all of it, and they are not asked again', async () => {
     await asked(EN)
     await say({ heard: 'Delete the rest.', does: decide })
