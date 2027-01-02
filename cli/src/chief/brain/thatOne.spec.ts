@@ -7,7 +7,7 @@ import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
-import { takesOne, picksOf } from './thatOne.js'
+import { withRest, takesOne, picksOf } from './thatOne.js'
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, gives: string, asks: string[], voices = 0
 let garden: ChiefAgent, bakery: ChiefAgent, shop: ChiefAgent, delivery: ReturnType<typeof openDelivery>
@@ -320,3 +320,11 @@ it.each([
   ['Tell Shop to use the cones.', ['Paper cones, 12 cents each', 'Waffle cones, 30 cents each'], undefined], ['Tell Shop to use the harbor.', ['Skip the harbor', 'Keep both'], undefined], ['Tell Shop to use the old ones.', ['Delete the old ones', 'Keep them'], undefined],
   ['Tell Shop to use the harbor.', ['The harbor goes', 'The harbor stays'], undefined], ['Tell Shop to take it.', ['It can wait', 'Now'], undefined], ['Tell Shop not to use the paper cones.', ['Paper cones, 12 cents each', 'Waffle cones'], undefined],
 ])('an order to take one of its options: "%s" of %j is %s', (said, options, one) => { expect(takesOne(options, said, 'Shop')).toBe(one) })
+describe('a half and its rest', () => {
+  it.each([
+    ['Tell Kite to sell the old.', 'The new stays.', 'Tell Kite to sell the old. The new stays.'], ['Tell Kite to take the big', 'The small one is mine.', 'Tell Kite to take the big The small one is mine.'],
+    ['I think that the door is red.', 'The lamp is blue.', 'I think that the door is red. The lamp is blue.'], ['Let me look at them first.', 'The map.', 'Let me look at them first. The map.'],
+    ['Tell Kite to print the big.', 'map.', 'Tell Kite to print the big map.'], ['Tell Kite to print the', 'The map.', 'Tell Kite to print the map.'], ['Tell Kite to print my', 'My map.', 'Tell Kite to print my map.'], ['What is the state of', 'The garden?', 'What is the state of the garden?'],
+    ['No, the big', 'The big kettle.', 'No, the big kettle.'], ['No, the other.', 'The other door.', 'No, the other door.'], ['No, the blue.', 'Kettle.', 'No, the blue Kettle.'], ['Bảo Kite in cái', 'Cái bản đồ.', 'Bảo Kite in cái bản đồ.'], ['Không, cái ấm màu', 'Màu xanh.', 'Không, cái ấm màu xanh.'],
+  ])('"%s" "%s"', (half, rest, all) => { expect(withRest(half, rest)).toBe(all) })
+})

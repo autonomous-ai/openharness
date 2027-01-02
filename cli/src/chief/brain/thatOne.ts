@@ -325,7 +325,7 @@ const IN_NO_THING = new RegExp(`${IN_NO_THING_VI.source}|(?:^| )(?:i|you|he|she|
 const TWO_THINGS = /^((?:the|a|an|my|your|our|those|these) (?:\S+ )??\S+) (?:(?:of|and|or) |(?:with|without|in|on|at|from|for|by|behind|under|above|below|beneath|beside|near|between|next to|in front of|on top of) (?=(?:the|a|an|my|your|our|those|these) ))((?:the |a |an |my |your |our |those |these )?\S+(?: \S+)?)$/u
 const NO_LAST = '(?:rang|rings|broke|came|comes|fell|went|goes|left|stopped|stops|hurts|works|looks|got|ran|runs|said|says|won|want|wants|need|needs)$|\\S+(?:ed|ing)$', THE_THING = new RegExp(`^(?:the|these|those) \\S+(?: (?!${NO_LAST})\\S+)?$`, 'u')
 /** What a thing is told by, and is none itself: "No, the blue". */
-const TOLD_BY = '(?:big|bigger|biggest|small|little|large|long|short|tall|old|new|cheap|dark|round)(?:er|est|r|st)?|red|blue|green|yellow|black|white|grey|gray|brown|pink|purple|square|wooden|empty|broken|dirty|clean|heavy|nice|good|bad|other|next|main|front|left|right', HAS_KIND = new RegExp(`(?:^| )(?:${TOLD_BY})(?= |$)`, 'u'), ENDS_IN_KIND = new RegExp(`(?:^| )(?:${TOLD_BY})$`, 'u')
+const TOLD_BY = '(?:big|bigger|biggest|small|little|large|long|short|tall|old|new|cheap|dark|round)(?:er|est|r|st)?|red|blue|green|yellow|black|white|grey|gray|brown|pink|purple|square|wooden|empty|broken|dirty|clean|heavy|nice|good|bad|other|next|spare|back|main|front|left|right', HAS_KIND = new RegExp(`(?:^| )(?:${TOLD_BY})(?= |$)`, 'u'), ENDS_IN_KIND = new RegExp(`(?:^| )(?:${TOLD_BY})$`, 'u')
 const JOINS = 'of|and|or|but|with|without|for|from|by|as|which|because|before|after|into|onto|against|around|about|behind|under|above|below|beneath|beside|near|next to|between|in front of|on top of|the|an?|my|your|our|very|really|uhm?|um|erm?|à|ờ|ừm|cái|của|với|và|màu|ở', JOINS_LAST = new RegExp(`[\\s,]+(?:${JOINS})$`, 'iu'), MAY_JOIN_LAST = new RegExp(`[\\s,]+(?:${JOINS}|on|in|at|to|that)$`, 'iu')
 /** "No, the top of", "No, the blue": they are not through. Undefined: nothing is open there. [bases]: their words without what hangs at the end. [isKind]: it may be all of it, where such a word told the thing before.
  *  "On" and "to" may end a name ("the light on", "cái bàn to"): they hang where the recognizer wrote no full stop. */
@@ -337,24 +337,27 @@ export const openEnd = (words: string): { bases: string[]; isKind: boolean; isEn
 }
 /** "No, the blue." is all of it behind "Take the red pen", and without a full stop only where that ends so itself. */
 export const isOfKind = (of: readonly string[], isEnded: boolean): boolean => of.some((one) => (isEnded ? HAS_KIND : ENDS_IN_KIND).test(plain(one)))
-const LEFT_OPEN = new RegExp(`(?:^|(?<=[\\s,]))(?:the|an?|my|your|our)(?:\\s+(?:very|really|uhm?|um|erm?|${TOLD_BY}))*$`, 'iu')
+const LEFT_OPEN = new RegExp(`(?:^|(?<=[\\s,]))(?:the|an?|my|your|our|cái|con|chiếc|bản)(?:\\s+(?:very|really|uhm?|um|erm?|${TOLD_BY}))*$`, 'iu')
 /** They only began to name it: "No, the", "No, not my". */
 export const beginsAnew = (words: string): boolean => /^(?:(?:oh|sorry|wait|actually|no|nope|not|i (?:meant|mean|said)|không|nhầm|à) )+(?:the|an?|my|your|our|cái|con|chiếc|bản)$/u.test(plain(words))
 /** The half and its rest as one: "No, the top of." "The kettle.", and "No, the big" "The big kettle.", which says the thing once more. */
 export const withRest = (half: string, rest: string): string => {
-  const end = openEnd(half), isAnew = end !== undefined && /^(?:just )?(?:the|an?) /iu.test(rest)
-  if (!end) return `${half} ${rest}`
-  const text = end.bases[0]!, left = isAnew && LEFT_OPEN.test(text) ? text.replace(LEFT_OPEN, '').trimEnd() : text
+  const end = openEnd(half), isAnew = end !== undefined && /^(?:just )?(?:the|an?|my|your|our|cái|con|chiếc|bản) /iu.test(rest)
+  // "Sell the old." "The new stays." are two sentences: read as one, the order was turned round.
+  if (!end || (end.isKind && !namedAnew(half, []) && (isAnew || plain(rest).split(' ').length > 2))) return `${half} ${rest}`
+  const text = end.bases[0]!, twice = / (\S+)$/u.exec(text)
+  if (twice && plain(twice[1]!) === plain(rest).split(' ')[0]) return `${text.slice(0, twice.index)} ${twice[1]!}${rest.trimStart().slice(twice[1]!.length)}`
+  const left = isAnew && LEFT_OPEN.test(text) ? text.replace(LEFT_OPEN, '').trimEnd() : text
   return `${left} ${isAnew ? `${rest.charAt(0).toLowerCase()}${rest.slice(1)}` : rest}`.trim()
 }
 /** The thing that they name behind their no, as it was said. [isAlone]: it is one also where nobody can tell what it is instead of: not "my phone rang", nor "Oh, the phone.", which may be said to the room. [isPerhaps]: it may be somebody, no thing, or is Chief's own. [isWho]: it reads as somebody ("the designer"), as "the hammer" does too. */
-export const namedAnew = (words: string, names: readonly string[]): { thing: string; isAlone: boolean; isPerhaps: boolean; isWho: boolean } | undefined => {
+export const namedAnew = (words: string, names: readonly string[]): { thing: string; /** "The dog and the cat fight." reads as two things too. */ isTwo?: true; isAlone: boolean; isPerhaps: boolean; isWho: boolean } | undefined => {
   // "Actually, the telescope.", "The telescope, not the compass.": right behind an order that is as much as a no.
   if (!(isPutRight(words.replace(/ and (?=\S+(?: \S+){0,2}$)/iu, ' ')) || notThe(words) || /^(?:(?:oh|sorry|wait|hold on|hang on|actually|à|ơ|ý (?:là|mình|tôi|em|anh|chị)(?: là)?) )+(?:the|a|an|cái|con|chiếc|bản|quyển|cuốn|tấm|bức) /u.test(plain(words))) || /\?\s*$/u.test(words)) return undefined
   const what = putFor(words).replace(/[\s,]+(?:instead|please|now|again|thanks|thank you|nhé|cơ)(?=[\s,.!]*$)/iu, '').replace(/[\s\p{P}]+$/u, '').replace(/\s+/gu, ' ').trim(), all = plain(what), each = names.flatMap((name) => plain(name).split(' ')).filter((name) => name.length > 2), count = all.split(' ').length, two = A_THING_VI.test(all) ? undefined : TWO_THINGS.exec(all)?.slice(1)
   if (!all || (two ? two.some((one) => one.split(' ').length > 3) : count > 4) || /[.!?…,;]/u.test(what) || (A_THING_VI.test(all) ? IN_NO_THING_VI : IN_NO_THING).test(two ? two.join(' ') : all) || all.split(' ').some((word) => word.length > 2 && each.some((name) => word.includes(name) || name.includes(word)))) return undefined
   const isVi = A_THING_VI.test(all), isWho = isVi ? IS_WHO_VI.test(all) : IS_WHO.test(all) || DOES_IT.test(all), isPerhaps = isWho || OF_CHIEF.test(all) || !(isVi || (two ? A_THING.test(two[0]!) : count <= 3 && A_THING.test(all)))
-  return { thing: what.replace(/^\p{Lu}(?!\p{Lu})/u, (first) => first.toLowerCase()), isAlone: (notThe(words) !== '' || !/^(?:(?:oh|wait|hold on|hang on|à|ơ) )+(?:the|a|an|these|those|cái|con|chiếc|bản|quyển|cuốn|tấm|bức) /u.test(plain(words))) && (isVi ? count <= 3 && !isPerhaps : two ? THE_THING.test(two[0]!) && THE_THING.test(`the ${two[1]!.replace(/^(?:the|an?|my|your|our|those|these) /u, '')}`) : THE_THING.test(all)), isPerhaps, isWho }
+  return { ...(two && { isTwo: true as const }), thing: what.replace(/^\p{Lu}(?!\p{Lu})/u, (first) => first.toLowerCase()), isAlone: (notThe(words) !== '' || !/^(?:(?:oh|wait|hold on|hang on|à|ơ) )+(?:the|a|an|these|those|cái|con|chiếc|bản|quyển|cuốn|tấm|bức) /u.test(plain(words))) && (isVi ? count <= 3 && !isPerhaps : two ? THE_THING.test(two[0]!) && THE_THING.test(`the ${two[1]!.replace(/^(?:the|an?|my|your|our|those|these) /u, '')}`) : THE_THING.test(all)), isPerhaps, isWho }
 }
 /** One letter apart, or taken for each other by the ear: "map" and "mat". */
 const isNear = (a: string, b: string): boolean => {

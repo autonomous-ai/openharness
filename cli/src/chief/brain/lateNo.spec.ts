@@ -777,7 +777,7 @@ describe('another thing, right behind their order, never ends in silence, nor in
     await waited('No, the big', 0.01); through = 0.9; await pass(2_000)
     expect([(await say(words)).toLowerCase().includes('the big'), to().some((one) => one.includes('the big'))]).toEqual([false, false])
   })
-  it.each(['No, the steps behind.', 'No, the steps behind', 'No, the chair next to', 'No, the jar under.', 'No, the kettle with', 'No, the kettle for', 'No, the kettle on', 'No, the main'])('"%s" is open at its end', async (words) => {
+  it.each(['No, the steps behind.', 'No, the steps behind', 'No, the chair next to', 'No, the jar under.', 'No, the kettle with', 'No, the kettle for', 'No, the kettle on', 'No, the main', 'No, the spare', 'No, the left.'])('"%s" is open at its end', async (words) => {
     await waited(words, 0.01)
     expect([to(), devices.clips.at(-1)!.text.endsWith('… what?')]).toEqual([[], true])
   })
@@ -800,8 +800,53 @@ describe('another thing, right behind their order, never ends in silence, nor in
     expect(devices.clips.at(-1)!.text.endsWith('… what?')).toBe(false)
   })
   it.each([['No, the top of the kettle.', 'the top of the kettle'], ['No, the kettle and the teapot.', 'the kettle and the teapot'], ['Actually, the kettle and teapot.', 'the kettle and teapot'], ['No. The steps behind the gate.', 'the steps behind the gate']])('"%s" goes past the judge as "the kettle" does', async (words, thing) => {
-    await order('Tell Kite to polish the telescope.'); odds = -4.7; part = 'the telescope'; await say(words)
-    expect(to()).toEqual([`Kite: Polish ${thing}, not the telescope.`])
+    await order('Tell Kite to polish the telescope.'); const n = went().length; part = 'the telescope'; odds = -4.7
+    // Two things in one may be a whole sentence for somebody: where its words speak against it they are asked.
+    expect([await say(words), went().slice(n)]).toEqual([`Shall I tell Kite: polish ${thing}, not the telescope?`, []])
+    await yes(); expect(to()).toEqual([`Kite: Polish ${thing}, not the telescope.`])
+  })
+  it.each(['No, the top of the kettle.', 'No, the kettle and the teapot.'])('"%s" goes at once where the judge has it for Chief', async (words) => {
+    await order('Tell Kite to polish the telescope.'); part = 'the telescope'; await say(words)
+    expect(to()).toEqual([`Kite: Polish ${words.slice(4, -1)}, not the telescope.`])
+  })
+  it('the rest counts from when they said it too', async () => {
+    await waited('No, the big', 0.01); through = 0.2; await pass(3_000)
+    talk.line({ perhaps: { id: 'h2', text: 'kettle.', loud: -25 } } as never); await pass(12_400)
+    talk.line({ heard: { id: 'h2', text: 'kettle.', loud: -25, ms: 300 } }); await pass(1_500)
+    expect(devices.clips.at(-1)!.text).toBe('Shall I tell Kite: polish the big kettle, not the telescope?')
+  })
+  it('a pause in a recording that came to nothing makes the same words no older', async () => {
+    await order('Tell Kite to polish the telescope.'); part = 'the telescope'
+    talk.line({ perhaps: { id: 'h1', text: 'No, the kettle.', loud: -25 } } as never); await pass(60_000)
+    talk.line({ perhaps: { id: 'h2', text: 'No, the kettle.', loud: -25 } } as never); await pass(600)
+    talk.line({ heard: { id: 'h2', text: 'No, the kettle.', loud: -25, ms: 300 } }); await pass(1_500)
+    expect(to()).toEqual([])
+  })
+  it.each(['Wait.', 'Hold on.', 'Stop.'])('"%s" behind "Tell Kite to print the… what?" is no rest of it', async (words) => {
+    through = 0.01; talk.line({ perhaps: { id: 'h1', text: 'Tell Kite to print the', loud: -25 } } as never); await pass(12_400)
+    talk.line({ heard: { id: 'h1', text: 'Tell Kite to print the', loud: -25, ms: 300 } }); await pass(1_500)
+    expect(devices.clips.at(-1)!.text).toMatch(/… what\?$/u); through = 0.9; await pass(2_000)
+    expect([(await say(words)).toLowerCase().includes('print the'), went()]).toEqual([false, []])
+  })
+  it.each([-1.1, -1.3, -1.5])('a longer thing is asked wherever its words speak against it (%s)', async (is) => {
+    await order('Tell Kite to polish the telescope.'); part = 'the telescope'; odds = is
+    expect([await say('No, the milk and the eggs.'), to()]).toEqual(['Shall I tell Kite: polish the milk and the eggs, not the telescope?', []])
+  })
+  it('and where they are softer than they mostly are', async () => {
+    await order('Tell Kite to polish the telescope.'); part = 'the telescope'; odds = -1.2
+    expect([await say('No, the milk and the eggs.', -30), to()]).toEqual(['Shall I tell Kite: polish the milk and the eggs, not the telescope?', []])
+  })
+  it('the same words, told under another id behind a sound, are as old as their pause', async () => {
+    await order('Tell Kite to polish the telescope.'); part = 'the telescope'; through = 0.3
+    talk.line({ perhaps: { id: 'h1', text: 'No, the kettle.', loud: -25 } } as never); await pass(9_000)
+    talk.line({ heard: { id: 'h9', text: 'No, the kettle.', loud: -25, ms: 300 } }); await pass(3_000)
+    expect(to()).toEqual(['Kite: Polish the kettle, not the telescope.'])
+  })
+  it.each(['Tell Site to', 'Tell Site', 'Ask Site'])('"Stop." behind "%s… what?" is for Site', async (words) => {
+    through = 0.01; talk.line({ perhaps: { id: 'h1', text: words, loud: -25 } } as never); await pass(12_400)
+    talk.line({ heard: { id: 'h1', text: words, loud: -25, ms: 300 } }); await pass(1_500)
+    expect(devices.clips.at(-1)!.text).toMatch(/… what\?$/u); through = 0.9; await pass(2_000)
+    expect(await say('Stop.')).toContain('Site')
   })
   it.each([[-2.9, 'Shall I tell Kite: polish the top of the kettle, not the telescope?'], [-5, '']])('and among others it is asked down to the same border (%s)', async (is, said) => {
     await others(); odds = is

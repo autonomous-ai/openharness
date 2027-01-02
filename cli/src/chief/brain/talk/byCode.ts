@@ -1091,7 +1091,7 @@ export function openByCode(talk: Talking): ByCode {
       goes: async (says) => {
         const { its, isSure } = await ofWhich(), { agent, order, part } = its
         // Where nobody else was heard, a part of their own order says enough, whatever the judge makes of two words. From softer than they are, or of what may be a whole sentence ("my phone rang"), they are asked.
-        const how = isSure && turn.isByThem === 'surely' && !mayBeOthers(turn) && (what.isAlone || ((await talk.oddsOf(turn)) ?? 0) >= 0) ? 'goes' : await howToStop(turn)
+        const how = isSure && turn.isByThem === 'surely' && !mayBeOthers(turn) && ((what.isAlone && !what.isTwo) || ((await talk.oddsOf(turn)) ?? 0) >= 0) ? 'goes' : await howToStop(turn).then((is) => (is === 'others' && turn.isByThem ? 'asks' : is))
         if (how === 'others' || turn.signal.aborted) return turn.signal.aborted
         const isPart = typeof part === 'string', { thing, isWho, isPerhaps, isAlone } = what, text = talk.feelings.words(says).trim()
         // "Okay, the telescope it is.", and nothing went: that is no more than "Noted.". "The volume is at forty." says something.

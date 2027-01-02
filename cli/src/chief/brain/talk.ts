@@ -215,6 +215,8 @@ const WENT_ON = 'they went on, so this is not answered any more'
 const ORDERED_MS = 24 * 60 * 60_000
 /** The rest of a sentence comes within this. */
 const JOIN_MS = 12_000
+/** No microphone waits longer behind a pause: the same words later are another time of saying them. */
+const SAME_PAUSE_MS = 20_000
 /** So many pauses of a recording are kept. */
 const MOST_STOOD = 12
 /** Of two recordings the first ended so much before the other at least. What was known of one at its pause, and all of it a moment later, have nearly the same end. */
@@ -762,12 +764,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return turn.whom ??= talk.whom({ heard: turn.whole ?? turn.heard, ...saidBefore(), ...(others.length && { room: others }), agents: calledOf(talk.reader.agents()), ...(isWoken(turn) && { isTouched: true as const }), ...(isAlone && { isAlone }), ...(room.isOfMany() && { isMany: true as const }) }, turn.signal, () => { turn.isByOurs = true })
   }
   talk.oddsOf = (turn) => turn.odds ??= talk.whomOf(turn)
-  const pause = openPause(talk.through, talk.devices, talk.aside, (words) => sendsForGood(words), (id) => talk.toldAt(id), (words, silentMs) => /[.!]\s*$/u.test(words) && talk.standsAnew(words, begunHere()?.spokenAt ?? talk.now() - silentMs) === 'whole')
+  const pause = openPause(talk.through, talk.devices, talk.aside, (words) => sendsForGood(words), (id) => talk.toldAt(id), (words, silentMs) => /[.!]\s*$/u.test(words) && talk.standsAnew(words, begunHere(talk.now() - silentMs)?.spokenAt ?? talk.now() - silentMs) === 'whole')
   /** Half a sentence belongs to the question and the talk that it was said in: "yes, but" to one, and "until six" to the next, was "yes, but until six". */
   const saidTo = (): string => `${talk.talking?.step} ${talk.before?.step}`
-  const begunHere = (): Talking['short'] => (talk.short && talk.now() - talk.short.at < JOIN_MS && talk.short.to === saidTo() ? talk.short : undefined)
+  /** [at]: when they said what comes now. */
+  const begunHere = (at: number): Talking['short'] => (talk.short && at - talk.short.at < JOIN_MS && talk.short.to === saidTo() ? talk.short : undefined)
   /** What they had begun a moment ago, and [said] behind it. */
-  const withBegun = (said: string): string => { const begun = begunHere(); return begun ? withRest(begun.said, said) : said }
+  const withBegun = (said: string, at: number): string => { const begun = begunHere(at); return begun ? withRest(begun.said, said) : said }
   talk.passesOver = (turn) => { passed = { heard: turn.heard, at: talk.now(), isMaybe: true } }
   talk.isCrowded = () => room.lean() <= 0
   talk.wasOfMany = room.wasOfMany
@@ -2021,13 +2024,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
   /** [heard] as one with what they had begun, where it belongs to that. What stands by itself does not: "tell Docs to", "tell Shop to stop" was an order for Docs. No list of words
    *  tells which is half: "bảo Docs đếm bốn con" had got no answer. */
-  const joined = (heard: string, said: string, isAnother = false): { cutOff: Talking['short']; whole: string; all: string } => {
-    const isWhole = stopsThat(heard) || isWait(heard) || isYesOrNo(heard) || isOrder(heard) || isQuestion(heard) || isForChief(heard) || shortOf(heard) === 'nothing' || isRooms(heard) || isAnother
+  const joined = (heard: string, said: string, at: number, isAnother = false): { cutOff: Talking['short']; whole: string; all: string } => {
+    const isWhole = (talk.short !== undefined && ((stopsThat(heard) && !/(?:^| )to$|^(?:tell|ask|bảo|nhắn|kêu|nhờ|nói với) \S+$/u.test(plain(talk.short.text))) || (isWait(heard) && !/(?:^| )to$/u.test(plain(talk.short.text))))) || isYesOrNo(heard) || isOrder(heard) || isQuestion(heard) || isForChief(heard) || shortOf(heard) === 'nothing' || isRooms(heard) || isAnother
       // "Yes, but", and then "okay, and": they begin their answer anew.
       || breaksOff(heard) !== undefined
       // "The short title, how did that one go. Yes, use it."
       || (talk.short?.isAloud === true && talk.onTable() !== undefined && isAnswer(talk.onTable()!, heard))
-    const cutOff = isWhole ? undefined : begunHere()
+    const cutOff = isWhole ? undefined : begunHere(at)
     return { cutOff, whole: cutOff ? withRest(cutOff.text, bareWords(said, 'half')) : heard, all: cutOff ? withRest(cutOff.said, said) : said }
   }
   /** They were told what is through, the microphone is open, and an order of theirs has not gone yet: "Thanks." had called it off without a word. It goes with what they say next. */
@@ -2627,14 +2630,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         go(lead())
       } else if ('perhaps' in line) {
         const its = withLoose(redact(line.perhaps.text.trim()), isChoice), said = withoutMachines(its), heard = bareWords(said, afterWhat()), open = stillOpen()
-        if (paused?.said !== plain(its)) paused = { said: plain(its), at: talk.now() - (line.perhaps.silentMs ?? 0) }
-        const stood = talk.isOut() ? undefined : pause.at(line.perhaps.id, { said: withBegun(its), talk: { ...saidBefore(), ...(open && { open }) } }, line.perhaps.silentMs)
+        paused = { said: plain(its), at: paused?.said === plain(its) && talk.now() - paused.at < SAME_PAUSE_MS ? paused.at : talk.now() - (line.perhaps.silentMs ?? 0) }
+        const stood = talk.isOut() ? undefined : pause.at(line.perhaps.id, { said: withBegun(its, paused.at), talk: { ...saidBefore(), ...(open && { open }) } }, line.perhaps.silentMs)
         talk.drop()
         // A lamp, a sound or another Chief: nobody will need an answer.
         if (!heard || withoutChiefs(said, room.hasChief()) !== undefined) return void talk.devices.ready(line.perhaps.id)
         talk.newest = line.perhaps.id
         readOf(heard)
-        const { cutOff, whole, all } = joined(heard, said)
+        const { cutOff, whole, all } = joined(heard, said, paused.at)
         if (stood) stoodBefore = [...stoodBefore, { heard: whole, at: talk.now(), stood }].slice(-MOST_STOOD)
         talk.hasBegun = true
         talk.spokenOver()
@@ -2645,9 +2648,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         // What another Chief said in the same breath is none of theirs, and whose the rest of it is nobody can be sure of.
         const its = withLoose(redact(line.heard.text.trim()), isChoice), text = withoutMachines(its), left = withoutChiefs(text, room.hasChief()), isAnother = left === '', said = left || text, heard = bareWords(said, afterWhat())
         // "No, the top of" had gone to the agent as it stood (2027-01-02).
-        const recorded = talk.now() - (line.heard.ms ?? 0), spokenAt = paused?.said === plain(its) ? Math.min(paused.at, recorded) : recorded
+        const recorded = talk.now() - (line.heard.ms ?? 0), spokenAt = paused?.said === plain(its) && talk.now() - paused.at < SAME_PAUSE_MS ? Math.min(paused.at, recorded) : recorded
         paused = undefined
-        const isHalf = pause.isHalf(withBegun(its)) || talk.standsAnew(said, spokenAt) === 'open'
+        const isHalf = pause.isHalf(withBegun(its, spokenAt)) || talk.standsAnew(said, spokenAt) === 'open'
         const beside = left ? doubtedBeside(text, left, line.heard.unsure, talk.reader.agents()) : undefined, unsure = beside ? beside.unsure : line.heard.unsure
         whyDoubted = unsure?.length ? { id: line.heard.id, why: beside?.why ?? recognizerDoubts(unsure) } : undefined
         const stoodThen = stoodBefore.filter(({ at, stood }) => at >= recorded && stood.isWhole).map((one) => one.heard).reverse(), isLonger = stoodThen.length > 0 && { stood: stoodThen }
@@ -2662,7 +2665,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         if (heard) { readOf(heard); talk.spokenOver(heard) }
         // What they say now may be that again, or its opposite.
         if (heard) talk.owes()
-        const { cutOff, whole, all } = joined(heard, said, isAnother), stops = isHalf && !isPickAlone(heard), since = { spokenAt: cutOff?.spokenAt ?? spokenAt }
+        const { cutOff, whole, all } = joined(heard, said, spokenAt, isAnother), stops = isHalf && !isPickAlone(heard), since = { spokenAt: cutOff?.spokenAt ?? spokenAt }
         // What was thought about since they paused is what they said, and all of it. Else nothing of that is left.
         const isStill = heard !== '' && !stops && !isAnother && talk.isGuessed(line.heard.id, whole)
         if (!isStill) {
