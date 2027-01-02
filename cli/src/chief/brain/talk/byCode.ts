@@ -81,7 +81,7 @@ import { isNoToIt, notThose, REMOVES, lowered, behindAnswer, behindOrder, staysO
 import { dueSaid, asksDeadline, asksOnly, asksWho, deadlineSaid, namesDue, saidTimeOf, spokeOfTime, tooLateSaid } from '../deadline.js'
 import { againAt, offersToKeep, wantsTime } from '../time.js'
 import { namesTwoWays, questionOf } from '../sound.js'
-import { asksChief, type QuietWish, quietWish, takesBack, withoutQuiet } from '../quiet.js'
+import { asksChief, onlyEndsQuiet, type QuietWish, quietWish, takesBack, withoutQuiet } from '../quiet.js'
 import { takenFor } from '../unlike.js'
 import { loudness, setLoudness, type Loudness } from '../volume.js'
 import { drops, hasTime, holdsBack, passedOn, proposes } from '../words.js'
@@ -2300,7 +2300,15 @@ export function openByCode(talk: Talking): ByCode {
       // "Send it.", once more of what is on its way, is none.
       turn.isOwed ??= whomTold(heard, talk.reader.agents()).length > 0
     }
-    const hush = turn.hush === undefined ? wish : undefined
+    const isVague = wish?.isOpen === true, hush = turn.hush === undefined && !isVague ? wish : undefined
+    // "Until the ferry lands.": the model may know when that is. It had said "Noted.", and nothing was quiet (2027-01-02).
+    if (isVague && turn.hush === undefined) {
+      turn.code.push('they want quiet until something that no rule can place: the model sets the time, or it is an hour')
+      // With an order in it the model alone says what is whose.
+      if (!whomTold(turn.whole ?? heard, talk.reader.agents()).length) turn.quietElse = wish.until
+      return false
+    }
+    if (turn.speaksUp && onlyEndsQuiet(turn.whole ?? heard)) return did('the quiet is over, and that is all they said', () => talk.finish(turn, SAID.talksAgain[talk.tongue]))
     // A bare "be quiet" is for ten minutes, below; "Docs, be quiet" is to Docs.
     if (hush && !(!hush.rest && !hush.isThere && wantsQuiet(turn.whole ?? heard)) && !(!hush.isThere && /^\S+(?: \S+)?$/u.test(hush.rest) && talk.namesIn(hush.rest).length)) {
       const { rest, until } = hush, isAsked = asked !== undefined || questionsIn(turn.before) !== ''

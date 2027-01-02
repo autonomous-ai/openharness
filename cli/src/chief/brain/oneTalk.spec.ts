@@ -1089,7 +1089,7 @@ describe('what they asked for aloud they take back aloud', () => {
   /** As the devices do once that was said: it is over at every computer. */
   const ends = (): void => { talk.line({ pro: true, quiet: false }) }
   const say_ = (text: string) => async (): Promise<string> => `<say>[calm] ${text}</say>`
-  it.each([['You can talk again.', 'Speaking up again.'], ['Okay, my call is over.', 'Good, back with you.'], ['Nói lại được rồi.', 'Nói lại đây.']])('“%s” ends the quiet with its answer, and what waited is brought up', async (words, answer) => {
+  it.each([['We can go on now.', 'Speaking up again.'], ['Okay, my call is over.', 'Good, back with you.'], ['Khách vừa đi khỏi.', 'Nói lại đây.']])('“%s” ends the quiet with its answer, and what waited is brought up', async (words, answer) => {
     const d = await quiet()
     isOver = async () => true; mind = say_(answer)
     talk.line({ touch: 'talk' })
@@ -1106,7 +1106,7 @@ describe('what they asked for aloud they take back aloud', () => {
   it('and that it is back is so, whatever the judge makes of it', async () => {
     await quiet(); claimed = (one) => one.startsWith('Back on')
     isOver = async () => true; mind = say_('Back on, and listening.')
-    talk.line({ touch: 'talk' }); expect(await say('You can talk again.')).toContain('Back on, and listening.'); expect(asked).toHaveLength(1)
+    talk.line({ touch: 'talk' }); expect(await say('Okay, my call is over.')).toContain('Back on, and listening.'); expect(asked).toHaveLength(1)
   })
   // "She has gone, we can go on." got silence, as the judge took it for somebody else's (2026-12-31).
   it('words that end it are for Chief, whatever the judge makes of them, and it is not asked', async () => {

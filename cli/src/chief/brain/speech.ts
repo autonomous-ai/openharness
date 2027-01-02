@@ -1075,6 +1075,10 @@ export const SAID = {
   /** To "Take your time.", while it reads the agents of somebody new. */
   reads: { en: "[cheerful] I'm on it.", vi: '[cheerful] Đang đọc đây.' },
   speaksUp: { en: 'I speak up when something does.', vi: 'Có là báo ngay.' },
+  /** The quiet that they wanted is over. */
+  talksAgain: { en: '[cheerful] Speaking up again.', vi: '[cheerful] Nói lại đây.' },
+  /** Chief broke as it sent, and nothing shows what came of that. */
+  maybeWent: { en: "[concerned] I can't tell whether that got there.", vi: '[concerned] Không rõ câu đó đã tới nơi chưa.' },
   /** There is no clock but for a question that waits. */
   noReminders: { en: "[sorry] I can't set reminders yet.", vi: '[sorry] Hiện chưa đặt được lời nhắc.' },
   cannot: { en: '[sorry] I cannot do that yet.', vi: '[sorry] Việc đó chưa làm được.' },

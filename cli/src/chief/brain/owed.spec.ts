@@ -1430,6 +1430,27 @@ describe('a turn in which Chief itself breaks', () => {
     expect(logged.filter((one) => /failed/.test(one))).toHaveLength(1)
     expect(clips(from)).toBe("I couldn't make that out. Once more?")
   })
+  describe('as it sends', () => {
+    const order = () => delivery.tell(talk.turn(), { agents: ['Harbor'], message: 'Paint the gate green.', words: talk.turn()!.heard })
+    it('says that it cannot tell where that is not known, and not that it is on its way', async () => {
+      talk.line({ touch: 'talk' })
+      vi.spyOn(devices, 'send').mockImplementation(() => { throw new TypeError('x') }); does = order
+      expect(await say('Tell Harbor to paint the gate green.')).toBe("I can't tell whether that got there.")
+    })
+    it('asks for their words once more where nothing of it went', async () => {
+      talk.line({ touch: 'talk' })
+      does = async () => { await delivery.tell(talk.turn(), { agents: ['Nobody'], message: 'Paint the gate green.', words: talk.turn()!.heard }); throw new TypeError('x') }
+      expect(await say('Tell Harbor to paint the gate green.')).toBe("I couldn't make that out. Once more?")
+    })
+    it('and says what came of it where it was still going', async () => {
+      talk.line({ touch: 'talk' })
+      const send = devices.send.bind(devices)
+      vi.spyOn(devices, 'send').mockImplementation(async (...all) => { await new Promise((done) => setTimeout(done, 300)); return send(...all) })
+      does = async () => { void order().catch(() => {}); await new Promise((done) => setTimeout(done, 100)); throw new TypeError('x') }
+      expect(await say('Tell Harbor to paint the gate green.')).toMatch(/Harbor/)
+      expect(devices.sends).toHaveLength(1)
+    })
+  })
   describe('before a turn of it begins', () => {
     /** The next that asks who is there breaks, once. */
     const breaksOnce = (): void => {
@@ -1496,5 +1517,30 @@ describe('a wish for quiet that they never heard the answer of', () => {
     does = () => new Promise((done) => setTimeout(done, 3_000))
     talk.line({ heard: { id: `o${++voices}`, text: 'What time does the fair open? And be quiet for an hour.' } }); await pass(500)
     expect(await say('Tell Harbor to paint the gate green.')).toMatch(/Quiet for an hour\.$/)
+  })
+})
+
+describe('quiet for a time that everybody says', () => {
+  it.each([['Chief, be quiet until midnight.', 'Quiet until midnight.'], ['Be quiet for a day.', 'Quiet until tomorrow at 2.'], ['Be quiet until next week.', 'Quiet until Monday at 9.'], ['Be quiet until after lunch.', 'Quiet until tomorrow at 1:30.'], ['Be quiet until I say so.', 'Quiet until midnight.'], ['Im lặng đến tuần sau nhé.', 'Im lặng tới 9 giờ sáng thứ hai.']])('is set by code, and they hear it: "%s"', async (words, said) => {
+    talk.line({ touch: 'talk' }); says = 'Noted.'
+    expect(await say(words)).toBe(said)
+    expect(given).toHaveLength(0)
+    expect(devices.clips.at(-1)).toMatchObject({ ends: true })
+  })
+  it('and one that no rule can place has the time that the model sets, or an hour', async () => {
+    talk.line({ touch: 'talk' }); says = 'Noted.'
+    expect(await say('Be quiet until the ferry lands.')).toBe('Quiet for an hour.')
+    expect(given).toHaveLength(1)
+    await heardAll(); await over(); await pass(60_000)
+    talk.line({ touch: 'talk' })
+    does = async () => { talk.turn()!.hush = Date.now() + 20 * 60_000 }
+    expect(await say('Be quiet until the cake is done.')).toBe('Quiet for 20 minutes.')
+  })
+  it.each([['You can talk again.', 'Speaking up again.'], ["I'm back.", 'Speaking up again.'], ['You may speak.', 'Speaking up again.'], ['Nói lại được rồi.', 'Nói lại đây.'], ['Anh về rồi.', 'Nói lại đây.']])('is over by "%s", with no model asked whether it is', async (words, said) => {
+    talk.line({ touch: 'talk' })
+    await say('Be quiet until midnight.'); await heardAll(); await over(); await pass(60_000)
+    talk.line({ touch: 'talk' }); says = 'Noted.'
+    expect(await say(words)).toBe(said)
+    expect(Date.parse(devices.clips.at(-1)!.quiet!)).toBeLessThanOrEqual(Date.now())
   })
 })

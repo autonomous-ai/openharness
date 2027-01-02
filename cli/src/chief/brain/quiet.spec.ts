@@ -1,5 +1,5 @@
-import { expect, it } from 'vitest'
-import { hushSaid, quietWish } from './quiet.js'
+import { describe, expect, it } from 'vitest'
+import { endsQuiet, hushSaid, quietWish } from './quiet.js'
 
 const now = new Date(2026, 11, 30, 15, 26).getTime(), HOUR = 60
 const minutes = (heard: string): number | undefined => { const wish = quietWish(heard, now); return wish && Math.round((wish.until - now) / 60_000) }
@@ -46,7 +46,7 @@ it.each<[string, string]>([["I'm with the client.", 'Are you with the client or 
 it.each<[string, string, string]>([
   ['Be quiet for an hour and a half.', 'Quiet for an hour and a half.', 'Im lặng trong một tiếng rưỡi.'], ['Stay quiet for two and a half hours.', 'Quiet for 2 and a half hours.', 'Im lặng trong 2 tiếng rưỡi.'],
   ['Be quiet until ten minutes to six.', 'Quiet until today at 5:50.', 'Im lặng tới 5 giờ 50 chiều nay.'], ['Be quiet until ten to six.', 'Quiet until today at 5:50.', 'Im lặng tới 5 giờ 50 chiều nay.'],
-  ['Stay quiet for a few hours.', 'Quiet for 3 hours.', 'Im lặng trong 3 tiếng.'], ['Be quiet for the rest of the day.', 'Quiet for the rest of the day.', 'Im lặng tới hết ngày.'],
+  ['Stay quiet for a few hours.', 'Quiet for 3 hours.', 'Im lặng trong 3 tiếng.'], ['Be quiet for the rest of the day.', 'Quiet until midnight.', 'Im lặng tới nửa đêm.'],
   ['Be quiet until ten past six.', 'Quiet until tonight at 6:10.', 'Im lặng tới 6 giờ 10 tối nay.'],
 ])('"%s" is said back as "%s"', (heard, en, vi) => { const { until } = quietWish(heard, now)!; expect([hushSaid(until, now, 'en'), hushSaid(until, now, 'vi')]).toEqual([en, vi]) })
 it('"Okay" before it is an answer where something was asked, and nothing where not', () => {
@@ -65,3 +65,40 @@ it.each(['How many boats came in this morning? whisper', 'How many boats came in
 it.each<[string, string]>([['Quiet.', ''], ['Whisper.', ''], ['Im lặng.', ''], ['Yên lặng', ''], ['Please, quiet.', ''], ['Quiet. Quiet.', ''], ['Chief, silence.', ''], ['Be quiet. I have a client here.', ''], ['Im lặng, có khách.', ''], ['Yes. Quiet please.', 'Yes.'], ['Yes. And please stay quiet for an hour, I have a client here.', 'Yes.'], ['How is Docs? Quiet for an hour.', 'How is Docs?'], ['How is Docs? Im lặng một tiếng.', 'How is Docs?']])('"%s" is one, and beside it stands "%s"', (heard, rest) => {
   expect(quietWish(heard, now, 'Shall we take them?')!.rest).toBe(rest)
 })
+
+// Times that everybody says had an hour, or went on to the model and ended in "Noted." with no quiet (2027-01-02).
+const at = (day: number, hour: number, minute = 0): number => new Date(2027, 0, day, hour, minute).getTime(), NOON = at(2, 12), LATE = at(2, 22, 30)
+it.each<[string, number, number]>([
+  ['until midnight', at(3, 0), at(3, 0)], ['till midnight', at(3, 0), at(3, 0)], ['for a day', at(3, 12), at(3, 22, 30)], ['for one day', at(3, 12), at(3, 22, 30)], ['for the next day', at(3, 12), at(3, 22, 30)], ['for the day', at(3, 0), at(3, 0)], ['for the rest of the day', at(3, 0), at(3, 0)], ['until the end of the day', at(3, 0), at(3, 0)],
+  ['all day', at(3, 0), at(3, 0)], ['all day long', at(3, 0), at(3, 0)], ['for the whole day', at(3, 0), at(3, 0)], ['today', at(3, 0), at(3, 0)], ['until next week', at(4, 9), at(4, 9)], ['for the rest of the week', at(4, 9), at(4, 9)], ['until next Monday', at(4, 9), at(4, 9)], ['until Monday', at(4, 9), at(4, 9)], ['for a week', at(9, 12), at(9, 22, 30)], ['for two days', at(4, 12), at(4, 22, 30)], ['for a couple of days', at(4, 12), at(4, 22, 30)],
+  ['until lunch', at(3, 12), at(3, 12)], ['until after lunch', at(2, 13, 30), at(3, 13, 30)], ['until after dinner', at(2, 20), at(3, 20)], ['until dinner', at(2, 18), at(3, 18)], ['until tomorrow morning', at(3, 9), at(3, 9)], ['until tomorrow', at(3, 9), at(3, 9)], ['until morning', at(3, 9), at(3, 9)], ['until the morning', at(3, 9), at(3, 9)], ['until noon', at(3, 12), at(3, 12)],
+  ['overnight', at(3, 9), at(3, 9)], ['for the night', at(3, 9), at(3, 9)], ['tonight', at(3, 0), at(3, 0)], ['for tonight', at(3, 0), at(3, 0)], ['this evening', at(3, 0), at(3, 0)], ['until this evening', at(2, 20), at(2, 23, 30)], ['this afternoon', at(2, 18), at(2, 23, 30)], ['for the rest of the afternoon', at(2, 18), at(2, 23, 30)],
+  ['until I say so', at(3, 0), at(3, 9)], ['until I tell you', at(3, 0), at(3, 9)], ["until I'm back", at(3, 0), at(3, 9)], ['until I come back', at(3, 0), at(3, 9)], ['until further notice', at(3, 0), at(3, 9)], ['for the weekend', at(4, 9), at(4, 9)], ['over the weekend', at(4, 9), at(4, 9)], ['until half past twelve', at(2, 12, 30), at(3, 12, 30)],
+  ['for an hour this afternoon', at(2, 13), at(2, 23, 30)], ['until nine tonight', at(2, 21), at(2, 23, 30)], ['for a few minutes', at(2, 12, 5), at(2, 22, 35)], ['until the meeting is over', at(2, 13), at(2, 23, 30)],
+])('"Be quiet %s." has its own time', (time, noon, late) => {
+  for (const [from, until] of [[NOON, noon], [LATE, late]] as const) for (const heard of [`Be quiet ${time}.`, `Chief, stay quiet ${time}, please.`]) {
+    const wish = quietWish(heard, from)
+    expect.soft([heard, wish && new Date(wish.until).toString(), wish?.rest, wish?.isOpen]).toEqual([heard, new Date(until).toString(), '', undefined])
+  }
+})
+it.each<[string, number, number]>([
+  ['đến nửa đêm', at(3, 0), at(3, 0)], ['một ngày', at(3, 12), at(3, 22, 30)], ['cả ngày', at(3, 0), at(3, 0)], ['hết ngày', at(3, 0), at(3, 0)], ['đến hết ngày', at(3, 0), at(3, 0)], ['đến tuần sau', at(4, 9), at(4, 9)], ['đến sau bữa trưa', at(2, 13, 30), at(3, 13, 30)], ['đến sau giờ ăn trưa', at(2, 13, 30), at(3, 13, 30)], ['đến sáng mai', at(3, 9), at(3, 9)],
+  ['hai ngày', at(4, 12), at(4, 22, 30)], ['một tuần', at(9, 12), at(9, 22, 30)], ['tối nay', at(3, 0), at(3, 0)], ['đêm nay', at(3, 9), at(3, 9)], ['chiều nay', at(2, 18), at(2, 23, 30)], ['đến khi anh bảo', at(3, 0), at(3, 9)], ['đến khi anh về', at(3, 0), at(3, 9)], ['đến 12 giờ đêm', at(3, 0), at(3, 0)], ['đến cuối tuần', at(4, 9), at(4, 9)], ['vài phút', at(2, 12, 5), at(2, 22, 35)],
+])('"Im lặng %s." too', (time, noon, late) => {
+  for (const [from, until] of [[NOON, noon], [LATE, late]] as const) expect.soft([from, new Date(quietWish(`Im lặng ${time} nhé.`, from)?.until ?? 0).toString()]).toEqual([from, new Date(until).toString()])
+})
+it('a weekend to come begins on Saturday', () => {
+  const thursday = new Date(2027, 0, 7, 12).getTime()
+  expect(['Be quiet until the weekend.', 'Im lặng đến cuối tuần.', 'Be quiet until after the weekend.'].map((heard) => quietWish(heard, thursday)!.until)).toEqual([at(9, 9), at(9, 9), at(11, 9)])
+})
+it('says midnight by its name', () => {
+  expect([NOON, LATE, at(2, 23, 30)].map((from) => [hushSaid(at(3, 0), from, 'en'), hushSaid(at(3, 0), from, 'vi')])).toEqual(Array(3).fill(['Quiet until midnight.', 'Im lặng tới nửa đêm.']))
+})
+// What no rule can place is the model's, and an hour where it sets none.
+it.each(['Be quiet until the ferry lands.', 'Stay quiet till the cake is done.', 'Keep quiet for the baby.'])('"%s" is open', (heard) => { expect(quietWish(heard, NOON)).toMatchObject({ isOpen: true, until: at(2, 13), rest: '' }) })
+
+describe('the quiet is over', () => {
+  it.each(['You can talk again.', "I'm back.", 'I am back.', 'You may speak.', 'You can speak now.', 'Chief, you can talk.', "I'm back, how is Docs?", "Okay, I'm back from lunch.", 'Speak again.', 'The quiet is over.', 'No more quiet.', 'Stop being quiet.', 'Unmute yourself.', 'Anh về rồi.', 'Anh quay lại rồi.', 'Nói được rồi.', 'Nói lại được rồi.', 'Em nói được rồi đó.', 'Hết im lặng.'])('by "%s"', (heard) => { expect(endsQuiet(heard)).toBe(true) })
+  it.each(['How is Docs?', "I'll be back at four.", 'Is the map back?', 'When can you talk again?', "I'm back at it, keep quiet.", 'Tell Docs that I am back.', 'Docs is back.', 'Can you speak again?', 'The client is back.', 'Be quiet for an hour.', 'Khi nào anh về?', 'Khách về rồi chưa?'])('and not by "%s"', (heard) => { expect(endsQuiet(heard)).toBe(false) })
+})
+it('until something that no rule can place is a wish only where that is all they say', () => { expect(['Let Shop do it, and be quiet until the song starts.', 'Be quiet until Docs is done, and tell Site to print.'].map((heard) => quietWish(heard, NOON))).toEqual([undefined, undefined]) })

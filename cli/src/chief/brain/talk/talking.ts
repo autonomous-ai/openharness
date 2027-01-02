@@ -301,6 +301,8 @@ export interface Answering extends Turn {
   isHalf?: true
   /** They asked something beside a wish for quiet: that is answered, and then it is quiet until this. */
   quietAfter?: number
+  /** They want quiet until something that code cannot place, and it is until this where the model sets no time. */
+  quietElse?: number
   /** They want quiet until then, behind this: what has to be asked first is asked, and the quiet begins with what they say to it. */
   quietFirst?: number
   /** They have had enough after this: what they answer goes, and nothing comes after it. */

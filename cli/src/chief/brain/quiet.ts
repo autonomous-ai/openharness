@@ -21,13 +21,15 @@ const WISH = [
   '(?:(?:em|chief|mày|bạn) )?(?:hãy |làm ơn |cứ )?(?:giữ |ở )?(?:im lặng|yên lặng|im|trật tự)', '(?:(?:em|chief) )?(?:hãy |làm ơn )?(?:đừng|ngưng|ngừng|thôi) (?:nói|lên tiếng|làm phiền|làm ồn|ồn|quấy rầy|đọc (?:to|lớn|lên|thành tiếng|ra))(?: (?:gì|chuyện|nữa|hết|cả|to|lên|ra|anh|chị|tôi|mình|lúc này))*', '(?:(?:em|chief) )?nói (?:nhỏ|khẽ)(?: (?:lại|thôi|tiếng))*', '(?:anh|chị|tôi|mình) (?:cần|muốn) (?:yên tĩnh|im lặng|yên lặng)', 'để (?:anh|chị|tôi|mình) yên', '(?:suỵt|xuỵt)',
 ].join('|')
 const WHO = '(?:clients?|customers?|visitors?|guests?|company|some(?:one|body)(?: else)?|people|others|colleagues?|(?:my |the )?(?:boss|manager|investors?|partners?|patients?|students?|family|wife|husband|kids?|parents|mother|father|friends?|neighbou?rs?|team))'
-const NUMBER = '(?:an?|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty|\\p{N}+)', KHÁCH = '(?:(?:mấy |các |một |ông |bà )?(?:khách(?: hàng)?|sếp|đối tác|bạn(?: bè)?|đồng nghiệp|người(?: (?:khác|lạ|ta))?|bệnh nhân|học sinh))'
+const NUMBER = '(?:an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|\\p{N}+)', KHÁCH = '(?:(?:mấy |các |một |ông |bà )?(?:khách(?: hàng)?|sếp|đối tác|bạn(?: bè)?|đồng nghiệp|người(?: (?:khác|lạ|ta))?|bệnh nhân|học sinh))'
 /** And what goes on after it: for how long, until when, why. "Don't say anything about the price" and "stop talking when it fails" are none. */
-const GOES_ON = '(?:please|now|right now|then|today|tonight|thanks|thank you|okay|ok|chief|again|here|this (?:morning|afternoon|evening)|all (?:day|morning|afternoon|evening)|giúp(?: (?:anh|chị|tôi|mình|em))?|nhé|nha|đi|nào|em|với|ạ|chút|(?:một |1 )?(?:chút|lát|lúc|xíu|tí)|lúc này|bây giờ|hôm nay|cả ngày|(?:sáng|chiều|tối) nay)'
-const TIME = `(?:for|in|during) (?:(?:the|my|our|this) (?:next|rest|whole|call|meeting|visit|day|morning|afternoon|evening)|half|another|now|today|tonight|this|me|us|some|as long|a (?:while|bit|moment|minute|little)|${NUMBER})(?: .*)?|(?:until|till) (?:i|he|she|they|we|you|my|then|later|tonight|tomorrow|midnight|noon|lunch|dinner|(?:about |around )?(?:half past |(?:a )?quarter (?:past|to) )?${NUMBER}(?: .*)?|the (?:end|client|customer|visitor|guest|meeting|call|evening|morning|afternoon)|(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?: .*)?`
+const GOES_ON = '(?:please|now|right now|then|today|tonight|thanks|thank you|okay|ok|chief|again|here|this (?:morning|afternoon|evening)|(?:all|the whole) (?:day|night|week|morning|afternoon|evening)(?: long)?|overnight|this weekend|hết ngày|đêm nay|qua đêm|cả đêm|giúp(?: (?:anh|chị|tôi|mình|em))?|nhé|nha|đi|nào|em|với|ạ|chút|(?:một |1 )?(?:chút|lát|lúc|xíu|tí)|lúc này|bây giờ|hôm nay|cả ngày|(?:sáng|chiều|tối) nay)'
+const TIME = `(?:for|in|during|over) (?:(?:the|my|our|this) (?:next|rest|whole|call|meeting|visit|day|night|week|weekend|morning|afternoon|evening)|half|another|now|today|tonight|this|me|us|some|as long|a (?:while|bit|moment|minute|little)|${NUMBER})(?: .*)?|(?:until|till) (?:i|he|she|they|we|you|my|then|later|tonight|tomorrow|midnight|noon|lunch|dinner|(?:about |around )?(?:half past |(?:a )?quarter (?:past|to) )?${NUMBER}(?: .*)?|(?:the|this) (?:end|client|customer|visitor|guest|meeting|call|evening|morning|afternoon|weekend)|morning|after .+|further notice|next week|(?:next )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?: .*)?`
 const WHY = `(?:while|as|because|cause|since|so) (?:i|we|he|she|they|there|my|the ${WHO}|some(?:one|body))(?: .*)?|(?:i|we) (?:have|m|am|re|are) .*|i ve .*|there (?:s|is|are) .*|(?:my |an? |the )?${WHO} (?:is|are|s) .*`
-const UNTIL = `(?:${TIME}|${WHY}|(?:trong|tới|đến|cho (?:tới|đến)|khi|vì|tại) .*|(?:đang )?có ${KHÁCH}.*|(?:nửa|một|hai|ba|bốn|năm|sáu|mười|vài|\\p{N}+) ?(?:tiếng|giờ|phút|p)(?: .*)?)`
-const WANTS = new RegExp(`^${LED}(?:${WISH})(?: ${GOES_ON})*(?: ${UNTIL})?$`, 'u')
+const UNTIL = `(?:${TIME}|${WHY}|(?:trong|tới|đến|cho (?:tới|đến)|khi|vì|tại) .*|(?:đang )?có ${KHÁCH}.*|(?:nửa|một|hai|ba|bốn|năm|sáu|mười|vài|\\p{N}+) ?(?:tiếng|giờ|phút|p|ngày|tuần)(?: .*)?)`
+const WANTS = new RegExp(`^${LED}(?:${WISH})(?: ${GOES_ON})*(?: ${UNTIL})?(?: ${GOES_ON})*$`, 'u')
+/** Until something that no rule here can place: "until the ferry lands". */
+const WANTS_OPEN = new RegExp(`^${LED}${YOU}(?:just )?(?:be|stay|keep|remain) (?:completely |totally |very |really )?${QUIET}(?: ${GOES_ON})* (?:until|till|for) .+$`, 'u')
 
 const ONE = '(?:an? |some |the |my |our )?'
 const A = '(?:an? |some |the |my |our |two |three |other |another |new )*', BY = '(?:here|in here|over here|with (?:me|us)|(?:next to|beside|behind|near|by|in front of|opposite|across from) (?:me|us))', AROUND = `(?:${BY}|around|listening|on (?:the|my) (?:other )?(?:line|phone|call)|in (?:the|this) room|in (?:my|our|this) (?:office|shop|house|car))`, HERE = `(?: (?:(?:right|sitting|standing|just|still|already) )*${AROUND})`
@@ -69,9 +71,36 @@ function pieces(heard: string): Piece[] {
   if (from < heard.length) all.push({ text: heard.slice(from), behind: '' })
   return all.filter(({ text }) => plain(text))
 }
-const COUNTED: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, một: 1, hai: 2, ba: 3, bốn: 4, năm: 5, sáu: 6 }
+const COUNTED: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, một: 1, hai: 2, ba: 3, bốn: 4, năm: 5, sáu: 6, bảy: 7, tám: 8, chín: 9, mười: 10 }
 const counted = (word: string): number => COUNTED[word] ?? Number(word)
 const at_ = (now: number, hour: number, minute = 0): number => new Date(now).setHours(hour, minute, 0, 0)
+const DAY = 24 * HOUR
+/** The time of what everybody says of a day or a week. "Until" a part of the day is its beginning (`whenIn`), and anything else its end. What only they know the end of is until the day ends, and at night until the morning. */
+function everyday(said: string, now: number): number | undefined {
+  const has = (words: string): boolean => new RegExp(`(?:^| )(?:${words})(?= |$)`, 'u').test(said), today = new Date(now), hour = today.getHours(), day = today.getDay()
+  const next = (of: number, minute = 0): number => [of, of + 24].map((one) => at_(now, one, minute)).find((one) => one > now)!, monday = at_(now, 24 * ((8 - day) % 7 || 7) + 9), isUntil = has('until|till|tới|đến')
+  if (has('midnight|nửa đêm')) return at_(now, 24)
+  if (has('next week|(?:the |this )(?:end|rest) of (?:the|this) week|(?:all|this|the whole) week|tuần (?:sau|tới|này)|hết tuần')) return monday
+  if (has('weekend|cuối tuần')) return isUntil && day % 6 !== 0 && !has('after|end of|over|sau|hết') ? at_(now, 24 * (6 - day) + 9) : monday
+  const [, n, of] = /(?:^| )(a (?:couple of|few)|few|next|vài|\p{L}+|\p{N}+) (days?|weeks?|ngày|tuần)(?= |$)/u.exec(said) ?? [], many = n === undefined ? NaN : { 'a couple of': 2, 'couple of': 2, 'a few': 3, few: 3, next: 1, vài: 3 }[n] ?? counted(n)
+  if (many > 0) return at_(now + Math.min(many * (/^(?:week|tuần)/u.test(of!) ? 7 : 1), 31) * DAY, hour, today.getMinutes())
+  if (has('(?:a )?few (?:minutes|mins)|vài phút')) return now + 5 * MINUTE
+  if (has('(?:until|till) i (?:say|tell|call|ask|come|get|need|tap|return|m back|am back|let you)|until (?:you hear from me|further notice)|(?:tới|đến)(?: khi| lúc)? (?:anh|chị|tôi|mình) (?:gọi|bảo|nói|cần|về|quay lại)')) return at_(now, hour < 6 ? 9 : hour < 18 ? 24 : 33)
+  const isTimed = has('(?:hours?|minutes?|mins?|tiếng|phút|giờ(?! (?:ăn|làm|trưa)))') || (isUntil && has(`(?:until|till) (?:about |around )?${NUMBER}`))
+  if (isTimed || has('tomorrow|mai')) return undefined
+  if (has('after lunch|sau (?:(?:bữa|giờ|khi) )?(?:ăn )?trưa')) return next(13, 30)
+  if (has('until lunch(?:time)?|till lunch(?:time)?')) return next(12)
+  if (has('after (?:dinner|supper)|sau (?:(?:bữa|giờ|khi) )?(?:ăn )?tối')) return next(20)
+  if (has('(?:until|till) (?:dinner|supper)(?:time)?')) return next(18)
+  if (has('(?:the )?end of (?:the )?day|for the day|hết ngày')) return at_(now, 24)
+  if (isUntil) return undefined
+  if (has('overnight|all night|(?:the|whole) night|đêm nay|qua đêm|cả đêm')) return at_(now, hour < 6 ? 9 : 33)
+  if (has('(?:this|the|all|whole) evening|tonight|tối nay')) return at_(now, 24)
+  if (has('(?:this|the|all|whole) afternoon|chiều nay') && hour < 18) return at_(now, 18)
+  if (has('(?:this|the|all|whole) morning|sáng nay') && hour < 12) return at_(now, 12)
+  // That part of the day is over: an hour, as where they name no time.
+  return has('(?:this|the|all|whole) (?:afternoon|morning)|chiều nay|sáng nay') ? now + HOUR : undefined
+}
 /** Until when: their time where they name one, and an hour. */
 function untilWhen(words: string, now: number): number {
   const said = plain(words), half = /(?:^| )(\p{L}+|\p{N}+) hours? and a half(?= |$)|(?:^| )(\p{L}+|\p{N}+) and a half hours?(?= |$)|(?:^| )(\p{L}+|\p{N}+) (?:tiếng|giờ) rưỡi(?= |$)/u.exec(said)
@@ -80,6 +109,8 @@ function untilWhen(words: string, now: number): number {
   if (/(?:^| )(?:a )?couple of hours(?= |$)/u.test(said)) return now + 2 * HOUR
   if (/(?:^| )(?:a )?few hours(?= |$)/u.test(said)) return now + 3 * HOUR
   if (/(?:^| )(?:next|this|coming) hour(?= |$)|(?:^| )một tiếng(?= |$)/u.test(said)) return now + HOUR
+  const its = everyday(said, now)
+  if (its !== undefined) return its
   const by = /(?:^| )(?:tới|đến) (\p{N}+) ?(?:giờ|h)(?: ?(\p{N}+))?(?: (sáng|trưa|chiều|tối))?(?: (?:ngày )?(mai))?(?= |$)/u.exec(said)
   if (by?.[4]) return at_(now + 24 * HOUR, by[3] && by[3] !== 'sáng' && Number(by[1]) < 12 ? Number(by[1]) + 12 : Number(by[1]), Number(by[2] ?? 0))
   if (by) {
@@ -89,23 +120,23 @@ function untilWhen(words: string, now: number): number {
   }
   const time = whenIn(words.replace(/(?:^|(?<= ))(?:until|till)(?= )/giu, 'at'), now)
   if (time !== undefined) return time
-  const ends = /(?:^| )(?:this|the|all) afternoon(?= |$)|chiều nay/u.test(said) ? 18 : /(?:^| )(?:this|the|all) morning(?= |$)|sáng nay/u.test(said) ? 12
-    : /(?:^| )(?:rest of the day|all day|the whole day|today|tonight|(?:this|the|all) evening|until (?:i|you) (?:call|say|ask|tell|tap|come|need) .+|hôm nay|cả ngày|hết ngày|tối nay|(?:tới|đến) khi (?:anh|chị|tôi|mình) (?:gọi|bảo|nói).*)(?= |$)/u.test(said) ? 24 : undefined
-  return Math.max(now + HOUR, ends === undefined ? 0 : at_(now, ends))
+  return Math.max(now + HOUR, /(?:^| )(?:rest of the day|all day|the whole day|today|until you (?:call|say|ask|tell|tap|come|need) .+|hôm nay|cả ngày)(?= |$)/u.test(said) ? at_(now, 24) : 0)
 }
 
 const OKAY = /^(?:ok|okay|được|rồi)$/u, CALLS = /^(?:(?:hey|ok|okay|please|now|thanks|thank you|sorry|ơi|này|em|nhé|nha|đi|chief(?: (?:ơi|à|này))?)(?: |$))+$/u
-export interface QuietWish { until: number; /** What else they said, before or after it, as they said it: an answer, or an order. */ rest: string; /** Somebody is said to be there. */ isThere?: true }
+export interface QuietWish { until: number; /** What else they said, before or after it, as they said it: an answer, or an order. */ rest: string; /** Somebody is said to be there. */ isThere?: true; /** Until something that no rule can place: the model says for how long, and it is this where it does not. */ isOpen?: true }
 /** Undefined where they want none, or where only the model can tell (`quiet`, tools.ts). [before]: what they were asked, which their words may answer. */
 export function quietWish(heard: string, now: number, before = ''): QuietWish | undefined {
   const all = pieces(heard), its = new Set<Piece>(), calls = new Set<Piece>()
-  let isThere = false, isOurs = false
+  let isThere = false, isOurs = false, isOpen = false
   for (const piece of all) {
     const said = plain(piece.text.replace(JOINS, ''))
     // "Chief, …": that is to whom.
     if (CALLS.test(said) && !(before.trim() && OKAY.test(said))) { calls.add(piece); continue }
     const isQuestion = piece.behind.includes('?'), is = !isQuestion && NOT_ALONE.test(said)
-    if (!is && !WANTS.test(said)) continue
+    const isWish = is || WANTS.test(said)
+    if (!isWish && (isQuestion || !WANTS_OPEN.test(said))) continue
+    isOpen ||= !isWish
     isOurs ||= !isOfWork(said, before, all.length === 1)
     its.add(piece)
     isThere ||= is
@@ -115,16 +146,18 @@ export function quietWish(heard: string, now: number, before = ''): QuietWish | 
   // All of it may be their answer; beside "be quiet for an hour" none of it is.
   if (!isOurs) return undefined
   const rest = all.filter((one) => !its.has(one) && !calls.has(one)).map(({ text, behind }) => text + behind).join('').replace(/(?:[,;\s]+|\s(?:and|but|và|nhưng))+$/iu, '').replace(JOINS, '').trim()
-  return { until: untilWhen([...its].map(({ text }) => text).join('. '), now), rest, ...(isThere && { isThere }) }
+  // "Let Shop do it, and be quiet until the song starts." may be all of it what Shop is to do.
+  if (isOpen && rest) return undefined
+  return { until: untilWhen([...its].map(({ text }) => text).join('. '), now), rest, ...(isThere && { isThere }), ...(isOpen && { isOpen: true as const }) }
 }
 
 /** "Quiet for an hour.": that it is, and how long. */
 export function hushSaid(until: number, now: number, tongue: Tongue): string {
   const minutes = Math.max(1, Math.round((until - now) / MINUTE)), hours = Math.round(minutes / 60), isVi = tongue === 'vi'
+  if (until === at_(now, 24)) return isVi ? 'Im lặng tới nửa đêm.' : 'Quiet until midnight.'
   if (minutes < 50) return isVi ? `Im lặng trong ${minutes} phút.` : `Quiet for ${minutes === 1 ? 'a minute' : `${minutes} minutes`}.`
   if (hours <= 4 && Math.abs(minutes - hours * 60) <= 10) return isVi ? `Im lặng trong ${hours === 1 ? 'một' : hours} tiếng.` : `Quiet for ${hours === 1 ? 'an hour' : `${hours} hours`}.`
   if (Math.abs(minutes - hours * 60) > 10 && hours <= 4 && minutes % 30 === 0) return isVi ? `Im lặng trong ${Math.floor(minutes / 60) === 1 ? 'một' : Math.floor(minutes / 60)} tiếng rưỡi.` : `Quiet for ${minutes === 90 ? 'an hour and a half' : `${Math.floor(minutes / 60)} and a half hours`}.`
-  if (until === at_(now, 24)) return isVi ? 'Im lặng tới hết ngày.' : 'Quiet for the rest of the day.'
   return isVi ? `Im lặng tới ${whenSaid(until, now, tongue)}.` : `Quiet until ${whenSaid(until, now, tongue).replace(/^(?:at|on) /, '')}.`
 }
 
@@ -144,6 +177,12 @@ export function withoutQuiet(heard: string, before: string): string | undefined 
   if (rest.every(({ text }) => LEADS.test(plain(text)) || isYesOrNo(text))) return ''
   return rest.map(({ text, behind }) => text + behind).join('').replace(/(?:[,;\s]+|\s(?:and|but|và|nhưng))+$/iu, '').replace(JOINS, '').trim()
 }
+const BACK = new RegExp(`^${LED}(?:(?:i m|i am|we re|we are) back(?: (?:from .+|at (?:my|the|our) (?:desk|office)))?|(?:start )?(?:talk(?:ing)?|speak(?:ing)?)(?: up)? again|(?:the )?quiet (?:is|s) over|(?:end|stop|no more) (?:the |being |this )?quiet|unmute(?: yourself)?|(?:anh|chị|tôi|mình) (?:về|quay lại)(?: đây)? rồi|(?:em |chief )?nói (?:lại )?được rồi(?: đó)?|hết (?:giờ )?im lặng(?: rồi)?)(?: ${GOES_ON})*$`, 'u')
+const isOver = ({ text, behind }: Piece): boolean => { const said = plain(text.replace(JOINS, '')); return !behind.includes('?') && (BACK.test(said) || TALKS.test(said)) }
+/** They say by words that everybody uses that the quiet is over: "You can talk again.", "I'm back, how is Docs?" Anything else the model is asked about (quietOver.ts). */
+export const endsQuiet = (heard: string): boolean => pieces(heard).some(isOver)
+/** And nothing else. */
+export const onlyEndsQuiet = (heard: string): boolean => endsQuiet(heard) && pieces(heard).every((one) => isOver(one) || CALLS.test(plain(one.text)) || LEADS.test(plain(one.text)))
 /** They ask Chief to tell them something: no order for an agent. */
 const ASKS_CHIEF = /^(?:(?:and|so|now|please|chief) )*(?:(?:tell|show|read) me|give me (?:an? |the )?(?:quick |short )?(?:update|status|news|overview|summary)|let me (?:hear|know)|(?:nói|kể|đọc) (?:anh|chị|tôi|mình)|cho (?:anh|chị|tôi|mình) (?:biết|nghe))(?= |$)/u
 /** They take something back: that it stands all the same is told. */

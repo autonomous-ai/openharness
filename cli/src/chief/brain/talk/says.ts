@@ -712,6 +712,8 @@ export function openSays(talk: Talking): Says {
   }
   const finish = async (turn: Answering, said_: string, { heardBySession = false, isModels = false, mark, view, goesOn, told: gone = [], counted, isWhole, isTold = false, ends, busy, notNow, quiet, knows, ...stands }: { /** Whom it offers to ask had been asked for that very thing. */ knows?: true; heardBySession?: boolean; isModels?: boolean; mark?: Marked; view?: boolean; goesOn?: true; told?: string[]; counted?: string[]; isWhole?: true; isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; /** They want none now, and named no time. */ notNow?: true; quiet?: number } & Stands = {}): Promise<void> => {
     if (turn.spoken || turn.signal.aborted) return
+    // The model named no time for the quiet that they want, whatever it says of it.
+    if (turn.quietElse !== undefined && turn.hush === undefined) turn.hush = turn.quietElse
     if ((turn.isFarVoice && turn.wouldSet) || (turn.fromAfar && (turn.wouldSet || stands.offer || stands.crowd || stands.second || stands.put))) {
       if (turn.fromAfar === 'silent') {
         Object.assign(turn, { isRooms: true, isNoneOfTheirs: true, isToChief: undefined })

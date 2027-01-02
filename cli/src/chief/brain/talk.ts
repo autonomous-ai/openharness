@@ -91,7 +91,7 @@ import { openTooks } from './talk/tooks.js'
 import { openStretches } from './talk/stretches.js'
 import { openLost } from './talk/lost.js'
 import { openOwed, PAUSE_MS } from './talk/owed.js'
-import { quietWish, unsentSaid } from './quiet.js'
+import { endsQuiet, quietWish, unsentSaid } from './quiet.js'
 import { DONE_HOLDS_MS } from './done.js'
 import { asks as mayAsk } from './still.js'
 import { withoutTags } from './offerMark.js'
@@ -617,9 +617,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** Chief's own code failed in [turn]. Their words are there, and silence said that nobody had heard them (2027-01-02): they are asked for them once more. Not where any of it went to an agent, as
    *  they would send that twice, nor where they were not for Chief. Quiet that they wanted in it begins all the same, and they hear so: it had been neither said nor kept. */
   const brokeDown = async (turn: Answering, error: unknown): Promise<void> => {
-    const isGone = turn.sent.length > 0 || turn.underway !== undefined, isOthers = turn.isRooms || turn.isCall || turn.isChiefs || turn.forRoom !== undefined || (!turn.verdict && nearer(turn.loud, louds(turn.loud)) <= FAR)
+    // What has not gone yet does not go any more, and what was on its way is waited for: "on its way" was said of what never went (2027-01-02).
+    turn.over.abort()
+    const settled = Promise.allSettled(turn.done.values()).then((all) => (all.some(({ status }) => status === 'rejected') ? 'lost' : 'known') as 'lost' | 'known' | 'going')
+    const became = await Promise.race([settled, new Promise<'going'>((done) => { const late = setTimeout(() => done('going'), talk.limits.judged); turn.release.push(() => clearTimeout(late)) })])
+    const isGone = turn.sent.length > 0 || became !== 'known', isOthers = turn.isRooms || turn.isCall || turn.isChiefs || turn.forRoom !== undefined || (!turn.verdict && nearer(turn.loud, louds(turn.loud)) <= FAR)
     // What they asked beside it has no answer, and they hear that too.
-    if (turn.hush === undefined && turn.quietAfter !== undefined && !turn.isHushTold) Object.assign(turn, { hush: turn.quietAfter, isOwed: !turn.isAnswered })
+    const after = turn.quietAfter ?? turn.quietElse
+    if (turn.hush === undefined && after !== undefined && !turn.isHushTold) Object.assign(turn, { hush: after, isOwed: !turn.isAnswered })
     const isHushed = turn.hush !== undefined && !turn.isHushTold && !isOthers
     // Who taps and asks while it is quiet is answered.
     const isShut = turn.hush !== undefined || (talk.isQuiet() && (!turn.isOnQuiet || !talk.talking)), isAsked = !isGone && !isOthers && !turn.words && !turn.isAnswered && !isShut
@@ -634,7 +639,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       return
     }
     if (!isAsked && !isGone) return await talk.listenOn(isOthers ? undefined : true)
-    const text = isAsked ? SAID.sorry[talk.tongue] : turn.clip ? '' : talk.outcome(turn) || SAID.underway[talk.tongue]
+    const text = isAsked ? SAID.sorry[talk.tongue] : turn.clip && turn.clip.text !== turn.held ? '' : talk.outcome(turn) || (became === 'lost' ? SAID.maybeWent : turn.clip ? { en: '', vi: '' } : SAID.underway)[talk.tongue]
     if (await talk.speak({ text, answers: turn.id, from: [turn.step], ...(talk.before && { keeps: talk.before }) }) === undefined || !isAsked) return
     talk.keep(talk.exchange(turn, talk.feelings.words(text)), false)
     turn.spoken = true
@@ -1839,7 +1844,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         }
       }
       // Whatever way it went, they hear that it is quiet.
-      turn.hush ??= turn.isHushTold ? undefined : turn.quietAfter
+      turn.hush ??= turn.isHushTold ? undefined : turn.quietAfter ?? turn.quietElse
       if (turn.hush !== undefined && !turn.isHushTold && !turn.signal.aborted) {
         turn.spoken = false
         await talk.finish(turn, '')
@@ -1889,7 +1894,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const heard = turn.whole ?? turn.heard
     if (!turn.isOnQuiet || turn.isHalf || turn.isCall || turn.signal.aborted || quietWish(heard, talk.now()) !== undefined) return
     const wish = talk.past.findLast((one) => one.hush)?.heard
-    if (!await talk.isQuietOver?.({ ...(wish && { wish }), heard }, turn.signal).catch(() => false) || turn.signal.aborted) return
+    if (!(endsQuiet(heard) && !turn.isFarVoice) && !await talk.isQuietOver?.({ ...(wish && { wish }), heard }, turn.signal).catch(() => false) || turn.signal.aborted) return
     turn.code.push('they take the quiet back: it is over')
     turn.speaksUp = turn.isMine = true
     delete turn.isOnQuiet
