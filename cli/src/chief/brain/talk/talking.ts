@@ -50,6 +50,7 @@ import type { OnQuiet } from '../quietOver.js'
 import type { MaybeOrder } from '../orders.js'
 import type { TwoInOne } from '../oneOrder.js'
 import type { MaybeTells } from '../tellsIt.js'
+import type { OtherPart } from '../otherPart.js'
 import type { MaybeTouches } from '../touchesIt.js'
 import type { Ideas } from '../initiative.js'
 import type { HeardThere } from '../line/whose.js'
@@ -393,6 +394,8 @@ export interface TalkOptions {
   touches?: (asked: MaybeTouches, signal: AbortSignal) => Promise<boolean | undefined>
   /** Whether what Chief knows is the very thing that they want an agent asked for (tellsIt.ts). Left out, or with no answer in time, it is not. */
   tells?: (asked: MaybeTells, signal: AbortSignal) => Promise<boolean | undefined>
+  /** Which part of an order that just went the thing behind their no takes the place of (otherPart.ts), and null for none. Left out, nobody could say. */
+  otherPart?: (asked: OtherPart, signal: AbortSignal) => Promise<string | null | undefined>
   /** Whether an order for an agent is in what they said, where nothing in the words shows it (orders.ts). Left out, nobody could say. */
   orders?: (asked: MaybeOrder, signal: AbortSignal) => Promise<boolean | undefined>
   /** Whether what stands where a name does is an agent's, misheard, or a word of its own (nearName.ts). Left out, nobody could say. */
@@ -635,6 +638,8 @@ export interface Turns {
   /** [message], that went to another in these seconds, is for [agent] by what they say now: that other is told to stop. */
   /** They do not want [order] after all. */
   isOff(words: string, order: string): boolean
+  /** "No. The telescope.", right behind an order: that order with the telescope in it. Undefined where they say no such thing. [goes], once the model did nothing with it and would say [says]: false where that is said. */
+  putsOther(turn: Answering): { isSure: () => Promise<boolean>; goes: (says: string) => Promise<boolean> } | undefined
   /** The order of these seconds, where they say that it is for another than the one that has it ([agent]). */
   liesOpen(turn: Answering): { agent: string; order: string; id?: string } | undefined
   movesTo(turn: Answering, agent: string, message: string): ReturnType<NonNullable<Answering['moves']>>

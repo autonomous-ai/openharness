@@ -293,12 +293,12 @@ export const JUST_BEFORE = 'Just before that I said to Chief: "'
 export const PUTS_RIGHT = 'This puts right what I said just before: '
 export const putsRight = (order: string): string => `${PUTS_RIGHT}"${order.replace(/["“”]/gu, "'")}"`
 /** They begin by saying that it was not so, and what they say then is no more beside it. "No problem. Tell Kite to …" begins otherwise. */
-export const isPutRight = (heard: string): boolean => /^(?:(?:oh|sorry|wait|hold on|hang on|actually|à|ơ|ấy) )*(?:no|nope|nah|not|i (?:meant|said)|không|nhầm|ý (?:là|mình|tôi|em|anh|chị))(?= )/u.test(plain(heard)) && !/^(?:no|not|không) (?:problem|worries|rush|idea|need|thanks|thank|way|hurry|bad|sure|now|yet|sao|có gì|vội|cần|biết)(?= |$)|(?:^| )(?:fine|good|okay|ok|all|also|too|as well|and|but|besides|more|after|then|next|later|cũng|nữa|thêm|và|sau|rồi|xong)(?= |$)/u.test(plain(heard))
+export const isPutRight = (heard: string): boolean => /^(?:(?:oh|sorry|wait|hold on|hang on|actually|à|ơ|ấy) )*(?:no|nope|nah|not|i (?:meant|mean|said)|không|nhầm|ý (?:là|mình|tôi|em|anh|chị))(?= )/u.test(plain(heard)) && !/^(?:no|not|không) (?:problem|worries|rush|idea|need|thanks|thank|way|hurry|bad|sure|now|yet|sao|có gì|vội|cần|biết)(?= |$)|(?:^| )(?:fine|good|okay|ok|all|also|too|as well|and|but|besides|more|after|then|next|later|cũng|nữa|thêm|và|sau|rồi|xong)(?= |$)/u.test(plain(heard))
 const NOT_THE = /(?:^|[\s,.;])(?:not|không phải)\s+((?:the|a|my|your|cái|con|bản)\s+[^,.;!?…]+)(?:[,.;!?…]+\s*|$)/iu
 /** "Not the mat, the map.": what it is not. */
 export const notThe = (words: string): string => NOT_THE.exec(words)?.[1] ?? ''
 /** What they say behind their no: "the map" of "No, I said the map.", and of "Not the mat, the map.". */
-const putFor = (words: string): string => words.replace(NOT_THE, ' ').replace(/^[\s\p{P}]*(?:(?:oh|sorry|wait|hold on|hang on|actually|no|nope|nah|not|i (?:meant|said)|à|ơ|không|nhầm)(?!\p{L})[\s,.!…]*)+/iu, '')
+const putFor = (words: string): string => words.replace(NOT_THE, ' ').replace(/^[\s\p{P}]*(?:(?:oh|sorry|wait|hold on|hang on|actually|no|nope|nah|not|i (?:meant|mean|said)|à|ơ|không|nhầm)(?!\p{L})[\s,.!…]*)+/iu, '')
 /** How, and not what. */
 const HOW = new Set(content('instead quickly quick fast now please again actually right away nhanh ngay giùm giúp'))
 /** Every word of that is in the order that came of it, and that is another one: "No, the map designer.", "No, the one with the mat." say whom they mean. */
@@ -314,6 +314,19 @@ const DOES_IT = /(?:^| )(?!(?:poster|paper|letter|number|order|folder|flower|wat
 export const thingIn = (words: string, names: readonly string[]): string | undefined => {
   const what = putFor(words).replace(/[\s,]+(?:instead|please|now|again|thanks|thank you)(?=[\s,.!]*$)/iu, '').replace(/[\s\p{P}]+$/u, '').replace(/\s+/gu, ' ').trim(), all = plain(what), its = names.flatMap((name) => plain(name).split(' ')).filter((name) => name.length > 2)
   return A_THING.test(all) && !IS_WHO.test(all) && !DOES_IT.test(all) && !all.split(' ').some((word) => word.length > 2 && its.some((name) => word.includes(name) || name.includes(word))) ? what : undefined
+}
+const A_THING_VI = /^(?:cái|con|chiếc|bản|quyển|cuốn|tấm|bức|cây|quả|trái|tờ|bộ|món|hộp|chai|bó|chậu) (?:[\p{L}\d]+ ){0,3}[\p{L}\d]+$/u, IS_WHO_VI = /(?:^| )(?:máy|máy tính|laptop|người|bạn|anh|chị|em|bên|đội|nhóm)(?= |$)/u
+/** What Chief has itself, and no agent: "No, the volume." */
+const OF_CHIEF = /(?:^| )(?:volume|news|time|date|day|weather|question|answer|message|messages|quiet|sound|voice|microphone|mic|brightness|light|screen|calendar|first|second|last|next|rest|same|other|âm lượng|tin|giờ|câu hỏi|màn hình)(?= |$)/u
+/** A word that stands in no name of a thing: "the door is open", "you too", "on the vase". */
+const IN_NO_THING = /(?:^| )(?:i|you|he|she|it|we|they|this|that|is|are|was|were|am|be|has|have|had|do|does|did|can|will|would|should|yes|no|not|what|who|why|when|where|how|in|on|at|to|for|from|with|by|đang|bị|đã|sẽ|là|thì|tôi|mình|nó|gì|nào|sao|ở|trên|trong)(?= |$)/u
+/** The thing that they name behind their no, as it was said. [how]: 'surely' "the telescope", 'mostly' of more words, which may be a whole sentence ("my phone rang"), and 'perhaps' what may be somebody, no thing, or is Chief's own. [isWho]: it reads as somebody ("the designer"), as "the hammer" does too. */
+export const namedAnew = (words: string, names: readonly string[]): { thing: string; how: 'surely' | 'mostly' | 'perhaps'; isWho: boolean } | undefined => {
+  if (!(isPutRight(words) || /^(?:oh )?sorry (?:the|a|an) /u.test(plain(words))) || /\?\s*$/u.test(words)) return undefined
+  const what = putFor(words).replace(/[\s,]+(?:instead|please|now|again|thanks|thank you|nhé|cơ)(?=[\s,.!]*$)/iu, '').replace(/[\s\p{P}]+$/u, '').replace(/\s+/gu, ' ').trim(), all = plain(what), each = names.flatMap((name) => plain(name).split(' ')).filter((name) => name.length > 2), count = all.split(' ').length
+  if (!all || count > 4 || /[.!?…,;]/u.test(what) || IN_NO_THING.test(all) || all.split(' ').some((word) => word.length > 2 && each.some((name) => word.includes(name) || name.includes(word)))) return undefined
+  const isVi = A_THING_VI.test(all), isWho = isVi ? IS_WHO_VI.test(all) : IS_WHO.test(all) || DOES_IT.test(all), isPerhaps = isWho || OF_CHIEF.test(all) || !(isVi || (count <= 3 && A_THING.test(all)))
+  return { thing: what.replace(/^\p{Lu}(?!\p{Lu})/u, (first) => first.toLowerCase()), how: isPerhaps ? 'perhaps' : (isVi ? count <= 3 : /^(?:the|these|those) \S+$/u.test(all)) ? 'surely' : 'mostly', isWho }
 }
 /** One letter apart, or taken for each other by the ear: "map" and "mat". */
 const isNear = (a: string, b: string): boolean => {

@@ -316,7 +316,7 @@ export interface Turn {
   /** Whose order of these seconds they put right, naming nobody. */
   rights?: () => string | undefined
   /** Whether [message] is the order that went to another in these seconds, and they say that it is for [agent]: tells that other to stop, and whether it is to go to [agent] still. 'asks': it may be for somebody else. */
-  moves?: (agent: string, message: string) => Promise<((turn: Turn) => Promise<boolean>) | 'asks' | undefined>
+  moves?: (agent: string, message: string) => Promise<((turn: Turn) => Promise<boolean>) | 'asks' | 'stays' | undefined>
   /** They are asked whether [agent] is to have [message]; [first]: who had it, and has to stop then. */
   onMove?: (agent: string, message: string, first?: true) => void
   /** The short question that Chief had last put for one of theirs. */
@@ -422,6 +422,7 @@ export interface ToGo { agents: string[]; words: string; message?: string }
 const no = (why: string): Delivered => ({ ok: false, why })
 /** "No, the designer can do it tomorrow.", "No, maybe the designer." A wait of its own before whom they mean, or of the first alone ("I don't mean Kite, …"), is none. */
 const isNotNow = (heard: string): boolean => /(?:^| )(?:maybe|perhaps|might|may|never|already did|has already|think|guess|wait|hold on|hang on|don t|do not|(?<!who )can t|(?<!who )cannot|not sure|tomorrow|tonight|later|có lẽ|chắc|đợi|khoan|đừng|mai)(?= |$)/u.test(plain(heard.replace(/^((?:no|oh|ah|sorry)?[\s,.!]*)(?:wait|hold on|hang on|đợi|khoan)(?:\s*[,.!…]+\s*|$)/iu, '$1').replace(/(?:^|[\s,.!]+)(?:i )?don['’]t (?:mean|let) (?!(?:the|a|an|my|our|that|this) )[^,.!]*[,.!]/giu, ' ')))
+const STAYS = 'That is another thing for the order that just went, and no other agent. Code sends it to the one that has it: call nothing, and write <say></say>.'
 const ASKS_WHOM = 'That is for another than the one that got it, and may be said to somebody else. Nothing was sent: they are asked. Call no tool, and say nothing.'
 const CALLED_OFF = 'They called that off, or it went already. Nothing was sent, and they know so: say nothing about it.'
 /** What puts something to them where it would have gone. */
@@ -1532,6 +1533,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (rights !== undefined) return delivery.tell(said.turn, { ...input, agents: [rights] })
       // "No, the one who does the radio show.": the model made out whom they mean, and that order was taken for a bare no (2027-01-02). Who had it first is told to stop.
       const stopsFirst = one_ !== undefined && !isBare(words) ? await said.turn.moves?.(one_, input.message) : undefined
+      // "No, the chairs.": a thing of that order, and nobody who would have it.
+      if (stopsFirst === 'stays') return no(STAYS)
       // "No, the designer can do it tomorrow.", "No, maybe the designer.": that is not now, or not sure.
       const isLater = typeof stopsFirst === 'function' && isNotNow(heard)
       if (stopsFirst === 'asks' || isLater) { said.turn.onMove?.(one_!, input.message, true); return no(ASKS_WHOM) }
