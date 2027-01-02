@@ -112,3 +112,16 @@ it('the day may stand behind the hour', () => {
 it.each([['ten', 10], ['eleven', 11], ['twelve', 12], ['fifteen', 15], ['twenty', 20], ['12', 12]])('"Quiet for %s hours." is as long', (many, hours) => { expect(quietWish(`Quiet for ${many} hours.`, NOON)!.until).toBe(NOON + hours * 3_600_000) })
 it.each([['fifteen', 15], ['twenty', 20], ['thirty', 30], ['forty', 40], ['forty five', 45]])('and "Be quiet for %s minutes."', (many, minutes) => { expect(quietWish(`Be quiet for ${many} minutes.`, NOON)!.until).toBe(NOON + minutes * 60_000) })
 it.each([['mười hai tiếng', 720], ['mười lăm phút', 15], ['hai mươi phút', 20], ['ba mươi phút', 30]])('and "Im lặng %s."', (time, minutes) => { expect(quietWish(`Im lặng ${time}.`, NOON)!.until).toBe(NOON + minutes * 60_000) })
+
+// Kept as a rule it stood on behind "You can talk again.", and with a length it was not understood (2027-01-02).
+describe('a wish for no news is one for quiet', () => {
+  it.each<[string, number]>([
+    ['No news until three.', at(2, 15)], ['Please, no news until after lunch.', at(2, 13, 30)], ['No news for two hours, please.', at(2, 14)], ['No updates for twelve hours.', at(3, 0)], ['No updates until midnight.', at(3, 0)], ['No more updates today.', at(3, 0)], ['Chief, no updates until Monday.', at(4, 9)], ['Nothing new until three, please.', at(2, 15)],
+    ['No more updates.', at(2, 13)], ['No news for now.', at(2, 13)], ['No updates, please.', at(2, 13)], ["I don't want any updates until noon tomorrow.", at(3, 12)], ['Đừng báo tin gì đến 3 giờ chiều.', at(2, 15)], ['Không cập nhật gì nữa nhé.', at(2, 13)], ['Đừng báo tin trong hai tiếng.', at(2, 14)],
+  ])('"%s"', (heard, until) => { const wish = quietWish(heard, NOON); expect([wish && new Date(wish.until).toString(), wish?.rest, wish?.isNews]).toEqual([new Date(until).toString(), '', true]) })
+  it.each(['No updates to the page until noon.', 'No deploys until noon.', 'Tell Docs no updates until Monday.', 'No news yet.', 'No news from Docs.', 'No news today?', 'Nothing new.', 'No news since noon.', 'No updates because the client is late.', 'No updates for the meeting.', 'No news is good news.', 'There is no news until Monday.', 'Đừng cập nhật trang đến trưa.', 'Không có tin gì.'])('and not "%s"', (heard) => { expect(quietWish(heard, NOON)).toBeUndefined() })
+  it('nor what answers a question about news', () => {
+    expect([['No updates until Monday.', 'Should I send the clients the updates?'], ['No news.', 'What should stand on the page?']].map(([heard, before]) => quietWish(heard!, NOON, before))).toEqual([undefined, undefined])
+    expect(quietWish('No news until three.', NOON, 'Should I print the map?')).toBeDefined()
+  })
+})

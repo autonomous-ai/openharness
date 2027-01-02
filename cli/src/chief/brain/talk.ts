@@ -437,9 +437,10 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const names = mentioned(talk.reader.agents(), heard)
     const latest = talk.past.findLast((one) => one.heard !== ''), hasSent = latest?.sent !== undefined && talk.now() - Date.parse(latest.t) < CHANGE_MS
     const isAsked_ = talk.before?.text.endsWith('?') === true, answers_ = asked !== undefined && isAnswer(asked, heard)
+    const wish = quietWish(heard, talk.now())
     /** For nobody else, whoever is in the room. */
     const isPlain = (whom.to === 'chief' && !whom.isLoose) || (answers_ && onlyAnswers(heard, `${asked!.question} ${asked!.spoken} ${asked!.options.join(' ')} ${asked!.topic ?? ''} ${asked!.facts.join(' ')}`)) || (talk.before?.opens !== undefined && (isYesOrNo(heard) || wantsIt(heard)))
-      || /(?:^| )chief(?= |$)/.test(plain(heard)) || wantsQuiet(heard) || quietWish(heard, talk.now()) !== undefined || (hasSent && (halts(heard) || (stopsThat(heard) && talk.now() - (talk.lastOrder ? talk.behindFrom() : 0) < STOP_MS))) || (isAsked_ && (asksAgain(heard) || asksWhy(heard) || asksWhatFor(heard) || agrees_(heard)))
+      || /(?:^| )chief(?= |$)/.test(plain(heard)) || wantsQuiet(heard) || (wish !== undefined && !wish.isNews) || (hasSent && (halts(heard) || (stopsThat(heard) && talk.now() - (talk.lastOrder ? talk.behindFrom() : 0) < STOP_MS))) || (isAsked_ && (asksAgain(heard) || asksWhy(heard) || asksWhatFor(heard) || agrees_(heard)))
     const isKnown = isPlain || whom.to === 'chief' || answers_ || (talk.before?.opens !== undefined && (isBusy(heard) || letsItBe(heard))) || isForChief(heard) || asksPicture(heard) || asksStatus(heard) || asksView(heard) || wantsMore(heard) || asksBackground(heard) || asksDecided(heard) || asksLater(heard) || asksMode(heard, talk.modes.get(), talk.before?.text) !== undefined || shortOf(heard) !== undefined || saysBye(heard) || hadEnough(heard, asked) || asksAgain(heard) || loudness(heard, asked, names.length > 0 || isOrder(heard)) !== undefined
     // One word that a topic has too makes nothing sure either: "close the window please".
     const topic = wantsTopic(talk.waits(), heard), isNamed = names.some(({ score }) => score >= EXACT) || (topic !== undefined && namesThing(heard, talk.waits().find(({ id }) => id === topic)?.topic ?? heard))

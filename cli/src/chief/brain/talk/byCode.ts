@@ -703,7 +703,11 @@ export function openByCode(talk: Talking): ByCode {
     return !asksStuck(heard) || isBeside || asking.length || failed.length ? undefined : stuckSaid(theirs.map(talk.nameOf), true, talk.tongue)
   }
   /** No quiet by a voice from too far away to be theirs. */
-  const wishOf = (turn: Answering, ...words: Parameters<typeof quietWish>): ReturnType<typeof quietWish> => (turn.isFarVoice ? undefined : quietWish(...words))
+  const wishOf = (turn: Answering, ...words: Parameters<typeof quietWish>): ReturnType<typeof quietWish> => {
+    const wish = turn.isFarVoice ? undefined : quietWish(...words)
+    // "Tell Site to print it, and no updates until Monday." may be all of it for Site.
+    return wish?.isNews && wish.rest && (isOrder(wish.rest) || talk.namesIn(wish.rest).length > 0) ? undefined : wish
+  }
   /** Nor a mode or a rule: they are asked to say it from nearer. What was open stays so. */
   const refusesFar = (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<true> => {
     Object.assign(turn, { wouldSet: true, keepsOpen: talk.before })

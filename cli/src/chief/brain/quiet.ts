@@ -31,6 +31,10 @@ const WANTS = new RegExp(`^${LED}(?:${WISH})(?: ${GOES_ON})*(?: ${UNTIL})?(?: ${
 /** Until something that no rule here can place: "until the ferry lands". */
 const WANTS_OPEN = new RegExp(`^${LED}${YOU}(?:just )?(?:be|stay|keep|remain) (?:completely |totally |very |really )?${QUIET}(?: ${GOES_ON})* (?:until|till|for) .+$`, 'u')
 
+/** And none of Chief's news, for a time or for now: "No news until three." Kept as a rule it stood on behind "You can talk again." (2027-01-02). Of what the news or the updates are of ("to the page", "for the meeting") it is none. */
+const NO_NEWS = '(?:(?:(?:i|we) (?:want|need) |give (?:me|us) )?no (?:more )?(?:news|updates?)|(?:i|we) (?:don t|do not) (?:want|need) any (?:more )?(?:news|updates?)|(?:đừng|khỏi|thôi|không) (?:báo|đưa|đọc) (?:tin(?: tức| mới)?|cập nhật)(?: (?:gì|nữa|hết|cả))*|không (?:tin tức|tin mới|cập nhật) gì(?: nữa)?)', FOR_ITS = `(?!for (?:me|us|this|some|as|(?:the|my|our|this) (?:call|meeting|visit))(?= |$))(?:${TIME}|(?:trong|tới|đến|cho (?:tới|đến)) .*)`
+const WANTS_NO_NEWS = new RegExp(`^${LED}(?:${NO_NEWS}(?: ${GOES_ON})*(?: ${FOR_ITS})?|nothing new(?: ${GOES_ON})* ${FOR_ITS})(?: ${GOES_ON})*$`, 'u'), OF_NEWS = /(?:^| )(?:news|updates?|tin|cập nhật)(?= |$)/u
+
 const ONE = '(?:an? |some |the |my |our )?'
 const A = '(?:an? |some |the |my |our |two |three |other |another |new )*', BY = '(?:here|in here|over here|with (?:me|us)|(?:next to|beside|behind|near|by|in front of|opposite|across from) (?:me|us))', AROUND = `(?:${BY}|around|listening|on (?:the|my) (?:other )?(?:line|phone|call)|in (?:the|this) room|in (?:my|our|this) (?:office|shop|house|car))`, HERE = `(?: (?:(?:right|sitting|standing|just|still|already) )*${AROUND})`
 const ĐÂY = '(?:ở đây|đây|ở (?:trong )?(?:phòng|văn phòng|tiệm|cửa hàng|nhà)|trong (?:phòng|văn phòng)|(?:ở |ngồi |đứng )?(?:bên cạnh|cạnh|kế bên|gần)(?: (?:anh|chị|tôi|mình|đây))?|(?:ngồi|đứng) (?:ở )?đây|đang nghe)'
@@ -46,7 +50,7 @@ const ABOUT = /(?:^| )(?:clients?|customers?|visitors?|guests?|people|somebody|s
 const OF_THEMSELVES = new RegExp(`(?:^| )(?:me|us|i|we|please|chief|giúp|em|anh|chị|tôi|mình|suỵt)(?= |$)|(?:^| )${TIME}$|(?:^| )(?:trong )?(?:nửa|một|hai|ba|\\p{N}+) ?(?:tiếng|phút)`, 'u')
 /** These are answers to nearly anything they are asked: "What should play at the start?" "Silence." And a song sings them: they are a wish only where they are all
  *  that was said. */
-const BARE = /^(?:(?:the )?(?:silence|quiet|whisper|mute)|no (?:noise|sounds?|talking|speaking)|say nothing|(?:be|keep|stay|remain) (?:quiet|silent)(?: (?:for now|then|about it))?|không nói (?:gì )?nữa|(?:giữ )?(?:im lặng|yên lặng))$/u
+const BARE = /^(?:(?:the )?(?:silence|quiet|whisper|mute)|no (?:noise|sounds?|talking|speaking|news|updates?)|say nothing|(?:be|keep|stay|remain) (?:quiet|silent)(?: (?:for now|then|about it))?|không nói (?:gì )?nữa|(?:giữ )?(?:im lặng|yên lặng))$/u
 /** "I'm with the boss." answers only who they are with, or side with. To "for the client or the team?" it may as well mean that the client is there. */
 const isWay = (said: string, asked: string): boolean => /(?:^| )(?:(?:are )?you with|(?:you|whose|which|your) side|(?:do )?you agree)(?= |$)/u.test(asked) && [...said.matchAll(ABOUT)].some(([one]) => ` ${asked} `.includes(` ${stem(one!)}`))
 const WITH_THEM = /^(?:i m|i am|we re|we are) with the .+$/u
@@ -128,19 +132,20 @@ function untilWhen(heard: string, now: number): number {
 }
 
 const OKAY = /^(?:ok|okay|được|rồi)$/u, CALLS = /^(?:(?:hey|ok|okay|please|now|thanks|thank you|sorry|ơi|này|em|nhé|nha|đi|chief(?: (?:ơi|à|này))?)(?: |$))+$/u
-export interface QuietWish { until: number; /** What else they said, before or after it, as they said it: an answer, or an order. */ rest: string; /** Somebody is said to be there. */ isThere?: true; /** Until something that no rule can place: the model says for how long, and it is this where it does not. */ isOpen?: true }
+export interface QuietWish { until: number; /** What else they said, before or after it, as they said it: an answer, or an order. */ rest: string; /** Somebody is said to be there. */ isThere?: true; /** Until something that no rule can place: the model says for how long, and it is this where it does not. */ isOpen?: true; /** That they want no news: in a room with others it may be said of something else, and so beside an order. */ isNews?: true }
 /** Undefined where they want none, or where only the model can tell (`quiet`, tools.ts). [before]: what they were asked, which their words may answer. */
 export function quietWish(heard: string, now: number, before = ''): QuietWish | undefined {
   const all = pieces(heard), its = new Set<Piece>(), calls = new Set<Piece>()
-  let isThere = false, isOurs = false, isOpen = false
+  let isThere = false, isOurs = false, isOpen = false, isNews = true
   for (const piece of all) {
     const said = plain(piece.text.replace(JOINS, ''))
     // "Chief, …": that is to whom.
     if (CALLS.test(said) && !(before.trim() && OKAY.test(said))) { calls.add(piece); continue }
     const isQuestion = piece.behind.includes('?'), is = !isQuestion && NOT_ALONE.test(said)
-    const isWish = is || WANTS.test(inFigures(said))
+    const isQuiet = is || WANTS.test(inFigures(said)), isWish = isQuiet || (!isQuestion && WANTS_NO_NEWS.test(inFigures(said)) && !OF_NEWS.test(plain(before)))
     if (!isWish && (isQuestion || !WANTS_OPEN.test(said))) continue
     isOpen ||= !isWish
+    isNews &&= isWish && !isQuiet
     isOurs ||= !isOfWork(said, before, all.length === 1)
     its.add(piece)
     isThere ||= is
@@ -152,7 +157,7 @@ export function quietWish(heard: string, now: number, before = ''): QuietWish | 
   const rest = all.filter((one) => !its.has(one) && !calls.has(one)).map(({ text, behind }) => text + behind).join('').replace(/(?:[,;\s]+|\s(?:and|but|và|nhưng))+$/iu, '').replace(JOINS, '').trim()
   // "Let Shop do it, and be quiet until the song starts." may be all of it what Shop is to do.
   if (isOpen && rest) return undefined
-  return { until: untilWhen([...its].map(({ text }) => text).join('. '), now), rest, ...(isThere && { isThere }), ...(isOpen && { isOpen: true as const }) }
+  return { until: untilWhen([...its].map(({ text }) => text).join('. '), now), rest, ...(isThere && { isThere }), ...(isOpen && { isOpen: true as const }), ...(isNews && { isNews: true as const }) }
 }
 
 /** "Quiet for an hour.": that it is, and how long. */

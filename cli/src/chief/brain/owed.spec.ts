@@ -1527,6 +1527,24 @@ describe('quiet for a time that everybody says', () => {
     expect(given).toHaveLength(0)
     expect(devices.clips.at(-1)).toMatchObject({ ends: true })
   })
+  it.each([['No news until three.', 'Quiet for an hour.'], ['No updates for twelve hours.', 'Quiet until tomorrow at 2 am.'], ['No updates until midnight.', 'Quiet until midnight.'], ['Đừng báo tin gì đến nửa đêm.', 'Im lặng tới nửa đêm.']])('and so is no news, which is no rule, and ends as any quiet: "%s"', async (words, said) => {
+    await talk.close(); await open(new Book(folder()), async () => 9)
+    talk.line({ touch: 'talk' })
+    expect(await say(words)).toBe(said); expect(given).toHaveLength(0)
+    await heardAll(); await over(); await pass(60_000)
+    talk.line({ touch: 'talk' })
+    expect(await say('You can talk again.')).toMatch(/Speaking up again|Nói lại đây/)
+  })
+  it.each(['Docs and Falcon, no updates until Monday.', 'Tell Falcon and Harbor, no updates until Monday.', 'Tell Falcon to print it, and no updates until Monday.'])('but not with an order or an agent beside it: "%s"', async (words) => {
+    await talk.close(); await open(new Book(folder()), async () => 9)
+    talk.line({ touch: 'talk' })
+    expect(await say(words)).not.toMatch(/Quiet (?:until|for)/)
+  })
+  it('and no news is left with the room where it is somebody else who is meant', async () => {
+    await talk.close(); await open(new Book(folder()), async () => -9)
+    talk.line({ touch: 'talk' }); await say('What is Falcon doing?')
+    expect(await say('No updates until Monday.')).not.toMatch(/Quiet/)
+  })
   it('and one that no rule can place has the time that the model sets, or an hour', async () => {
     talk.line({ touch: 'talk' }); says = 'Noted.'
     expect(await say('Be quiet until the ferry lands.')).toBe('Quiet for an hour.')
@@ -1544,7 +1562,7 @@ describe('quiet for a time that everybody says', () => {
     expect(Date.parse(devices.clips.at(-1)!.quiet!)).toBeLessThanOrEqual(Date.now())
   })
 })
-it.each([['Please, no news until after lunch.', 'Got it. no news until 1:30 pm.'], ['No deploys until after dinner.', 'Got it. No deploys until 8 pm.'], ['Đừng deploy đến sau bữa trưa.', 'Đã rõ. Không deploy đến 1 giờ 30 trưa.']])('a rule is not asked about how long where that stands in it: "%s"', async (words, said) => {
+it.each([['No deploys until after lunch.', 'Got it. No deploys until 1:30 pm.'], ['No deploys until after dinner.', 'Got it. No deploys until 8 pm.'], ['Đừng deploy đến sau bữa trưa.', 'Đã rõ. Không deploy đến 1 giờ 30 trưa.']])('a rule is not asked about how long where that stands in it: "%s"', async (words, said) => {
   vi.setSystemTime(new Date(2026, 11, 31, 9, 0))
   await talk.close(); await open(new Book(folder()), async () => 9)
   talk.line({ touch: 'talk' })
