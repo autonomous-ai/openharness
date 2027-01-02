@@ -130,3 +130,68 @@ describe('an order of its own is no answer to the one that waits for a yes', () 
     expect(went()).toEqual([`garden: ${MENUS}`])
   })
 })
+describe('another one instead of whom it was to go to', () => {
+  const SAID = ['Tell bakery instead.', 'Bakery instead.', 'No, bakery.', 'Let bakery do it.', 'No, tell bakery instead.', 'Have bakery do it instead.', 'Tell bakery, not garden.', 'Ask bakery instead, please.', 'Actually, bakery should do that.']
+  it.each(BOTH.flatMap((open) => SAID.flatMap((said) => (['what was open', 'its words', 'nothing'] as const).map((model) => [open, said, model] as const))))('%s open, "%s", the model tells %s: that one gets what was open, and the other nothing', async (open, said, model) => {
+    const { tell: [, words] } = await opens(open)
+    tells = model === 'nothing' ? [] : [['bakery', model === 'its words' ? 'Instead.' : words]]; writes = model === 'nothing' ? 'All right.' : ''
+    const first = await say(said)
+    if (open === 'grave') expect([first, went()]).toEqual(['Should I ask bakery to delete the old lists?', []])
+    if (!went().length) { expect(first).toMatch(/bakery.*\?$/u); await say('Yes.') }
+    await say('Yes.')
+    expect(went().map((one) => one.toLowerCase().replace(/\.$/u, ''))).toEqual([`bakery: ${words.toLowerCase().replace(/\.$/u, '')}`])
+  })
+  it.each(BOTH.flatMap((open) => ['Tell bakery too.', 'Tell bakery as well.', 'Also tell bakery.'].map((said) => [open, said] as const)))('%s open, "%s": both are asked about in one, and one yes is for both', async (open, said) => {
+    const { tell: [, words] } = await opens(open)
+    tells = [['bakery', words]]
+    expect([await say(said), went()]).toEqual([expect.stringMatching(/^Both, |garden and bakery.*\?$/u), []])
+    await say('Yes.')
+    expect(went().map((one) => one.toLowerCase().replace(/\.$/u, ''))).toEqual(['bakery', 'garden'].map((one) => `${one}: ${words.toLowerCase().replace(/\.$/u, '')}`))
+  })
+})
+describe('what was open is asked once', () => {
+  /** How often the delete, or the towels, reached each of them. */
+  const had = (to: string): number => went().filter((one) => one.startsWith(`${to}:`) && /old lists|nine towels/iu.test(one)).length
+  it.each(BOTH.flatMap((open) => ['Tell garden to paint the door.', 'Garden, paint the door.', 'Tell garden that Dana wants it.', 'Ask garden how the map is going.'].map((said) => [open, said] as const)))('%s open, "%s", and the model writes both in one: it went with that, and does not come again', async (open, said) => {
+    const { tell: [, words] } = await opens(open)
+    tells = [['garden', `${words} Paint the door.`]]
+    let heard = await say(said)
+    for (let n = 0; n < 3 && heard.endsWith('?'); n++) heard = await say('Yes.')
+    expect([had('garden'), heard.endsWith('?')]).toEqual([1, false])
+  })
+  it.each(BOTH.flatMap((open) => [['Tell bakery to paint the door.', 'bakery'], ['Tell garden and bakery to paint the door.', 'garden,bakery']].map(([said, to]) => [open, said!, to!] as const)))('%s open, "%s": another one never gets it, whatever the model writes', async (open, said, to) => {
+    const { tell: [, words] } = await opens(open)
+    tells = [[to, `${words} Paint the door.`]]
+    let heard = await say(said)
+    for (let n = 0; n < 3 && heard.endsWith('?'); n++) heard = await say('Yes.')
+    expect([had('bakery'), had('garden'), went().filter((one) => /bakery: paint the door/iu.test(one)).length]).toEqual([0, 1, 1])
+  })
+})
+describe('what was open goes by a yes alone', () => {
+  it.each(['Tell garden to paint the door.', 'No, tell garden to paint the door.', 'Actually, tell garden to paint the door.'])('"%s", and the model writes both in one: only what they ordered goes', async (said) => {
+    await opens('everyday')
+    tells = [['garden', 'Wash nine towels. Paint the door.']]
+    const heard = await say(said)
+    expect([went(), heard.endsWith('?')]).toEqual([['garden: Paint the door.'], said.startsWith('Tell')])
+  })
+  it('nor does another one get it, beside a yes', async () => {
+    await opens('everyday')
+    tells = [['bakery', 'Wash nine towels. Paint the door.']]
+    await say('Yes, and tell bakery to paint the door.')
+    expect(went()).toEqual(['bakery: Paint the door.', 'garden: Wash nine towels.'])
+  })
+})
+describe('a limit told to the one that is to delete is a limit of that delete', () => {
+  const LIMITS: Array<[string, string]> = [
+    ['Tell garden to skip the invoices.', 'Skip the invoices.'], ['Garden, skip the invoices.', 'Skip the invoices.'], ['Tell garden everything but the invoices.', 'Everything but the invoices.'], ['Tell garden to leave out the invoices.', 'Leave out the invoices.'], ['Tell garden to make a copy first.', 'Make a copy first.'],
+    ['Tell garden to ask Dana first.', 'Ask Dana first.'], ['Tell garden to wait for my word.', 'Wait for my word.'], ['Tell garden to keep the newest.', 'Keep the newest.'], ['Tell garden not to touch the invoices.', "Don't touch the invoices."], ['Tell garden the invoices stay.', 'The invoices stay.'], ['Tell garden only the ones from May.', 'Only the ones from May.'],
+  ]
+  it.each(LIMITS.flatMap(([said, words]) => (['right', 'joined', 'old', 'nothing'] as const).map((model) => [said, model, words] as const)))('"%s", the model %s: one question has both, and one yes ends it', async (said, model, words) => {
+    await opens('grave')
+    tells = model === 'nothing' ? [] : [['garden', model === 'right' ? words : model === 'old' ? 'Delete the old lists.' : `Delete the old lists. ${words}`]]; writes = model === 'nothing' ? 'All right.' : ''
+    const asked = await say(said), before = went(), key = words.toLowerCase().replace(/^don't |\.$/gu, ''), then = await say('Yes.')
+    expect([asked.toLowerCase(), before, then.endsWith('?')]).toEqual([expect.stringMatching(new RegExp(`^should i ask garden to delete the old lists.*${key}\\?$`, 'u')), [], false])
+    await say('Yes.')
+    expect(went().map((one) => one.toLowerCase())).toEqual([expect.stringMatching(new RegExp(`^garden: delete the old lists.*${key}\\.?$`, 'u'))])
+  })
+})

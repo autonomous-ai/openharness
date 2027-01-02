@@ -4,7 +4,7 @@ import type { ChiefAgent } from '../types.js'
 import { namedIn, onlyOf, TELLING, wasTold } from './eachOwn.js'
 import { content, isYesOrNo, plain, tongueOf } from './heard.js'
 import { limitOf, REMOVES, saysWhatStays } from './second.js'
-import { startsDoing } from './speech.js'
+import { sentences, startsDoing } from './speech.js'
 
 const ASKS_FOR_IT = /^(?:(?:can|could|would|will) you (?:please )?|please )/iu
 const LEADS = /^(?:(?:oh|and|also|hey|so|now|then|chief|à|ờ|và)[\s,]+)+/iu
@@ -18,15 +18,18 @@ const OF_IT = /(?:^| )(?:it|them|that|those|these|this|one|ones|same|nó|chúng|
 const BEHIND = /^(?:only|just|but|not|with|without|by|before|after|until|till|from|when|if|as|in|at|on|for|chỉ|nhưng|với|trước|sau|khi|nếu|lúc|vào|bằng)(?= |$)/u
 /** What stays of what would be gone is a part of that order. */
 const SPARES = /^(?:not|don t|do not|never|keep|leave|spare|save|đừng|giữ|chừa|để|không)(?= |$)/u
+/** And what is to come before it, or be spared from it, in other words than those: "skip the invoices", "make a copy first", "ask Dana first", "wait for my word". */
+const LIMITS = /^(?:skip|exclude|except|omit|ignore|only|just|everything but|everything except|all but|all except|nothing but|wait|hold|check with|bỏ qua|trừ|chỉ|chờ|đợi|khoan)(?= )| (?:first|beforehand|before (?:it|that|you|they)(?: .+)?|trước(?: đã)?|trước khi .+)$/u
 const NO_MATTER = new Set(content('one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand dozen half '
   + 'today tonight tomorrow morning afternoon evening night noon midnight hour minute week month monday tuesday wednesday thursday friday saturday sunday until till before after since once while during next last later soon quickly fast slowly again first '
+  + 'instead rather too also as well '
   + 'wait stop hold cancel forget start begin finish hurry rest continue proceed thanks thank welcome hello ready okay agree approve '
   + 'một hai ba bốn năm sáu bảy tám chín mười mươi trăm nghìn hôm nay mai sáng trưa chiều tối giờ phút tuần tháng dừng đợi chờ tiếp nhanh'))
 
-/** [isInstead]: what was asked is off. */
-export interface NewOrder { to: string[]; words: string; isInstead: boolean }
-/** [open]: what was asked of them, or is to go with their yes. */
-export function newOrderIn(agents: ChiefAgent[], heard: string, open: string): NewOrder | undefined {
+/** [isInstead]: what was asked is off. [isLimit]: it is to the one that is to delete, and of that: both are one order. */
+export interface NewOrder { to: string[]; words: string; isInstead: boolean; isLimit?: true }
+/** [open]: what was asked of them, or is to go with their yes. [was]: whom it is for. */
+export function newOrderIn(agents: ChiefAgent[], heard: string, open: string, was: readonly string[] = []): NewOrder | undefined {
   const all = heard.trim().replace(LEADS, ''), isInstead = INSTEAD.test(all), said = all.replace(INSTEAD, '').replace(LEADS, ''), asks = said.replace(ASKS_FOR_IT, '')
   if (/\?\s*$/u.test(said) && asks === said) return undefined
   const to = [...new Set(namedIn(agents, asks).map(({ id }) => id))], [first] = to
@@ -38,7 +41,8 @@ export function newOrderIn(agents: ChiefAgent[], heard: string, open: string): N
   const name = namedIn(agents, asks)[0]!.heard, at = asks.toLowerCase().search(new RegExp(String.raw`(?<![\p{L}\p{N}])${name.split(' ').join(String.raw`[\s\-]+`)}(?![\p{L}\p{N}])`, 'iu'))
   if (!isCalled && (at < 0 || !BEGINS.test(asks.slice(0, at)))) return undefined
   const names = new Set(agents.flatMap(({ name }) => content(name))), does = plain(words).replace(/^(?:that|rằng|là) (?!s |is |are |was |were )/u, '')
-  if (BEHIND.test(does) || limitOf(words) !== undefined || (REMOVES.test(plain(open)) && (SPARES.test(does) || saysWhatStays(words, open)))) return undefined
+  if (REMOVES.test(plain(open)) && (SPARES.test(does) || LIMITS.test(does) || saysWhatStays(words, open) || limitOf(words) !== undefined)) return to.length === 1 && was.length === 1 && was[0] === first ? { to, words, isInstead: false, isLimit: true } : undefined
+  if (BEHIND.test(does) || limitOf(words) !== undefined) return undefined
   // Its first word may be what both are to do: "print" the menus, and "print" the towels. What they are about tells.
   const verb = isCalled || startsDoing(does, tongueOf(heard)) ? content(does.split(' ')[0]!)[0] : undefined, known = new Set(content(open))
   const matter = (text: string): string[] => content(text).filter((word) => word !== verb && !names.has(word) && !NO_MATTER.has(word) && !/^\d+$/u.test(word))
@@ -50,3 +54,7 @@ export const isOldOne = (message: string, { words }: Pick<NewOrder, 'words'>, op
   const its = content(message).filter((word) => !NO_MATTER.has(word)), known = new Set(content(open)), now = new Set(content(words).filter((word) => !NO_MATTER.has(word)))
   return its.length > 0 && its.every((word) => known.has(word)) && !its.some((word) => now.has(word))
 }
+/** [message] has all of [open] in it. */
+export const holdsOpen = (message: string, open: string): boolean => { const has = new Set(content(message)), its = content(open); return its.length > 0 && its.every((word) => has.has(word)) }
+/** [message] without what was open, which the model wrote beside what they ordered now. */
+export const withoutOpen = (message: string, open: string): string => { const known = new Set(content(open)), left = sentences(message).filter((one) => !content(one).every((word) => known.has(word))); return left.length ? left.join(' ') : message }

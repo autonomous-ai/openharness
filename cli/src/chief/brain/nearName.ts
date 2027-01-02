@@ -68,7 +68,7 @@ const NEAR = 0.72, NEAR_ENGLISH = 0.66, CLEAR = 0.08
 /** So near that one may be heard as the other whatever its letters are, "Otter" as "Order"; and so near where their letters sound alike too, "Shop" as "Ship". Of 20 agents none to three have such a one beside them (measured with made-up names, 2027-01-01). */
 const SAME = 0.9, ALIKE = 0.75
 /** Whether another that is open has a name so near to [agent]'s that a doubt about it may be one about which of them they said. */
-function hasNear(agents: ChiefAgent[], agent: ChiefAgent, but: readonly ChiefAgent[] = []): boolean {
+export function hasNear(agents: ChiefAgent[], agent: ChiefAgent, but: readonly ChiefAgent[] = []): boolean {
   // One called as a word of theirs is said as "agent Ship", and heard as "Ship".
   const names = namesOf(agents), bare = (one: ChiefAgent): string => (names.get(one.id)?.say ?? one.name).replace(/^agent /iu, ''), numberOf = (name: string): string => name.replace(/\D+/gu, ' ').trim(), its = bare(agent)
   return agents.some((one) => {

@@ -1687,7 +1687,15 @@ export function openByCode(talk: Talking): ByCode {
     }
     // "Tell Garden twenty menus, not twelve.", to "Shall I tell Garden: wash nine towels?", was read as an answer in their own words, and the towels went (2027-01-02). It goes by itself, and the other is asked again behind it.
     const open = turn.stands.offer?.words ?? turn.stands.crowd?.message ?? (turn.second ? turn.before : undefined)
-    const own = open === undefined || turn.forRoom || turn.isWhose || turn.mayBeCall ? undefined : newOrderIn(talk.reader.agents(), turn.whole ?? turn.heard, `${open} ${turn.before}`)
+    if (open !== undefined) turn.open = { agents: turn.stands.offer ? [turn.stands.offer.agent] : turn.stands.crowd?.agents ?? turn.second?.agents ?? [], words: open }
+    const own = open === undefined || turn.forRoom || turn.isWhose || turn.mayBeCall ? undefined : newOrderIn(talk.reader.agents(), turn.whole ?? turn.heard, `${open} ${turn.before}`, turn.open!.agents)
+    if (own?.isLimit) {
+      const agents = own.to, words = withLimit(turn.stands.offer?.words ?? open!, own.words.replace(/^\p{Lu}(?=\p{Ll})/u, (one) => one.toLowerCase())), second = { key: keyOf(agents, words), agents, words }
+      turn.early?.drop()
+      turn.code.push('told to the one that is to delete, and of what it deletes: both are one order, and read back as one')
+      await talk.askSecond(turn, second)
+      return true
+    }
     if (own) {
       const { offer, crowd, again, ...stands } = turn.stands
       turn.code.push(`an order of its own, and no answer to what was asked: ${own.isInstead ? 'that is off' : 'that is asked again behind it'}`)

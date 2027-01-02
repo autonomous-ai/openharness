@@ -2,6 +2,7 @@
  * What Chief says in a talk: an answer once, in one clip however many pieces it comes in, a decision in its own words, and the clock that
  * keeps a slow model from being a silence.
  */
+import { holdsOpen } from '../newOrder.js'
 import type { Raised } from '../opening.js'
 import { errorKind } from '../../../lib/log.js'
 import { adviceSaid, asHeard, heedful, pickOf, takes, tookSaid } from '../../decide/advice.js'
@@ -849,6 +850,13 @@ export function openSays(talk: Talking): Says {
       }
     }
     // What they ordered behind a question of Chief's is asked itself: that question comes with their answer to this.
+    // It went, or is asked, with what they ordered now: "delete the old lists, skip the invoices" had gone, and "delete the old lists" alone came behind it, with nothing spared (2027-01-02).
+    if (turn.also?.stands && turn.open) {
+      const { words } = turn.open, { offer, crowd } = stands === turn.also.stands ? {} as Stands : stands, asks = offer ? { to: [offer.agent], text: offer.words } : crowd && { to: crowd.agents, text: crowd.message }
+      const { offer: one, crowd: some } = turn.also.stands, next = one ? { to: [one.agent], text: one.words } : some && { to: some.agents, text: some.message }
+      const isIn = (id: string): boolean => turn.sent.some(({ agent, ok, unknown, text }) => agent === id && (ok || unknown) && holdsOpen((text ?? '').split('\n\n')[0]!, words)) || (asks !== undefined && asks.to.includes(id) && holdsOpen(asks.text, words))
+      if (next && holdsOpen(next.text, words) && next.to.every(isIn)) turn.also = undefined
+    }
     const open = turn.newOrder && turn.also?.isNext ? turn.also.stands : undefined
     if (open && stands !== open) {
       const wordsOf = ({ offer, crowd }: Stands): Pick<Second, 'agents' | 'words'> | undefined => (offer ? { agents: [offer.agent], words: offer.words } : crowd && { agents: crowd.agents, words: crowd.message }), was = wordsOf(open), now = wordsOf(stands)

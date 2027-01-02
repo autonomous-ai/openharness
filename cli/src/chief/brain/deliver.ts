@@ -34,7 +34,7 @@ import { righted } from './withChange.js'
 import { withoutClock } from './ownClock.js'
 import { waitsInApp } from '../blocked.js'
 import { otherMeant } from './behindIt.js'
-import { isOldOne, type NewOrder } from './newOrder.js'
+import { holdsOpen, isOldOne, withoutOpen, type NewOrder } from './newOrder.js'
 import { allOfOne, asOne, askedLeft, callsAnother, ownWordsFor, eachAsked, eachIn, filledUp, hasWait, isAnothersToo, partOfEach, splitFor, toThem, withThing, notFor, onlyOf } from './eachOwn.js'
 import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, notItsAsker, saysIt, saysMany, saysThem } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
@@ -269,6 +269,8 @@ export interface Turn {
   onAsked?: (order: { agents: string[]; words: string; decision?: string } | undefined, d?: Decision) => void
   /** What they said is an order of its own, and [open] still waits for their yes (newOrder.ts). */
   newOrder?: NewOrder & { open: string }
+  /** What waits for their yes as they speak, and whom it is for. */
+  open?: { agents: string[]; words: string }
   /** Told when what was to go cannot be taken back, and they have not said yes to the whole of it: they are asked. */
   onSecond?: (second: Second) => void
   /** What may belong to an order that goes: they are asked that behind it, or behind the question about it. */
@@ -1505,6 +1507,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         if (!to.length && !resting.length) return no(`They left ${none.map((id) => names.get(id) ?? id).join(' and ')} out of it. Nothing was sent there, and nothing is to be.`)
       }
       const { newOrder } = said.turn
+      // The model may write what was open and what they order now in one. What was open is for whom it was asked of alone, and goes by their yes alone. Only to the one that is to delete both stay one, and are read back: the other may be a limit of it.
+      const { open } = said.turn, isBoth = open !== undefined && !input.isById && !input.isSure && !said.turn.isOffered && holdsOpen(input.message, open.words)
+      if (isBoth && ([...to, ...resting].some(({ id }) => !open.agents.includes(id)) || (newOrder && (newOrder.isInstead || lastingOf(open.words, ours()) === undefined)))) input = { ...input, message: withoutOpen(input.message, open.words) }
       if (newOrder && !input.isById && isOldOne(input.message, newOrder, newOrder.open)) return no(`That is what you had asked them, and no order of now: they said "${heard}". Nothing was sent. Call tell with what they said now: "${newOrder.words}". The other is asked again behind it.`)
       const other = input.isById || input.isSure ? undefined : notBehind(said.turn, [...to, ...resting].map(({ id }) => id))
       if (other) return other

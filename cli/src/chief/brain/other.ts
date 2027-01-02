@@ -6,6 +6,7 @@
 import type { ChiefAgent, Decision } from '../types.js'
 import { afterYes, clauses, content, isNo, isQuestion, isYes, passesOn, plain, saysNot, saysThanks, saysWhen, tellsWhat } from './heard.js'
 import { type Mention, mentioned, NAMED, SURE } from './names.js'
+import { hasNear } from './nearName.js'
 import { sentences } from './speech.js'
 
 /** Whom [words] names, where they want something told: "tell Docs to wait", "have Docs wait". "Hold the beta launch" may name no agent called "beta". */
@@ -203,12 +204,21 @@ export function yesForOther(heard: string, agents: ChiefAgent[], to: readonly st
 
 const NOT_THAT_ONE = /^(?:(?:no|nope|nah|sorry|wait|actually|oh|not that one|không|không phải|à|khoan|nhầm) )*(?:(?:i (?:said|meant|mean)|(?:it|that) (?:s|is|was) for|(?:tôi|anh|chị|em|mình) nói(?: là)?|ý (?:tôi|anh|chị|em|mình) là) )?/u
 /** Not "Print it.", with one called Print, nor "Docs too.", which is for both. */
-const THAT_ONE = /^(?:(?:tell|ask|for|to|(?:give|send|pass) (?:it|that|this) to|nhắn|bảo|nói|hỏi|cho) )?@(?: (?:instead|then|please|nhé|nha|chứ|cơ))*$/u
-/** "Order.", "No, Order.", "No, I said Order.", to what was read back for Otter: nothing but the name of another. It is no yes to that, and that one is asked about: either name may be the one that was misheard. */
+const THAT_ONE = /^(?:(?:(?:tell|ask|for|to|(?:give|send|pass) (?:it|that|this) to|nhắn|bảo|nói|hỏi|cho) )?@|(?:(?:let|have|get|để|cho|nhờ|kêu|bảo) )?@ (?:(?:to|should|can) )?(?:do|handle|take|làm)(?: (?:it|that|this|việc này|việc đó))?)(?: (?:instead|then|please|đi|thay|nhé|nha|chứ|cơ))*$/u
+const THAT_ONE_TOO = /^(?:(?:and|và) )?(?:tell|ask|nhắn|bảo|nói|hỏi) (?:cả )?@ (?:too|also|as well|nữa|luôn)(?: (?:please|đi|nhé|nha))?$|^(?:also|and also) (?:tell|ask) @(?: please)?$/u
+/** "Order.", "No, Order.", "No, I said Order.", to what was read back for Otter: nothing but the name of another. It is no yes to that, and that one is asked about: either name may be the one that was misheard.
+ *  "Tell Order instead.", "No, Order should do it.": that one is meant, and it goes at once where the two sound nothing alike. */
 export function onlyOther(heard: string, agents: ChiefAgent[], to: readonly string[]): { agents: string[]; isPlain: boolean } | undefined {
-  const all = isQuestion(heard) ? [] : mentioned(agents, heard).filter(({ score }) => score >= NAMED), named = [...new Set(all.map(({ agent }) => agent.id))]
-  const rest = all.reduce((left, one) => ` ${left} `.replace(` ${plain(one.heard)} `, ' @ ').trim(), plain(heard))
-  return named.length === 1 && !to.includes(named[0]!) && THAT_ONE.test(rest.replace(NOT_THAT_ONE, '')) ? { agents: named, isPlain: false } : undefined
+  const all = isQuestion(heard) ? [] : mentioned(agents, heard).filter(({ score }) => score >= NAMED)
+  // "Not Otter" is no name of who is to have it.
+  const said = all.reduce((left, { agent, heard: one }) => (to.includes(agent.id) ? left.replace(new RegExp(` (?:not|instead of|rather than|không phải|chứ không phải) ${plain(one)} `, 'u'), ' instead ') : left), ` ${plain(heard)} `).trim()
+  const left = all.filter(({ agent, heard: one }) => !to.includes(agent.id) || ` ${said} `.includes(` ${plain(one)} `)), named = [...new Set(left.map(({ agent }) => agent.id))]
+  const rest = left.reduce((all_, one) => ` ${all_} `.replace(` ${plain(one.heard)} `, ' @ ').trim(), said)
+  // "Tell Order too.": the first was not said yes to, so both are asked about in one.
+  if (named.length === 1 && !to.includes(named[0]!) && THAT_ONE_TOO.test(rest)) return { agents: [...to, ...named], isPlain: false }
+  if (named.length !== 1 || to.includes(named[0]!) || !THAT_ONE.test(rest.replace(NOT_THAT_ONE, ''))) return undefined
+  const isNear = agents.some((one) => one.id === named[0] && hasNear(agents.filter(({ id }) => id === one.id || to.includes(id)), one))
+  return { agents: named, isPlain: !isNear && (/(?:^| )(?:instead|thay)(?= |$)/u.test(rest) || (isNo(heard.split(/[,.!]/u)[0]!) && /(?:^| )(?:do|handle|take|làm)(?= |$)/u.test(rest))) }
 }
 
 const YES_FIRST = /^\s*((?:yes|yeah|yep|yup|okay|ok|sure|ừ|có|vâng|dạ)(?:[\s,]+(?:yes|yeah|ừ|please|do (?:it|that|so)|go ahead|sounds good|go for it|em|em ơi|that(?:['’]?s| is) (?:fine|right|good|okay|ok)|làm đi|được|nhé|nha))*)(?:([.!;,]*)\s+(?:and then|and also|and|but|then also|then|also|và rồi|nhưng mà|nhưng|mà|và|rồi|xong rồi|xong|với lại)(?=[\s,])[\s,]*|([.!;,]+)\s+|\s+)(\S[^]*)$/iu
