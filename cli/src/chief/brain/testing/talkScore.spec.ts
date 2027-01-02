@@ -22,8 +22,10 @@ it('has every conversation run with the product\'s own Talk, and says what went 
 })
 
 it('knows whether Chief is to be quiet after it, and whether the model took that back', async () => {
-  const free = named('talk again')
-  expect((await converse(free, model, { session: scripted('Speaking up again.'), pause: 0, isSo: readsSent() })).lines).toContain('WRONG  is quiet still')
+  const after = async (name: string) => (await converse(named(name), model, { session: scripted('Speaking up again.'), pause: 0, isSo: readsSent() })).lines
+  // "You can talk again." code knows. Of other words the model is asked, and none answers here.
+  expect((await after('talk again')).join('\n')).not.toContain('WRONG')
+  expect(await after('free again')).toContain('WRONG  is quiet still')
   expect((await converse(named('is Docs quiet'), model, { session: scripted('Docs waits for you: the old video, or pictures only.'), pause: 0, isSo: readsSent() })).lines.join('\n')).not.toContain('WRONG')
 })
 
