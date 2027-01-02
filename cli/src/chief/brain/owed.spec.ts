@@ -1266,6 +1266,14 @@ describe('what Chief says as the talk ends', () => {
     it.each(['Are you coming to lunch?', 'What time is your train?', 'Where did we put the ladder?', 'Is the harbor open?', 'We moved the brass clock.', 'Dana, where did we put the brass clock?'])('but "%s" is not', async (words) => {
       await puts(...CLOCK); expect(await sayAt(words, -21)).toBe('')
     })
+    // A colleague's everyday question had an answer 756 times of 816, as soon as its noun had been in the talk (2027-01-02).
+    it.each([
+      ['Are you coming to lunch?', 'Book lunch for eight people.', 'Lunch for eight people is booked.'], ['What time is the meeting?', 'Move the meeting to Friday.', 'The meeting is on Friday.'],
+      ['Do you want coffee?', 'Order coffee for the team.', 'The coffee is ordered.'], ['Is that your brass clock?', ...CLOCK], ['Do we need a clock?', ...CLOCK], ['Did you take the brass clock?', ...CLOCK],
+    ])('nor is "%s", though its thing was spoken of: it asks nothing of what they did', async (words, order, done) => {
+      await puts(order, done); expect(await sayAt(words, -21)).toBe('')
+    })
+    it.each(['Mình để cái brass clock ở đâu?', 'Have we put the brass clock up?', 'Where had I put the clock?', 'Did I say the brass one?'])('but "%s" is', async (words) => { await puts(...CLOCK); expect(await sayAt(words, -21)).toContain('windowsill') })
     it.each([[20, 'windowsill'], [61, '']])('"How many plum pies did we set aside?", ordered in a talk %d minutes before, six seconds behind a word of a far voice', async (minutes, answer) => {
       await puts('Put six plum pies aside.', 'Six plum pies are set aside.'); await over(); await pass(minutes * 60_000)
       talk.line({ touch: 'talk' }); odds = 5; await sayAt('how is Falcon', -21); await heardAll(); await pass(3_000)

@@ -195,6 +195,8 @@ const AGAINST = -2
 const SURELY_ROOMS = -3, OURS_SURELY_ROOMS = -4.3
 /** Behind what Chief said by itself the usual judge has to be surer still: the person's own question had -3.5 there, and a colleague's to the next desk -5 (2027-01-02). */
 const NEWS_SURELY_ROOMS = -4
+/** What they did themselves is asked of who was there: Chief. What "you" have, or how a thing is, may be asked of anybody at the desk. */
+const WE_DID = /(?:^| )(?:(?:did|have|had) (?:we|i)|mình|chúng ta)(?= |$)/u
 /** So long what was spoken of with Chief is what they ask about, where their question takes it up. */
 const TAKES_UP_MS = 60 * 60_000
 const WENT_ON = 'they went on, so this is not answered any more'
@@ -808,10 +810,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       && !room.hasChief() && othersAt < talking.at
       && !turn.isCall && !turn.mayBeCall && !callsSomebody(words, agents) && namesSomebody(words, agents) === undefined
   }
-  /** They ask of what was spoken of with Chief in the last hour, in whatever talk: what it told them, or an order of theirs. "Where did we put the brass cloth?", four seconds behind "the brass clock is on the windowsill", had silence, as its
+  /** They ask what they did with something that was spoken of with Chief in the last hour, in whatever talk: what it told them, or an order of theirs. "Where did we put the brass cloth?", four seconds behind "the brass clock is on the windowsill", had silence, as its
    *  "we" is the room's to every judge, and so had "How many plum pies did we set aside?", ordered in the talk before (2027-01-02). Not by the sound: "train" is as near to "trail" as "cloth" is to "clock".
    *  A soft stray word from across the room in this talk says nothing against it (besideAt). */
   const asksOfHere = (turn: Answering): boolean => {
+    if (!WE_DID.test(plain(turn.whole ?? turn.heard))) return false
     const spoken = talk.past.filter((one) => Date.parse(one.t) >= turn.from - TAKES_UP_MS).flatMap(({ heard, said, sent }) => [said.replace(/\[\w+\] ?/g, ''), sent?.length ? heard : ''])
     return takesUp(turn.whole ?? turn.heard, spoken.join('\n'), talk.reader.agents().flatMap(({ id, name }) => [name, talk.nameOf(id)]))
   }
@@ -1095,7 +1098,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isOwns = sure < 0 && !turn.isToChief && !isToAnother && !isToThem && odds >= (turn.isByOurs ? OURS_SURELY_ROOMS : NEWS_SURELY_ROOMS) && isBehindOwn(turn)
     const isOfHere = sure < 0 && !turn.isToChief && !isToAnother && !isToThem && (asksInTalk(turn, besideAt) || (isQuestion(all) && isBehindOwn(turn))) && !asksAPerson(all) && asksOfHere(turn)
     if (isOn || isInTalk || isOwns || isOfHere || (sure < 0 && !turn.isToChief && !isToAnother && !isToThem && isBehindTap(turn))) {
-      turn.code.push(`its words alone speak against it (${odds.toFixed(1)}), and ${isOn ? 'they go on with what they told Chief' : isOfHere ? 'they ask of what was spoken of with Chief in the last hour' : isInTalk ? 'they ask it in the middle of their talk with Chief' : isOwns ? 'it is the first behind what Chief said by itself' : 'it is the first behind their touch'}, with nobody else heard: it is for Chief, and what it would send is asked first`)
+      turn.code.push(`its words alone speak against it (${odds.toFixed(1)}), and ${isOn ? 'they go on with what they told Chief' : isOfHere ? 'they ask what they did with something spoken of with Chief in the last hour' : isInTalk ? 'they ask it in the middle of their talk with Chief' : isOwns ? 'it is the first behind what Chief said by itself' : 'it is the first behind their touch'}, with nobody else heard: it is for Chief, and what it would send is asked first`)
       turn.isToChief = true
       turn.vague = turn.forRoom = turn.isDoubt = undefined
       doubtsWhose(true)
