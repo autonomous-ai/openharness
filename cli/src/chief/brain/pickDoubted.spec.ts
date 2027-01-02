@@ -200,3 +200,19 @@ describe('a later, and nothing else, puts the question off and sends nothing', (
     expect(devices.sends.map(({ text }) => text.split('\n')[0])).toEqual(['Later'])
   })
 })
+describe('"anything but" one of them', () => {
+  const PAGE: Asks = { question: 'Which color should the page have?', options: ['Red', 'Navy', 'Green'] }, PHOTOS: Asks = { question: 'Which photos should I delete?', options: ['The old photos', 'The blurred photos', 'None'] }
+  it.each([[PAGE, 'Anything but navy.'], [PAGE, 'All but navy.'], [PAGE, 'Any color but red.'], [COLOUR, 'Anything but navy.']] as Array<[Asks, string]>)('%o: "%s" is said back in their words where nobody reads it, and a yes sends them', async (asks, heard) => {
+    const own = heard.slice(0, -1).toLowerCase()
+    await put(asks); writes = 'All right.'
+    expect([await say(heard), devices.sends]).toEqual([`Shall I tell Shop: ${own}?`, []])
+    await say('Yes.')
+    expect(devices.sends.map(({ text }) => text.split('\n')[0]!.toLowerCase().replace(/[.]$/u, ''))).toEqual([own])
+  })
+  it.each([[PAGE, 'Anything but navy.', 1], [PAGE, 'Any color but red.', 0], [COLOUR, 'Anything but the navy one, please.', 0], [PHOTOS, 'Anything but the old photos.', 0]] as Array<[Asks, string, number]>)('%o: "%s" is not that one, whatever a reader of answers says', async (asks, heard, option) => {
+    await talk.close(); decisions.stop(); await begin(true)
+    const line = await said([asks, heard, [], option])
+    expect(line.toLowerCase()).toContain(heard.replace(/(?:, please)?[.]$/u, '').toLowerCase()); expect(line.toLowerCase()).not.toContain(`: ${asks.options[option]!.toLowerCase()}`)
+    expect(devices.sends.filter(({ text }) => !text.toLowerCase().startsWith('any'))).toEqual([])
+  })
+})

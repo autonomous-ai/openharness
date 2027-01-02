@@ -7,7 +7,7 @@ import type { ChiefAgent, Decision } from '../../types.js'
 import { isIdea } from '../check.js'
 import type { Exchange, Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
-import { saysAll, afterYes, beginsNo, breaksOff, content, doubts, forbidden, isAllDoubted, isLedByAnswer, isNo, isOrder, isQuestion, isYes, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, shares, stopsShort, tongueOf, wishesForWork, within, wrongTongue, reportsOf, type Choice, type PutOf } from '../heard.js'
+import { anyBut, saysAll, afterYes, beginsNo, breaksOff, content, doubts, forbidden, isAllDoubted, isLedByAnswer, isNo, isOrder, isQuestion, isYes, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, shares, stopsShort, tongueOf, wishesForWork, within, wrongTongue, reportsOf, type Choice, type PutOf } from '../heard.js'
 import { isUnsure, toldOf } from '../deliver.js'
 import { giveSaid, ideaBack } from '../initiative.js'
 import { agrees_, leaving } from '../letgo.js'
@@ -267,7 +267,7 @@ export function openAsksBack(talk: Talking): AsksBack {
    *  likely said. */
   const backOf = (d: Decision, option: string): string => saidBackTo(option, { topic: talk.topics.of(talk.asWritten(d), talk.tongue) ?? d.topic, who: talk.nameOf(d.agent) }, talk.tongue)
   const askTheirs = (turn: Answering, d: Decision, option: number): Promise<void> | undefined => {
-    if (isIdea(d) || isYesOrNo(turn.heard) || (!putsOff(turn.heard, talk.now()) && saysAll(d.options[option]!, taken(saidTo(talk.reader.agents(), turn.heard).rest), `${d.spoken} ${d.question} ${talk.nameOf(d.agent)}`, [], d.options.filter((_, at) => at !== option)))) return undefined
+    if (isIdea(d) || isYesOrNo(turn.heard) || (!putsOff(turn.heard, talk.now()) && !anyBut(turn.heard, d.options[option]) && saysAll(d.options[option]!, taken(saidTo(talk.reader.agents(), turn.heard).rest), `${d.spoken} ${d.question} ${talk.nameOf(d.agent)}`, [], d.options.filter((_, at) => at !== option)))) return undefined
     turn.code.push('they said more than that option: it is their own words that are read back')
     return lastingIn(d, option, talk.namesIn(turn.heard)) === undefined ? askWhether(turn, d, false) : askSecond(turn, { key: keyOf([d.agent], turn.heard, d.id), agents: [d.agent], words: turn.heard, decision: d.id })
   }
