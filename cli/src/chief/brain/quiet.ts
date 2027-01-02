@@ -101,8 +101,9 @@ function everyday(said: string, now: number): number | undefined {
   // That part of the day is over: an hour, as where they name no time.
   return has('(?:this|the|all|whole) (?:afternoon|morning)|chiều nay|sáng nay') ? now + HOUR : undefined
 }
-/** Until when: their time where they name one, and an hour. */
-function untilWhen(words: string, now: number): number {
+/** Until when: their time where they name one, and an hour. "Thứ 6" is how speech is often written down. */
+function untilWhen(heard: string, now: number): number {
+  const words = heard.replace(/(?<=thứ )[2-7](?!\p{N})/giu, (one) => ['hai', 'ba', 'tư', 'năm', 'sáu', 'bảy'][Number(one) - 2]!)
   const said = plain(words), half = /(?:^| )(\p{L}+|\p{N}+) hours? and a half(?= |$)|(?:^| )(\p{L}+|\p{N}+) and a half hours?(?= |$)|(?:^| )(\p{L}+|\p{N}+) (?:tiếng|giờ) rưỡi(?= |$)/u.exec(said)
   const n = half && counted((half[1] ?? half[2] ?? half[3])!)
   if (n && Number.isFinite(n)) return now + (n + 1 / 2) * HOUR
@@ -113,7 +114,8 @@ function untilWhen(words: string, now: number): number {
   if (its !== undefined) return its
   const by = /(?:^| )(?:tới|đến) (\p{N}+) ?(?:giờ|h)(?: ?(\p{N}+))?(?: (sáng|trưa|chiều|tối))?(?: (?:ngày )?(mai))?(?= |$)/u.exec(said)
   if (by?.[4]) return at_(now + 24 * HOUR, by[3] && by[3] !== 'sáng' && Number(by[1]) < 12 ? Number(by[1]) + 12 : Number(by[1]), Number(by[2] ?? 0))
-  if (by) {
+  // "Tới 3 giờ chiều thứ hai" is no time of today.
+  if (by && !/(?:^| )(?:thứ (?:hai|ba|tư|năm|sáu|bảy)|chủ nhật|ngày (?:kia|mốt|\p{N}+)|tuần (?:sau|tới))(?= |$)/u.test(said)) {
     const hour = Number(by[1]), part = by[3], minute = Number(by[2] ?? 0)
     const time = [part && part !== 'sáng' && hour < 12 ? hour + 12 : hour, ...(part || hour >= 12 ? [] : [hour + 12])].map((one) => at_(now, one, minute)).find((one) => one > now)
     if (time !== undefined) return time

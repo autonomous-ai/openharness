@@ -102,3 +102,10 @@ describe('the quiet is over', () => {
   it.each(['How is Docs?', "I'll be back at four.", 'Is the map back?', 'When can you talk again?', "I'm back at it, keep quiet.", 'Tell Docs that I am back.', 'Docs is back.', 'Can you speak again?', 'The client is back.', 'Be quiet for an hour.', 'Khi nào anh về?', 'Khách về rồi chưa?'])('and not by "%s"', (heard) => { expect(endsQuiet(heard)).toBe(false) })
 })
 it('until something that no rule can place is a wish only where that is all they say', () => { expect(['Let Shop do it, and be quiet until the song starts.', 'Be quiet until Docs is done, and tell Site to print.'].map((heard) => quietWish(heard, NOON))).toEqual([undefined, undefined]) })
+// The hour was still to come today, and the day behind it was lost: Chief spoke up days too early (2027-01-02).
+it('the day may stand behind the hour', () => {
+  const wed = new Date(2027, 0, 6, 9).getTime()
+  const until = (heard: string): string => new Date(quietWish(heard, wed)?.until ?? 0).toString()
+  expect(['Im lặng tới 3 giờ chiều thứ hai.', 'Im lặng đến 3 giờ chiều thứ sáu nhé.', 'Im lặng tới 10 giờ sáng chủ nhật.', 'Im lặng tới 3 giờ chiều mai.', 'Im lặng tới 3 giờ thứ sáu.', 'Im lặng tới 3 giờ chiều.', 'Im lặng tới thứ sáu 3 giờ chiều.', 'Im lặng tới 3 giờ chiều nay.', 'Im lặng tới 8 giờ tối thứ bảy.', 'Im lặng tới ba giờ chiều thứ hai.', 'Be quiet until 3 on Friday.', 'Be quiet until three in the afternoon on Monday.', 'Im lặng tới 9 giờ sáng thứ hai tuần sau.', 'Im lặng tới 3 giờ chiều thứ 6.', 'Im lặng tới 3 giờ chiều ngày mốt.', 'Im lặng đến thứ 6.'].map(until))
+    .toEqual([at(11, 15), at(8, 15), at(10, 10), at(7, 15), at(8, 15), at(6, 15), at(8, 15), at(6, 15), at(9, 20), at(11, 15), at(8, 15), at(11, 15), at(11, 9), at(8, 15), at(8, 15), at(8, 9)].map((one) => new Date(one).toString()))
+})
