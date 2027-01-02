@@ -40,9 +40,12 @@ const one = { agent: 'Site', kind: 'ship', question: 'Open the beta to the teste
 
 /** The folder that Chief keeps its notes in. */
 let at: string
+/** When this row began: a line's time is to the minute, and one written again a moment later is to be the same line, also where the minute turned in between. */
+let begun: number
 
 beforeEach(async () => {
   const dir = at = folder()
+  begun = Date.now()
   logged = []
   turn = undefined
   reader = new FakeReader()
@@ -377,7 +380,7 @@ describe('Think', () => {
     expect((await use('think', 'search', { words: 'heron' })).text).not.toContain('Copper')
   })
   it('opens no second project with the lines of one that stands on the page, and says where they stand', async () => {
-    const at = (text: string): string => `${text} (${stamp(Date.now())})`, write = async (project: string, ...lines: string[]): Promise<{ refused: boolean; text: string }> => await use('think', 'write_page', { project, text: lines.map(at).join('\n') })
+    const at = (text: string): string => `${text} (${stamp(begun)})`, write = async (project: string, ...lines: string[]): Promise<{ refused: boolean; text: string }> => await use('think', 'write_page', { project, text: lines.map(at).join('\n') })
     const page = (): string[] => sectionsIn(notes.page(), Date.now()).map(({ project }) => project)
     await write('Night ferries', 'Six ferries run after midnight', 'A ticket holds for both ways')
     // It is named by the agent that told of it (2027-01-01).
@@ -399,7 +402,7 @@ describe('Think', () => {
 
   // Each round of Think begins anew, with the page alone: of 64 lines that stood there and were still so, 12 went by its writing of other news (2027-01-01).
   it('tells which points of a project are given no more, once, and nothing of one that is only told anew', async () => {
-    const at = (text: string): string => `${text} (${stamp(Date.now())})`
+    const at = (text: string): string => `${text} (${stamp(begun)})`
     await use('think', 'write_page', { project: 'Gamma', text: [at('Berths are paid by card'), at('The calendar of free berths is being built'), at('The sign-in is broken for two skippers')].join('\n') })
     const { text } = await use('think', 'write_page', { project: 'gamma', text: [at('The calendar of free berths is done'), at('The sign-in works again for both skippers')].join('\n') })
     expect(text).toBe(`Written. This stood there and is given no more:\n- ${at('Berths are paid by card')}\nWhere it still holds, write the project again with it beside the others or in the line it was of, at most 6 in all.`)
@@ -408,7 +411,7 @@ describe('Think', () => {
   })
   // For one line of 254 letters all six went back, and came again with a fifth of their words (2027-01-01).
   describe('of which one line is too long', () => {
-    const at = (text: string, ago = 0): string => `${text} (${stamp(Date.now() - ago * 60_000)})`, write = async (...lines: string[]) => await use('think', 'write_page', { project: 'Gamma', text: lines.join('\n') })
+    const at = (text: string, ago = 0): string => `${text} (${stamp(begun - ago * 60_000)})`, write = async (...lines: string[]) => await use('think', 'write_page', { project: 'Gamma', text: lines.join('\n') })
     const points = (): string[] => sectionsIn(notes.page(), Date.now()).find(({ project }) => project === 'Gamma')?.lines ?? []
     const [card, boat, news] = ['Berths are paid by card', 'A new boat came', 'The calendar of free berths shows the whole summer now'], was = 'The calendar of free berths shows one week'
     const long = `The calendar of free berths shows the whole summer, ${'and every skipper sees at once which place is free, '.repeat(5)}on each phone`
@@ -500,14 +503,14 @@ describe('Think', () => {
     })
   })
   it('what a line said beside its news is named once a round where no line tells it any more', async () => {
-    const at = (text: string, ago = 0): string => `${text} (${stamp(Date.now() - ago * 60_000)})`, write = async (...lines: string[]) => (await use('think', 'write_page', { project: 'Gamma', text: lines.join('\n') })).text
+    const at = (text: string, ago = 0): string => `${text} (${stamp(begun - ago * 60_000)})`, write = async (...lines: string[]) => (await use('think', 'write_page', { project: 'Gamma', text: lines.join('\n') })).text
     const now = at('The three changes are made: the small rooms, the stop button and the long pause')
     await write(at('All twelve guides go out charged each morning; three changes are being made: the small rooms, the stop button and the long pause', 9))
     expect(await write(now)).toBe(`Written. This stood there and is given no more:\n- ${at('All twelve guides go out charged each morning', 9)}\nWhere it still holds, write the project again with it beside the others or in the line it was of, at most 6 in all.`)
     expect(await write(now, at('All twelve guides go out charged each morning', 9))).toBe('Written.')
   })
   it('of a line told in part only what went of it is named, and again where it goes from one that came shorter', async () => {
-    const at = (text: string, ago = 0): string => `${text} (${stamp(Date.now() - ago * 60_000)})`, give = async (text: string, line?: number) => (await use('think', 'write_page', { project: 'Gamma', text, ...(line && { line }) })).text
+    const at = (text: string, ago = 0): string => `${text} (${stamp(begun - ago * 60_000)})`, give = async (text: string, line?: number) => (await use('think', 'write_page', { project: 'Gamma', text, ...(line && { line }) })).text
     const guides = 'All twelve guides go out charged each morning', news = 'The small rooms have sound again in every language', lines = (): string[] => sectionsIn(notes.page(), Date.now()).find(({ project }) => project === 'Gamma')!.lines
     await give(at(`${guides}; the small rooms have sound again. The museum shop sells postcards of every room`, 9))
     const text = await give(at(news))
@@ -534,7 +537,7 @@ describe('Think', () => {
     }
   })
   it('tells it of each point once a round, and never of one that the round was told is over', async () => {
-    const at = (text: string): string => `${text} (${stamp(Date.now())})`, write = async (...lines: string[]): Promise<string> => (await use('think', 'write_page', { project: 'Gamma', text: lines.map(at).join('\n') })).text
+    const at = (text: string): string => `${text} (${stamp(begun)})`, write = async (...lines: string[]): Promise<string> => (await use('think', 'write_page', { project: 'Gamma', text: lines.map(at).join('\n') })).text
     const [card, calendar, boat, lamp] = ['Berths are paid by card', 'The calendar shows free places', 'A new boat came', 'The lamp on the pier is broken']
     await write(card, calendar, lamp)
     round = { over: [{ project: 'Gamma', line: `- ${at(lamp)}` }], named: new Set() }
@@ -546,7 +549,7 @@ describe('Think', () => {
   })
 
   it('writes over no line that another computer put there meanwhile, before it was given it', async () => {
-    const line = (text: string): string => `${text} (${stamp(Date.now())})`
+    const line = (text: string): string => `${text} (${stamp(begun)})`
     await use('think', 'write_page', { project: 'Beta', text: line('Ready') })
     notes.give(sectionsOf(notes.page(), Date.now()), true)
     const there = new Book(folder())
