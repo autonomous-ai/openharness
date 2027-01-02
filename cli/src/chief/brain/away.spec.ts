@@ -7,6 +7,7 @@ import { effectOf, guardOf } from './effect.js'
 import { fitOf } from './fits.js'
 import { chancesOf, isCutOff, LookFailed, sawLine, type LookAccess } from './reason.js'
 import { readsAs } from './reads.js'
+import { toWhom } from './toWhom.js'
 
 type Does = (response: ServerResponse) => void
 let servers: Server[], does: { first: Does; second: Does }, got: Array<{ at: 'first' | 'second'; model: string }>, stopped: string[], time: number, away: Away, gone: number, access: LookAccess
@@ -48,6 +49,14 @@ describe('a small question', () => {
     does.first = nothing
     expect([await ask(), got]).toEqual(['second', [{ at: 'first', model: 'one' }, { at: 'second', model: 'two' }]])
     await expect.poll(() => stopped).toEqual(['first'])
+  })
+
+  // Each has a line of its own from which on it is sure (talk.ts SURELY_ROOMS).
+  it.each([['first', () => {}, 0], ['second', () => { does.first = fails(500) }, 1]] as const)('whom words are for tells which of the two said it: the %s', async (_, before, seconds) => {
+    does.second = says('room'); does.first = says('room'); before()
+    let bySecond = 0
+    expect(await toWhom({ heard: 'the blue ones, over there', past: [] }, access, new AbortController().signal, () => { bySecond++ })).toBeLessThan(0)
+    expect(bySecond > 0 ? 1 : 0).toBe(seconds)
   })
 
   describe('where the second refuses whatever it is asked (400)', () => {

@@ -45,9 +45,10 @@ describe('people beside the Pro', () => {
     return devices.clips.slice(from).map((clip) => clip.text).join(' ')
   }
   /** Others talk to each other, and the judge knows it. Right into a question of Chief's, and as loud as who talks with it, they are asked back (silence.ts), and nothing goes. */
-  const others = async (...all: string[]): Promise<void> => {
+  const others = async (...all: string[]): Promise<void> => othersAt(-21, ...all)
+  const othersAt = async (loud: number, ...all: string[]): Promise<void> => {
     odds = -5
-    for (const one of all) { const isAsked = devices.clips.at(-1)?.text.endsWith('?'), sent = devices.sends.length, heard = await say(one, -21); if (!isAsked) expect(heard).toBe(''); expect(devices.sends).toHaveLength(sent) }
+    for (const one of all) { const isAsked = devices.clips.at(-1)?.text.endsWith('?'), sent = devices.sends.length, heard = await say(one, loud); if (!isAsked) expect(heard).toBe(''); expect(devices.sends).toHaveLength(sent) }
     odds = 4
   }
   const CHAT = ['they moved the desk over there', 'she is back on Thursday']
@@ -179,7 +180,7 @@ describe('people beside the Pro', () => {
   })
   // Shown to it as somebody else's, "No, to the right." went from -0.2 to -5.2 as they said it again, and was lost for good. Not a word in these is one of its own.
   it.each([['No, to the right.', -2], ['That is too much.', -2], ['Is it any good?', -2], ['Có gì mới không?', -2]])('and "%s", said again, is theirs', async (words, says) => {
-    await others(...CHAT); odds = says
+    await othersAt(-29, ...CHAT); odds = says
     expect(await say(words)).toBe('')
     expect(await say(words)).not.toBe('')
     expect(overheard.at(-1)!.room).toEqual(CHAT)

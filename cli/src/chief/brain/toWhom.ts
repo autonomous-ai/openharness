@@ -53,8 +53,8 @@ const TOUCHED = 'They touched the device a moment ago to talk with Chief, and th
 const ALONE = 'Nobody else was heard since this talk with Chief began. So a question to "you" about what one thinks or likes is for Chief. What tells of somebody who is there is still for the room: what "you" did or shall do in the house, or "we" do together, a name that is called, a phone call.'
 /** From these odds on it is for Chief: this model says "room" a little too soon. */
 const EVEN = -1
-/** The log of the odds that it was for Chief, from [EVEN] on: over 0, it more likely was. Undefined: the model told nothing. */
-export async function toWhom(asked: Overheard, access: LookAccess, signal: AbortSignal): Promise<number | undefined> {
+/** The log of the odds that it was for Chief, from [EVEN] on: over 0, it more likely was. Undefined: the model told nothing. [byOurs]: ours told it, in place of the one that is asked first. */
+export async function toWhom(asked: Overheard, access: LookAccess, signal: AbortSignal, byOurs?: () => void): Promise<number | undefined> {
   // One of theirs gives no odds, and a bare "room" would have them get silence: code's own rules tell.
   if (access.isTheirs) return undefined
   const { before, past, heard } = asked, isLast = before !== undefined && past.at(-1)?.said === before.text
@@ -63,7 +63,7 @@ export async function toWhom(asked: Overheard, access: LookAccess, signal: Abort
   const others = asked.room?.length ? `\nOther people in the room said in the last minute:\n${asked.room.map((one) => `Somebody: ${one}`).join('\n')}\n${TWO_TALKS}` : ''
   const called = asked.agents?.length ? `Their agents: ${asked.agents.join(', ')}.\n` : ''
   const text = [called, lines.length ? `Before:\n${lines.join('\n')}` : '', last, asked.isTouched ? TOUCHED : '', asked.isAlone && !others ? ALONE : '', others, `\nHeard now: "${heard}"`].filter(Boolean).join('\n')
-  const odds = await twice((timeoutMs, until) => oddsOf({ system: prompt('whom'), text: redact(text), access, of: 'chief', against: 'room', timeoutMs, signal: until }), access, signal, asked.isMany ? WHOM_MANY_MS : WHOM_MS)
+  const odds = await twice((timeoutMs, until) => oddsOf({ system: prompt('whom'), text: redact(text), access, of: 'chief', against: 'room', timeoutMs, signal: until, ...(byOurs && { bySecond: byOurs }) }), access, signal, asked.isMany ? WHOM_MANY_MS : WHOM_MS)
   return odds === undefined ? undefined : odds - EVEN
 }
 

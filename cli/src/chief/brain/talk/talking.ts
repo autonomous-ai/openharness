@@ -201,6 +201,8 @@ export interface Answering extends Turn {
   isOthers?: 'other' | 'unsure'
   /** What the judge gave of whom these words were for, or that it came too late. */
   whomOdds?: number | 'late'
+  /** Ours gave it, in place of the model that is asked first: it is less sure of what is for Chief. */
+  isByOurs?: true
   /** The first they said after a touch of theirs, whatever that was: who touches the Pro stands at it. */
   isAfterTouch?: true
   /** Nobody can be sure that it was theirs at all: what it would send is asked first. */
@@ -350,7 +352,7 @@ export interface TalkOptions {
   /** What their words say to a decision, by a second reader (reads.ts). Left out, what code or the model reads goes alone. */
   reads?: (asked: Heard, signal: AbortSignal) => Promise<Reading | undefined>
   /** The log of the odds that something heard was for Chief, and not somebody else's in the room (toWhom.ts). Left out, code alone tells. */
-  whom?: (asked: Overheard, signal: AbortSignal) => Promise<number | undefined>
+  whom?: (asked: Overheard, signal: AbortSignal, byOurs?: () => void) => Promise<number | undefined>
   /** How likely it is, from 0 to 1, that they were through as they paused (through.ts). Left out, nobody has an idea. */
   through?: (asked: Paused, signal: AbortSignal) => Promise<Chances | undefined>
   /** The log of the odds that something softer behind their words is theirs (line/whose.ts). Left out, nobody has an idea. */

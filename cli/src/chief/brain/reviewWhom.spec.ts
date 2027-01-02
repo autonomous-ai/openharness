@@ -15,7 +15,7 @@ describe('a judge that is wrong as it can be', () => {
   let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, site: ChiefAgent, beta: Decision
   /** What the model says of whom words were for, what it was asked of, and what the talk's own model was. */
   let odds: number | undefined | (() => Promise<number | undefined>), overheard: Overheard[], coded: string[], logged: string[], asked: string[], voices: number, ahead: number
-  let mind: string, book: Book
+  let mind: string, book: Book, isOurs: boolean
   beforeEach(async () => {
     book = new Book(folder())
     reader = new FakeReader()
@@ -29,9 +29,10 @@ describe('a judge that is wrong as it can be', () => {
     voices = 0
     ahead = 0
     odds = -5
+    isOurs = false
     mind = '<say>[calm] I see.</say>'
     const delivery = openDelivery({ reader, decisions, devices }), session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => { asked.push(text); return { text: mind, tokens: 1 } }), close: async () => {} }
-    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: (line) => { logged.push(line) }, trace: ((step: { code?: string[] }) => { coded.push(...step.code ?? []); return 'x' }) as never, now: () => Date.now() + ahead, whom: async (what) => { overheard.push(what); return typeof odds === 'function' ? await odds() : odds }, claims: readsSent((one, said) => one === 'I see.' && said === 'the first one') })
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: (line) => { logged.push(line) }, trace: ((step: { code?: string[] }) => { coded.push(...step.code ?? []); return 'x' }) as never, now: () => Date.now() + ahead, whom: async (what, _signal, byOurs) => { overheard.push(what); if (isOurs) byOurs?.(); return typeof odds === 'function' ? await odds() : odds }, claims: readsSent((one, said) => one === 'I see.' && said === 'the first one') })
     talk.line({ touch: 'talk' })
   })
   afterEach(async () => { await talk.close(); decisions.stop() })
@@ -104,6 +105,25 @@ describe('a judge that is wrong as it can be', () => {
     await talked(); odds = -2.4
     for (const one of before) expect(await say(one, -34)).toBe('')
     expect(await say(words, loud)).toBe('')
+  })
+  // "Do you want some tea?", to somebody in the room, and then "How much is a ticket for a child?" had silence, 6 to 7 times of 8 (2027-01-02).
+  it('H0i what they said to somebody in the room is no other voice: behind it a question of theirs is answered', async () => {
+    await talked(); odds = -5; expect(await say('Do you want some tea?', -21)).toBe(''); expect(await say('The kettle is on.', -21)).toBe('')
+    odds = -2.4; mind = '<say>[calm] Nine euros.</say>'
+    expect(await say(QUESTIONS[0]!, -21)).toContain('Nine euros')
+  })
+  it.each([[-34], [undefined]])('H0j but not where another voice was heard, or nobody can say whose it was: %s', async (loud) => {
+    await talked(); odds = -5; expect(await say('Do you want some tea?', loud)).toBe('')
+    odds = -2.4; expect(await say(QUESTIONS[0]!, -21)).toBe('')
+  })
+  it('H0k and a yes behind such a word goes to no agent unasked', async () => {
+    await known(false); await puts(); odds = -5; expect(await say('Do you want some tea?', -21)).toBe('')
+    odds = 6; expect(await say('Yes.', -21)).toMatch(/\?$/); expect(devices.sends).toEqual([])
+  })
+  // Of our own model the same question had -3.9 and -3.6, and what was to somebody in the room -5.0 and -4.6; of the usual one "What time is your train?" had -3.3 (2027-01-02).
+  it.each([[-3.9, true, 'Nine euros'], [-4.5, true, ''], [-3.3, false, '']] as const)('H0l each judge has its own line: %d, ours: %s', async (of, ours, answer) => {
+    await talked(); odds = of; isOurs = ours; mind = '<say>[calm] Nine euros.</say>'
+    expect(await say(QUESTIONS[0]!, -21)).toContain(answer); if (!answer) expect(devices.clips.at(-1)!.text).not.toContain('Nine')
   })
   // At home, the model wrong: what got silence is said again.
   it.each([['the small one, please'], ['it should be blue all over'], ['my sister wants to see it'], ['còn cái màu xanh thì sao'], ['I would paint the fence first']])('H1 "%s" said again is heard', async (words) => {
@@ -271,10 +291,10 @@ describe('a judge that is wrong as it can be', () => {
   it('N9g each time words are left to somebody else the log has one line of numbers, and no word of theirs', async () => {
     await taps(); logged.length = 0
     await say('the soup was too hot', -34)
-    expect(logged.filter((one) => one.startsWith('talk: whose words'))).toEqual(['talk: whose words · for=another near=far under=14 odds=-5.0 tap=yes in=0 out=5'])
+    expect(logged.filter((one) => one.startsWith('talk: whose words'))).toEqual(['talk: whose words · for=another near=far under=14 odds=-5.0 judge=first tap=yes in=0 out=5'])
     talk.line({ over: 'tap' }); talk.line({ touch: 'talk' }); odds = 6; await say('how is Site', -21); odds = undefined; logged.length = 0
     await say('they sat there for an hour', -21)
-    expect(logged.filter((one) => one.startsWith('talk: whose words'))).toEqual(['talk: whose words · for=another near=near under=1 odds=late tap=no in=0 out=6'])
+    expect(logged.filter((one) => one.startsWith('talk: whose words'))).toEqual(['talk: whose words · for=another near=near under=1 odds=late judge=- tap=no in=0 out=6'])
   })
   it.each([['another Chief', "I'm passing that on. Sent to Shop!", -21], ['somebody further off', 'the soup was too hot', -34]])('N9b and with a second tap, where %s was all that it heard, nothing is: they want it to rest', async (_who, words, loud) => {
     await known(false); odds = -4; await puts(); talk.line({ over: 'tap' }); talk.line({ touch: 'talk' })
