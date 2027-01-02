@@ -132,6 +132,15 @@ describe('a yes to what Chief said last', () => {
     const back = await say({ heard: question === EN ? 'Yes.' : 'Ừ.' })
     expect([went(), back, its.test(back)]).toEqual([[], back, true])
   })
+  it.each([
+    [EN, ['Yes', 'No'], 'Mum still needs the wedding pictures.', 'Okay, that stays.', 'Yes.', /wedding/u], [EN, OWN, 'Mum still needs the wedding pictures.', "I'll keep those.", 'Go ahead.', /wedding/u],
+    [VI, ITS, 'Mẹ còn cần ảnh cưới.', 'Vậy cái đó thì để lại.', 'Ừ.', /ảnh cưới/u],
+  ] as const)('"%s" %j "%s" "%s" "%s": that one stays, and the yes is for the rest, with it', async (question, options, beside, says, yes, its) => {
+    await asked(question, [...options]); await say({ heard: beside, says })
+    const back = await say({ heard: yes }), more = its.test(back) ? '' : await say({ heard: question === VI ? 'Ừ.' : 'Yes.' })
+    expect([went(), `${back} ${more}`]).toEqual([[], expect.stringMatching(its)])
+    await say({ heard: question === VI ? 'Ừ.' : 'Yes.' }); expect(went()).toEqual([expect.stringMatching(its)])
+  })
   it.each([[VI, ITS, 'Vậy cứ để đó đã.'], [VI, ITS, 'Vậy tạm giữ lại.'], [VI, ITS, 'Vậy chưa xóa cái nào cả.'], [EN, OWN, 'Then they stay for now.'], [EN, OWN, 'We leave them until tomorrow.']])('"%s" %j "%s" is for now: nothing goes, and it stays open', async (question, options, says) => {
     await asked(question, options); await say({ heard: question === EN ? 'The oven is still hot.' : 'Lò còn nóng.', says }); await say({ heard: question === EN ? 'Yes.' : 'Ừ.' })
     expect([went(), decisions.all().map(({ how }) => how)]).toEqual([[], ['later']])

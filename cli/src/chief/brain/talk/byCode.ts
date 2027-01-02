@@ -8,7 +8,7 @@ import { takesOne, answerAskedWhy } from '../thatOne.js'
 import { asksOfOne, isAllNamed, otherWay, asksWhatOther, askedForSaid, otherSaid, isAllTold, isOfLast, meantOf, pickedSaid, picksOf, pointedAt, pointsAt, whichOneSaid, twoIn } from '../thatOne.js'
 import type { Decision, Mode } from '../../types.js'
 import { asHeard, takes } from '../../decide/advice.js'
-import { argues, isForNow, leavesAsIs, isWithAnother, isYesPastNod, isPlainYes, isYesTo } from '../anew.js'
+import { argues, isForNow, leavesAsIs, leavesThat, isWithAnother, isYesPastNod, isPlainYes, isYesTo } from '../anew.js'
 import { isGrave } from '../../decide/final.js'
 import { yesTo } from '../../decide/yesTo.js'
 import { asksMode, MODE_SAID } from '../../decide/mode.js'
@@ -1782,8 +1782,10 @@ export function openByCode(talk: Talking): ByCode {
       if (asked?.yes !== undefined && !isIdea(asked) && !turn.forRoom && !turn.isWhose && isYes(heard) && isYesOrNo(heard) && !isNo(heard) && isYesOrNo(turn.whole ?? heard) && !turn.before.includes('?')) {
         const isLeft = leavesAsIs(turn.before, asked), isNow = isForNow(turn.before)
         if (isLeft && (isNow || asked.no === undefined)) { turn.code.push('a yes to what Chief said last, that it stays for now: that is none to the question'); return putOff(turn, asked, did) }
-        // A part that stays is read back with the rest below.
-        if (isLeft && !isNow && keptBy(turn.before, asked, talk.tongue) === undefined) {
+        // "Okay, that stays.", to what they said of a part: with that the rest is read back. "No" had gone for it (2027-01-02).
+        const part = isLeft && !isNow && leavesThat(turn.before) ? talk.stoodFor(asked) : undefined, { yes } = asked
+        if (part !== undefined) return did('a yes to what Chief said last, that a part stays: the rest is read back with that', () => { const words = withLimit(asked.options[yes]!, lowered(part)); return talk.askSecond(turn, { key: keyOf([asked.agent], words, asked.id), agents: [asked.agent], words, decision: asked.id }) })
+        if (isLeft && !isNow && !leavesThat(turn.before) && keptBy(turn.before, asked, talk.tongue) === undefined) {
           Object.assign(turn, { isOf: asked.id, read: { of: heard, is: asked.no!, isSure: true } })
           const given = await talk.delivery.choose(turn, asked.no!)
           if (turn.asking) { await turn.asking; return true }

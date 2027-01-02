@@ -43,6 +43,8 @@ export const leavesAsIs = (said: string, open: Open & { spoken: string }): boole
 const FOR_NOW = /(?:^| )(?:now|later|moment|while|today|tonight|tomorrow|until|till|wait|first|yet|as it is|as they are|tạm|chưa|khoan|hẵng|đã|trước|mai|tối|chiều|sáng|tuần|lát|khi|tới|đến|chờ|đợi)(?= |$)/u
 /** And for good: a yes to that is their no. "Vậy thì để lại, không xóa.", "Ừ." had been put off for an hour (2027-01-02). */
 export const isForNow = (said: string): boolean => FOR_NOW.test(plain(said))
+/** "Okay, that stays.", to "Mum still needs the wedding pictures.": that one does, and the others go. */
+export const leavesThat = (said: string): boolean => /(?:^| )(?:(?:that|this|those|these)(?: ones?)? (?:can |will |should )?(?:stays?|remains?)|(?:keep|leave) (?:that|this|those|these)(?: ones?)?|(?:cái|mấy cái|tấm|mấy tấm) (?:đó|ấy|này) (?:thì )?(?:cứ )?(?:để|giữ)|(?:để|giữ) lại (?:cái|mấy cái|tấm|mấy tấm) (?:đó|ấy|này))(?= |$)/u.test(plain(said))
 type Told = { past: ReadonlyArray<{ t: string; sent?: ReadonlyArray<{ ok: boolean; decision?: string; went?: string }> }>; nodded?: string }
 type Open = { id: string; question: string; options: string[]; yes?: number }
 const ASKS_HOW = /^(?:how|whether|if|what|why|when|where|which|who|làm sao|làm thế nào|có nên|vì sao|tại sao|khi nào)(?= |$)/u
