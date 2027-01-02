@@ -290,6 +290,11 @@ export function beforeDeadline(text: string, due: string | undefined, now: numbe
 
 /** They ask for it again some time, or say later. */
 export const asksLater = (text: string): boolean => ASKED_LATER.test(plain(text)) || (THEN_AGAIN.test(plain(text)) && timeIn(text, 0) !== undefined)
+const ONLY_LATER = /^(?:(?:no|nope|nah|oh|sorry|well|okay|ok|maybe) )*(?:not (?:just )?(?:yet|now|today|tonight)|not right now|later|(?:another|some other) (?:time|day)|để sau|lát nữa|khi khác)(?: (?:please|thanks|though|nhé|nha|đi))*$/u
+/** "No, not yet.", "Later.": not now and nothing beside it, to a question of [options] none of which is a later itself. */
+export const onlyLater = (text: string, options: string[]): boolean => ONLY_LATER.test(plain(text)) && !options.some((one) => /(?:^| )(?:later|yet|now|today|tonight|wait|time|day|sau|chờ|đợi)(?= |$)/u.test(plain(one)))
+/** And until when that is: tomorrow where they spoke of the day, else in a while. */
+export const onlyLaterAt = (text: string, now: number, aWhile: number): number => (/(?:^| )(?:today|tonight|day)(?= |$)/u.test(plain(text)) ? timeIn('tomorrow', now) : undefined) ?? now + aWhile
 /** They want it brought to them again, at a time of theirs or in a while; undefined: they do not. [isOffered]: Chief had just
  *  offered to wait, so that a time alone says when. */
 export function laterAt(text: string, now: number, aWhile: number, isOffered = false): number | undefined {

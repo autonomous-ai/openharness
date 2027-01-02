@@ -167,13 +167,36 @@ describe('with every word of it doubted, what is read back holds all that they s
     await talk.close(); decisions.stop(); await begin(true)
     expect([await said([asks, heard, heard.split(' '), undefined]), devices.sends]).toEqual([line, []])
   })
-  it('"Not now." that a reader takes for the no is read back as they said it', async () => {
+  it('"Not now." that a reader takes for the no is put off all the same', async () => {
     await talk.close(); decisions.stop(); await begin(true)
-    expect([await said([STALL, 'Not now.', ['Not', 'now.'], 1]), devices.sends]).toEqual(['Shall I tell Shop: not now?', []])
+    expect(await said([STALL, 'Not now.', ['Not', 'now.'], 1])).toMatch(/^I'll ask again/); expect(devices.sends).toEqual([])
   })
   it.each([[PAY, 'Yes, pay it.', 0], [STALL, 'No, leave it shut.', 1], [COLOUR, 'Navy, please.', 0], [COLOUR, 'Shop, use navy for the sign.', 0], [COLOUR, 'Go with the dark green.', 1]] as Array<[Asks, string, number]>)('%o: "%s" says no more than the option', async (asks, heard, option) => {
     await talk.close(); decisions.stop(); await begin(true)
     const line = await said([asks, heard, heard.split(' '), option])
     expect([line.startsWith('Shall I tell'), line.endsWith('?'), devices.sends]).toEqual([false, true, []])
+  })
+})
+describe('a later, and nothing else, puts the question off and sends nothing', () => {
+  const LATER = ['No, not now.', 'No, later.', 'Not now.'], DOUBTED = [...LATER, 'No, not yet.', 'Not yet.', 'No, not today.', 'Not tonight.']
+  for (const isAll of [true, false]) for (const is of [1, undefined, 'no reader'] as const) it.each(isAll ? DOUBTED : LATER)(`"%s", ${isAll ? 'every word doubted' : 'heard well'}, ${is === undefined ? 'taken for words of their own' : is === 1 ? 'taken for the no' : is}`, async (heard) => {
+    for (const asks of [PAY, { ...STALL, question: 'Open the stall window?' }]) {
+      await talk.close(); decisions.stop(); await begin(is !== 'no reader')
+      const line = await said([asks, heard, isAll ? heard.split(' ') : [], is === 'no reader' ? 1 : is])
+      expect([line, devices.sends]).toEqual([/today|tonight/u.test(heard) ? 'I will ask you tomorrow at 9.' : "I'll ask again in an hour.", []])
+    }
+  })
+  it('"Not yet." that was heard well is their no, and goes', async () => {
+    await talk.close(); decisions.stop(); await begin(true)
+    await said([STALL, 'Not yet.', [], 1]); expect(devices.sends).toHaveLength(1)
+  })
+  it.each([['No, pay half.', 'pay half'], ['Not yet, count the cones first.', 'count the cones first']])('"%s" is more than that', async (heard, part) => {
+    await talk.close(); decisions.stop(); await begin(true)
+    expect(`${await said([PAY, heard, [], undefined])} ${devices.sends.map(({ text }) => text)}`.toLowerCase()).toContain(part)
+  })
+  it('a later that is one of the ways is that one', async () => {
+    await talk.close(); decisions.stop(); await begin(true)
+    await said([{ question: 'Open the window now, or later?', options: ['Now', 'Later'] }, 'Later.', [], 1])
+    expect(devices.sends.map(({ text }) => text.split('\n')[0])).toEqual(['Later'])
   })
 })

@@ -84,7 +84,7 @@ import { asksChief, type QuietWish, quietWish, takesBack, withoutQuiet } from '.
 import { takenFor } from '../unlike.js'
 import { loudness, setLoudness, type Loudness } from '../volume.js'
 import { drops, hasTime, holdsBack, passedOn, proposes } from '../words.js'
-import { wasSaid, asksLater, beforeDeadline, isOnlyOf, laterAt, putsOff, atSaid, clockSaid, remindsAbout, remindsOf, thenSaid, timeIn } from '../when.js'
+import { onlyLater, onlyLaterAt, wasSaid, asksLater, beforeDeadline, isOnlyOf, laterAt, putsOff, atSaid, clockSaid, remindsAbout, remindsOf, thenSaid, timeIn } from '../when.js'
 import { whoseWork } from '../whose.js'
 import { isOfAnswer } from './byList.js'
 import { BACK_LETTERS, STILL_MS, TABLE_MS, type Talking, type Answering, onlyCameFor, putsOwn } from './talking.js'
@@ -1082,6 +1082,12 @@ export function openByCode(talk: Talking): ByCode {
     talk.table = undefined
     return did('they want it another time: it is put off', () => talk.finish(turn, said, { goesOn: true }))
   }
+  /** A later and nothing beside it. "Not yet." that was heard well is their no to it, and goes as that. */
+  const isOnlyLater = ({ heard, unsure, second, put, stands }: Answering, d: Decision): boolean => !isIdea(d) && !second && !put && !stands.offer && onlyLater(heard, d.options) && (asksLater(heard) || isAllDoubted(heard, unsure))
+  const offUntil = (turn: Answering, d: Decision, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean> => {
+    const now = talk.now(), until = onlyLaterAt(turn.heard, now, LATER_MS)
+    return offThen(turn, askThen(turn, d, until, 'they want it another time', (at) => (until - now > LATER_MS ? thenSaid : hoursSaid)(at, now, talk.tongue)), { goesOn: true }, 'they want it another time, and say nothing else: it is put off', did)
+  }
   /** What they call off, without [names] of whom it was for, and by no other name than "it": "cancel that request to Shop". */
   const withoutWhom = (heard: string, names: string[]): string => names.reduce((words, name) => words.replace(new RegExp(` (?:(?:to|for|cho|tới|đến|với) )?${plain(name)}(?= |$)`, 'u'), ''), ` ${plain(heard)}`).replace(/ (?:that|this|the) (?:request|message|order|note)(?= |$)/u, ' that').replace(/ (?:yêu cầu|lời nhắn|tin|lệnh) (?:đó|này|ấy)(?= |$)/u, ' nó').trim()
   /** What they said to [agents] by name, without the name. */
@@ -1377,6 +1383,8 @@ export function openByCode(talk: Talking): ByCode {
       looks(all); turn.rest = undefined
     }
     if (!said && turn.second && it.own && isBareHum(turn.heard)) return await askAnew(turn, did)
+    // "No, not yet.", read as the no, had its agent told "leave it", and with each word doubted they were asked whether to tell it "no, not yet". Nothing goes by it, so nothing is asked.
+    if (!it.own && isOnlyLater(turn, asked!)) return offUntil(turn, asked!, did)
     if (!said) return undefined
     if (said === 'back') return did('they took it back in the same breath: nothing is sent', () => setAside(turn, SAID.unsaid[talk.tongue]))
     // "Don't cut it yet, finish the text first." wants time for the thing and not for themselves: that is a word to its agent, and had been put off here.
@@ -3088,6 +3096,7 @@ export function openByCode(talk: Talking): ByCode {
         const asksToRemind = /^(?:remind me|nhắc)(?= |$)/u.test(plain(heard))
         return offThen(turn, askThen(turn, asked, at, 'they said when', () => (!asksToRemind && whenIn(heard, talk.now()) === undefined ? hoursSaid : thenSaid)(at, talk.now(), talk.tongue)), { goesOn: true }, 'they want it brought again then', did)
       }
+      if (isOnlyLater(turn, asked)) return offUntil(turn, asked, did)
       if (!turn.question && !turn.forRoom && !turn.stands.offer && !shaky && isOnlyLimit(asked, heard)) {
         await talk.delivery.decide(turn, { decision: asked.id, words: heard })
         if (turn.asking) return await asks()
