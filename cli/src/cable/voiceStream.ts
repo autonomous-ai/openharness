@@ -383,6 +383,7 @@ export class VoiceStream implements VoiceRecording {
   isNear(fromMs: number, toMs?: number): boolean { return this.heardIn.isNear(fromMs, toMs) }
   isNearAnew(fromMs: number): boolean { return this.heardIn.isNearAnew(fromMs) }
   isOneBreath(fromMs: number, toMs: number): boolean { return this.heardIn.isOneBreath(fromMs, toMs) }
+  behindNear(fromMs: number, toMs: number): { share: number; isPause: boolean } { return this.heardIn.behindNear(fromMs, toMs) }
 
   spokenFrom(fromMs: number, wordMs?: number): number { return this.heardIn.spokenFrom(fromMs, wordMs) }
   mayHaveSpoken(fromMs?: number, toMs?: number): number { return this.heardIn.mayHaveSpoken(fromMs, toMs) }

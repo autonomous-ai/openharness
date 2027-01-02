@@ -73,6 +73,12 @@ describe('VoiceLevel in one breath', () => {
     for (const [loud, ms] of [[40, 600], [4_000, 500], [40, 700]] as const) alone.add(tone(loud, ms))
     expect([alone.isNear(1_000), alone.isNearAnew(1_000)]).toEqual([true, false])
   })
+  it.each([[200, 1_500, 600, 0.6, false], [900, 1_500, 600, 0.6, true], [0, 60, 600, 0, false], [900, 60, 600, 0, false], [200, 1_500, 100, 0, false]])('of what is told at once: %i ms behind them a voice of %i for %i ms is %d of it, after a pause %s', (gap, rms, ms, share, isPause) => {
+    const level = new VoiceLevel(16_000)
+    for (const [loud, long] of [[40, 600], [4_000, 400], [40, gap], [rms, ms], [40, 600]] as const) level.add(tone(loud, long))
+    const is = level.behindNear(300, 1_000 + gap + ms + 300)
+    expect([Math.round(is.share * 10) / 10, is.isPause]).toEqual([share, isPause])
+  })
   it('nothing follows where nobody near has spoken, or long after', () => {
     const level = new VoiceLevel(16_000)
     expect(level.isOneBreath(0, 1_000)).toBe(false)

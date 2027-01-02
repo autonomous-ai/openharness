@@ -377,8 +377,10 @@ said; one more puts it to rest.
   behind a choice ("The pinwheel. Then", `withLoose`): it holds the microphone open no longer. Where nothing more comes behind a whole sentence ("The pinwheel. And") that is answered as it stands, and who was told "One moment, please." always hears something after it. What is heard softer than they are in their pause
   is theirs where the model says so (`{aside}`): who trails off loses no word, and a colleague's stays out. The recognizer tells of a word some time after it was said, so
   a near voice is looked for from the last word on: "Yes, Shop." had been "Yes." to Chief, 8 times in a day (2026-12-31). A voice drops at the end of a sentence, too: what
-  follows within 0.7 s is theirs, softer or not (`isOneBreath` in `cli/src/cable/voiceLevel.ts`), and left out only where the model hears another and it is three words or more, all told. A hum is nothing. What comes softer after a
-  pause, and nobody tells of, stays out, also where they were in the middle of something: what they said is answered, or its rest asked for (2027-01-02). Where nobody
+  follows within 0.7 s is theirs, softer or not (`isOneBreath` in `cli/src/cable/voiceLevel.ts`), and left out only where the model hears another and it is three words or more, all told. A hum is nothing. The
+  recognizer tells a second of words at once, so the first of somebody else may come with their last: as much of it as sounds behind the near voice (`behindNear`) is asked about like the rest, where a pause or a new
+  sentence of three words begins there; in one breath it stays until the model hears another, and nothing waits for that. What comes softer after a pause, and nobody tells of, stays out, also where they were in the
+  middle of something: what they said is answered, or its rest asked for (2027-01-02). Where nobody
   could tell whose they were, or words were left out right behind theirs, every word is doubted: a send is read back, a question is answered. What was known at the pause is not told ahead then. In a room where others are known to speak
   what they say later is no doubt. How many words were kept and left out, and why, is in the log. With no reading at all it is over
   after 2.55 s, 5 s behind one that is overdue, and after 14 s whatever was read.

@@ -125,4 +125,5 @@ export class VoiceEars implements VoiceRecording {
   isNear(fromMs: number, toMs?: number): boolean { return this.own.isNear(fromMs, toMs) }
   isNearAnew(fromMs: number): boolean { return this.own.isNearAnew(fromMs) }
   isOneBreath(fromMs: number, toMs: number): boolean { return this.own.isOneBreath(fromMs, toMs) }
+  behindNear(fromMs: number, toMs: number): { share: number; isPause: boolean } { return this.own.behindNear(fromMs, toMs) }
 }

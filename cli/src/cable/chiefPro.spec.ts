@@ -84,6 +84,7 @@ class FakePro {
     isNearAnew: (from: number) => this.hears ? this.hears.isNearAnew(from) : this.port.isNear(from),
     mayHaveSpoken: (from, to) => this.voiced(from, to),
     isOneBreath: (from: number, to: number) => this.hears?.isOneBreath(from, to) ?? false,
+    behindNear: (from: number, to: number) => this.hears?.behindNear(from, to) ?? { share: 0, isPause: false },
     loud: () => this.loud,
     hasSpeech: () => this.hasSpeech,
     focus: (agentId) => { this.focused.push(agentId) },
@@ -3404,6 +3405,45 @@ describe('others are heard farther off', () => {
     isThere()
     const told = pro.logged.filter((line) => line.startsWith('chief: words behind theirs'))
     expect(told).toEqual(['chief: words behind theirs · kept=1 out=0 · nobody told, one breath'])
+  })
+
+  // The recognizer tells a second of words at once: the first of somebody farther off came with their last, and were all theirs (2027-01-02).
+  /** They say [first] near the Pro, [gap] ms later [rest] is heard as loud as [as], and both are told in one look. The pause comes 450 ms behind theirs. */
+  const atOnce = async (first: string, gap: number, rest: string, { as = 1_200, ms = 900 } = {}) => {
+    const all = deskOf(), pro = all.plug(), sound = pro.hears = new VoiceLevel(16_000), text = `${first} ${rest}`.trim(), listenedMs = 400 + 900 + gap + ms
+    pro.control('talk'); pro.talks = 'chief'; pro.pro.begun()
+    for (const [rms, long] of [[40, 400], [4_000, 900], [40, gap], [as, ms], [40, 500]] as const) sound.add(tone(rms, long))
+    const look = (more = 0) => { pro.words = { text, behindMs: 200 + more, listenedMs: listenedMs + more, isFinal: false, unsure: [] }; pro.pro.listened() }
+    look()
+    await pass(300)
+    pro.control('pause')
+    look(300)
+    return { ...all, pro, look, isThere: () => pro.pro.theirs(true)(text), isDoubted: () => pro.pro.doubted()(text) !== undefined }
+  }
+  it('what somebody farther off says after a pause, told in one look with the end of theirs, is none of theirs', async () => {
+    const { lines, isThere } = await atOnce('Is the boat painted?', 900, 'we can meet at three')
+    expect([perhapsIn(lines)[0]!.text, asidesIn(lines).map(({ text }) => text), isThere()]).toEqual(['Is the boat painted?', ['we can meet at three'], 'Is the boat painted?'])
+  })
+  it.each([[null, 'Is the boat painted? we can meet at three', false], [true, 'Is the boat painted? we can meet at three', false], [false, 'Is the boat painted?', true]])('in one breath it stays until Chief hears another in it, and nothing waits for that: told %s', async (isTheirs, all, isDoubt) => {
+    const { desk, lines, pro, isThere, isDoubted } = await atOnce('Is the boat painted?', 200, 'we can meet at three'), { id, text } = perhapsIn(lines)[0]!
+    expect([text, asidesIn(lines).map(({ text }) => text), isDoubted()]).toEqual(['Is the boat painted? we can meet at three', ['we can meet at three'], false])
+    desk.through(id, { chance: 1, ready: true })
+    const before = pro.told.length
+    if (isTheirs !== null) desk.through(id, { aside: { n: asidesIn(lines)[0]!.n, isTheirs } })
+    expect([isThere(), isDoubted(), perhapsIn(lines).at(-1)!.text, perhapsIn(lines).length]).toEqual([all, isDoubt, all, isTheirs === false ? 2 : 1])
+    // Theirs begins no silence anew.
+    expect(pro.told.slice(before).map(([, what]) => what)).not.toContain('word')
+  })
+  it('nor does it hold the microphone open', async () => {
+    const over = async (as: number) => { const { desk, lines, pro } = await atOnce('Is the boat painted?', 200, 'we can meet at three', { as }), at = performance.now(); desk.through(perhapsIn(lines)[0]!.id, { chance: 1, ready: true }); await pass(4_000); return Math.round(pro.told.find(([, what]) => what === 'over')![0] - at) }
+    expect(await over(1_200)).toBe(await over(4_000))
+  })
+  it('one or two words in one breath are not asked about, nor is the end of one sentence, however their voice drops', async () => {
+    expect(asidesIn((await atOnce('Is the boat painted', 50, 'at three?', { ms: 400 })).lines)).toEqual([])
+    for (const as of [60, 1_200]) {
+      const { lines, isThere } = await atOnce('Is the boat', 0, 'painted as we said?', { as })
+      expect([as, asidesIn(lines), isThere()]).toEqual([as, [], 'Is the boat painted as we said?'])
+    }
   })
 
   it('their own word before the pause that is made out late is none of it', async () => {

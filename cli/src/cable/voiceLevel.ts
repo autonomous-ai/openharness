@@ -157,6 +157,24 @@ export class VoiceLevel {
     return sounds >= TAIL_MS ? upTo * 20 > fromMs : beyond < TAIL_MS && toMs - last * 20 <= SOFT_MS
   }
 
+  /** How much of what sounds between [fromMs] and [toMs] is behind the last near voice in it, from 0 to 1: of words that were told at once as much was said there.
+   *  [isPause]: no voice was heard for longer than a breath in between. One that drops under the room is not told from that, so something has to sound behind it. */
+  behindNear(fromMs: number, toMs: number): { share: number; isPause: boolean } {
+    const near = NEAR_OF_VOICE * this.loudest(), low = this.lowBar(), from = Math.max(0, Math.ceil(fromMs / 20)), end = Math.min(this.frameRms.length, Math.floor(toMs / 20))
+    const sounds = (i: number): boolean => this.frameRms[i]! > low && (this.frameRms[i - 1]! > low || this.frameRms[i + 1]! > low)
+    let last = end - 1
+    while (last >= from && !(this.frameRms[last]! > near && this.frameRms[last - 1]! > near && this.frameRms[last - 2]! > near)) last--
+    if (last < from) return { share: 0, isPause: false }
+    let before = 0, behind = 0, next = end
+    for (let i = from; i < end; i++) {
+      if (!sounds(i)) continue
+      if (i <= last) before++
+      else { behind++; next = Math.min(next, i) }
+    }
+    if (behind * 20 < TAIL_MS) return { share: 0, isPause: false }
+    return { share: behind / (before + behind), isPause: (next - last) * 20 > BREATH_MS }
+  }
+
   /** The most ms that somebody may have spoken in it, from [fromMs] to [toMs]: all that stands over the room, be it ever so low, and all that is loud beside its loudest. A voice below 300 has
    *  nothing of the one, and one in a loud room, or with no quiet around it, nothing of the other: of true sentences 95 % and 60 % were taken for nothing (2026-12-30). */
   mayHaveSpoken(fromMs = 0, toMs = Infinity): number { return this.over(this.lowBar(), fromMs, undefined, toMs) }

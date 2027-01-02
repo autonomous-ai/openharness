@@ -77,6 +77,8 @@ export interface VoiceRecording {
   isNearAnew?(fromMs: number): boolean
   /** What was made out from [fromMs] to [toMs] follows their near voice in one breath, though it is softer. */
   isOneBreath?(fromMs: number, toMs: number): boolean
+  /** How much of what sounds there is behind their near voice, and whether after a pause. */
+  behindNear?(fromMs: number, toMs: number): { share: number; isPause: boolean }
 }
 
 /** The rate a recording is read at: the backend's WAV range, which also bounds the segment count whatever rate the dial
