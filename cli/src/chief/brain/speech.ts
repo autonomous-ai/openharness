@@ -356,6 +356,11 @@ export function stoppedSaid(told: Told[], tongue: Tongue, isBeside = false): str
   const isOnWay = told.every((one) => one.ok)
   return `${isVi ? `[calm] ${isOnWay ? 'Đang' : 'Đã thử'} nhắn ${who} dừng lại.` : isOnWay ? `[calm] I'm telling ${who} to stop.` : `[calm] I tried to tell ${who} to stop.`} ${outcomeSaid(told, tongue).replace(/\[\w+\] /gu, '')}`
 }
+/** They want back what these have finished with already. Whether it came out as they wanted nobody has looked at. [isUndone]: they are asked whether it is to be made as it was. */
+export function throughSaid(who: string[], isUndone: boolean, tongue: Tongue): string {
+  const isVi = tongue === 'vi', all = some(who, isVi ? 'và' : 'and', (n) => `${n} ${isVi ? 'agent khác' : 'others'}`), isOne = who.length === 1
+  return isVi ? `[calm] ${all} làm xong việc đó rồi.${isUndone ? ` Bảo ${all} hoàn tác nhé?` : ''}` : `[calm] ${all} ${isOne ? 'has' : 'have'} finished with that already.${isUndone ? ` Should I ask ${isOne ? 'it' : 'them'} to undo it?` : ''}`
+}
 /** What was read back for more of them went to [to] alone. */
 export function othersWaitSaid(to: string[], others: string[], tongue: Tongue): string {
   const isVi = tongue === 'vi', n = others.length, count = COUNTS[tongue][n] ?? String(n), who = list(to, isVi ? 'và' : 'and')

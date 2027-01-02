@@ -6,7 +6,7 @@
 import type { Decision } from '../types.js'
 import type { Exchange } from './brief.js'
 import { wasSaid } from './when.js'
-import { meant, asksByNo, asksDecided, clauses, content, decidedOf, doubts, isAbout, isForChief, isGlad, isNo, isOrder, isQuestion, isYes, isYesOrNo, optionOf, plain, shares, understood, type Tongue } from './heard.js'
+import { meant, asksByNo, asksDecided, clauses, content, decidedOf, doubts, isAbout, isForChief, isGlad, isNo, isOrder, isQuestion, isYes, isYesOrNo, optionOf, plain, saysWhen, shares, understood, type Tongue } from './heard.js'
 import { CHANGE_MS, yesOrNoIn } from './other.js'
 import { bareOption, SAID, sayable, sentences } from './speech.js'
 import { goesOn } from './behindIt.js'
@@ -221,6 +221,8 @@ export const mayLeave = (heard: string): boolean => { const words = plain(heard)
 /** A no or a wait, and not in so many words that they want it back: nothing goes by it. */
 export const onlyNo = (heard: string): boolean => wantsNone(heard) && !takesBack(heard)
 const FLAT_NO = /^(?:(?:no way|no|nope|nah|not that|absolutely not|i said no|i (?:don t|do not) want (?:it|that|this)|(?:don t|do not|dont)(?: (?:do|send|tell)(?: (?:it|that|this|them|him|her))?)?|không|đừng(?: (?:làm|gửi|nhắn|báo))?(?: (?:nó|nữa|thế|vậy|việc đó))?|oh|actually|please|ok|okay|sorry|wait|chief|well|thanks|thank you|after all|thôi|à|ơ|dạ|cảm ơn|em|nhé|nha|ạ)(?: |$))+$/u
+/** "No, thanks." and "No, sorry." are soon to what Chief has said, and "Don't do that, thank you." is not. */
+export const isPolite = (heard: string): boolean => { const words = plain(heard); return /(?:^| )(?:sorry|thanks|thank you|cảm ơn)(?= |$)/u.test(words) && !/(?:^| )(?:don t|do not|dont|đừng)(?= |$)/u.test(words) }
 /** "Don't do that.", "No, don't.", "Actually no.": a no and nothing else. Right behind an order, with nothing asked since, it stops that one. "Later." and "Oh no." may be of anything. */
 export const flatNo = (heard: string): boolean => { const words = plain(heard); return !/\?\s*$/.test(heard) && FLAT_NO.test(words) && /(?:^| )(?:no|nope|nah|not|don t|do not|dont|không|đừng)(?= |$)/u.test(words) && !saysWait(heard) && !isDismay(heard) }
 const DONT = /^(?:(?:no|nope|nah|oh|please|actually|sorry|ok|okay|wait|không|thôi) )*(?:(?:don t|do not|dont|đừng) (?!(?:just|only|forget|chỉ|quên)(?= ))(.+)|no (.+) after all)$/u
@@ -280,6 +282,19 @@ export const meantSaid = (words: string, tongue: Tongue): string => `${tongue ==
 /** What tells an agent to stop what was just sent, and how they are asked. */
 export const stopping = (who: string, tongue: Tongue): { words: string; said: string } => ({ words: tongue === 'vi' ? 'Dừng việc vừa rồi nhé, đổi ý rồi.' : 'Please stop that: I changed my mind.', said: tongue === 'vi' ? `[curious] Dừng ${who} nhé?` : `[curious] Stop ${who}?` })
 
+const COUNT = /(?:^| )(?:\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\p{L}+teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred)(?= |$)/u
+/** "No, twenty." to "Print twelve menus.", "No, on Friday." to "Open it on Monday.": another number or time than the one in [order], and nothing else. Of these the model often only said "Twenty, not
+ *  twelve.", and that agent heard nothing. What is another thing ("No, the vase.") it tells from what is for Chief ("No, the volume."), and code cannot (2027-01-02). */
+export function otherCount(heard: string, order: string): boolean {
+  const its = /^(?:(?:no|nope|nah|oh|wait|sorry) )+(?:i (?:said|meant|mean) )?(.+)$/u.exec(plain(heard))?.[1], said = plain(order), has = (words: string): boolean => ` ${said} `.includes(` ${words} `)
+  if (!its || isQuestion(heard) || has(its)) return false
+  if (saysWhen(its)) return said.split(' ').some((_, at, all) => saysWhen(all.slice(at).join(' ')))
+  return COUNT.test(its) && COUNT.test(said) && its.split(' ').every((word) => COUNT.test(word) || has(word))
+}
+
+/** What has one that is through with [order] make it as it was. */
+export const undoing = (order: string, tongue: Tongue): string => (tongue === 'vi' ? `Hoàn tác việc này nhé: "${order}"` : `Please undo that: "${order}"`)
+
 /** Whether [words] are one of those two, as "Stop Site?" has them go. */
 export const isStopping = (words: string | undefined): boolean => (['en', 'vi'] as const).some((tongue) => words === stopWork(tongue) || words === stopping('', tongue).words)
 
@@ -290,7 +305,7 @@ export const notForIt = (tongue: Tongue): string => (tongue === 'vi' ? 'Dừng v
 /** "Actually, all of them.", "Just the two.", "Hai đi.": how many, and not a word of what. */
 export const isOnlyHowMany = (words: string): boolean => HOW_MANY.test(plain(words))
 const HOW_MANY = /^(?:(?:oh|ah|no|yes|yeah|ok|okay|actually|just|only|and|then|well|wait|à|ừ|ờ|không|thôi|thật ra|thực ra|chỉ|và|thì|lấy|cho) )*(?:(?:all|both|half|most|each|every one)(?: of)?(?: the)?(?: (?:two|three|four|five|six|seven|eight|nine|ten))?|(?:the )?(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty|\p{N}+)|tất cả|cả hai|cả|hết|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười)(?: (?:of them|them|of it|ones?|only|please|instead|then|now|cái|hết|thôi|luôn|đi|nhé|nha|ạ|em))*$/u
-export const isChange = (words: string): boolean => /(?:, instead of my last answer\.|, thay cho câu trả lời vừa rồi\.|^Please (?:wait with|stop) that: (?:I changed my mind|it was not meant for you)\.|^(?:Khoan làm|Dừng) việc vừa rồi nhé, (?:đổi ý|gửi nhầm) rồi\.)$/u.test(words)
+export const isChange = (words: string): boolean => /(?:, instead of my last answer\.|, thay cho câu trả lời vừa rồi\.|^(?:Please undo that|Hoàn tác việc này nhé): "[^]*"|^Please (?:wait with|stop) that: (?:I changed my mind|it was not meant for you)\.|^(?:Khoan làm|Dừng) việc vừa rồi nhé, (?:đổi ý|gửi nhầm) rồi\.)$/u.test(words)
 
 const asks = (d: Decision): string => `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`
 /** What of [heard] changes what was just sent ([last]). [asked]: what is before them since. [isFirst]: that was put in the same

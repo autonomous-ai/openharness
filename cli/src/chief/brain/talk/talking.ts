@@ -615,6 +615,8 @@ export interface Turns {
   /** [words] only stop, right behind what went and cannot be taken back, and the question of another that came with it is not about a stop: they are to what went. */
   stopsForGood(turn: Answering, words: string): 'goes' | 'asks' | 'which' | undefined
   /** A no in any form right behind an order of theirs, and the last that was said is of that alone: that order stops. `asks`: the no is of a part of it, or may only put it off. */
+  /** From when a no counts as right behind the order that went last. */
+  behindFrom(): number
   stopsFlat(turn: Answering, words: string): 'goes' | 'asks' | undefined
   /** In so many words something is to stop: a bare no is none. */
   callsStop(words: string): boolean

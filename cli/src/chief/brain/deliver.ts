@@ -10,7 +10,7 @@ import { aboutOf, askedDigest } from '../shared/saw.js'
 import { isIdea, isOpen } from './check.js'
 import { lacksIt, toldOfAnother } from './lacksIt.js'
 import { theSameFor } from './theSame.js'
-import { isUnnamed, isBareOrder, justBefore, namesIt, quotesIt, sameAs, takesOne, whichThingSaid, withWhatBefore, withWhatOf } from './thatOne.js'
+import { isUnnamed, isBareOrder, isPutRight, justBefore, putRightOf, putsRight, namesIt, quotesIt, sameAs, takesOne, whichThingSaid, withWhatBefore, withWhatOf } from './thatOne.js'
 import { ideaText, saysToIdea, sinceSaid } from './initiative.js'
 import { goesAhead } from './choice.js'
 import { isStop, withoutStop, withoutWish } from './confirmFirst.js'
@@ -234,7 +234,7 @@ export interface Turn {
   asker?: string
   /** Whose question is open still, where others came up since: "it" is not that one. */
   passed?: string
-  talk?: ReadonlyArray<{ t?: string; heard: string; said: string; /** One of its words may be another, or some are missing. */ isDoubted?: true | 'all'; sent?: ReadonlyArray<{ agent: string; ok: boolean; went?: string }> }>
+  talk?: ReadonlyArray<{ t?: string; heard: string; said: string; /** One of its words may be another, or some are missing. */ isDoubted?: true | 'all'; sent?: ReadonlyArray<{ agent: string; ok: boolean; went?: string; answers?: true }> }>
   /** What the model calls in the message that it writes now. */
   calls?: Calls
   /** Their words say nothing of what was asked: with nothing else to say, Chief says nothing. */
@@ -585,6 +585,8 @@ function ofIts(turn: Turn, agent: string, text: string, agents: ChiefAgent[]): s
   if (isOwn) return first.endsWith('?') && sentences(first).length === 1 ? [withWhatOf(first, asked), ...more].join('\n\n') : text
   const last = talk?.at(-1), has = last?.sent?.some((one) => one.agent === agent), isNew = last?.t !== undefined && Date.now() - Date.parse(last.t) < JUST_HAD_MS
   if (isYes(heard)) return text
+  const was = isNew && !asked && !turn.second && !questionsIn(before ?? '') ? putRightOf(first, (last.sent ?? []).flatMap((one) => (one.agent === agent && one.ok && one.went && !one.answers && !isChange(one.went) ? [one.went.split('\n\n')[0]!.trim()] : []))) : undefined
+  if (was && !isQuestion(first) && isPutRight(heard) && !isPutRight(last!.heard)) return [first, putsRight(was), ...more].join('\n\n')
   const each = eachIn(agents, heard), names = handles(agents), nameOf = (id: string): string => names.get(id) ?? 'another agent'
   const beside = typeof each === 'object' ? each.each.filter((one) => !one.agents.includes(agent)).map((one) => ({ name: namesSaid(one.agents.map(nameOf), 'en'), words: one.words })) : []
   const same = sameAs(first, beside.length || !isNew ? beside : (last?.sent ?? []).flatMap(({ agent: id, ok, went }) => (ok && went && id !== agent ? [{ name: nameOf(id), words: went }] : [])))

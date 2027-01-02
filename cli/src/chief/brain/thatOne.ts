@@ -287,6 +287,13 @@ const ANYWHERE = new Set(['today', 'tomorrow', 'now', 'done', 'work', 'works', '
 const SAID_LETTERS = 160
 /** What begins so below a message is no part of their order. */
 export const JUST_BEFORE = 'Just before that I said to Chief: "'
+/** And so does this: "Không, mấy cái ghế." had gone as "Đếm mấy cái ghế." alone, and that agent went on with the lamps as well (2027-01-02). */
+export const PUTS_RIGHT = 'This puts right what I said just before: '
+export const putsRight = (order: string): string => `${PUTS_RIGHT}"${order.replace(/["“”]/gu, "'")}"`
+/** They begin by saying that it was not so, and what they say then is no more beside it. "No problem. Tell Kite to …" begins otherwise. */
+export const isPutRight = (heard: string): boolean => /^(?:(?:oh|sorry|wait|actually|à|ơ|ấy) )*(?:no|nope|nah|not|i (?:meant|said)|không|nhầm|ý (?:là|mình|tôi|em|anh|chị))(?= )/u.test(plain(heard)) && !/^(?:no|not|không) (?:problem|worries|rush|idea|need|thanks|thank|way|hurry|bad|sure|now|yet|sao|có gì|vội|cần|biết)(?= |$)|(?:^| )(?:fine|good|okay|ok|all|also|too|as well|and|but|besides|more|after|then|next|later|cũng|nữa|thêm|và|sau|rồi|xong)(?= |$)/u.test(plain(heard))
+/** Which of [orders] to one agent [message] puts right: the newest that has a word of it. Of none it says nothing, as that agent might drop what is still wanted. */
+export const putRightOf = (message: string, orders: readonly string[]): string | undefined => orders.findLast((one) => plain(one) !== plain(message) && shares(one, message))
 const SAME = /(?:^| )the same(?: (\p{L}+))?(?= |$)(?! as(?: |$))/u
 /** What goes below "Use the same green.", to who was told it beside another: whose that is. */
 export const SAME_AS = 'The same as I told '

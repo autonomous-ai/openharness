@@ -431,7 +431,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isAsked_ = talk.before?.text.endsWith('?') === true, answers_ = asked !== undefined && isAnswer(asked, heard)
     /** For nobody else, whoever is in the room. */
     const isPlain = (whom.to === 'chief' && !whom.isLoose) || (answers_ && onlyAnswers(heard, `${asked!.question} ${asked!.spoken} ${asked!.options.join(' ')} ${asked!.topic ?? ''} ${asked!.facts.join(' ')}`)) || (talk.before?.opens !== undefined && (isYesOrNo(heard) || wantsIt(heard)))
-      || /(?:^| )chief(?= |$)/.test(plain(heard)) || wantsQuiet(heard) || quietWish(heard, talk.now()) !== undefined || (hasSent && (halts(heard) || (stopsThat(heard) && talk.now() - (talk.lastOrder?.from ?? 0) < STOP_MS))) || (isAsked_ && (asksAgain(heard) || asksWhy(heard) || asksWhatFor(heard) || agrees_(heard)))
+      || /(?:^| )chief(?= |$)/.test(plain(heard)) || wantsQuiet(heard) || quietWish(heard, talk.now()) !== undefined || (hasSent && (halts(heard) || (stopsThat(heard) && talk.now() - (talk.lastOrder ? talk.behindFrom() : 0) < STOP_MS))) || (isAsked_ && (asksAgain(heard) || asksWhy(heard) || asksWhatFor(heard) || agrees_(heard)))
     const isKnown = isPlain || whom.to === 'chief' || answers_ || (talk.before?.opens !== undefined && (isBusy(heard) || letsItBe(heard))) || isForChief(heard) || asksPicture(heard) || asksStatus(heard) || asksView(heard) || wantsMore(heard) || asksBackground(heard) || asksDecided(heard) || asksLater(heard) || asksMode(heard, talk.modes.get(), talk.before?.text) !== undefined || shortOf(heard) !== undefined || saysBye(heard) || hadEnough(heard, asked) || asksAgain(heard) || loudness(heard, asked, names.length > 0 || isOrder(heard)) !== undefined
     // One word that a topic has too makes nothing sure either: "close the window please".
     const topic = wantsTopic(talk.waits(), heard), isNamed = names.some(({ score }) => score >= EXACT) || (topic !== undefined && namesThing(heard, talk.waits().find(({ id }) => id === topic)?.topic ?? heard))
@@ -1090,7 +1090,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isAcross = voice <= FAR
     // "Stop." or "Actually, no need.", right behind their own order, the judge takes for the room's wherever it is said. Alone it is to that order. With others about, whoever it is from, that agent is
     // asked about (`howToStop`), and it says nothing of the room. The order may still be on its way.
-    const ordered = Math.max(isAfterSent ? talk.lastOrder?.from ?? 0 : 0, talk.stillSending?.from ?? 0)
+    const ordered = Math.max(isAfterSent && talk.lastOrder ? talk.behindFrom() : 0, talk.stillSending?.from ?? 0)
     if (!isAcross && !names.length && (talk.stopsForGood(turn, all) || (turn.stands.which && turn.asked && stopsThat(all)))) { turn.vague = undefined; if (stopsThat(all)) turn.isStop = true; return true }
     if (!isAsked && !isAcross && !names.length && ((isMany ? maybeStops(all) : stopsThat(all)) || ((needless(all, talk.orderOf()) || (!isMany && talk.stopsFlat(turn, all) === 'goes')) && !isAskedByOther())) && turn.from - ordered < STOP_MS) { turn.vague = undefined; turn.isStop = true; return true }
     if (answersFromAfar(turn)) {
