@@ -283,11 +283,17 @@ function fits(said: string, name: Name, weigh: (word: string) => number): number
   }
   return Math.max(whole, found / sum)
 }
+/** By what [namesOf] gives, which is the same until one of the agents changes: an order asks for it at every reading (2027-01-02). */
+const weighers = new WeakMap<ReadonlyMap<string, Name>, (word: string) => number>()
 const weigher = (names: ReadonlyMap<string, Name>, agents: ChiefAgent[]): ((word: string) => number) => {
+  const known = weighers.get(names)
+  if (known) return known
   // A closed one of a name that is there already makes none of its words less its own: with "side" in forty closed north-sides "tell Site …" named nobody (2027-01-02).
   const had = new Set(agents.filter(runs).map(({ id }) => joined(names.get(id)!.full))), isNew = (name: string): boolean => !had.has(name) && !!had.add(name)
   const all = agents.filter((agent) => runs(agent) || isNew(joined(names.get(agent.id)!.full))).map(({ id }) => names.get(id)!).map((name) => [...new Set([...telling(name.say), ...telling(name.full)])])
-  return (word) => { const many = all.filter((one) => one.some((other) => sameWord(word, other))).length; return many ? 1 / many : 0 }
+  const weigh = kept((word) => { const many = all.filter((one) => one.some((other) => sameWord(word, other))).length; return many ? 1 / many : 0 })
+  weighers.set(names, weigh)
+  return weigh
 }
 const UNKNOWN = 0.4
 
@@ -453,18 +459,24 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   /** So many letters are said one by one from there: "A S D F", as nobody can say asdf. */
   const spelt = words.map((_, at) => { const end = words.findIndex((word, i) => i >= at && counted(word).length > 1); return (end < 0 ? words.length : end) - at })
   /** Where the very name of one that runs stands, and whether it is surely a name there. */
-  const taken = words.map(() => [] as Array<{ id: string; isSure: boolean }>)
-  for (const agent of called.filter(runs)) for (const form of new Set([names.get(agent.id)!.say, names.get(agent.id)!.full])) {
-    const whole = joined(form), size = tokens(form).length
-    for (const from of words.keys()) for (let length = 1; length <= Math.min(size, words.length - from); length++) if (windowAt(from, length).said === whole)
-      for (let at = from; at < from + length; at++) taken[at]!.push({ id: agent.id, isSure: size > 1 || stands(from) || isCalled(from, length) })
+  let taken_: Array<Array<{ id: string; isSure: boolean }>> | undefined
+  const taken = (): NonNullable<typeof taken_> => {
+    if (taken_) return taken_
+    taken_ = words.map(() => [])
+    for (const agent of called.filter(runs)) for (const form of new Set([names.get(agent.id)!.say, names.get(agent.id)!.full])) {
+      const whole = joined(form), size = tokens(form).length
+      for (const from of words.keys()) for (let length = 1; length <= Math.min(size, words.length - from); length++) if (windowAt(from, length).said === whole)
+        for (let at = from; at < from + length; at++) taken_[at]!.push({ id: agent.id, isSure: size > 1 || stands(from) || isCalled(from, length) })
+    }
+    return taken_
   }
   /** What is said at [places] is another's very name, with nothing beside it that is of this one's: the "Docs in" of "ask Docs in the morning" sounds like Attic fan, which was asked to do a part of it, and "Garden, print …" was of a closed Garden 2,
    *  and went to nobody (2027-01-02). Of two that run, "Garden to" may still be Garden 2. */
   const isAnothers = (agent: ChiefAgent, places: number[]): boolean => {
+    const theirs = places.filter((at) => taken()[at]!.some(({ id, isSure }) => id !== agent.id && (isSure || !runs(agent))))
+    if (!theirs.length) return false
     const { say, full } = names.get(agent.id)!, its = new Set([...tokens(say), ...tokens(full), ...(runs(agent) ? [] : ['old', 'closed', 'cũ'])].map(counted)), isIts = (at: number): boolean => its.has(counted(words[at]!))
-    const theirs = places.filter((at) => taken[at]!.some(({ id, isSure }) => id !== agent.id && (isSure || !runs(agent))))
-    return theirs.length > 0 && !(runs(agent) && theirs.some(isIts)) && !places.some((at) => !theirs.includes(at) && !FUNCTION.has(words[at]!) && isIts(at))
+    return !(runs(agent) && theirs.some(isIts)) && !places.some((at) => !theirs.includes(at) && !FUNCTION.has(words[at]!) && isIts(at))
   }
   for (const agent of called) {
     const name = names.get(agent.id)!
@@ -481,29 +493,30 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
     const isOld = !runs(agent) && AN_OLD_ONE.test(name.say)
     for (const form of new Set([name.say, name.full])) {
       const whole = joined(form), its = tokens(form), size = its.length
+      const near = (from: number, length: number, heard: string, score: number): void => { if (!isAnothers(agent, Array.from({ length }, (_, i) => from + i))) take(agent, heard, score) }
       const takesIn = (word: string): boolean => (BESIDE.has(word) || AS_A_NAME.has(word) || WHOSE.has(word)) && !its.includes(word)
       for (let from = 0; from < words.length; from++) for (let length = 1; length <= Math.min(Math.max(size + 2, spelt[from]), words.length - from); length++) {
         const { said, heard, isNobody } = windowAt(from, length)
         // A name of one word may be a word like any other: "do not touch it".
         if (said === whole) { if (isCalled(from, length)) { itself.set(agent.id, heard); first = Math.min(first, from) } take(agent, heard, size > 1 || stands(from) || words[from + length] === 's' ? 1 : 0.7) }
-        else if ((isOld && form !== name.full) || isAnothers(agent, Array.from({ length }, (_, i) => from + i))) continue
+        else if (isOld && form !== name.full) continue
         else if (isNobody || (length > 1 && words.slice(from, from + length).some(takesIn) && like(said, whole) < SURELY)) continue
         else if (whole.length >= 6 && Math.abs(said.length - whole.length) <= whole.length * 0.35) {
           // By its sound alone it is the name only where somebody is told or asked something: elsewhere it has to be written nearly so. "I like the cattle" was of one
           // called Kettle, and "is the car ready?" of one called Garden.
           const isMeantSo = isOne(from, length), alike = isMeantSo ? alikeWhole(said, whole, 0.64) : like(said, whole)
-          if (alike >= 0.78 || (alike >= 0.64 && length > 1 && isMeantSo && stands(from) && sound(said)[0] === sound(whole)[0])) take(agent, heard, SURE + alike * 0.15)
-        } else if (length === 1 && size === 1 && stands(from) && sameWord(said, whole) && (isTold(from) || (!isEveryday(heard) && !DETERMINERS.has(words[from - 1]!) && (isWritten(said, whole) || isOne(from, length))))) take(agent, said, SURE + alikeWhole(said, whole) * 0.15)
+          if (alike >= 0.78 || (alike >= 0.64 && length > 1 && isMeantSo && stands(from) && sound(said)[0] === sound(whole)[0])) near(from, length, heard, SURE + alike * 0.15)
+        } else if (length === 1 && size === 1 && stands(from) && sameWord(said, whole) && (isTold(from) || (!isEveryday(heard) && !DETERMINERS.has(words[from - 1]!) && (isWritten(said, whole) || isOne(from, length))))) near(from, length, said, SURE + alikeWhole(said, whole) * 0.15)
       }
       // Two of its words, one of them its own; or that one alone, where a name stands.
       const own = telling(form)
       if (own.length < 2 || (isOld && form !== name.full)) continue
       const there = words.flatMap((word, at) => { const is = own.find((one) => one === word || (!NOBODY.has(word) && sameWord(word, one))); return is === undefined ? [] : [{ word, at, is }] })
-      if (there.length && isAnothers(agent, there.map(({ at }) => at))) continue
       // Two of them, and not one twice: "đúng, đúng, thằng" all sound like the "think" of a name (2026-12-29).
       const rare = there.filter(({ word }) => weigh(word) === 1), several = new Set(there.map(({ is }) => is)).size
-      if (rare.length && several >= 2 && several / Math.min(own.length, 3) >= 0.6) take(agent, there.map(({ word }) => word).join(' '), SURE)
-      else if (rare.length) take(agent, rare[0].word, rare.some(({ word, at, is }) => word.length >= 4 && stands(at) && (isTold(at) || (word === is && !OURS.has(words[at - 1]!)))) ? SURE : 0.5)
+      if (!rare.length || isAnothers(agent, there.map(({ at }) => at))) continue
+      if (several >= 2 && several / Math.min(own.length, 3) >= 0.6) take(agent, there.map(({ word }) => word).join(' '), SURE)
+      else take(agent, rare[0].word, rare.some(({ word, at, is }) => word.length >= 4 && stands(at) && (isTold(at) || (word === is && !OURS.has(words[at - 1]!)))) ? SURE : 0.5)
     }
   }
   // "Bakery, pay the baker.": it is called by its name, and the baker is somebody else. He had been taken for Bakery, and its own order went to another with theirs (2027-01-02).
