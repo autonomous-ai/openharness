@@ -314,6 +314,8 @@ export const oneLine = (text: string, most: number): string => {
   const flat = text.replace(/```[^]*?(?:```|$)/g, ' ').replace(/\s+/g, ' ').trim()
   return flat.length > most ? `${flat.slice(0, most).replace(/\s+\S*$/, '')}…` : flat
 }
+/** Ten sentences after "The drawer is better." ([n] changes): with "They changed that since" in its place the drawer alone was told 0 times of 40, and the shelf alone once; so 79 of 92 times, and the shelf never (2027-01-02). */
+const lastWins = (n: number): string => (n > 1 ? 'So an earlier one is over wherever a later one says another thing: answer with the last that says it, and from the ones before only what that leaves as it was.' : 'So the first is over wherever the last says another thing: answer with what they said last, and from the first only what that leaves as it was.')
 /** An agent's words on one line, as Talk's model of others may be given them (outward.ts). */
 const itsLine = (text: string, most: number): string => outward(text, { most, asks: asksIn(text), flat: true })
 
@@ -590,7 +592,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       const sinceOf = ({ then, back }: Ordered): string => `${then.length ? ` They changed that since: ${has(...then)}${back ? '' : ' What was said last counts; what no later word replaces still stands.'}` : ''}${back ? ` They took that back, as they told ${back.who} since: ${has(back)}` : ''}`
       /** Search finds an order and not what became of it: "On the shelf", ten sentences after "The drawer is better.", 5 times of 6 (2027-01-02). */
       const withSince = (line: string): string => {
-        const isIn = ({ who, went }: Went): boolean => { const text = oneLine(firstOf(went), 160), [, rest] = line.split(`they wrote to ${who}: "${text.replace(/…$/u, '')}`); return rest !== undefined && (text.endsWith('…') || /^(?:"| What I said aloud)/u.test(rest)) }
+        const isIn = ({ who, went }: Went): boolean => { const text = oneLine(firstOf(went), 160), [, rest] = line.split(`they wrote to ${who}: "${text.replace(/…$/u, '')}`); return rest !== undefined && (text.endsWith('…') || /^(?:"| What I said aloud| Just before that I said| The same as I told| This puts right| This is for you)/u.test(rest)) }
         // Said twice, the newest of them is how it stands.
         for (const one of [...orders].reverse()) { const at = [one.order, ...one.then].findLastIndex(isIn); if (at >= 0) return line + sinceOf({ ...one, then: one.then.slice(at) }) }
         return line
@@ -604,7 +606,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         const wroteAfter = (one: Went): boolean => all.some(({ id }) => nameOf(id) === one.who && Date.parse(lastWords.get(id)?.at ?? '') > one.at)
         // Only what nothing came back on: a price of yesterday, by which its agent had long worked, was "not confirmed yet" 8 times of 8 (2027-01-02).
         const open = orders.filter(({ order, then, back }) => !back && !wroteAfter(then.at(-1) ?? order)), over = orders.filter(({ back }) => back)
-        if (open.length) text += `What they ordered they know, and nothing came back on this yet: ${open.map((one) => `they told ${one.order.who}: ${has(one.order)}${sinceOf(one)}`).join(' ')} Where what they ask for stands in it, a number, a time, a place or for whom, that is the answer: say it, and that its agent has not confirmed it yet, as in "Ten, as you told Otter; it has not confirmed that yet."\n`
+        if (open.length) text += `What they ordered they know, and nothing came back on this yet: ${open.map(({ order, then }) => (then.length ? `they told ${order.who} first: ${has(order)} Then they told it: ${has(...then)} ${lastWins(then.length)}` : `they told ${order.who}: ${has(order)}`)).join(' ')} Where what they ask for stands in it, a number, a time, a place or for whom, that is the answer: say it, and that its agent has not confirmed it yet, as in "Ten, as you told Otter; it has not confirmed that yet."\n`
         // Search finds the old order, and nothing in it says that it is over: "Eighteen, as you told Shop", right behind "Forget the whistles.", 3 times of 4 (2027-01-02).
         if (over.length) text += `${over.map((one) => `They told ${one.order.who}: ${has(one.order)}${sinceOf(one)}`).join(' ')} Where they ask of it, never say it as if it stood: "Ten at first, and then you told Otter to forget them." Where its agent wrote since that it was not undone, say that too.\n`
       }

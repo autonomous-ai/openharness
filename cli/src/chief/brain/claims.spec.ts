@@ -530,7 +530,7 @@ describe('what it says went, and did not', () => {
           ['Open the gate at noon.', 'Do that an hour later.', 'When do we open the gate?', 'noon'],
         ])('and what was changed since goes along with what changed it, and code tells neither: "%s" "%s"', async (order, change, heard, old) => {
           await orders(order); await orders(change)
-          expect(await toldFor(heard)).toMatch(new RegExp(`they told Kite: "${order}" They changed that since: "[^\n]*${change.slice(1)}"`, 'u'))
+          expect(await toldFor(heard)).toMatch(new RegExp(`they told Kite first: "${order}" Then they told it: "[^\n]*${change.slice(1)}"`, 'u'))
           mind = [says("Kite hasn't said that.")]
           expect(await say(heard)).not.toContain(old)
         })
@@ -561,7 +561,7 @@ describe('what it says went, and did not', () => {
         ])('a few words put it right, and the old one is never told as standing: "%s" "%s"', async (first, then, heard) => {
           if (first) await orders(first)
           await orders(then)
-          expect(await toldFor(heard)).toContain(`They changed that since: "${then}"`)
+          expect(await toldFor(heard)).toContain(`Then they told it: "${then}"`)
           mind = [says("Kite hasn't said that.")]
           expect(await say(heard)).not.toMatch(/(?:eighteen|school group|under the mat|at noon)[.] Kite/u)
         })
@@ -576,7 +576,7 @@ describe('what it says went, and did not', () => {
         })
         it('what puts a number right is of the order with that thing, whatever was ordered since', async () => {
           await orders('Open the gate at noon.'); await orders('No, twenty whistles.')
-          expect(await toldFor('How many whistles did we put aside?')).toContain('They changed that since: "No, twenty whistles."')
+          expect(await toldFor('How many whistles did we put aside?')).toContain('Then they told it: "No, twenty whistles."')
         })
         it('a new order that begins with a place changes nothing before it, and "Forget it." is of it alone', async () => {
           await orders('For the choir, print two posters.'); await orders('Forget it.')
@@ -591,7 +591,7 @@ describe('what it says went, and did not', () => {
         })
         it('a bare number goes with what it changes, and both are taken back', async () => {
           await orders('Use twenty.')
-          expect(await toldFor('How many did we put aside?')).toMatch(/They changed that since: "[^\n]*se twenty[.]"/u)
+          expect(await toldFor('How many did we put aside?')).toMatch(/Then they told it: "[^\n]*se twenty[.]"/u)
           await orders('Forget it.')
           expect(await toldFor('How many did we put aside?')).not.toContain(OPEN)
         })
@@ -623,7 +623,7 @@ describe('what it says went, and did not', () => {
         })
         it.each(['Print the map and send it to Dana.', 'Add more light to the start page.'])('what has a thing of its own changes nothing before it: "%s"', async (words) => {
           await orders(words)
-          expect(await toldFor('How many did we put aside?')).not.toContain('They changed that since:')
+          expect(await toldFor('How many did we put aside?')).not.toMatch(/They changed that since|Then they told it/u)
           mind = [says("Kite hasn't said how many.")]
           expect(await say('How many did we put aside?')).toContain('eighteen')
         })
@@ -640,7 +640,7 @@ describe('what it says went, and did not', () => {
         it.each(['Add five more.', 'Add five.', 'Add five more whistles.', 'Double it.', 'I meant twenty.', 'Take two away.', 'They are for the choir.'])('a part, or what differs, is not told by code as all of it: "%s"', async (change) => {
           await orders(change)
           const heard = change.includes('choir') ? 'Who are the whistles for?' : 'How many whistles did we put aside?', text = await toldFor(heard)
-          expect(text).toMatch(/eighteen whistles for the school group[.]" They changed that since: /u)
+          expect(text).toMatch(/eighteen whistles for the school group[.]" Then they told it: /u)
           mind = [says("Kite hasn't said that.")]
           expect(await say(heard)).not.toContain('confirmed it yet')
         })
@@ -656,13 +656,13 @@ describe('what it says went, and did not', () => {
           const [first, heard] = [['', 'How many did we put aside?'], ['', 'Who are the whistles for?'], ['Put the red key under the mat.', 'Where did we put the red key?'], ['Open the gate at noon.', 'When do we open the gate?']][at as number]!
           if (first) await orders(first)
           await orders(change as string)
-          expect(await toldFor(heard!)).toContain(`They changed that since: "`)
+          expect(await toldFor(heard!)).toContain(`Then they told it: "`)
           mind = [says("Kite hasn't said that.")]
           expect(await say(heard!)).not.toMatch(/(?:eighteen|school group|under the mat|at noon)[.] Kite/u)
         })
         it('a number behind a taking back is of nothing before it', async () => {
           await orders('Open the gate at noon.'); await orders('Forget it.'); await orders('Use twenty.')
-          expect(await toldFor('How many did we put aside?')).not.toContain('They changed that since:')
+          expect(await toldFor('How many did we put aside?')).not.toMatch(/They changed that since|Then they told it/u)
         })
         it('a taking back of all of it, in no word of what it was', async () => {
           await orders("Don't do that after all.")

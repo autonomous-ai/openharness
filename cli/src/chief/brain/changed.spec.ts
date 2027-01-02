@@ -119,12 +119,18 @@ describe('kept beside the order', () => {
       '"The gate opens at one."',
     ])
   })
+  it('a change that says what it puts right has what came after it all the same', async () => {
+    becomes = async () => ['changed']
+    for (const one of ['No, print twenty pages.', 'No, print thirty pages.']) await order(one)
+    wrote('No, print twenty pages.\n\nThis puts right what I said just before: "Print twelve pages."')
+    expect((await found('How many pages do we print?')).join()).toContain('They changed that since: "No, print thirty pages."')
+  })
   it('of several changes each goes with its own order, and the last counts', async () => {
     becomes = async ({ orders, said }) => orders.map((one) => one.includes('gate') && said.startsWith('No,') ? 'changed' : 'stands')
     for (const one of ['Open the gate at noon.', 'Paint the gate at three.', 'No, at one.', 'No, leave it at noon.']) await order(one, one.startsWith('Paint') ? 'Site' : 'Kite')
     const all = await toldFor('When do we open the gate?')
-    expect(all).toContain('they told Kite: "Open the gate at noon." They changed that since: "No, at one.", and then: "No, leave it at noon." What was said last counts; what no later word replaces still stands.')
-    expect(all).not.toMatch(/Paint the gate at three\."[^\n]*What was said last/u)
+    expect(all).toContain('they told Kite first: "Open the gate at noon." Then they told it: "No, at one.", and then: "No, leave it at noon." So an earlier one is over wherever a later one says another thing: answer with the last that says it, and from the ones before only what that leaves as it was.')
+    expect(all).not.toMatch(/Paint the gate at three\."[^\n]*is over wherever/u)
   })
   // The first of two in one minute was told anew at every turn, and nothing came back on it: ten turns later it was what held (2027-01-02).
   const LONG = 'Paint the long wooden shelf at the back of the garden house in'
@@ -141,10 +147,10 @@ describe('kept beside the order', () => {
     await order('Dust the piano at two.')
     await order('Tomorrow morning is better.')
     expect(judged).toEqual([{ orders: ['Dust the piano at two.'], said: 'Tomorrow morning is better.' }])
-    expect(await toldFor('When do we dust the piano?')).toContain('they told Kite: "Dust the piano at two." They changed that since: "Tomorrow morning is better."')
+    expect(await toldFor('When do we dust the piano?')).toContain('they told Kite first: "Dust the piano at two." Then they told it: "Tomorrow morning is better."')
     await order('Put the wax on the shelf.', 'Site')
     await order('The blue wax is better.', 'Site')
-    expect(await toldFor('Where did we put the wax?')).not.toContain('They changed that since:')
+    expect(await toldFor('Where did we put the wax?')).not.toMatch(/They changed that since|Then they told it/u)
   })
   it('a taking back that no list knows', async () => {
     becomes = async () => ['back']
@@ -176,7 +182,7 @@ describe('kept beside the order', () => {
     await talk.close(); decisions.stop()
     await open()
     talk.shared()
-    expect(await toldFor('When do we dust the piano?')).toContain('"Dust the piano at two." They changed that since: "Tomorrow morning is better."')
+    expect(await toldFor('When do we dust the piano?')).toContain('"Dust the piano at two." Then they told it: "Tomorrow morning is better."')
     expect(judged).toHaveLength(1)
   })
   // "Forget the menus." behind five others: they stood (2027-01-02).
@@ -184,7 +190,7 @@ describe('kept beside the order', () => {
     becomes = async ({ orders }) => orders.map(() => 'stands')
     for (const one of ['Print twelve menus.', 'Wash the van.', 'Sweep the yard.', 'Mend the lamp.', 'Paint the shed.', words]) await order(one)
     const all = await toldFor('How many menus did we print?')
-    expect(all).toContain(isBack ? BACK : `they told Kite: "Print twelve menus." They changed that since: "${words}"`)
+    expect(all).toContain(isBack ? BACK : `they told Kite first: "Print twelve menus." Then they told it: "${words}"`)
   })
   // Both were taken back, or neither: the two have one time (2027-01-02).
   it.each([['Forget the towels.', 'towels', 'menus'], ['Forget the menus.', 'menus', 'towels']])('two of one breath are two: "%s"', async (words, gone, stands) => {
@@ -200,7 +206,7 @@ describe('kept beside the order', () => {
     await order('Wash the van.')
     await order('Print twelve menus.', 'Kite', 'Twenty is better.')
     expect(judged.at(-1)).toEqual({ orders: ['Wash the van.', 'Print twelve menus.'], said: 'Twenty is better.' })
-    expect(await toldFor('How many menus did we print?')).toContain('they told Kite: "Print twelve menus." They changed that since: "Twenty is better."')
+    expect(await toldFor('How many menus did we print?')).toContain('they told Kite first: "Print twelve menus." Then they told it: "Twenty is better."')
   })
   // "Forget it." behind "No, twenty menus." took back the towels: these had been ordered last (2027-01-02).
   it('the one that was changed last is the newest, also where others were ordered since', async () => {
