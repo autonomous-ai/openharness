@@ -737,6 +737,29 @@ describe('another thing, right behind their order, never ends in silence, nor in
     const n = await others(); odds = is as never; part = which
     expect([await say('No. The kettle.'), went().slice(n)]).toEqual(['', []])
   })
+  const half = async (words: string, is: number | undefined): Promise<void> => {
+    await order('Tell Kite to polish the telescope.'); through = is; part = 'the telescope'
+    talk.line({ perhaps: { id: 'h1', text: words, loud: -25 } } as never); await pass(600)
+    talk.line({ speaking: true } as never); await pass(300)
+    talk.line({ heard: { id: 'h1', text: words, loud: -25 } }); await pass(1_500)
+  }
+  it.each(['No, the top of', 'No, the kettle or', 'Actually, the kettle and', 'No, the big', 'I meant the red', 'No, the kettle…', 'No, the top of.', 'No, the very', 'No, the blue.', 'No, the other'].flatMap((words) => [[words, 0.04], [words, 0.9]] as const))('"%s" (%s) is half of something: they are asked for the rest, and nothing goes', async (words, is) => {
+    await half(words, is)
+    expect([to(), devices.clips.at(-1)!.text.endsWith('… what?')]).toEqual([[], true])
+    if (is < 0.5) expect(devices.read.at(-1)![1]).toBeLessThan(0.2)
+  })
+  it('and the rest of it is put behind it, and read back', async () => {
+    await half('No, the big', 0.04); through = undefined; expect(await say('kettle.')).toBe('Shall I tell Kite: polish the big kettle, not the telescope?')
+    await yes(); expect(to()).toEqual(['Kite: Polish the big kettle, not the telescope.'])
+  })
+  it.each([0.04, 0.9])('"No. The kettle" without a full stop, and with nothing open at its end, goes (%s)', async (is) => {
+    await half('No. The kettle', is); await pass(3_000)
+    expect(to()).toEqual(['Kite: Polish the kettle, not the telescope.'])
+  })
+  it('"No, the blue." is all of it where the order ends so itself', async () => {
+    await order('Tell Kite to paint the door red.'); part = 'red'; await say('No, the blue.')
+    expect(devices.clips.at(-1)!.text.endsWith('… what?')).toBe(false)
+  })
   it.each(['No. The muffin menu.', 'No, the kettle.'])('"%s" is all of it, though the reader of pauses has it for a half', async (words) => {
     await order('Tell Kite to fold the napkins.'); part = null; through = 0.42
     talk.line({ perhaps: { id: 'h1', text: words, loud: -25 } } as never); await pass(600)
