@@ -7,24 +7,24 @@ import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
-let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, kite: ChiefAgent, delivery: Delivery, voices = 0, lasts: boolean | undefined = false
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, kite: ChiefAgent, delivery: Delivery, voices = 0, odds = 4, lasts: boolean | undefined = false, gives: { agents: string[]; message: string } | undefined
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 beforeEach(async () => {
-  lasts = false
+  lasts = false; odds = 4; gives = undefined
   vi.useFakeTimers({ now: new Date(2026, 11, 30, 12, 0) })
   const dir = folder(); reader = new FakeReader(); devices = new FakeDevices()
   kite = reader.add('Kite'); reader.add('Site')
   const book = new Book(dir), notes = await openNotes({ book, log: () => {} })
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
-  talk = openTalk({ book, reader, decisions, notes, devices, log: () => {}, whom: async () => 4, delivery: (delivery = openDelivery({ reader, decisions, devices, fits: async () => 'so', lasts: async () => lasts })),
-    session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => ({ text: '<say>[calm] MODEL</say>', tokens: 1, run: { out: '', ms: 1 } })), close: async () => {} } })
+  talk = openTalk({ book, reader, decisions, notes, devices, log: () => {}, whom: async () => odds, delivery: (delivery = openDelivery({ reader, decisions, devices, fits: async () => 'so', lasts: async () => lasts })),
+    session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { const turn = talk.turn()!; if (gives) await delivery.tell(turn, { ...gives, words: turn.heard }); return { text: '<say>[calm] MODEL</say>', tokens: 1, run: { out: '', ms: 1 } } }), close: async () => {} } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' }); await pass(50)
 })
 afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
-const say = async (text: string): Promise<string> => {
+const say = async (text: string, loud = -25): Promise<string> => {
   const n = devices.clips.length
-  talk.line({ heard: { id: `v${++voices}`, text } }); await pass(1_500)
+  talk.line({ heard: { id: `v${++voices}`, text, loud } }); await pass(1_500)
   return devices.clips.slice(n).map((one) => one.text).join(' ')
 }
 const went = (): string[] => devices.sends.map(({ text }) => text.split('\n')[0]!)
@@ -124,4 +124,67 @@ it.each(['No, do not.', 'Stop.'])('"%s", 11 s after it: nothing goes by code', a
 it('"Stop." as Chief has just told it may be for Chief: they are asked', async () => {
   await order(BASE, { gap: 200 })
   expect([await say('Stop.'), went().slice(1)]).toEqual(['Stop Kite?', []])
+})
+
+describe('where others may have said it, they are asked first', () => {
+  const heard = async (): Promise<void> => { talk.line({ said: { id: devices.clips.at(-1)!.id, ok: true } }); await pass(500) }
+  const yes = async (): Promise<string> => { await heard(); return await say('Yes.') }
+  beforeEach(async () => { await say('Chief, hello.'); odds = -5; for (const words of ['What time is the meeting this afternoon?', 'Three, in the small room.', 'I will bring the cake.']) await say(words, -31); odds = 4 })
+  it.each(['No, do not.', "Don't do that.", 'Stop.'])('"%s", and it is through with it: whether that is to be undone, and not whether it stops', async (no) => {
+    await order(BASE, { isDone: true })
+    expect([await say(no), went().slice(1)]).toEqual(['Kite has finished with that already. Should I ask it to undo it?', []])
+    await yes()
+    expect(went().slice(1)).toEqual([UNDO])
+  })
+  it('it is at work still: "Stop Kite?", and the yes stops it', async () => {
+    await order(BASE)
+    expect([await say('No, do not.'), went().slice(1)]).toEqual(['Stop Kite?', []])
+    await yes()
+    expect(went().slice(1)).toEqual([STOP])
+  })
+  it('it gets through with it before the yes: nothing is stopped, and that is said', async () => {
+    await order(BASE); await say('No, do not.')
+    reader.write(kite, 'agent', 'It is there.', { state: 'idle' })
+    expect([await yes(), went().slice(1)]).toEqual(['Kite has finished with that already. Should I ask it to undo it?', []])
+    await yes()
+    expect(went().slice(1)).toEqual([UNDO])
+  })
+  it('of two, one got through: who is at it still is asked about, and the yes tells each apart', async () => {
+    const site = reader.agents().find(({ name }) => name === 'Site')!, both = 'Put a green sticker on the base.'
+    await order('Tell Kite and Site to put a green sticker on the base.')
+    reader.write(site, 'person', both, { state: 'working' }); reader.write(kite, 'agent', 'It is there.', { state: 'idle' })
+    expect(await say('No, do not.')).toBe('Kite has finished with that already. Stop Site?')
+    reader.write(kite, 'person', both, { state: 'working' }); reader.write(site, 'agent', 'It is there.', { state: 'idle' })
+    expect([await yes(), went().slice(2)]).toEqual(['Site has finished with that already. Should I ask it to undo it?', []])
+  })
+  it('of a delete that got through before the yes no undo is promised', async () => {
+    await order('Tell Kite to delete the old photos.'); lasts = true
+    await say('No, do not.'); reader.write(kite, 'agent', 'They are gone.', { state: 'idle' })
+    expect([await yes(), went().slice(1)]).toEqual(['Kite has finished with that already.', []])
+  })
+})
+describe('what puts an order right and names nobody is for the agent of that order, whoever else has such a thing', () => {
+  const to = (): string[] => devices.sends.slice(1).map(({ agentId, text }) => `${reader.agent(agentId)!.name}: ${text.split('\n')[0]}`)
+  it.each([
+    ['Tell Kite to print the mat.', 'No, the map.', 'Print the map.'], ['Tell Kite to print the mat.', 'No, I said the map.', 'Print the map.'], ['Tell Kite to print the mat.', 'No, print the map.', 'Print the map.'],
+    ['Bảo Kite in bản nhạc.', 'Không, bản đồ.', 'In bản đồ.'],
+  ])('"%s" "%s"', async (words, no, message) => {
+    await order(words); gives = { agents: ['Site'], message }; await say(no)
+    expect(to()).toEqual([`Kite: ${message}`])
+  })
+  it.each([
+    ['No, tell Site to print the map.', 'Print the map.'], ['No, the other one.', 'Print the mat.'], ['No, another agent.', 'Print the mat.'], ['No, wash the van.', 'Wash the van.'], ['No, the map is wrong.', 'The map is wrong.'], ['Không, bên kia.', 'In bản đồ.'],
+  ])('"%s" is not', async (no, message) => {
+    await order('Tell Kite to print the mat.'); gives = { agents: ['Site'], message }; await say(no)
+    expect(to().filter((one) => one.startsWith('Kite'))).toEqual([])
+  })
+  it('later than those seconds it is not by code', async () => {
+    await order('Tell Kite to print the mat.', { gap: 11_000 }); gives = { agents: ['Site'], message: 'Print the map.' }; await say('No, the map.')
+    expect(to().filter((one) => one.startsWith('Kite'))).toEqual([])
+  })
+  it.each([['Tell Kite to print the mat. No, the map.', 'Print the map.'], ['Bảo Kite in bản nhạc. Không, bản đồ.', 'In bản đồ.']])('"%s", in one breath', async (words, message) => {
+    await say('Hello.'); const turn = Object.assign(Object.create(null), { heard: words, before: '', stands: {}, signal: new AbortController().signal, sent: [], done: new Map(), talk: [], code: [], step: '', since: Date.now() })
+    await delivery.tell(turn as never, { agents: ['Site'], message, words })
+    expect(devices.sends.map(({ agentId, text }) => `${reader.agent(agentId)!.name}: ${text.split('\n')[0]}`)).toEqual([`Kite: ${message}`])
+  })
 })

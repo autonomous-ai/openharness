@@ -629,7 +629,9 @@ export interface Turns {
   /** When they last heard that they sound far away. */
   closerAt?: number
   /** "Stop Site?" */
-  askToStop(agents: string[]): { said: string; stands: Stands }
+  askToStop(turn: Answering, agents: string[], words?: string): Promise<{ said: string; stands?: Stands }>
+  /** The agent whose order of these seconds they put right, naming nobody. */
+  rightsWho(turn: Answering): string | undefined
   /** They are asked whether it is for those. */
   askBehind(turn: Answering, agents: string[]): Promise<void>
   stayOn(): void

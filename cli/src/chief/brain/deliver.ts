@@ -10,7 +10,7 @@ import { aboutOf, askedDigest } from '../shared/saw.js'
 import { isIdea, isOpen } from './check.js'
 import { lacksIt, toldOfAnother } from './lacksIt.js'
 import { theSameFor } from './theSame.js'
-import { isUnnamed, isBareOrder, isPutRight, justBefore, putRightOf, putsRight, namesIt, quotesIt, sameAs, takesOne, whichThingSaid, withWhatBefore, withWhatOf } from './thatOne.js'
+import { isUnnamed, isBareOrder, isPutRight, justBefore, putRightOf, putsRight, rightsOrder, namesIt, quotesIt, sameAs, takesOne, whichThingSaid, withWhatBefore, withWhatOf } from './thatOne.js'
 import { ideaText, saysToIdea, sinceSaid } from './initiative.js'
 import { goesAhead } from './choice.js'
 import { isStop, withoutStop, withoutWish } from './confirmFirst.js'
@@ -313,6 +313,8 @@ export interface Turn {
   whichFor?: (agents: string[]) => Decision | Decision[] | undefined
   /** Whose matter is being talked of (matter.ts). */
   matter?: () => string[] | undefined
+  /** Whose order of these seconds they put right, naming nobody. */
+  rights?: () => string | undefined
   /** The short question that Chief had last put for one of theirs. */
   askedShort?: { of: string; said: string }
   /** What they said a bare no to, and Chief has not asked again since. */
@@ -583,6 +585,11 @@ const LIMIT_TO = /(?:^| )(?:not|no|never|except|but|without|trừ|không|đừng
 /** One of them, and not which: "Dollars for the second one.", "only the first one, dollars". "Go for it." is no such thing. */
 const FOR_ONE = /(?:^| )(?:(?:only|just) (?:for |to |in |on )?(?:one|(?:the )?(?:first|second|third|last|other|former|latter|that|this) (?:one|agent))(?= |$)|(?:for |to |in |on )?one of (?:them|those|the two)(?= |$)|(?:for|in|on) (?:the )?(?:first|second|third|last|other|former|latter|that|this) (?:one|agent)(?= |$)|for (?:one|(?:the )?(?:first|second|third|last|other|former|latter)|him|her)(?= |$))|(?:^| )(?:cho |chỉ )(?:(?:cái|con|đứa|bên|thằng) (?:đầu|thứ|kia|này|đó|sau|cuối)(?: \p{L}+)?|một|nó)(?= |$)/u
 const TO_ONE = /(?:^| )to (?:the )?(?:first|second|third|last|other|former|latter|that|this) (?:one|agent)$/u
+/** "Tell Docs to print the mat. No, the map.": whose order the last of it puts right. */
+function rightedIn(agents: ChiefAgent[], heard: string): string | undefined {
+  const all = sentences(heard), last = all.at(-1) ?? '', before = all.slice(0, -1).join(' '), named = mentioned(agents, before).filter(({ score }) => score >= NAMED)
+  return named.length === 1 && rightsOrder(last, before) && !mentioned(agents, last).length ? named[0]!.agent.id : undefined
+}
 /** Who had an order so shortly before has it, where they give the same to one more. Later it may be to do once more. */
 const JUST_HAD_MS = 2 * 60_000
 /** What goes to [agent], a half question of theirs with what it is of, and an order that only points with what Chief had just told them. Of a question before them only where it is that agent's own: nobody
@@ -1502,6 +1509,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         const all = running.includes(found.agent) ? to : resting
         if (!all.includes(found.agent)) all.push(found.agent)
       }
+      // "Tell Docs to print the mat." "No, the map.": garden has a map, and it was to have that order (2027-01-02). It is Docs that had it.
+      const rights = input.isById || input.isSure || said.turn.isOffered || isAll || to.length + resting.length !== 1 ? undefined : rightedIn(reader.agents(), heard) ?? said.turn.rights?.()
+      if (rights !== undefined && rights !== (to[0] ?? resting[0])!.id) return delivery.tell(said.turn, { ...input, agents: [rights] })
       // Whom they leave out gets nothing, whoever the model wrote it for: "Ask everybody except Garden" had gone to Garden too (2027-01-01).
       const none = input.isById || input.isSure ? [] : notFor(reader.agents(), aloudOf(earlier, heard))
       if ([...to, ...resting].some(({ id }) => none.includes(id))) {

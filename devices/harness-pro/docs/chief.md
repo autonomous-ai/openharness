@@ -302,13 +302,16 @@ What an agent did not write is not put in its mouth. A sentence that has one say
   `talk/byCode.ts`). One that has finished with it by then is told nothing: "Shop has finished with that already. Should I ask it to undo it?", and their yes
   sends that with the whole order in it. It has finished where the order is in its conversation, an answer that asks nothing is behind it, and nothing of it runs on; where that is not known
   in a second and a half it is told to stop (`throughWith`). What cannot be undone, by the words or by the reader that is asked before a sending, is only said to be finished, as is a question
-  (`askToUndo`). For "No, thanks." and "No, sorry." the ten seconds are those from the end of the order, as later they are to what Chief has said.
+  (`askToUndo`). Among others, where they are asked first, the same is looked at before "Stop garden?" and once more at their yes to it (`askToStop`, `overAtYes`): what got through is never said to
+  be stopped. For "No, thanks." and "No, sorry." the ten seconds are those from the end of the order, as later they are to what Chief has said.
 - **"No, twenty." right behind what went changes it**, within the same ten seconds and by the same borders as a word to stop: another number or time than the one in the order goes to that
   agent at once, and they hear "Told Shop: no, twenty." (`otherCount` in `change.ts`, `changesOne`). "No, the vase." is for the model, which tells it from "No, the volume.". Behind an order that
   cannot be undone it goes the way of everything else.
 - **What puts an order right says which one**, in either language and whoever wrote it: below "Count the chairs.", to "No, the chairs.", stands "This puts right what I said just before: "Count
   the lamps."" (`putsRight` in `thatOne.ts`). Only where both have a word in common, as that agent
   might drop what is still wanted: not below what they want as well ("No, the chairs too."), nor behind "No problem.", an answer, or an order that was such a change itself.
+  Within the same ten seconds it is for the agent of that order, whoever else has such a thing and whichever the model picks: "Tell Docs to print the mat." "No, the map." goes to Docs, though garden
+  draws the map (`rightsOrder`). Not where it names an agent or speaks of another, only tells of something, or orders what has no word in common with the first.
 - **By any other no nothing goes.** Further from the sending they hear where that stands ("Shop has it."), and no agent hears of it. One that waits behind a question of its agent is taken back, and then that is said. Nobody can tell: that is said. It did
   not arrive, or was only read back: "Nothing sent." "Wait.", "Hold on.", "No, wait.", "Khoan đã." is said to Chief: it says nothing, and listens for what comes.
   With a question before them "Actually, no.", "No, sorry." is its no; "Oh no.", "Nhầm rồi." says that something is wrong and not what, so it is no answer.

@@ -1044,8 +1044,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (turn.signal.aborted) return void turn.code.push(WENT_ON)
     const agents = talk.wouldStop(turn.whole ?? turn.heard, saidHere())
     if (!agents.length) return await talk.finish(turn, still ? talk.outcome(still) : '', { ...standsOf(turn.stands), ...(turn.asked && { asks: turn.asked.id }), heardBySession: true })
-    const { said, stands } = talk.askToStop(agents)
-    await talk.finish(turn, said, { ...stands, ...(turn.asked && { asks: turn.asked.id, goesOn: true, ...(stands.offer && { offer: { ...stands.offer, goesOn: true as const } }) }), heardBySession: true })
+    const { said, stands } = await talk.askToStop(turn, agents)
+    await talk.finish(turn, said, { ...stands, ...(turn.asked && { asks: turn.asked.id, goesOn: true, ...(stands?.offer && { offer: { ...stands.offer, goesOn: true as const } }) }), heardBySession: true })
   }
   /** Judged to be for somebody else, and from further away than the person speaks: others, who talk with each other. */
   const isBetweenOthers = (turn: Answering): boolean => (turn.isRooms === true || (turn.forRoom !== undefined && !turn.isDoubt)) && (turn.isNoneOfTheirs === true || nearer(turn.loud, louds(turn.loud)) <= FAR)
@@ -1556,6 +1556,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (!isGuess) isSaid(turn, { ms, from: last?.step })
     // Their words, or the rest of them, to a question: each is read once.
     if (reads) turn.reading = (d) => talk.readingOf(turn, d)
+    turn.rights = () => talk.rightsWho(turn)
     turn.sinceAsked = (d) => sinceOwn(talk.since(turn, d), d.agent)
     // While the model still writes: one question, and before it what they asked beside their order (says.ts finish).
     const asks = (doing: () => Promise<void>): void => {

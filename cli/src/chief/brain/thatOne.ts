@@ -5,7 +5,7 @@
  */
 import { namesTwoWays, withDigits } from './sound.js'
 import { isOfThemselves } from './quickOne.js'
-import { bareOption, INSIDE, saysUntold, sentences } from './speech.js'
+import { bareOption, INSIDE, saysUntold, sentences, startsDoing } from './speech.js'
 import { hasAll } from './second.js'
 import { asksWhy, content, isOrder, isQuestion, isYesOrNo, plain, shares, tongueOf, within, type Tongue } from './heard.js'
 import type { Decision } from '../types.js'
@@ -292,6 +292,11 @@ export const PUTS_RIGHT = 'This puts right what I said just before: '
 export const putsRight = (order: string): string => `${PUTS_RIGHT}"${order.replace(/["“”]/gu, "'")}"`
 /** They begin by saying that it was not so, and what they say then is no more beside it. "No problem. Tell Kite to …" begins otherwise. */
 export const isPutRight = (heard: string): boolean => /^(?:(?:oh|sorry|wait|actually|à|ơ|ấy) )*(?:no|nope|nah|not|i (?:meant|said)|không|nhầm|ý (?:là|mình|tôi|em|anh|chị))(?= )/u.test(plain(heard)) && !/^(?:no|not|không) (?:problem|worries|rush|idea|need|thanks|thank|way|hurry|bad|sure|now|yet|sao|có gì|vội|cần|biết)(?= |$)|(?:^| )(?:fine|good|okay|ok|all|also|too|as well|and|but|besides|more|after|then|next|later|cũng|nữa|thêm|và|sau|rồi|xong)(?= |$)/u.test(plain(heard))
+/** "No, the map." puts "Print the mat." right, and so does "No, print the map.". An order of something else, another agent, a question or what only tells of something does not. */
+export const rightsOrder = (words: string, order: string): boolean => {
+  const what = words.replace(/^[\s\p{P}]*(?:(?:oh|sorry|wait|actually|no|nope|nah|not|i (?:meant|said)|à|ơ|không|nhầm)(?!\p{L})[\s,.!…]*)+/iu, '')
+  return isPutRight(words) && !isQuestion(words) && !/(?:^| )(?:other|others|another|else|agent|one on|someone|somebody|everybody|everyone|both|them|is|are|was|were|has|have|had|needs?|looks?|khác|kia|cả hai|họ|ai|bị|đang|vẫn)(?= |$)/u.test(plain(what)) && (!(isOrder(what) || startsDoing(what, tongueOf(words))) || shares(what, order))
+}
 /** Which of [orders] to one agent [message] puts right: the newest that has a word of it. Of none it says nothing, as that agent might drop what is still wanted. */
 export const putRightOf = (message: string, orders: readonly string[]): string | undefined => orders.findLast((one) => plain(one) !== plain(message) && shares(one, message))
 const SAME = /(?:^| )the same(?: (\p{L}+))?(?= |$)(?! as(?: |$))/u
