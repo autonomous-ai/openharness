@@ -64,6 +64,81 @@ export function limitOf(heard: string): string | undefined {
   if (isYes(head)) return said === '' || CHATTER.test(said) || (stopsShort(all) && !/ only$/u.test(said)) ? undefined : inside(then)
   return isNo(head) && (LIMITS.test(said) || saysWhen(then)) && !/^(?:but |nhưng )?(?:not|đừng|không)(?= )/u.test(said) ? inside(then) : undefined
 }
+/** What an answer is: a yes and nothing else, or a yes with a limit, in their own words and without what leads it: "but keep the third one" of "Yes, go ahead, but keep the third one." */
+export type YesIn = { is: 'yes' } | { is: 'limit'; limit: string }
+/** A yes as any, where it begins what they say. */
+const GOES = /^(?:(?:please|just|then|so|oh|okay|ok|yes|yeah|sure|cứ|ừ|thì) )*(?:go|go (?:right )?ahead|go for it|go on|do (?:it|that|so)|make it so|please do|send (?:it|that)(?: off)?|làm|gửi|cứ thế|right|correct|exactly|perfect|great|good|fine|absolutely|of course|sure thing|all ?right|sounds (?:good|great|fine)|đúng(?: rồi)?|chuẩn(?: rồi)?)(?: (?:please|then|now|it|too|luôn|đi|nhé|nha|mà))*$/u
+/** All that may stand beside a yes and leave it one: the whole list, and it is closed. What is not in it is a limit, whatever it is of, and whoever's name it sounds like. */
+const NO_MORE = new RegExp(`^(?:(?:and|but|so|then|oh|well|và|thì|mà) )*(?:${[
+  '(?:just |only )?(?:go (?:right )?ahead|go for it|go on|do (?:it|that|so)|send (?:it|that)|build (?:it|that)|get it done|make it (?:so|happen)|please do|like (?:that|this)|now|right (?:now|away)|at once|today)',
+  '(?:that s |it s )?(?:all|all (?:\\d+|two|three|four|five|six|seven|eight|nine|ten)|everything|every one|each one|both|the lot|the whole lot|all (?:of )?(?:it|them|that|those|these)|everyone|everybody|tell them(?: all)?)(?: of (?:it|them))?', '(?:those|these) ones', '(?:just )?get (?:rid of (?:it|them|those|that)|on with it)', 'i (?:really )?(?:do )?(?:want|need|mean|like|love) (?:it|that|them|this)(?: gone)?', 'i m (?:very |quite |really )?sure', '(?:it s |they re )?(?:not|no longer) (?:needed|used|wanted)(?: any ?more)?', '(?:leave|để) (?:it|that|them) (?:to|for) \\S+', '(?:cứ )?để (?:em|nó|anh|chị|họ)(?: ấy)? làm',
+  'if you (?:like|want|wish|can|could|would|please|think so|say so|don t mind|must)(?: to)?', 'if (?:possible|necessary|needed|so)', 'if that s (?:ok|okay|fine|all right)', 'if it helps', 'when(?:ever)? you (?:can|re ready|are ready|have time|like|want)', 'as soon as (?:possible|you can)', 'as you (?:like|wish|said|say|read it)', 'as it (?:is|was|stands)', 'whatever it takes', 'why not', 'of course', 'by all means',
+  'no (?:problem|worries|doubt|question|rush|hurry|objections?)(?: at all)?', 'not a problem', 'without (?:a |any )?(?:doubt|question)', '(?:don t|do not) (?:worry|wait)', 'keep going', 'not at all', 'that s (?:what i (?:want|meant|said)|the one|the plan|it)', 'sounds (?:good|great|fine|right)', 'finally|wonderful|awesome|obviously|coming|good morning|as planned|as soon as possible|asap|i (?:want|d like) you to|if you re sure', 'không cần(?: nữa)?|bảo (?:nó|họ|em ấy) làm', 'nice|cool|lovely|confirmed|proceed|approved|got it|all good|like i said|as i said|that works|(?:go )?ahead with (?:it|that)|(?:carry|go) on', 'immediately|straight ?away|as you think|it s fine', 'sir|madam|ma am|sweetie|guys|buddy|mate|man', '(?:be )?quick(?:ly)?', 'hurry(?: up)?', 'again', 'i (?:think|guess|suppose) so', 'thanks(?: .*you)?', 'okay', 'ok', 'yes', 'yeah', 'yep', 'too', 'indeed', 'certainly',
+  'làm(?: luôn)?(?: đi)?', 'gửi(?: luôn)?(?: đi)?', 'hết', 'tất cả', 'cả (?:hai|ba|hết)', 'được', 'nếu (?:được|em (?:muốn|thích|rảnh)|có thể|tiện)', 'không (?:sao|có gì|vấn đề gì)(?: đâu)?', 'đừng (?:lo|ngại)', 'chắc(?: chắn)?', 'vậy(?: thôi| đi)?', 'thế(?: thôi| đi)?', 'ngay(?: đi| bây giờ| lập tức)?', 'nhanh(?: lên| đi)?(?: lên)?', 'tốt(?: lắm| quá)?', 'hay(?: đó| đấy| lắm)?', 'đồng ý', '(?:vậy |thế )?cũng được', 'giúp (?:anh|em|tôi|chị|mình)(?: với)?', '(?:mẹ|ba|bố|con|em|anh|chị)(?: ơi| à)?', 'nhờ em', 'luôn(?: đi)?', 'rồi', 'ừ', 'dạ', 'vâng',
+].join('|')})(?: (?:please|then|now|thanks|thank you|chief|mum|mom|dad|đi|nhé|nha|ạ|em))*$`, 'u')
+/** A part of what is asked about, whatever they tell of it: "the third one is my favourite". */
+export const POINTS_AT = /(?:^| )(?:(?<!no )ones?|first|second|third|fourth|fifth|last|(?<!(?:re|are|is|s|so|too|very|quite) )(?:old|new)|rest|others?|(?:cái|con|bản|mấy cái) (?:này|kia|đầu|cuối|cũ|mới|thứ|còn lại))(?= |$)/u
+/** They name what is to stay, or when. */
+/** In a sentence of their own: "it's only May", "they can go if there is a copy", "you can do it tomorrow". "They only take up space" is why. */
+const IN_THEIRS = /(?:^| )(?:only (?!(?:takes?|uses?|costs?|gets?|wastes?|fills?|makes?|needs?|wants?|has|have|sits?)(?: |$))|(?:if|when|once|skip|spare|rather|wait|myself|tomorrow|tonight|later|not ready|no copy|(?:on |next )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|chỉ|nếu|khi|mai|đợi|chờ)(?= |$))/u
+/** What leads to the thing itself: "you can delete May", "I mean May". The rest says what it is. */
+const LEADS_TO = /^(?:i mean|i meant|i want you to|i d like you to|(?:this|that|it) (?:is|s) for|(?:you|we|they) (?:can|could|may|should)) (?=(?:delete|remove|pay|send|buy|clear|erase|drop) \S|(?!(?:it|that|them|this|yes|now|do|go|so|be|have|see|get|talk|use)(?: |$))\S+$)/u
+export const A_LIMIT = /(?:^| )(?:but|except|unless|until|before|after|nhưng|trừ|đừng|trước khi|sau khi)(?= |$)|(?:^| )(?:we re|we are|i m|i am|you can|you could|you should|please) (?:keeping|keep|skip|skipping|leave|leaving) (?!it |now|going)\S/u
+/** ONE rule for every answer, and no look at names: what begins with a yes is a yes where nothing stands behind it but [NO_MORE], the words of what was asked ([of]), a question, or a sentence of their own that holds nothing back ("Yes, they only take up space."); with anything
+ *  else it is a limit, and goes along. Taken for a plain yes, all of it had gone (2027-01-02). Undefined: no yes at all, a no, or one that breaks off. [leads]: what is a yes to that question beside: "Delete them, but …". */
+const countOf = (word: string): number | undefined => figures(word).find(({ is }) => is !== undefined)?.is
+/** "may", "june" of "pay the bills for May and June", and each of "the photos, the videos and the notes". One thing alone is no list. */
+const thingsOf = (of: string): string[] => {
+  const [, before = '', last = ''] = /^(.*[\p{L}\d]) (?:and|và) ((?:(?:the|my|our|your|for|in|to|of|mấy|cái) )*[\p{L}\d]+)/u.exec(of.toLowerCase().replace(/,(?= (?:and|và) )/gu, '')) ?? []
+  const all = [...before.split(/, /u).slice(/, /u.test(before) ? 0 : -1), last].map((one) => plain(one).split(' ').at(-1)!)
+  return last === '' || all.some((one) => one === '' || ITSELF.test(one)) ? [] : all
+}
+export function yesIn(heard: string, of = '', leads: (first: string) => boolean = () => false): YesIn | undefined {
+  const all = heard.replace(NO_LIMIT, ' ').replace(FILLER, ' ').trim(), asked = plain(of).split(' '), isOneOfTwo = / (?:or|hay|hoặc) /u.test(plain(of))
+  // "Delete them", to "should I ask Garden to delete the photos?": what was asked, once more. Of two ways it may be the other one.
+  const isHeld = (said: string): boolean => A_LIMIT.test(said) || saysWhatStays(said, of) || (POINTS_AT.test(said) && !said.split(' ').every((word) => asked.includes(word) || /^ones?$/u.test(word)))
+  // "Yes, the videos.", to "delete the photos and the videos?", and "all three" of nine: a part of it, and the rest had gone with it.
+  const counts = new Set(asked.filter(isCount).map(countOf)), things = thingsOf(of)
+  const isPart = (said: string): boolean => { const its = said.split(' '); return !/(?:^| )(?:both|too|also|as well|hết|cả)(?= |$)/u.test(said) && ((counts.size > 0 && its.some((word) => isCount(word) && !counts.has(countOf(word)))) || (things.some((one) => its.includes(one)) && !things.every((one) => its.includes(one)))) }
+  const repeats = (said: string): boolean => of !== '' && !isPart(said) && !(isOneOfTwo && isHeld(said)) && (` ${plain(of)} `.includes(` ${said} `) || (!isHeld(said) && said.split(' ').every((word) => asked.includes(word) || ITSELF.test(word) || /^ones?$/u.test(word) || (isCount(word) && counts.has(countOf(word))))) && !/^(?:this|that) ones?$/u.test(said))
+  // "Just delete them.", and "Xoá đi." to a question in English. "Just the photos" leaves some out.
+  const doesIt = (said: string): boolean => { const act = said.replace(/^(?:just|cứ) /u, ''), [, verb = '', rest = ''] = /^(\S+) ?(.*)$/u.exec(act) ?? []
+    return !ITSELF.test(verb) && !isPart(act) && rest.split(' ').every((word) => word === '' || ITSELF.test(word)) && (asked.includes(verb) || (REMOVES.test(plain(of)) ? REMOVES.test(verb) : rest !== '' && !HOLDS_OFF.test(verb))) }
+  const isYesToo = (one: string): boolean => { const bare = one.replace(/^[\s,.;:!…–-]*(?:(?:go ahead and|and|please) )*/iu, '').replace(/[\s,.;:!…–-]+$/u, ''); return bare !== '' && ((isYes(bare) && isYesOrNo(bare) && !isPart(plain(bare))) || GOES.test(plain(one)) || GOES.test(plain(bare)) || leads(bare) || repeats(plain(bare)) || doesIt(plain(bare)) || (CHATTER.test(plain(bare)) && !isPart(plain(bare)))) }
+  if (isNo(all.split(/[,.;!?…]/u)[0]!) || /^\s*(?:no|không) /iu.test(all) || (stopsShort(all) && !/ only[\s.!]*$/iu.test(all)) || /(?:^| )(?:(?<!why )not|for|with|from|keep|but|except|the|an?|my|your|of|and|or|đừng|trừ|nhưng)$/u.test(plain(all))) return undefined
+  // "Yes, but not now." puts it off.
+  if (PUTS_OFF.test(plain(all))) return undefined
+  // Each part with the mark before it: a full stop begins a new sentence, a "but" a new part.
+  const parts = [...all.matchAll(/[^,.;:!?…–]+[,.;:!?…–]*/gu)].flatMap(({ 0: part, index }) => [...part.matchAll(/.+?(?=(?<!(?:^|\s)(?:all|all of (?:it|them)|everything|everyone|any|tất cả|hết))\s(?:but|except|unless|without|nhưng|trừ)\s|(?<=\b(?:ahead|it|that|please|okay|ok|sure|fine))\sonly\s)|.+$/gsiu)].map((one) => ({ at: index + one.index, text: one[0] }))).filter(({ text }) => plain(text) !== '')
+  const first = parts[0]?.text ?? '', behind = afterYes(first).replace(/^\s*(?:go ahead|do it|go on)(?: and)? (?=\S)/iu, '')
+  if (!isYesToo(first) && (behind === first || beginsWithNo(first))) return undefined
+  // "Yes. No, wait." and "Yes, actually no." take it back, and "Yes, but is it ready?" asks before it is one.
+  if (parts.some(({ at, text }, i) => i > 0 && (isNo(text) || TAKES_BACK.test(plain(text)) || (/\?\s*$/u.test(text) && (/^(?:but|nhưng) /u.test(plain(text)) || !/[.!…]\s*$/u.test(all.slice(0, at)))))) || (parts.length === 1 && /\?\s*$/u.test(all))) return undefined
+  const held = parts.flatMap(({ at, text }, i) => {
+    const rest = i === 0 ? (isYesToo(text) ? '' : behind) : text, said = plain(rest), isNew = OWN_SENTENCE.test(said) && !isHeld(said) && !IN_THEIRS.test(said) && (!LEADS_TO.test(said) || isYesToo(said.replace(LEADS_TO, '')) || NO_MORE.test(said.replace(LEADS_TO, '')))
+    return said === '' || (!isPart(said) && (NO_MORE.test(said) || CHATTER.test(said))) || isYesToo(rest) || isNew || (/\?\s*$/u.test(text) && !isHeld(said.replace(ASKS_FOR_IT, ''))) ? [] : [{ from: at + text.length - rest.trimStart().length, to: at + text.length }]
+  })
+  return held.length ? { is: 'limit', limit: all.slice(held[0]!.from, held.at(-1)!.to).replace(/^[\s,.;:–-]+/u, '').replace(/^(?:can|could|would|will) you (?:please )?/iu, '').replace(/[\s,.;:!?…–]+$/u, '') } : { is: 'yes' }
+}
+/** "Yes, the videos.", of the photos and the videos: the rest stays, and that is said with it. */
+export const onlyThat = (limit: string, order: string, isVi: boolean): string => (plain(limit).split(' ').every((word) => plain(order).split(' ').includes(word)) ? `${isVi ? 'nhưng chỉ' : 'but only'} ${lowered(limit).replace(/^(?:just|only|chỉ) /iu, '')}` : lowered(limit))
+/** "Can you keep May?" behind a yes: a part stays, and no question is asked. */
+export const asksToKeep = (words: string, question: string): boolean => { const all = words.trim(), bare = all.replace(/^(?:can|could|would|will) (?:you|we) (?:please )?/iu, ''); return bare !== all && saysWhatStays(bare, question) }
+/** "Yes, but not now.", "Yes, later.": it waits, and nothing of it goes now. */
+export const isPutOff = (heard: string): boolean => PUTS_OFF.test(plain(heard))
+const PUTS_OFF = /(?:^| )(?:but|nhưng|yes|yeah|ok|okay|sure|ừ) (?:just )?(?:not (?:right )?now|not (?:just )?yet|later|(?:a (?:bit|little) )later|để sau|chưa|khoan)(?: (?:please|đã|nhé|nha|em))*$/u
+/** What a voice fills a pause with. */
+const FILLER = /(?<=^|[\s,.])(?:u+m+|u+h+|e+r+m?|hm+|ờm|ừm)[\s,.…]+(?=\S)/giu
+const TAKES_BACK = /^(?:(?:oh|and|or|well) )*(?:stop|wait|hold on|hang on|cancel(?: it| that)?|never ?mind|actually(?: no)?|scratch that|khoan(?: đã)?|dừng(?: lại)?|thôi(?: khỏi)?)$/u
+const ASKS_FOR_IT = /^(?:(?:can|could|would|will) you (?:please )?|please )/u
+const ITSELF = /^(?:it|them|him|her|both|that|those|these|all|now|please|then|the|out|away|up|off|too|nó|chúng|hết|đi|luôn|nhé|nha|mấy|cái)$/u
+/** What begins a sentence of their own: why, or what somebody told them. */
+const OWN_SENTENCE = /^(?:i|we|you|he|she|it|they|there|here|this|that|what|how|nobody|no one|everybody|everyone|muốn|mẹ|ba|bố|mấy|có|tôi|mình|anh|chị|em|nó|họ|không ai)(?= |$)|(?:^| )(?:told me|asked me|already asked|as \S+ said|không ai (?:cần|dùng|xài)|nói (?:với )?(?:tôi|anh|em) rồi)(?= |$)/u
+/** "Keep it", "leave them": no yes, whatever was asked. */
+const HOLDS_OFF = /^(?:keep|leave|skip|hold|stop|cancel|wait|drop|forget|change|make|move|save|spare|check|read|show|giữ|để|bỏ|dừng|khoan|đợi|đổi|đọc)$/u
+const beginsWithNo = (words: string): boolean => isNo(words.trim().split(/\s/u)[0] ?? '')
+/** What [limitsIt] does not take for one: "if it is dry", "just the left one", "all but the fifth". To a question of an agent's own, where "Yes, the first one." chooses and "Of course, every month." says why. */
+export const leadsLimit = (limit: string): boolean => /^(?:if|provided|as long as|nếu|apart from|other than|besides|save|just (?:the|that|this|those|these|not)|(?:all|everything) (?:but|except))(?= )/u.test(plain(limit))
 /** What closes a limit and says nothing of it: "without seeds then", "only the kitchen, please". */
 const CLOSES = /(?:[\s,]+(?:then|please|thanks|thank you|chief|i guess|i think|vậy|thế|đi|nhé|nha|ạ|em))+$/iu, ARTICLES = /(?<= )(?:the|a|an|any) /gu
 /** [limit] is what [option] says itself, and no limit to it: "Without the seeds then.", to "With seeds, or without seeds?" The agent was told "bake them without seeds, without the seeds" (2027-01-01).

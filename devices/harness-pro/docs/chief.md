@@ -271,6 +271,10 @@ that is whole: until then the door gives on none of it, and tells the talk only 
      So it is before Chief has read the question out, as they see it on the list (`brain/limitAhead.ts`): "Yes, but keep the third one.", "Go ahead, except the other ones." and
      "Keep the third one." are read back with the whole of it, and one yes to that sends it: "Should I ask Docs to clear out the notes, but keep the third one?" Where all of it is to
      stay, or nothing is left out ("Yes, mum."), the question itself is put to them.
+     One rule tells what an answer is, for all of these (`yesIn` in `brain/second.ts`): a yes, a yes with a limit, or neither. A yes has nothing beside it but what stands in a short closed list ("please", "all of them", "go ahead", "just do it"), the words of the
+     question itself, a question ("Yes. Is it ready?"), or a sentence of their own that holds nothing back ("Yes, they only take up space."). All else is its limit, in their own words, whoever's name they sound like: "Go ahead, but not the left one.", "Yes, if it is the
+     old one.", "Yes, just that one.", and a part of what was asked: "Yes, the videos." An everyday order goes with it in the order itself, and they hear it: "Told Garden: wash the cans, but not the left one." What cannot be taken back is read back with it first.
+     Three things are no limit. An agent's name alone is whom it is for: "Yes, but Docs should do it." What is told to somebody in the room is left out: "Yes, mum is here." And "Yes, but not now." sends nothing.
    - A yes that names fewer than were asked about is for those alone (`fewerOf` in `brain/byName.ts`): "Yes, only for Shop.", "Yes, give it to Shop.", "Yes, all but
      Docs.", "Yes, Shop.", "Ừ, chỉ Shop thôi.", "Ừ, trừ Docs.", to an order for several and to a question that several ask. The others get nothing, and their question waits on. What
      cannot be taken back is read back once more, with just these names, and goes with their next yes. Where others are about, "Yes, Shop." with nothing else in it, to what was read back for more,
