@@ -82,7 +82,7 @@ describe('and it is asked a second time', () => {
     expect(await offers(words, isVi)).toBe(isVi ? 'Hoá đơn tới hạn hôm nay.' : 'The bill is due today.')
     await say(isVi ? 'Ừ.' : 'Yes.'); expect(sent()).toEqual([])
   })
-  it('not at all where the yes comes from far: it stays open, and theirs from near sends it', async () => { await offers(PAY); expect([await say('Yes.', -34), sent()]).toEqual(['', []]); await say('Yes.'); expect(sent()).toEqual([`Docs: ${PAY}`]) })
+  it('not at all where the yes comes from far: it stays open, and theirs from near sends it', async () => { await offers(PAY); expect([await say('Yes.', -34), sent()]).toEqual([expect.stringMatching(/^You sound far away\. .*\?$/), []]); await say('Yes.'); expect(sent()).toEqual([`Docs: ${PAY}`]) })
   it('where the yes may have been heard wrong', async () => { await offers(PAY); expect([await say('Yes.', -20, ['yes']), sent()]).toEqual([expect.stringMatching(/\?$/), []]) })
   it('where somebody else has just spoken', async () => {
     await offers(PAY); odds = -5; await say('they moved the desk over there', -21); odds = 4

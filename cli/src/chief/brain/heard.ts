@@ -738,6 +738,12 @@ export function isAllDoubted(words: string, unsure: string[] | undefined): boole
   const doubted = new Set(unsure?.flatMap((one) => plain(one).split(' '))), said = plain(words)
   return said !== '' && said.split(' ').every((one) => doubted.has(one))
 }
+/** [words] are a yes by what is doubted alone: "Wait. Delete them.", where the end may be somebody else's, in one breath with theirs. Where all of it is doubted that is known already. */
+export function isYesInDoubt(words: string, unsure: string[] | undefined): boolean {
+  if (!unsure?.length || isAllDoubted(words, unsure)) return false
+  const doubted = new Set(unsure.flatMap((one) => plain(one).split(' '))), [out, left] = [true, false].map((is) => plain(words).split(' ').filter((one) => doubted.has(one) === is)) as [string[], string[]]
+  return out.some((one) => isYes(one) || content(one).length > 0) && !left.some(isYes)
+}
 /** What they want rests on a word that the recognizer itself doubts: a yes, a no, a not, or one that carries a meaning; or it doubts
  *  every one of them, "do it" too, as some may be missing. It is asked back then, in a few words, and not sent. */
 export function isShaky(words: string, unsure: string[] | undefined): boolean {

@@ -709,6 +709,13 @@ export function openSays(talk: Talking): Says {
   }
   const finish = async (turn: Answering, said_: string, { heardBySession = false, isModels = false, mark, view, goesOn, told: gone = [], counted, isWhole, isTold = false, ends, busy, notNow, quiet, knows, ...stands }: { /** Whom it offers to ask had been asked for that very thing. */ knows?: true; heardBySession?: boolean; isModels?: boolean; mark?: Marked; view?: boolean; goesOn?: true; told?: string[]; counted?: string[]; isWhole?: true; isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; /** They want none now, and named no time. */ notNow?: true; quiet?: number } & Stands = {}): Promise<void> => {
     if (turn.spoken || turn.signal.aborted) return
+    if (turn.fromAfar && (stands.offer || stands.crowd || stands.second || stands.put)) {
+      if (turn.fromAfar === 'silent') {
+        Object.assign(turn, { isRooms: true, isNoneOfTheirs: true, isToChief: undefined })
+        return await talk.leave(turn, { as: 'room', why: 'it came from much farther away than they are, and others are about: nothing of it is asked' })
+      }
+      said_ = SAID.closer[talk.tongue].replace('{question}', () => said_.replace(/^\[\w+\] ?/u, ''))
+    }
     // Nor is an order read back that says no more than "them" of what another agent had: they are asked what.
     const { offer: one, crowd: many } = stands, back_ = one ? { agents: [one.agent], words: one.words } : many && { agents: many.agents, words: many.message }
     const waits = talk.decisions.open().flatMap((d) => (isIdea(d) ? [] : [d, ...d.also ?? []].map(({ agent }) => agent)))

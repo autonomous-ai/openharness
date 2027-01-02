@@ -411,16 +411,17 @@ describe('a yes from far off, in a talk that Chief began', () => {
     await comes('Poster 10')
     // The first yes has it put.
     await hears('Sure.', -36)
-    expect(await hears('Sure.', -36)).toMatch(/sent|told/i)
+    expect(await hears('Sure.', -36)).toMatch(/far away.*\?/); expect(devices.sends).toEqual([])
+    expect(await hears('Sure.', -25)).toMatch(/sent|told/i)
     expect(devices.sends).toHaveLength(1)
   })
-  it('and what cannot be taken back never goes to a voice from far away: each second time they are asked to come closer, and from there it goes', async () => {
+  it('and what cannot be taken back never goes to a voice from far away: they are asked to come closer once, and from there it goes', async () => {
     await comes('the old photos', { question: 'Delete the old photos?', options: ['Yes, delete them', 'No, keep them'], spoken: 'These are the old photos. Delete them?' })
     // The first has it put.
     expect(await hears('Sure.', -36)).toMatch(/Delete them\?/)
     const said: string[] = []
     for (let n = 0; n < 4; n++) said.push(await hears('Sure.', -36))
-    expect(said).toEqual(['', expect.stringMatching(/far away.*\?/), '', expect.stringMatching(/far away.*\?/)])
+    expect(said).toEqual([expect.stringMatching(/far away.*\?/), '', '', ''])
     expect(devices.sends).toEqual([])
     for (let n = 0; n < 3 && !devices.sends.length; n++) await hears('Sure.', -25)
     expect(devices.sends).toHaveLength(1)

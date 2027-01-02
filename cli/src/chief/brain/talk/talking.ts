@@ -266,8 +266,14 @@ export interface Answering extends Turn {
   isAnswered?: true
   /** It is for Chief by where it was said, whoever the judge takes it for (silence.ts `isToChief`). */
   isToChief?: true
-  /** From much farther away than they are, and said a second time: what they hear of it, and nothing else comes of it. */
+  /** From much farther away than they are: what they hear of it, and nothing else comes of it. */
   asksCloser?: string
+  /** From there, and it may send something: what it would send they are asked first, and told that it was from far away. Where others were heard nothing is said of it. */
+  fromAfar?: 'asks' | 'silent'
+  /** From there, and nothing came of it: none of it is theirs, and nothing of it stands with their next words. */
+  isNoneOfTheirs?: true
+  /** From there it says stop, while something of theirs goes on: they are asked whether that is to stop. */
+  isFarStop?: true
   /** What they said beside an open question is an order to another agent, and what that one is to do (orderToOne.ts). */
   orderToOne?: { agent: string; words: string }
   /** What they had said right before this and got no answer to, as this came while it was thought about: the first of it first. */
@@ -610,6 +616,12 @@ export interface Turns {
   stopsForGood(turn: Answering, words: string): 'goes' | 'asks' | 'which' | undefined
   /** A no in any form right behind an order of theirs, and the last that was said is of that alone: that order stops. `asks`: the no is of a part of it, or may only put it off. */
   stopsFlat(turn: Answering, words: string): 'goes' | 'asks' | undefined
+  /** In so many words something is to stop: a bare no is none. */
+  callsStop(words: string): boolean
+  /** Whom [words] would stop, of those who got something of theirs in [here]: who works on it still, or was to do what cannot be taken back. */
+  wouldStop(words: string, here: readonly Exchange[]): string[]
+  /** "Stop Site?" */
+  askToStop(agents: string[]): { said: string; stands: Stands }
   /** They are asked whether it is for those. */
   askBehind(turn: Answering, agents: string[]): Promise<void>
   stayOn(): void
