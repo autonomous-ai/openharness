@@ -157,6 +157,14 @@ export class VoiceLevel {
     return sounds >= TAIL_MS ? upTo * 20 > fromMs : beyond < TAIL_MS && toMs - last * 20 <= SOFT_MS
   }
 
+  /** What was made out until [toMs], before anybody near had spoken, goes on into that near voice with no more than a breath between: a voice begins softly, and it is theirs already. */
+  runsIn(toMs: number): boolean {
+    const near = NEAR_OF_VOICE * this.loudest(), low = this.lowBar(), first = this.frameRms.findIndex((rms, i) => rms > near && this.frameRms[i + 1]! > near && this.frameRms[i + 2]! > near)
+    let from = first
+    for (let i = first - 1; i >= 0 && (from - i) * 20 <= BREATH_MS; i--) if (this.frameRms[i]! > low && (this.frameRms[i - 1]! > low || this.frameRms[i + 1]! > low)) from = i
+    return first >= 0 && from * 20 < toMs
+  }
+
   /** How much of what sounds between [fromMs] and [toMs] is behind the last near voice in it, from 0 to 1: of words that were told at once as much was said there.
    *  [isPause]: no voice was heard for longer than a breath in between. One that drops under the room is not told from that, so something has to sound behind it. */
   behindNear(fromMs: number, toMs: number): { share: number; isPause: boolean } {

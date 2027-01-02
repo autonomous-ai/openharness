@@ -84,6 +84,7 @@ class FakePro {
     isNearAnew: (from: number) => this.hears ? this.hears.isNearAnew(from) : this.port.isNear(from),
     mayHaveSpoken: (from, to) => this.voiced(from, to),
     isOneBreath: (from: number, to: number) => this.hears?.isOneBreath(from, to) ?? false,
+    runsIn: (to: number) => this.hears?.runsIn(to) ?? false,
     behindNear: (from: number, to: number) => this.hears?.behindNear(from, to) ?? { share: 0, isPause: false },
     loud: () => this.loud,
     hasSpeech: () => this.hasSpeech,
@@ -3330,6 +3331,62 @@ describe('others are heard farther off', () => {
     await pass(4_000)
     expect(overAt(pro, at)).toEqual([1_950])
     expect(pro.pro.theirs(true)(pro.words!.text)).toBe(all)
+  })
+
+  // "You can talk again." in one breath, by one near voice, was "again." to Chief: "You can talk" was told 1.63 s after the microphone had opened, as their voice still was half as loud as at its loudest (2027-01-02).
+  const tone_ = (rms: number, ms: number): Buffer => { const pcm = Buffer.alloc(32 * ms); for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(i % 2 ? rms : -rms, i * 2); return pcm }
+  /** [first] is said for [ms] as loud as [rms], and [rest] [gap] ms behind it, near; the one is told at 1.63 s, the other 0.3 s after its end. */
+  const rises = (first: string, rest: string, { rms = 700, gap = 0, ms = 750, isLoud = false } = {}) => {
+    const all = deskOf(), pro = all.plug(), sound = pro.hears = new VoiceLevel(16_000), look = (text: string, listenedMs: number) => { pro.words = { text, behindMs: 200, listenedMs, isFinal: false, unsure: [] }; pro.pro.listened() }
+    if (isLoud) all.desk.loud.add(pro.port.mac)
+    pro.control('talk'); pro.talks = 'chief'; pro.pro.begun()
+    sound.add(tone_(40, 1_480 - ms)); sound.add(tone_(rms, ms)); sound.add(tone_(gap ? 40 : rms, gap ? 150 : 450))
+    look(first, 1_630)
+    if (gap > 150) sound.add(tone_(40, gap - 150))
+    const end = (gap ? Math.max(1_630, 1_480 + gap) : 1_930) + 440
+    sound.add(tone_(1_700, 440)); sound.add(tone_(40, 300))
+    look(`${first} ${rest}`, end + 300)
+    return { ...all, pro, isThere: () => pro.pro.theirs(true)(`${first} ${rest}`), isDoubted: () => pro.pro.doubted()(`${first} ${rest}`) !== undefined }
+  }
+  const paused = async ({ pro }: ReturnType<typeof rises>): Promise<void> => { await pass(450); pro.control('pause') }
+  const SOFT = [['You can talk', 'again.', 0], ['You can talk', 'again.', 300], ['Tell Shop to', 'print the menu.', 0], ['Tell Shop to', 'print the menu.', 600], ['Delete', 'the old photos.', 300]] as const
+  it.each(SOFT.flatMap((one) => [true, undefined, false].map((isTheirs) => [...one, isTheirs] as const)))('the soft beginning of what they say in one breath is never cut in silence: "%s %s" %d ms, theirs %s', async (first, rest, gap, isTheirs) => {
+    const all = rises(first, rest, { gap }); await paused(all)
+    const [aside] = asidesIn(all.lines), whole = `${first} ${rest}`
+    // Nothing waits for it, and it is no doubt by itself.
+    expect([perhapsIn(all.lines).at(-1)!.text, aside!.text, all.isThere(), all.isDoubted()]).toEqual([whole, first, whole, false])
+    if (isTheirs === undefined) await pass(750)
+    else all.desk.through(aside!.id, { aside: { n: aside!.n, isTheirs } })
+    expect([all.isThere(), all.isDoubted()]).toEqual([whole, isTheirs === false])
+  })
+  // The recognizer tells where a sentence ends when it likes, or never (2027-01-02).
+  it.each([['We should delete the old photos', 'Tell Shop to print the menu.', false], ['We should delete the old photos', 'Tell Shop to print the menu.', true]])('a whole sentence of a colleague in front is never in an order undoubted: "%s" "%s", its end told later: %s', async (first, rest, isLate) => {
+    const all = rises(first, rest, { gap: 300 }); await paused(all)
+    if (isLate) { all.pro.words = { text: `${first}. ${rest}`, behindMs: 600, listenedMs: 2_900, isFinal: false, unsure: [] }; all.pro.pro.listened() }
+    const [aside] = asidesIn(all.lines)
+    all.desk.through(aside!.id, { aside: { n: aside!.n, isTheirs: false } })
+    expect([all.isThere(), all.isDoubted()]).toEqual([isLate ? rest : `${first} ${rest}`, true])
+  })
+  it.each([true, false, undefined])('a sentence of its own in front of theirs, in one breath, is asked about: theirs %s', async (isTheirs) => {
+    const all = rises('He plays the trombone.', 'Is the boat painted?', { gap: 300 }); await paused(all)
+    const [aside] = asidesIn(all.lines)
+    expect(aside).toMatchObject({ text: 'He plays the trombone.', isBefore: true })
+    if (isTheirs === undefined) await pass(750)
+    else all.desk.through(aside!.id, { aside: { n: aside!.n, isTheirs } })
+    // With no word from Chief, as left out, it is not in silence: what would be sent is read back.
+    expect([all.isThere(), all.isDoubted()]).toEqual(isTheirs === false ? ['Is the boat painted?', true] : ['He plays the trombone. Is the boat painted?', isTheirs === undefined])
+  })
+  it('one or two words in front say nothing of who says them: they stay, in doubt', async () => {
+    const all = rises('Hey Kite.', 'Print the menu.', { gap: 300 }); await paused(all)
+    const [aside] = asidesIn(all.lines)
+    all.desk.through(aside!.id, { aside: { n: aside!.n, isTheirs: false } })
+    expect([all.isThere(), all.isDoubted()]).toEqual(['Hey Kite. Print the menu.', true])
+  })
+  it.each([['after a pause', { gap: 1_200 }], ['where others are known to speak', { gap: 300, isLoud: true }]])('%s what came before is out once Chief tells that it is another, as before', async (_, how) => {
+    const all = rises('You can talk', 'again.', how); await paused(all)
+    const [aside] = asidesIn(all.lines)
+    all.desk.through(aside!.id, { aside: { n: aside!.n, isTheirs: false } })
+    expect([all.isThere(), all.isDoubted()]).toEqual(['again.', false])
   })
 
   it('and what a colleague had said until a quarter of a second before they spoke is asked about', async () => {
