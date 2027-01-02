@@ -37,6 +37,12 @@ const SENDS = new RegExp(`(?:^| )(?:${[
 /** A deed that nobody is named for: "Added to the map.", "Switching it now.", "Đã xoá." sounds as if it was done for them. */
 const BARE_DEED = /^(?:(?:dạ|vâng|ừ|ok|okay|yes|sure|now|just) )*(?:(?!(?:nothing|something|anything|everything|morning|evening|during|parking|meeting|opening|called|named|hundred|red|bed)(?: |$))\p{L}{2,}(?:ed|ing)|(?:đã|đang|vừa|mới))(?= |$)/u
 export const soundsSent = (sentence: string): boolean => SENDS.test(plain(sentence)) || BARE_DEED.test(plain(sentence))
+/** "It is fixed." and "Kite painted the gate for you.", where they had asked nothing of that: said with no judge in time, they think that it was done for them (2027-01-02). */
+const DONE_FOR_THEM = /(?:^| )(?:\p{L}{2,}ed|made|put|did|took|wrote) (?:\p{L}+ ){0,5}for you(?= |$)|^(?:(?:ok|okay|sure) )?(?:it|that|this|they|all of it)(?: (?:is|s|are|re|was|has been|have been))(?: (?:now|all|already|just))* (fixed|sorted|changed|moved|deleted|removed|cleared|booked|added|painted|published|shipped|paid|ordered|switched|updated|corrected)(?= |$)/u
+/** They ask what was done, or by whom, and a time tells of something before they asked: "Did Kite fix the gate?" "It is fixed.", "How is the gate?" "It was fixed at noon." */
+const ASKS_DONE = /^(?:(?:so|and|but|well|ok|okay|sorry) )*(?:did|has|have|is|are|was|were|who|what (?:did|has|have|was|happened)|when (?:did|was|were|is))(?= )/u
+const TIMED = /(?:^| )(?:since|yesterday|last|ago|earlier|this morning|(?:at|on|by|until|before) (?!it|them|that|this)\p{L}+|for (?!you|us|them|it)\p{L}+)(?= |$)/u
+const isDoneForThem = (heard: string, sentence: string): boolean => { if (ASKS_DONE.test(plain(heard)) || TIMED.test(plain(sentence))) return false; const found = DONE_FOR_THEM.exec(plain(sentence)); return found !== null && !(found[1] && ` ${plain(heard)} `.includes(` ${found[1]} `)) }
 /** Or of what somebody is at, or changes from now on: "Kite is changing it to green now." */
 const CHANGES = /(?:^| )(?:(?!(?:nothing|something|anything|everything|morning|evening|during|parking|meeting|building|ceiling|king|ring|spring|string|thing)(?: |$))\p{L}+ing|starts?|started|switch(?:es|ed)?|chang(?:es|ed)|adds?|added|moved|removed|fixed|kept|paints|hold on|then|right now|đang|vừa|mới|rồi|for you|you \p{L}+ for|consider|(?:from|as of) (?:today|here|noon|tomorrow)|we (?:made|put|(?!named|called|agreed|planned)\p{L}+ed)|(?:are|re|is|was|were) (?:booked|deleted|cleared|ordered)|your (?:note|pick|word|summary)|(?:has|have|gets?|takes?|does|do|makes?|writes?|reads?|begins?|owes) (?:it|the|your|all|that|them|now|over|to|rid|you))(?= |$)/u
 /** It only tells how a thing is, called, or when and where, in words that no judge has to read behind a plain question: that word cost each answer 0.3 to 1 s (2027-01-02). */
@@ -101,7 +107,7 @@ export async function unclaimed({ said, sentences, onlyAsked }: Claimed, access:
   const sent = await Promise.all(sentences.map(async (one) => {
     const is = await claims(said, one, access, signal, timeoutMs)
     if (is !== undefined || signal.aborted) return is
-    if (onlyAsked && !soundsSent(one)) return false
+    if (onlyAsked && !soundsSent(one) && !isDoneForThem(said, one)) return false
     return access.isTheirs ? undefined : await claims(said, one, access, signal, Math.min(ANEW_MS, timeoutMs))
   }))
   return sentences.filter((_, i) => sent[i] === false)

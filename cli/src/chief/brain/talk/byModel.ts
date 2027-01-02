@@ -50,7 +50,7 @@ import { speaksOfIt } from '../could.js'
 import { inTime, ORDER_WAIT_MS } from '../orders.js'
 import type { Missed } from '../saidWhom.js'
 import { picksOne } from '../choice.js'
-import { type Fell, type Went, everTold, fellOf, leftToJudge, givesView, hasItNow, isBack, mayBeUntold, tellsNotWent, tellsWhatWent, wentTo, settlesOn } from '../trueWords.js'
+import { type Fell, type Went, everTold, fellOf, leftToJudge, givesView, gotOfLate, hasItNow, isBack, isWrittenThere, mayBeUntold, tellsNotWent, tellsWhatWent, toldIn, wentTo, settlesOn } from '../trueWords.js'
 import { undoneIn, undoneSaid } from '../undone.js'
 import { loudness } from '../volume.js'
 import type { Unheard } from './early.js'
@@ -596,6 +596,25 @@ export function openByModel(talk: Talking): ByModel {
       && !(asked && nearTo([asked], one, 1).length)
     /** Asked once for each. What became of something that was sent now is said by code alone. */
     const claimOf = (written: string): Read => {
+      const none = did() || talk.delivery.isSending?.() ? [] : noneWentTo(written)
+      if (!none.length) return judged(written)
+      const key = `none\n${written}`, had = reads.get(key)
+      if (had) return had
+      const its: Read = { word: Promise.all(none.map(async ({ id, of }) => isWrittenThere(of, (await Promise.all((['person', 'other'] as const).map((by) => talk.reader.read(id, { limit: QUOTED_MESSAGES, by }).catch(() => [])))).flat(), talk.now()))).then(async (all) => its.isSo = all.every(Boolean) && await judged(written).word) }
+      reads.set(key, its)
+      return its
+    }
+    /** Those that [written] says were told something, and got nothing of late. The judge has only the words, and let it through where Chief was offline and nothing had gone (2027-01-02). */
+    const noneWentTo = (written: string): Array<{ id: string; of: string }> => {
+      const one = written.replace(/\[\w+\]\s*/g, '').trim(), all = names_(), isNamed = all.some((name) => ` ${plain(one)} `.includes(` ${plain(name)} `))
+      // "How are Kite and Site?" "Both were told to hold on."
+      const told = toldIn(isNamed ? one : `${all.filter((name) => ` ${plain(heard)} `.includes(` ${plain(name)} `)).join(' and ')}: ${one}`, all, asksOfSending(heard) || /(?:^| )(?:reach|went|gone|go)(?= |$)/u.test(plain(heard)))
+      // "Site says Kite was told to paint it." is Site's word, and read as such.
+      if (!told.length || quotedIn(one.slice(0, /(?<!\p{L})(?:told|asked|was to|nhắn|bảo)(?!\p{L})/iu.exec(one)?.index), names_()).length) return []
+      const got = gotOfLate(talk.past, talk.decisions.all(), talk.now())
+      return !got ? [] : told.flatMap(({ who, of }) => { const its = talk.reader.agents().find(({ id }) => talk.nameOf(id) === who); return its && !got.has(its.id) ? [{ id: its.id, of }] : [] })
+    }
+    const judged = (written: string): Read => {
       const one = written.replace(/\[\w+\]\s*/g, '').trim(), said = turn.left ?? heard, key = `${said}\n${one}`
       if (!did() && !isQuestion(heard) && promisesEach(one)) return NOT_SO
       // "Folded it is, and did you want the gold edge too?", "Going with the dice.", and nothing had gone: the reader took the one for a question, and let the other through (2026-12-31, 2027-01-01).

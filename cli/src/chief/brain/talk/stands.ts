@@ -13,12 +13,11 @@ import { hasAll } from '../second.js'
 import { matterOf, othersThan, saysOfOne } from '../orderToOne.js'
 import { bareOption, isUntold, saysStillOpen, heardOpenSaid, tellSaid } from '../speech.js'
 import { namedOf, saidTo, whichAgentSaid, whichOf, whichOpenSaid } from '../whichOpen.js'
+import { REMEMBERED } from '../trueWords.js'
 import { isAskedBy, putsOwn, wouldDo, STILL_MS, TABLE_MS, type Answering, type Talking, type Before } from './talking.js'
 
 /** What they typed is read within so long, also where the first try fails, and Chief waits for it no longer than this: it takes 1.4 s. */
 const DONE = Promise.resolve(), TYPED_MS = 20_000, TYPED_WAIT_MS = 2_000, TOOK_MS = 2_000
-/** What is remembered of the talk at once. The file keeps a month of it (shared/share.ts). */
-const PAST = 50
 
 export interface StandsOn {
   readOn(): Exchange[]
@@ -83,7 +82,7 @@ export function openStandsOn(talk: Talking): StandsOn {
     for (const id of all.flatMap(({ unwanted }) => unwanted ?? [])) if (talk.underWay.has(id)) void talk.devices.drop(id).then((isOff) => { if (isOff) talk.forgo(id) }).catch(() => {})
     const lines = all.filter((one) => !one.landed && !one.to && !one.lost && !one.unwanted), news = lines.filter((one) => !one.over)
     news.forEach(languages.remember)
-    talk.past = [...talk.past, ...news].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-PAST)
+    talk.past = [...talk.past, ...news].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-REMEMBERED)
     if (!talk.talking) talk.tongue = lastTongue(talk.pro?.device)
     const own = lines.filter((one) => !one.again), newest = own.length ? own.reduce((a, b) => (a.w > b.w ? a : b)) : undefined
     const lost = all.reduce((last, one) => (one.lost && one.w > last ? one.w : last), '')
@@ -212,7 +211,7 @@ export function openStandsOn(talk: Talking): StandsOn {
     if (exchange.heard && exchange.said && talk.pro?.device) exchange.device ??= talk.pro.device
     languages.remember(exchange)
     // Of one that was cut off while something of it was on its way, it is there already, and whole by now.
-    if (!talk.past.includes(exchange)) talk.past = [...talk.past, exchange].slice(-PAST)
+    if (!talk.past.includes(exchange)) talk.past = [...talk.past, exchange].slice(-REMEMBERED)
     heed(exchange)
     if (!heardBySession) talk.unheard.push(exchange)
     try {

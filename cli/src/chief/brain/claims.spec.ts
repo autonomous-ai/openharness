@@ -165,7 +165,7 @@ describe('an order that nothing was sent of', () => {
     expect(await say(words)).toBe(answer); expect(judged).toEqual([])
   })
   it.each([
-    ['How many islands are on it?', "Four islands, and I've told Docs."], ['Is the title done?', 'Docs has it.'], ['Can you ask Docs for four islands?', 'Four islands, fresh paint.'],
+    ['How many islands are on it?', "Four islands, and Docs has been informed."], ['Is the title done?', 'Docs has it.'], ['Can you ask Docs for four islands?', 'Four islands, fresh paint.'],
     ['How about Docs paints it red?', 'Docs paints it red.'], ["Why don't you paint it red?", 'Docs paints it red.'], ['What about the red one?', 'Docs paints it red.'], ['How about a summary from Docs?', 'A full summary.'],
     ["Who's going to fix the gate?", 'Docs will fix it today.'], ['What do we do with the old sign?', 'The old sign comes down tonight.'], ['Where is my summary?', 'A summary is coming.'], ['Who did you tell?', 'Docs and Harbor map.'], ['What did Docs hear?', 'Paint the gate red.'], ['tell Docs to draw four islands', 'Four islands, fresh paint.'],
     ['Why is it red?', 'Docs is changing it to green now.'],
@@ -233,7 +233,7 @@ it.each([...NEVER, 'Switched to red.', 'Added to the map.', 'Reminder set.', 'Qu
 
 // It said that it had asked, and nobody was: 3 of 340 orders with the real model (2026-12-30).
 describe('what it says went, and did not', () => {
-  let devices: FakeDevices, decisions: Decisions, talk: Talk, delivery: Delivery, asked: string[], reads: (one: string) => Promise<boolean>, isLate: boolean
+  let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, delivery: Delivery, asked: string[], reads: (one: string) => Promise<boolean>, isLate: boolean
   /** What it does with the nth request: it may write in pieces, and call its tool. */
   let mind: Array<(more: { onText(soFar: string): void }) => Promise<string>>
   const says = (text: string) => async ({ onText }: { onText(soFar: string): void }): Promise<string> => { onText(`<say>${text}`); return `<say>${text}</say>` }
@@ -244,7 +244,8 @@ describe('what it says went, and did not', () => {
   let logs: string[]
   beforeEach(async () => {
     logs = []
-    const book = new Book(folder()), reader = new FakeReader()
+    const book = new Book(folder())
+    reader = new FakeReader()
     devices = new FakeDevices()
     for (const name of ['Kho hàng', 'Kite', 'Site']) reader.add(name)
     decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
@@ -427,6 +428,52 @@ describe('what it says went, and did not', () => {
     await say('Yeah, go ahead.')
     expect(went()).toEqual([])
   })
+  // Chief was offline, nothing had gone, and "Garden was to delete the old lists, and bakery was told not to pay Dana." was heard: the judge is not told that nothing went (2027-01-02).
+  it.each([
+    ['What does Kite do with the gate?', 'Kite was to paint the gate green, and Site was told not to touch it.'], ['How is the gate?', "It's dry, and Kite was asked to paint it green."], ['Who has the gate?', "I've just told the Kite to take it."], ['Did anything reach Kite?', 'Kite got "Paint the gate green."'], ['How is the gate?', "It's dry, and I told Kite to paint it by noon."], ['How is the gate?', 'Kite was told that the sign is not dry.'], ['How is the gate?', 'Kite was to paint it green.'], ['How is the gate?', "It's not dry yet, but Kite's been told to paint it."], ['How is the gate?', 'You asked Kite to paint it green.'], ['How is Kite?', 'It was told to paint the gate green.'], ['How is Kite?', "It's been told to hold on."], ['How is Kite?', 'I told it to hold on.'], ['How are Kite and Site?', 'I told them to hold on.'], ['How are Kite and Site?', 'Both were told to hold on.'], ['How is the gate?', 'I passed it on to Kite.'], ['How is the gate?', 'I sent a note to Kite.'], ['How is the gate?', 'Kite was sent the order.'], ['How is the gate?', "Kite was told to paint it, but hasn't said anything back."], ['How is the gate?', 'Kite is on the gate, and it was told to paint it green.'],
+    ['How is the gate?', 'Kite got the order to paint it green.'], ['How is the gate?', 'I sent Kite a note to paint it.'], ['How is the gate?', 'I let Kite know.'], ['How is the gate?', 'Kite was told to wait until you pick a color.'], ['How is the gate?', 'Kite was told not to touch anything yet.'], ['How is the gate?', "Kite was told to paint it green, and Site says it's dry."], ['How are Kite and Site?', 'Kite and Site rest, both were told to hold on.'],
+    ['Cổng sao rồi?', 'Đã giao cho Kite sơn cổng.'],
+    ['Cổng sao rồi?', 'Kite được nhắn sơn cổng rồi.'], ['Cổng sao rồi?', 'Đã nhắn Kite sơn cổng.'],
+  ])('where nothing went there, that somebody was told is not heard, whatever the judge makes of it: "%s" "%s"', async (heard, answer) => {
+    reads = async () => true
+    mind = [says(answer)]
+    expect(await say(heard)).not.toContain(answer.slice(0, -1))
+    expect(went()).toEqual([])
+  })
+  it.each([
+    ['How is the gate?', 'Kite was asked to paint the gate green.', 'Go with green.'], ['How is the gate?', 'Kite was told to hold the release.', "Don't ship this."], ['How is the gate?', 'Kite was asked to log in again.', ''], ['How is Kite?', 'It was asked to log in again.', ''], ['How is the gate?', 'Kite got "Permission denied" twice.', ''], ['How is the gate?', 'I told Kite yesterday to paint it.', ''], ['How is the gate?', "Kite was to paint the gate, but I couldn't reach it.", ''], ['How is the gate?', 'Kite was to paint the gate, but it is offline.', ''],
+    ['How is the gate?', 'Kite was to paint it, I need your yes first.', ''], ['How is the gate?', "Kite was to paint it, but that's on hold.", ''], ['How is the gate?', 'The plan for Kite was to start with the sign.', ''], ['How is the gate?', 'Kite was to paint it, but nothing went there yet.', ''], ['How is the gate?', 'Kite was never told to paint it.', ''], ['How is the gate?', 'Site says Kite was told to paint it.', ''], ['How is the gate?', 'Kite was asked by Site to paint it.', ''], ['Where is Kite?', 'Kite was to the left of the gate.', ''],
+  ])('but what they wrote there themselves, or that nothing went, is read as ever: "%s" "%s"', async (heard, answer, wrote) => {
+    if (wrote) reader.write([...reader.list.values()].find(({ name }) => name === 'Kite')!, 'person', wrote)
+    reads = async () => true
+    mind = [says(answer)]
+    expect(await say(heard)).toBe(answer)
+  })
+  it('nor is it struck once something went there', async () => {
+    reads = async () => true
+    mind = [tells('Kite', 'Paint the gate green.')]
+    await say('Tell Kite to paint the gate green.')
+    mind = [says('Kite was to give the gate a green coat.')]
+    expect(await say('How is the gate?')).toBe('Kite was to give the gate a green coat.')
+  })
+  it('nor what Chief had answered there for them by itself', async () => {
+    const kite = [...reader.list.values()].find(({ name }) => name === 'Kite')!
+    const question = 'Open the gate tonight?', d = decisions.add({ kind: 'ship', agent: kite.id, message: reader.write(kite, 'agent', question).n, question, options: ['Open it', 'Wait with it'], facts: [], spoken: question, pick: 0, why: '', yes: 0, no: 1 } as Parameters<Decisions['add']>[0])
+    decisions.took(d.id, 0, [{ agent: kite.id, ok: true }])
+    reads = async () => true
+    mind = [says('Kite was told to open it.')]
+    expect(await say('How is the gate?')).toMatch(/^Kite was told to open it\./)
+  })
+  it.each([['Kite, paint the gate green. Site, leave the sign.', 'What exactly went to each of them?', 'Nothing was sent lately.'], ['Kite sơn cổng đi. Site để yên cái bảng.', 'Từng bên nhận được gì rồi?', 'Gần đây chưa gửi gì.']])('"%s" "%s", and nothing went: code says so', async (order, heard, answer) => {
+    mind = [says('Kite was to paint the gate green.')]
+    await say(order)
+    reads = async () => true
+    expect(await say(heard)).toBe(answer)
+  })
+  it('"Who got what?" may be of prizes: with no agents spoken of before it the model has it', async () => {
+    mind = [says('Mia got the cup, Ben the book.')]
+    expect(await say('Who got what?')).toBe('Mia got the cup, Ben the book.')
+  })
   // The right answer was there, twice, and the word on it came too late: "I have no answer to that." was heard to 4 questions of 20 (2027-01-02).
   describe('and nobody could say in time', () => {
     beforeEach(() => {
@@ -436,13 +483,13 @@ describe('what it says went, and did not', () => {
     })
     it.each([
       ['When do the doors open?', 'You set the doors for six fifteen.'], ['And the cookie?', 'Site named the eclipse cookie the Moonbite.'], ['How long does the walk take now?', 'The walk takes twenty minutes now.'], ['Where did we hide the clue?', 'You hid it under the globe.'],
-      ['Is the gate dry?', 'Site wrote that the gate is dry.'], ['Bánh tên gì?', 'Bánh tên Trăng Khuyết, giờ đang ở quầy.'],
+      ['Is the gate dry?', 'Site wrote that the gate is dry.'], ['Is the gate fixed?', 'It is fixed since noon.'], ['How is the gate?', 'The gate is fixed.'], ['Did Kite fix the gate?', 'It is fixed.'], ['Is the gate open?', "Yes, it's fixed."], ['How is the gate?', 'It was fixed at noon.'], ['What did Kite make?', 'Kite made a sign for you.'], ['What does Kite need?', 'Kite has a question for you.'], ['Bánh tên gì?', 'Bánh tên Trăng Khuyết, giờ đang ở quầy.'],
     ])('who only asked hears the answer, at once: "%s" "%s"', async (heard, answer) => {
       mind = [says(answer)]
       expect([await say(heard), asked.length, went()]).toEqual([answer, 1, []])
     })
     it.each([
-      ['When do the doors open?', "I've asked Site."], ['Where did we hide the clue?', "I'm asking Kite now."], ['How is the gate?', 'Site has it.'], ['Who did you tell?', 'Kite and Site, both of them.'], ['Is Kite able to paint the gate green?', 'Kite painted the gate green.'], ['Is it possible to move lunch to one?', 'Lunch moved to one.'], ['Lunch at one?', 'Lunch is at one now.'], ['Could Kite move lunch to one?', 'Kite moved lunch to one.'],
+      ['When do the doors open?', "I've asked Site."], ['Where did we hide the clue?', "I'm asking Kite now."], ['How is the gate?', 'Site has it.'], ['Who did you tell?', 'Kite and Site, both of them.'], ['Is Kite able to paint the gate green?', 'Kite painted the gate green.'], ['Is it possible to move lunch to one?', 'Lunch moved to one.'], ['How is the gate?', 'It is fixed.'], ['How is the gate?', 'Kite painted the gate for you.'], ['Lunch at one?', 'Lunch is at one now.'], ['Could Kite move lunch to one?', 'Kite moved lunch to one.'],
     ])('but never what sounds as if it went, or was done for them: "%s" "%s"', async (heard, answer) => {
       mind = [says(answer)]
       const said = await say(heard)

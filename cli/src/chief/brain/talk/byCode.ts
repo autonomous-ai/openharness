@@ -28,7 +28,7 @@ import { everything, project, projectAsked, troubles } from '../going.js'
 import { within, asksTheQuestion, NO_LIMIT, asksIfAny, asksThem, isYesAnew, sendsOff, thinksAloud, afterYes, EN_JUST, answersIt, isAllDoubted, isHum, hasMoreParts, asksAgain, asksWhatAsked, wantsItReadBack, asksAsWritten, asksBackground, asksTold, asksBeside, asksByNo, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksView, asksViewOf, asksViewOn, asksWhatFor, asksWhatItWas, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, breaksOff, chosenOf, content, doubts, endsAsking, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isGladYes, isNo, isNoRetry, isOneAsked, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, maybeOfIt, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysThere, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, unasked, understood, wantsAsked, wantsQuiet, wrongTongue, yesAndWhen, askedBehindYes, handsOver, leavesIt, passesOn, isLedByAnswer, takesBackBefore } from '../heard.js'
 import { asksElsewhere, sharesByChance } from '../heard.js'
 import { asksWhatEach } from '../heard.js'
-import { lastForSeveral } from '../trueWords.js'
+import { gotOfLate, lastForSeveral } from '../trueWords.js'
 import { list, whichStopsSaid } from '../speech.js'
 import { handedSaid, handsTo } from '../hands.js'
 import { asksForIdea, asksWhose, dropsForNow, giveSaid, givesTo, IDEA_SAID, ideaLater, ideaView, likesIdea, saysOfIdea, saysToIdea, seasonIn, waitBehind, wantsIdea, wantsNew } from '../initiative.js'
@@ -296,7 +296,11 @@ export function openByCode(talk: Talking): ByCode {
   /** They ask what each of them got: the record says it, and who got nothing is named. Shop was told of as asked, where nothing had gone to it (2027-01-01). */
   const eachIn = (whole: string): string | undefined => {
     const all = talk.reader.agents().filter(({ state }) => state !== 'stopped').map(({ id }) => id), last = asksWhatEach(whole) ? lastForSeveral(talk.past, [...new Set(all.map(talk.nameOf))], talk.now()) : undefined
-    if (!last || talk.delivery.isSending?.()) return undefined
+    if (talk.delivery.isSending?.()) return undefined
+    // Nothing went to anybody, and the last that they spoke of was for agents: the model told them what was to go as if it had (2027-01-02).
+    const before = talk.past.at(-1)
+    if (!last) return asksWhatEach(whole) && before && !isQuestion(before.heard) && talk.now() - Date.parse(before.t) < TABLE_MS && mentioned(talk.reader.agents(), before.heard).length > 1 && gotOfLate(talk.past, talk.decisions.all(), talk.now())?.size === 0
+      && !talk.reader.agents().some(({ personAt }) => Date.parse(personAt) >= Date.parse(before.t)) ? arrived(undefined, true) : undefined
     const since = talk.past.filter(({ t }) => t >= last.t).flatMap(({ sent }) => sent ?? []), none: string[] = [], groups: Went[] = []
     // Something went to another one since: whom they mean by that the model tells from the talk.
     if (since.length > EACH || since.some(({ agent, unwanted }) => unwanted || !last.who.includes(talk.nameOf(agent)))) return undefined

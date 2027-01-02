@@ -4,7 +4,11 @@
  * It is so only word for word: whatever is told in other words goes to the judge, as before.
  */
 import { LATELY_MS, type Exchange } from './brief.js'
-import { COMMON, content, isOrder, isQuestion, plain } from './heard.js'
+import { COMMON, content, isOrder, isQuestion, plain, tongueOf } from './heard.js'
+import type { Decision } from '../types.js'
+
+/** What is remembered of the talk at once. The file keeps a month of it (shared/share.ts). */
+export const REMEMBERED = 50
 
 /** What was sent to an agent, or was to be. */
 export interface Went { who: string; went: string; /** When, in ms, and how long that is ago. */ at: number; ago: number; /** It reached whom it was for. */ isThere: boolean; /** It did not, and that is known. */ isLost?: true }
@@ -98,6 +102,50 @@ export const settlesOn = (one: string, options: readonly string[]): boolean => {
 export const givesView = (one: string, heard: string, options: readonly string[], names: readonly string[]): boolean => {
   const said = plain(one), its = new Set(content(one.split(/[,;]? (?:since|because|as|so|for) /iu)[0]!))
   return isQuestion(heard) && ASKS_WHICH.test(plain(heard)) && !one.trim().endsWith('?') && !TAKEN.test(said) && !names.some((name) => named(one, name)) && options.some((option) => content(option).some((word) => its.has(word)))
+}
+
+const WAS = '(?:(?:was|were|has been|have been|had been|s been)(?: (?:just|already|also|both|only|then|now))* ', NOT_SO_MUCH = '(?! (?:for|whether|if|how|to (?:log|sign) in)(?: |$))'
+const TOLD_TO = [
+  // "Garden was to delete the old lists", and not "was to the left", nor "the plan for Garden was to start early".
+  `(?<!(?:for|with|of|about|from|by) )x ${WAS}(?:(?:told|asked|instructed)${NOT_SO_MUCH}|sent (?:a|the|your|that) (?:note|message|word|order)|to(?! (?:the|a|an|its|my|your|be|this|that)(?: |$)))|(?:(?:đã|vừa|mới) )*được (?:nhắn|bảo|báo|dặn|yêu cầu|giao))`,
+  '(?:i|we|you|chief)(?: (?:ve|have|had|just|already|also|then))* (?:told|asked)(?: the)? x', '(?<=^ ?)(?:just )?(?:told|asked)(?: the)? x', '(?:i|we|you|chief)(?: (?:ve|have|had|just|already|also|then))* (?:sent x (?:a|the|your|that) (?:note|message|word|order)|let x know|sent (?:a|the|your|that) (?:note|message|word|order) to(?: the)? x|(?:sent|passed) (?:it|that|this)(?: on| along| over)? to(?: the)? x)',
+  'x (?:just |already )?(?:got|has|received) (?:the |your |a )?(?:order|message|word|note|instructions?) to', '(?:đã|vừa|mới) (?:nhắn|bảo|báo|dặn|hỏi|giao|nói với)(?: (?:cho|với))? x',
+].map((one) => new RegExp(`(?:^| )${one}(?= |$)`, 'u'))
+const [OF_IT, OF_THEM] = [['it|they', 'it|them'], ['both(?: of them)?|they(?: (?:both|all))?', 'them(?: both| all)?|both']].map(([who, whom]) => new RegExp(`(?:^| )(?:(?:${who}) ${WAS}(?:told|asked))|(?:i|we|you|chief)(?: (?:ve|have|had|just|already|also|then))* (?:told|asked) (?:${whom}))${NOT_SO_MUCH}(?= |$)`, 'u')) as [RegExp, RegExp]
+/** Hardly a sentence has one of these: the names are looked for only then. */
+const MAY_TELL = /(?:^| )(?:told|asked|instructed|(?:was|were|been) (?:\p{L}+ )?to|got|sent|let|order|message|word|note|passed|heard|received|nhắn|bảo|báo|dặn|hỏi|giao|nói với|nhận được|yêu cầu)(?= |$)/u
+/** That nothing went is no such thing, nor is what still waits for their yes, or went on another day: the judge has these. */
+const NONE_YET = /(?:^| )(?:nothing|never|nobody|yet|(?:did|has|have|was|were) not|unless|(?:once|if|when|until) you|you said|yes first|your yes|on hold|called (?:it |that )?off|(?:that|it|which|still|and)(?: is| s)? wait(?:s|ing)|(?:didn|hasn|haven|wasn|weren|couldn|can) t(?! (?:said|written|answered|replied|started))|failed|lost|offline|(?:is|was) down|chưa|chờ|đợi|nếu)(?= |$)/u
+const OLDER = /(?:^| )(?:yesterday|last (?:night|week|month|time)|(?:days?|weeks?) ago|(?:on|since|last) (?:mon|tues|wednes|thurs|fri|satur|sun)day|earlier this|hôm qua|hôm trước|tuần trước)(?= |$)/u
+/** Where the telling stands in it. What an agent is told comes behind: "Garden was told to wait until you pick a color." */
+const TELLING = /(?<!\p{L})(?:told|asked|instructed|order|sent|passed|let(?= \p{L}+ know)|nhắn|bảo|báo|dặn|hỏi|giao)(?!\p{L})/iu
+/** Whom [one] has told or asked something, by Chief or whoever, each with what it says of it: "Garden was to delete the old lists, and bakery was told not to pay Dana." To who asks of a sending ([isOfSending])
+ *  also "Garden got "Delete the lists."" */
+export function toldIn(one: string, all: readonly string[], isOfSending = false): Array<{ who: string; of: string }> {
+  const said = plain(one)
+  if (one.trim().endsWith('?') || !MAY_TELL.test(said)) return []
+  const names = [...all].sort((a, b) => b.length - a.length), marked = (text: string): string => names.reduce((its, who, i) => (plain(who) ? ` ${its} `.replaceAll(` ${plain(who)} `, ` \u0001${i} `).trim() : its), plain(text))
+  // "Garden Two" is not Garden.
+  const at = marked(one), parts = one.split(/[,;:–—]|(?<!\p{L})(?:but|though|nhưng)(?!\p{L})/iu), from = Math.max(0, parts.findIndex((part) => TELLING.test(part) || /(?:was|were) to /iu.test(part)))
+  if (/(?:^| )by \u0001/u.test(at) || OLDER.test(said) || parts.slice(from).some((part) => NONE_YET.test(plain(part.slice(0, TELLING.exec(part)?.index))))) return []
+  const inIt = names.filter((_, i) => ` ${at} `.includes(` \u0001${i} `))
+  return names.flatMap((who, i) => {
+    const its = ` ${at} `.replaceAll(` \u0001${i} `, ' x ').trim(), isIt = inIt.includes(who) && (inIt.length === 1 ? OF_IT : OF_THEM).test(at)
+    const got = isOfSending && new RegExp(`(?:^|[^\\p{L}])${who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')} (?:just |only )?(?:got|heard|received|nhận được)[:,]? ["“]`, 'iu').test(one)
+    return isIt || got || TOLD_TO.some((to) => to.test(its)) ? [{ who, of: its.slice(Math.max(0, its.search(/(?:^| )x(?= |$)/u))).split('\u0001')[0]! }] : []
+  })
+}
+/** They, or another agent, wrote that there and Chief had no part in it: a word of it is in what was written, or it is in another language, or from just now. */
+export const isWrittenThere = (of: string, wrote: ReadonlyArray<{ at: string; text: string }>, now: number): boolean => {
+  const its = content(of.replace(/(?:^| )(?:told|asked|instructed|heard|received|nhận|nhắn|bảo|báo|dặn|giao)(?= |$)/gu, ' ')), tongue = tongueOf(of)
+  return wrote.some(({ at, text }) => now - Date.parse(at) < WROTE_MS || (now - Date.parse(at) < LATELY_MS && tongueOf(text, tongue) !== tongue) || !its.length || content(text).some((word) => its.includes(word)))
+}
+const WROTE_MS = 60 * 60_000
+/** Who got anything of late, by their word or by what Chief answered for them. Undefined: the talk does not remember as far back as that. */
+export function gotOfLate(past: readonly Exchange[], decisions: ReadonlyArray<Pick<Decision, 'called' | 'sent'>>, now: number): Set<string> | undefined {
+  const isLate = (t: string | undefined): boolean => now - Date.parse(t ?? '') < LATELY_MS
+  if (past.length >= REMEMBERED && isLate(past[0]!.t)) return undefined
+  return new Set([...past.filter(({ t }) => isLate(t)).flatMap(({ sent, knows }) => [...(sent ?? []), ...(knows ?? [])]), ...decisions.filter(({ called }) => isLate(called)).flatMap(({ sent }) => (sent ?? []).map((one) => ({ ...one, unknown: undefined })))].filter(({ ok, unknown }) => ok || unknown).map(({ agent }) => agent))
 }
 
 /** Who was ever sent or told anything, as far back as is known: that nothing went there is not so. */
