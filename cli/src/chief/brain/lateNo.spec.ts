@@ -8,16 +8,16 @@ import { openNotes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, kite: ChiefAgent, delivery: Delivery, voices = 0, odds = 4, lasts: boolean | undefined = false, gives: { agents: string[]; message: string } | undefined, fits: () => Promise<string> = async () => 'so', settles: () => Promise<string> = async () => 'send', model: string | undefined
-let lastsIf: ((of: string) => boolean) | undefined, steps = 0, asked: string[][] = [], /** What the small question says: the first part where nothing is set, null for none, and "" where nobody could say. */ part: string | null | undefined
+let through: number | undefined, lastsIf: ((of: string) => boolean) | undefined, steps = 0, asked: string[][] = [], /** What the small question says: the first part where nothing is set, null for none, and "" where nobody could say. */ part: string | null | undefined
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 beforeEach(async () => {
-  lasts = false; odds = 4; gives = undefined; fits = async () => 'so'; settles = async () => 'send'; model = undefined; part = undefined; asked = []; lastsIf = undefined
+  lasts = false; odds = 4; gives = undefined; fits = async () => 'so'; settles = async () => 'send'; model = undefined; part = undefined; asked = []; lastsIf = undefined; through = undefined
   vi.useFakeTimers({ now: new Date(2026, 11, 30, 12, 0) })
   const dir = folder(); reader = new FakeReader(); devices = new FakeDevices()
   kite = reader.add('Kite'); reader.add('Site')
   const book = new Book(dir), notes = await openNotes({ book, log: () => {} })
   decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
-  talk = openTalk({ book, reader, decisions, notes, devices, log: () => {}, trace: (() => `s${++steps}`) as never, otherPart: async ({ parts, heard }) => { asked.push([...parts]); return part === '' ? undefined : part !== undefined ? part : /designer|editor|architect|mobile app|details|version|mistake|color|team|rang|opened|broke|minute|volume|news|weather|summary|message|rest|coffee|calendar|louder|quiet|perfect|work|done|bye|tomorrow|slower|once|question|agent|laptop|hello|Ben|hundred|đang|want/u.test(heard) ? null : parts[0] }, whom: async () => odds, delivery: (delivery = openDelivery({ reader, decisions, devices, fits: (async () => await fits()) as never, settles: (async () => await settles()) as never, lasts: async (one: unknown) => lastsIf ? lastsIf(JSON.stringify(one)) : lasts })),
+  talk = openTalk({ book, reader, decisions, notes, devices, log: () => {}, trace: (() => `s${++steps}`) as never, through: async () => (through === undefined ? undefined : { through, telling: 0.1 }), otherPart: async ({ parts, heard }) => { asked.push([...parts]); return part === '' ? undefined : part !== undefined ? part : /designer|editor|architect|mobile app|details|version|mistake|color|team|rang|opened|broke|minute|volume|news|weather|summary|message|rest|coffee|calendar|louder|quiet|perfect|work|done|bye|tomorrow|slower|once|question|agent|laptop|hello|Ben|hundred|đang|want/u.test(heard) ? null : parts[0] }, whom: async () => odds, delivery: (delivery = openDelivery({ reader, decisions, devices, fits: (async () => await fits()) as never, settles: (async () => await settles()) as never, lasts: async (one: unknown) => lastsIf ? lastsIf(JSON.stringify(one)) : lasts })),
     session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { const turn = talk.turn()!; if (gives) await delivery.tell(turn, { ...gives, words: turn.heard }); return { text: model ?? '<say>[calm] MODEL</say>', tokens: 1, run: { out: model ?? '', ms: 1 } } }), close: async () => {} } })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' }); await pass(50)
@@ -716,10 +716,35 @@ describe('another thing, right behind their order, never ends in silence, nor in
     await order('Tell Kite to polish the telescope.'); odds = -5; part = null
     expect([await say(words), to()]).toEqual(['', []])
   })
-  it('with others heard, and the judge sure of the room, it is silent as ever', async () => {
+  it.each([['No. The kettle.', -33], ['No, my phone rang.', -25]])('"%s" at %d, for the room to the judge, is asked and never sent, though it may be a part of the order', async (words, loud) => {
+    await say('Chief, hello.'); await order('Tell Kite to polish the telescope.'); const n = went().length; odds = -5; part = 'the telescope'
+    expect([await say(words, loud), went().slice(n)]).toEqual([expect.stringContaining('Shall I tell Kite: polish'), []])
+  })
+  it.each([['No, the calendar.', 'Which day do you mean?'], ['No, the status.', 'Nothing needs you.']])('"%s": what is Chief\'s own is answered by it, "%s"', async (words, says) => {
+    await order('Tell Kite to polish the telescope.'); part = null; model = `<say>${says}</say>`
+    expect([await say(words), to()]).toEqual([says, []])
+  })
+  const others = async (): Promise<number> => {
     await say('Chief, hello.'); odds = -5; for (const words of ['What time is the meeting this afternoon?', 'Three, in the small room.', 'I will bring the cake.']) await say(words, -33)
-    odds = 4; await order('Tell Kite to polish the telescope.'); const n = went().length; odds = -5
-    expect([await say('No. The kettle.', -25), went().slice(n)]).toEqual(['', []])
+    odds = 4; await order('Tell Kite to polish the telescope.'); return went().length
+  }
+  it.each([-2.03, -3.9, undefined])('with others heard (%s) they are asked where it is surely a part of the order, and nothing goes unasked', async (is) => {
+    const n = await others(); odds = is as never
+    expect([await say('No, the kettle.'), went().slice(n)]).toEqual(['Shall I tell Kite: polish the kettle, not the telescope?', []])
+    await yes(); expect(went().slice(n)).toEqual(['Polish the kettle, not the telescope.'])
+  })
+  it.each([[-5, undefined], [-2.03, null]])('with others heard it is silent as ever where the judge is sure of the room, or no part is (%s, %s)', async (is, which) => {
+    const n = await others(); odds = is as never; part = which
+    expect([await say('No. The kettle.'), went().slice(n)]).toEqual(['', []])
+  })
+  it.each(['No. The muffin menu.', 'No, the kettle.'])('"%s" is all of it, though the reader of pauses has it for a half', async (words) => {
+    await order('Tell Kite to fold the napkins.'); part = null; through = 0.42
+    talk.line({ perhaps: { id: 'h1', text: words, loud: -25 } } as never); await pass(600)
+    // Their Pro hears them go on, and there was no more.
+    talk.line({ speaking: true } as never); await pass(300)
+    talk.line({ heard: { id: 'h1', text: words, loud: -25 } }); await pass(1_500)
+    expect(devices.clips.at(-1)!.text).toContain('Shall I tell Kite: fold the')
+    expect(devices.read.at(-1)![1]).toBeGreaterThanOrEqual(0.5)
   })
   it.each([
     ['Tell Kite to copy the letter.', 'No, the trail map.', '', 'The trail map is drawn, with two bridges, and nothing is published yet.', 'copy the trail map, not the letter'],

@@ -236,6 +236,7 @@ export interface ByCode {
   movesTo: Talking['movesTo']
   liesOpen: Talking['liesOpen']
   putsOther: Talking['putsOther']
+  standsAnew: Talking['standsAnew']
   askBehind: Talking['askBehind']
   /** What of Chief's last words they point at (thatOne.ts). */
   pointsOf(turn: Answering): number[] | 'last' | 'which' | 'went' | undefined
@@ -1042,7 +1043,7 @@ export function openByCode(talk: Talking): ByCode {
     return given
   }
   /** The orders of these seconds that what they name now may be of, the newest first: one agent each, and nothing else was talked of since. That it is done was no talk of theirs. */
-  const justOrdered = (turn: Answering): Array<{ agent: string; order: string }> => {
+  const justOrdered = (turn: Pick<Answering, 'from' | 'asked'>): Array<{ agent: string; order: string }> => {
     const isNew = ({ t }: Exchange): boolean => turn.from - Date.parse(t) < 6 * STOP_MS, all: Array<{ agent: string; order: string }> = []
     if (turn.asked || turn.from - behindFrom() >= STOP_MS || (talk.askedLately ?? 0) > orderedAt() || (talk.before?.went !== true && talk.before?.text.includes('?'))) return []
     for (const one of talk.past.toReversed()) {
@@ -1053,6 +1054,10 @@ export function openByCode(talk: Talking): ByCode {
       all.push({ agent: its.agent, order })
     }
     return all
+  }
+  const standsAnew: Talking['standsAnew'] = (words) => {
+    const what = namedAnew(words, [...handles(talk.reader.agents()).values()]), all = what?.isAlone ? justOrdered({ from: talk.now() }) : []
+    return all.length > 0 && !all.some(({ order }) => isInIt(order, what!.thing))
   }
   /** All that a line has beside the thing itself, where it only says that it is that now. */
   const SAYS_NO_MORE = /^(?:ok|okay|right|alright|sure|got|it|s|is|it's|that|then|so|now|instead|i|ll|ve|have|will|make|made|change|changed|switch|switched|swap|swapped|tell|told|them|to|the|a|an|not|of|for|and|vậy|thì|là|rồi|đổi|nhé|sang|thành)$/u
@@ -1073,15 +1078,15 @@ export function openByCode(talk: Talking): ByCode {
       isSure: async () => (await ofWhich()).isSure,
       goes: async (says) => {
         const { its, isSure } = await ofWhich(), { agent, order, part } = its
-        // Where nobody else was heard, a part of their own order says enough, whatever the judge makes of two words.
-        const how = isSure && turn.isByThem && !mayBeOthers(turn) ? 'goes' : await howToStop(turn)
+        // Where nobody else was heard, a part of their own order says enough, whatever the judge makes of two words. From softer than they are, or of what may be a whole sentence ("my phone rang"), they are asked.
+        const how = isSure && turn.isByThem === 'surely' && !mayBeOthers(turn) && (what.isAlone || ((await talk.oddsOf(turn)) ?? 0) >= 0) ? 'goes' : await howToStop(turn)
         if (how === 'others' || turn.signal.aborted) return turn.signal.aborted
         const isPart = typeof part === 'string', { thing, isWho, isPerhaps, isAlone } = what, text = talk.feelings.words(says).trim()
         // "Okay, the telescope it is.", and nothing went: that is no more than "Noted.". "The volume is at forty." says something.
         const known = new Set(plain(`${thing} ${order} ${talk.nameOf(agent)}`).split(' ')), isNoted = !text || isBareNoted(text) || (!text.includes('?') && !isPerhaps && plain(text).split(' ').every((word) => known.has(word) || SAYS_NO_MORE.test(word)))
         // "No, my phone rang." is nothing for anybody, "No, the calendar." may be for Chief, and who somebody is the model may ask: what it says to those is heard.
         // To "No. The trail map." it told how that one is, and the order stood as it was (2027-01-02): that is never the end of it.
-        if (!isPart && (!isAlone || (!isNoted && (isWho || (isPerhaps && !text.includes('?')))))) return false
+        if (!isPart && (!isAlone || (!isNoted && (isWho || isPerhaps)))) return false
         if (part === null && isWho) {
           await talk.finish(turn, whoIsSaid(thing, talk.tongue), { heardBySession: true })
           return true
@@ -3764,5 +3769,5 @@ export function openByCode(talk: Talking): ByCode {
     return text === undefined ? undefined : { text }
   }
 
-  return { likely, isTheirAnswer, apart, answersBehind, known, isAt, pointsOf, saidOfOne, thenElse, pageSays, freshOf, whoWaits, whatDecided, wantsMode, setsIt, asksOfRule, whoseWish, ofOrder, justTold, stopsForGood, behindFrom, stopsFlat, callsStop, wouldStop, hasLasting: (here) => here.some(lasts), askToStop: (turn, agents) => askToStop(turn, agents, stopWork(talk.tongue)), rightsWho, liesOpen, putsOther, movesTo, askBehind, byCode }
+  return { likely, isTheirAnswer, apart, answersBehind, known, isAt, pointsOf, saidOfOne, thenElse, pageSays, freshOf, whoWaits, whatDecided, wantsMode, setsIt, asksOfRule, whoseWish, ofOrder, justTold, stopsForGood, behindFrom, stopsFlat, callsStop, wouldStop, hasLasting: (here) => here.some(lasts), askToStop: (turn, agents) => askToStop(turn, agents, stopWork(talk.tongue)), rightsWho, liesOpen, putsOther, standsAnew, movesTo, askBehind, byCode }
 }

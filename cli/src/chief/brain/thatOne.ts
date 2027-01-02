@@ -317,7 +317,7 @@ export const thingIn = (words: string, names: readonly string[]): string | undef
 }
 const A_THING_VI = /^(?:cái|con|chiếc|bản|quyển|cuốn|tấm|bức|cây|quả|trái|tờ|bộ|món|hộp|chai|bó|chậu) (?:[\p{L}\d]+ ){0,3}[\p{L}\d]+$/u, IS_WHO_VI = /(?:^| )(?:máy|máy tính|laptop|người|bạn|anh|chị|em|bên|đội|nhóm)(?= |$)/u
 /** What Chief has itself, and no agent: "No, the volume." */
-const OF_CHIEF = /(?:^| )(?:volume|news|time|date|day|weather|question|answer|message|messages|quiet|sound|voice|microphone|mic|brightness|light|screen|calendar|first|second|last|next|rest|same|other|âm lượng|tin|giờ|câu hỏi|màn hình)(?= |$)/u
+const OF_CHIEF = /(?:^| )(?:volume|news|time|date|day|weather|question|answer|message|messages|quiet|sound|voice|microphone|mic|brightness|light|screen|calendar|first|second|last|next|rest|same|other|status|detail|details|summary|reminder|reminders|timer|agent|agents|order|orders|wrong|whole|end|way|mistake|âm lượng|tin|giờ|câu hỏi|màn hình)(?= |$)/u
 /** A word that stands in no name of a thing: "the door is open", "you too", "on the vase". */
 const IN_NO_THING_VI = /(?:^| )(?:đang|bị|đã|sẽ|là|thì|tôi|mình|nó|gì|nào|sao|trên|trong|đó|này|kia|ấy|vậy|thế|không)(?= |$)/u
 const IN_NO_THING = new RegExp(`${IN_NO_THING_VI.source}|(?:^| )(?:i|you|he|she|it|we|they|this|that|is|are|was|were|am|be|has|have|had|do|does|did|can|will|would|should|yes|no|not|what|who|why|when|where|how|in|on|at|to|for|from|with|by|(?:a|one) (?:minute|moment|sec|second|while)|ở)(?= |$)`, 'u')

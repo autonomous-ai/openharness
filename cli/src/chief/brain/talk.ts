@@ -761,7 +761,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return turn.whom ??= talk.whom({ heard: turn.whole ?? turn.heard, ...saidBefore(), ...(others.length && { room: others }), agents: calledOf(talk.reader.agents()), ...(isWoken(turn) && { isTouched: true as const }), ...(isAlone && { isAlone }), ...(room.isOfMany() && { isMany: true as const }) }, turn.signal, () => { turn.isByOurs = true })
   }
   talk.oddsOf = (turn) => turn.odds ??= talk.whomOf(turn)
-  const pause = openPause(talk.through, talk.devices, talk.aside, (words) => sendsForGood(words), (id) => talk.toldAt(id))
+  const pause = openPause(talk.through, talk.devices, talk.aside, (words) => sendsForGood(words), (id) => talk.toldAt(id), (words) => talk.standsAnew(words))
   /** Half a sentence belongs to the question and the talk that it was said in: "yes, but" to one, and "until six" to the next, was "yes, but until six". */
   const saidTo = (): string => `${talk.talking?.step} ${talk.before?.step}`
   const begunHere = (): Talking['short'] => (talk.short && talk.now() - talk.short.at < JOIN_MS && talk.short.to === saidTo() ? talk.short : undefined)
@@ -1217,7 +1217,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const weights = weighed(turn, wasPassed), judged = talk.oddsOf(turn)
     // "No. The kettle.", right behind their order: what it takes the place of is asked beside the judge.
     const anew = !isToAnother && !isToThem && voice > FAR ? talk.putsOther(turn) : undefined
-    if (anew && !isMany && !room.hasOthers()) turn.isByThem = true
+    if (anew && !isMany && !room.hasOthers()) turn.isByThem = voice >= 0 ? 'surely' : 'perhaps'
     passed = undefined
     const odds = await judged
     turn.whomOdds = odds ?? 'late'
@@ -1249,6 +1249,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         turn.code.push('no judge in time, and they ask it in the middle of their talk with Chief, or behind what it said by itself, with nobody else heard: it is for Chief')
         turn.forRoom = turn.isDoubt = undefined
       }
+      if (anew && !turn.isByThem && await anew.isSure()) {
+        if (turn.signal.aborted) return true
+        turn.code.push('no judge in time, and right behind an order they name another thing for it: it is for Chief, and asked first')
+        turn.isToChief = turn.isMine = true
+        turn.vague = turn.forRoom = turn.isDoubt = turn.isCall = turn.mayBeCall = undefined
+        doubtsWhose(true)
+        return true
+      }
       if (isMany && !isForIt && !wasPassed && !((turn.isFresh || turn.isAfterTouch) && !isBetween)) return isRooms()
       if (turn.forRoom !== undefined && !turn.isDoubt && !turn.isFresh) { room.heard(-Infinity); notesOther(turn); return true }
       isTheirsAgain()
@@ -1268,8 +1276,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       doubtsWhose(true)
       return true
     }
-    // "No. The kettle." had silence for its words alone, 4 s behind "Tell Shop to polish the telescope.", with nobody else heard (2027-01-02). With others about it is theirs only where it is surely a part of that order, and the judge not sure.
-    if (sure < 0 && anew && (turn.isByThem ? anew.isThing || await anew.isSure() : odds > AGAINST && await anew.isSure())) {
+    // "No. The kettle." had silence for its words alone, 4 s behind "Tell Shop to polish the telescope.", with nobody else heard (2027-01-02). With others about it is theirs only where it is surely a part of that order, and then it is asked: a question at times is better than that silence.
+    if (sure < 0 && anew && (turn.isByThem ? anew.isThing || await anew.isSure() : odds > NEWS_SURELY_ROOMS && await anew.isSure())) {
       if (turn.signal.aborted) return true
       turn.code.push(`its words alone speak against it (${odds.toFixed(1)}), and right behind an order they name another thing for it: it is for Chief`)
       turn.isToChief = turn.isMine = true
@@ -1698,6 +1706,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (is !== true && /[.!?]\s*$/u.test(words) && namesIn(words).length > 0 && !leavesAsIs(words) && !leavesAsIs(words, true) && !thinksAloud(words) && !stopsShort(words) && !hasWait) return stands()
     // "And how?" is whole, and nothing more came: it met silence too (2026-12-31).
     if (is !== true && /\?\s*$/u.test(words) && !hasWait && !(words.includes(' ') && stopsShort(words.replace(/\?\s*$/u, '')))) return stands()
+    // "No. The muffin menu.", right behind an order, met silence (2027-01-02).
+    if (is !== true && !hasWait && talk.standsAnew(words)) return stands()
     // "And for the evening texts as well.", right behind an order that went, met silence (2027-01-01).
     if (is !== true && /[.!]\s*$/u.test(words) && addsToIt(words) && saidHere().at(-1)?.sent?.some(({ ok }) => ok) && !wantsTime(words.replace(/^(?:and|also|plus|và)[\s,]+/iu, ''), { options: [], spoken: '', yes: 0, no: 0 }) && !thinksAloud(words) && !stopsShort(words) && !hasWait) return stands()
     // Nothing more came behind what stands whole, or they had been told that it takes a moment: that is answered as it stands. It was dropped without a word (2027-01-01).

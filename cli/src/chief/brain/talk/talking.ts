@@ -267,8 +267,8 @@ export interface Answering extends Turn {
   isAnswered?: true
   /** It is for Chief by where it was said, whoever the judge takes it for (silence.ts `isToChief`). */
   isToChief?: true
-  /** It came from as near as they are, and nobody else was heard: another thing named right behind their order is for Chief. */
-  isByThem?: true
+  /** It came from as near as they are, and nobody else was heard: another thing named right behind their order is for Chief. 'surely': no softer than they mostly are. */
+  isByThem?: 'surely' | 'perhaps'
   /** From much farther away than they are: what they hear of it, and nothing else comes of it. */
   asksCloser?: string
   /** To their answer from there to that question: what they hear, and [drops] that the order is gone. What was asked stands on otherwise. */
@@ -642,6 +642,8 @@ export interface Turns {
   /** [message], that went to another in these seconds, is for [agent] by what they say now: that other is told to stop. */
   /** They do not want [order] after all. */
   isOff(words: string, order: string): boolean
+  /** "No. The telescope.", right behind an order, is all of it: nobody stops in the middle there. */
+  standsAnew(words: string): boolean
   /** "No. The telescope.", right behind an order: that order with the telescope in it. Undefined where they say no such thing. [goes], once the model did nothing with it and would say [says]: false where that is said. */
   putsOther(turn: Answering): { /** It reads as a thing, whatever it takes the place of. */ isThing: boolean; isSure: () => Promise<boolean>; goes: (says: string) => Promise<boolean> } | undefined
   /** The order of these seconds, where they say that it is for another than the one that has it ([agent]). */
