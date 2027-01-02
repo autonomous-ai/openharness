@@ -3,7 +3,7 @@
  * model that did nothing with one left it unsent, and what a model does not do is never done for it (deliver.ts, byModel.ts).
  */
 import type { Decision } from '../types.js'
-import { type Advice, type Choice, content, isNo, isQuestion, isYes, plain, restsIn, saysHowItStands, saysNot, shares, tellsOf, understood, wantsForMe } from './heard.js'
+import { type Advice, type Choice, content, isNo, isQuestion, isYes, anyBut, plain, restsIn, saysHowItStands, saysNot, shares, tellsOf, understood, wantsForMe } from './heard.js'
 import { led } from './words.js'
 
 const HEAD = /^\s*(yes|yeah|yep|yup|sure|ok|okay|no|nope|nah|có|không|ừ|vâng|dạ|được)\s*[,.!–-]+\s*(?=\S)/iu
@@ -11,7 +11,7 @@ type Asked = Pick<Decision, 'question' | 'options' | 'spoken' | 'yes' | 'no'> & 
 
 const only = (d: Asked, words: string): number | undefined => {
   const said = content(words), own = d.options.map((option) => new Set(content(option))), asks = new Set(content(`${d.question} ${d.spoken}`))
-  if (!said.length || !said.every((word) => asks.has(word) || own.some((one) => one.has(word)))) return undefined
+  if (!said.length || anyBut(words) || !said.every((word) => asks.has(word) || own.some((one) => one.has(word)))) return undefined
   // What is said is one option's and the question's, and no word of it another's alone ("keep it open"); and it says not where that does.
   const fits = own.flatMap((one, index) => said.some((word) => one.has(word) && !own.some((other, at) => at !== index && other.has(word))) && said.every((word) => one.has(word) || (asks.has(word) && !own.some((other) => other.has(word)))) ? [index] : [])
   return fits.length === 1 && saysNot(words) === saysNot(d.options[fits[0]!]!) ? fits[0] : undefined

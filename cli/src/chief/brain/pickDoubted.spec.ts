@@ -42,16 +42,18 @@ const ASKED: Row[] = [
 ]
 const nameOf = ([asks, heard, unsure, option]: Row): [string, Row] => [`"${heard}" to "${asks.question}", with "${unsure.join(' ')}" doubted, taken for ${option === undefined ? 'words of their own' : `"${asks.options[option]}"`}`, [asks, heard, unsure, option]]
 
+/** What the talk's model says. */
+let writes = ''
 /** What the reader of answers takes it for: the option, or words of their own. Undefined: there is none, and the talk's model has it. */
 let takes: { option: number | undefined } | undefined
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, shop: ChiefAgent, tries: () => Promise<void>, voices = 0
 const begin = async (withReader: boolean): Promise<void> => {
   const book = new Book(folder())
-  reader = new FakeReader(); devices = new FakeDevices(); tries = async () => {}
+  reader = new FakeReader(); devices = new FakeDevices(); tries = async () => {}; writes = ''
   ;[shop] = ['Shop', 'Docs'].map((name) => reader.add(name))
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices, fits: async () => 'so' })
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { await tries(); return { text: '<say></say>', tokens: 1 } }), close: async () => {} }, log: () => {}, ...(withReader && { reads: async ({ d }) => ({ options: d.options.map((_, at) => (at === takes?.option ? 0.97 : 0.005)), ways: { own: takes?.option === undefined ? 0.97 : 0.005, later: 0.005, over: 0.005, else: 0.005 } }) }) })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { await tries(); return { text: `<say>${writes}</say>`, tokens: 1 } }), close: async () => {} }, log: () => {}, ...(withReader && { reads: async ({ d }) => ({ options: d.options.map((_, at) => (at === takes?.option ? 0.97 : 0.005)), ways: { own: takes?.option === undefined ? 0.97 : 0.005, later: 0.005, over: 0.005, else: 0.005 } }) }) })
 }
 beforeEach(async () => { await begin(false) })
 afterEach(async () => { await talk.close(); decisions.stop() })
@@ -108,5 +110,25 @@ describe.each([['the talk\'s model alone', false], ['a reader of answers', true]
     const line = await say('Yes.')
     expect(devices.sends.slice(1)).toMatchObject([{ agentId: shop.id, text: expect.stringMatching(/dark green/iu) }])
     expect(line).toMatch(/dark green/iu)
+  })
+})
+
+const SHELF: Asks = { question: 'Cedar, oak or pine for the shelf?', options: ['Cedar', 'Oak', 'Pine'] }, CLOCK: Asks = { question: 'Keep the clock on the page, or move it?', options: ['Keep it', 'Move it'] }
+describe('words that leave one option out are never that one', () => {
+  const OUT: Array<[Asks, string, number]> = [
+    ...['Anything but navy.', 'Everything but navy.', 'All but navy.', 'Any but navy.', 'Any colour but navy.', 'Anything except navy.', 'Whatever, but not navy.', 'Anything but navy, please.', 'Yes, anything but navy.'].map((one): [Asks, string, number] => [COLOUR, one, 0]),
+    [SHELF, 'Anything but pine.', 2], [SHELF, 'All but pine.', 2], [CLOCK, 'Anything but move it.', 1], [CLOCK, 'Everything but keep it.', 0],
+  ]
+  // With none that reads answers, and the talk's model taking it for that very one, for none, or doing nothing.
+  it.each(OUT.flatMap(([asks, heard, out]) => (['that one', 'none', 'nothing'] as const).map((takes_) => [heard, asks, out, takes_] as const)))('"%s" to %o without number %i, and the model takes it for %s', async (heard, asks, out, takes_) => {
+    const d = await put(asks)
+    tries = async () => { if (takes_ !== 'nothing') await delivery.decide(talk.turn(), { decision: d.id, ...(takes_ === 'that one' && { option: asks.options[out] }), words: heard }) }
+    const line = await say(heard), own = heard.replace(/(?:, please)?[.]$/u, '').toLowerCase()
+    expect([line !== '', devices.sends.filter(({ text }) => !text.toLowerCase().startsWith(own))]).toEqual([true, []])
+    expect(line).not.toBe(`${asks.options[out]}, to Shop?`)
+  })
+  it.each([['Nothing but navy.', 0], ['Just navy.', 0]] as const)('"%s" is that one', async (heard, option) => {
+    await put(COLOUR); await say(heard)
+    expect(devices.sends).toMatchObject([{ text: expect.stringMatching(new RegExp(`^${COLOUR.options[option]}`, 'iu')) }])
   })
 })

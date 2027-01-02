@@ -209,6 +209,10 @@ const IS_GLAD = new RegExp(`^${led(['sounds', 'okays', 'yes'])}(?:(?:that s |tha
 /** "Great.": to an offer of Chief's that is a yes. Right after a question it may be to what was said before that. */
 export const isGladYes = (words: string): boolean => IS_GLAD.test(plain(words))
 const HAS_YES = has(YES)
+/** "Anything but navy.": any of them, and that one not. "Nothing but navy." is that very one. */
+const ANY_BUT = has('(?:any(?:thing|one)?|every(?:thing|one)?|all|whatever|whichever)(?: (?!but|except)\\p{L}+)? (?:but|except|other than|apart from)')
+/** They want any but what stands behind that; with [option], any but that one. */
+export const anyBut = (words: string, option?: string): boolean => { const at = ANY_BUT.exec(plain(words)); return at !== null && (option === undefined || shares(plain(words).slice(at.index + at[0].length), option)) }
 const HAS_NO = has(`${NO}|not|never`)
 const NOT_NO = /(?:^| )(?:no (?:problem|worries|doubt|issue|objection)|không (?:sao|vấn đề|có vấn đề))(?= |$)/u
 const YES_OPTION = /^(?:yes|có|đồng ý)(?= |$)/u
@@ -507,7 +511,7 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
   const nth = NTH.findIndex(says), order = nth >= 0 || says(LAST_ONE) ? inOrderOf(options, before) ?? inOrderOf(options, d.spoken) : undefined, at = order?.[nth >= 0 ? nth : order.length - 1]
   if (at !== undefined) return { option: at, sure: true }
   // "Drop it", "keep it in": all that these words say is in one option alone.
-  const named = got(words) || words, one = !HAS_NO.test(plain(words)) && !tellsOf(words) && plain(named).split(' ').length <= 5 ? inOne(named, options) : undefined
+  const named = got(words) || words, one = !HAS_NO.test(plain(words)) && !anyBut(words) && !tellsOf(words) && plain(named).split(' ').length <= 5 ? inOne(named, options) : undefined
   return one === undefined ? undefined : { option: one, sure: put?.option === one || !isHalf(options[one]!, words) }
 }
 
