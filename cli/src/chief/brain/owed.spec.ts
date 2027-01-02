@@ -9,14 +9,14 @@ import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 import type { Reading } from './reads.js'
 
-let given: string[] = []
+let given: string[] = [], logged: string[] = [], steps: Array<{ kind?: string; began?: string }> = []
 /** So long it takes to read what an agent wrote. */
 let readsMs = 0
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, falcon: ChiefAgent, harbor: ChiefAgent, says: string, does: (() => Promise<unknown>) | undefined, wrote: string | undefined, delivery: ReturnType<typeof openDelivery>
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 31, 14, 0) })
   const book = new Book(folder())
-  reader = new FakeReader(); devices = new FakeDevices(); says = ''; does = undefined; wrote = undefined; given = []; readsMs = 0
+  reader = new FakeReader(); devices = new FakeDevices(); says = ''; does = undefined; wrote = undefined; given = []; readsMs = 0; logged = []; steps = []
   falcon = reader.add('Falcon'); harbor = reader.add('Harbor')
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices })
@@ -25,7 +25,7 @@ beforeEach(async () => {
 /** [whom]: the judge of whom they speak to. [reads]: the reader of their answers. */
 const open = async (book: Book, whom?: () => Promise<number>, reads?: () => Promise<Reading | undefined>): Promise<void> => {
   talk = openTalk({
-    ...(whom && { whom }), ...(reads && { reads }), book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {},
+    ...(whom && { whom }), ...(reads && { reads }), book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: (line) => { logged.push(line) }, trace: ((step: { kind?: string; began?: string }) => { steps.push(step); return `s${steps.length}` }) as never,
     session: { ask: async (text) => { given.push(text); const doing = does; does = undefined; await doing?.(); return { text: written(says, text), tokens: 1 } }, close: async () => {} },
     report: async () => { if (readsMs) await new Promise((done) => setTimeout(done, readsMs)); return { text: wrote ?? '{"done":"no","said":""}', ms: 1 } },
   })
@@ -1004,5 +1004,103 @@ describe('what opens something, and was asked for', () => {
   it('a new one is an order as any, and with none there nothing is made up', async () => {
     says = 'Who should make one?'
     expect(await say('What is the password?')).toBe('Who should make one?')
+  })
+})
+
+// The talk ended by silence in the milliseconds in which the Pro took news of Chief's: they heard it to its end, and their question behind it had silence, as no talk was on (2027-01-02).
+describe('what Chief says as the talk ends', () => {
+  const QUESTION = 'How much is a ticket for a child?'
+  /** What the judge says, and that it is our own model that does. */
+  let odds: number | undefined
+  const whom = ((_all: unknown, _signal: unknown, byOurs?: () => void): Promise<number | undefined> => { if (odds !== undefined && odds < 0) byOurs?.(); return Promise.resolve(odds) }) as never
+  const sayAt = async (text: string, loud?: number, ms?: number): Promise<string> => { const from = devices.clips.length; talk.line({ heard: { id: `o${++voices}`, text, ...(loud !== undefined && { loud }), ...(ms !== undefined && { ms }) } }); await pass(3_000); return clips(from) }
+  const began = (): Array<string | undefined> => steps.filter(({ kind }) => kind === 'conversation').map((one) => one.began)
+  const broken = (): string[] => logged.filter((one) => one.includes('failed'))
+  /** They talk, and ask what only Falcon knows. The Pro says that the talk is over, and takes the news that was on its way. */
+  const told = async (ends = true, before = async (): Promise<void> => {}): Promise<number> => {
+    await talk.close(); odds = 5; await open(new Book(folder()), whom)
+    await sayAt('how is Harbor', -21); await heardAll()
+    await asks(ROWS[0]!.question, ROWS[0]!.first); await heardAll(); await before()
+    const from = devices.clips.length; steps.length = 0
+    if (ends) devices.takes = () => { devices.takes = () => true; talk.line({ over: 'silence' }); return true }
+    answers(ROWS[0]!.answer); await pass(3_500)
+    expect(clips(from)).toBe(ROWS[0]!.said)
+    await heardAll()
+    return from
+  }
+  it('begins a talk of its own, and is said once', async () => {
+    const from = await told()
+    expect(began()).toEqual(['chief'])
+    await pass(5 * 60_000); await over(); await pass(60_000)
+    expect(clips(from)).toBe(ROWS[0]!.said)
+  })
+  it.each([[5], [-3.5], [-6]])('and a whole question of theirs behind it is answered, with our own judge at %d and no tap', async (is) => {
+    await told(); await pass(9_000); odds = is; says = 'Nine euros.'
+    expect(await sayAt(QUESTION, -21)).toContain('Nine euros')
+    expect(broken()).toEqual([])
+  })
+  it.each([[true], [false]])('so is one they ask as the microphone closes, and what they say behind its answer is in a talk (ended: %s)', async (ends) => {
+    await told(ends); await pass(9_000); await over(); odds = -3.5; says = 'Nine euros.'
+    expect(await sayAt(QUESTION, -21, 1_500)).toContain('Nine euros')
+    steps.length = 0; await heardAll()
+    expect(began()).toEqual(['person'])
+    says = 'Six euros.'
+    expect(await sayAt('And how much is one for a dog?', -21)).toContain('Six euros')
+    expect(broken()).toEqual([])
+  })
+  it('an order in the place of the question goes', async () => {
+    await told(); await pass(3_000); odds = -3.5; says = ''
+    const from = devices.sends.length
+    does = () => delivery.tell(talk.turn(), { agents: ['Harbor'], message: 'Paint the gate green.', words: talk.turn()!.heard })
+    await sayAt('Tell Harbor to paint the gate green.', -21)
+    expect(devices.sends.slice(from).map(({ text }) => text.split('\n')[0])).toEqual(['Paint the gate green.'])
+  })
+  it('what they only tell is for Chief too', async () => {
+    await told(); await pass(3_000); odds = -3.5; says = 'Good to hear.'
+    expect(await sayAt('We moved the long desk over to the window.', -21)).toContain('Good to hear')
+  })
+  const others = async (): Promise<void> => { odds = -6; for (const one of ['they moved the desk over there', 'she is back on Thursday']) expect(await sayAt(one, -29)).toBe(''); odds = 5 }
+  it.each([[-6], [undefined]])('so it is in a room of many, with the judge at %s', async (is) => {
+    await told(true, others); await pass(3_000); odds = is; says = 'Good to hear.'
+    expect(await sayAt('We moved the long desk over to the window.', -21)).toContain('Good to hear')
+  })
+  it.each([[-6], [undefined]])('but not once somebody else was heard behind it, with the judge at %s', async (is) => {
+    await told(true, others); await pass(3_000); await others(); odds = is; says = 'Good to hear.'
+    expect(await sayAt('We moved the long desk over to the window.', -21)).toBe('')
+  })
+  it.each([[-38], [-29]])('a voice from further off is not theirs, nor is the second: %d', async (loud) => {
+    await told(); await pass(3_000); odds = -6; says = 'Nine euros.'
+    expect(await sayAt(QUESTION, loud)).toBe('')
+    expect(await sayAt('We moved the long desk over to the window.', -21)).toBe('')
+    expect(broken()).toEqual([])
+  })
+  it('and where nobody says anything Chief is silent', async () => {
+    const from = await told(); await pass(20_000); await over(); await pass(10 * 60_000)
+    expect(clips(from)).toBe(ROWS[0]!.said)
+  })
+  it('words made out after the end, with nothing said behind it, break nothing', async () => {
+    await talk.close(); odds = 5; await open(new Book(folder()), whom)
+    await sayAt('how is Falcon', -21); await heardAll(); await over(); odds = -6
+    expect(await sayAt('They moved the desk over there.', -21)).toBe('')
+    expect(broken()).toEqual([])
+  })
+})
+
+// A turn that failed by an error of Chief's own was silence: nobody knew whether they had been heard (2027-01-02).
+describe('a turn in which Chief itself breaks', () => {
+  const breaks = (): void => { does = () => { throw new TypeError('the barn is red') } }
+  it.each([['How much is a ticket for a child?', "I couldn't make that out. Once more?"], ['Vé cho trẻ em bao nhiêu tiền?', 'Chưa nghe ra câu đó. Nói lại giúp nhé?']])('asks for their words once more: "%s"', async (words, said) => {
+    talk.line({ touch: 'talk' }); breaks()
+    expect(await say(words)).toBe(said)
+    expect(logged.filter((one) => one.includes('a turn failed'))).toEqual([expect.stringMatching(/^talk: a turn failed: TypeError at [\w.-]+\.ts:\d+$/)])
+    expect(logged.join(' ')).not.toContain('barn')
+    await heardAll(); says = 'Nine euros.'
+    expect(await say(words)).toBe('Nine euros.')
+  })
+  it('but not where it had sent something: they would send that twice', async () => {
+    talk.line({ touch: 'talk' })
+    does = async () => { await delivery.tell(talk.turn(), { agents: ['Harbor'], message: 'Paint the gate green.', words: talk.turn()!.heard }); throw new TypeError('x') }
+    expect(await say('Tell Harbor to paint the gate green.')).not.toContain('Once more')
+    expect(devices.sends).toHaveLength(1)
   })
 })

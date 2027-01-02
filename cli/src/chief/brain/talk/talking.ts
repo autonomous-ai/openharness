@@ -94,7 +94,7 @@ export const STILL_MS = 1_000
 /** What was just asked is what a "yes" is about, for this long. */
 export const TABLE_MS = 10 * 60_000
 /** Words of theirs that were cut off by their next ones before anything was said or sent for them. [verdict]: they were found to be theirs. */
-export interface Ahead { id: string; heard: string; whole?: string; unsure?: string[]; loud?: number; from: number; isWhose?: true; isByName?: true; isFresh?: boolean; isAfterTouch?: boolean; verdict?: boolean; /** They called something off with it, and nobody had said yet whose words those were. */ off?: Answering['off'] }
+export interface Ahead { id: string; heard: string; whole?: string; unsure?: string[]; loud?: number; from: number; isWhose?: true; isByName?: true; isFresh?: boolean; behindOwn?: number; isAfterTouch?: boolean; verdict?: boolean; /** They called something off with it, and nobody had said yet whose words those were. */ off?: Answering['off'] }
 /** A turn of theirs, as it is answered. */
 export interface Answering extends Turn {
   /** The voice went under the first words to it: what it comes to is kept (self.ts `owes`). */
@@ -252,6 +252,8 @@ export interface Answering extends Turn {
   tongueWas?: Tongue
   /** The first they say after a tap: for Chief, whatever they are about. */
   isFresh?: boolean
+  /** The first they say behind what Chief said by itself, and when that was: as behind a tap. */
+  behindOwn?: number
   /** What they said after a yes that had a full stop behind it: that is heard after it. */
   rest?: string
   /** Nothing is said to it, and why (silence.ts). */
