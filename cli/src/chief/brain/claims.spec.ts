@@ -499,6 +499,93 @@ describe('what it says went, and did not', () => {
         mind = [says("Kite hasn't said how many.")]
         expect(await say('How many did we put aside?')).toBe("You told Kite: use twenty. Kite hasn't confirmed it yet.")
       })
+      // "How much is a ticket for a child?" had "Five euros, as you told Tickets; it hasn't confirmed that yet." 8 times of 8, a day after: no order stood there, and the model was told that one does (2027-01-02).
+      describe('the model is told of it', () => {
+        const OPEN = 'its agent has not confirmed it yet', BACK = 'They took that back'
+        const toldFor = async (heard: string): Promise<string> => { mind = [says('Well.')]; await say(heard); return asked[0]! }
+        const orders = async (words: string): Promise<void> => { mind = [tells('Kite', words)]; await say(`Tell Kite: ${words}`) }
+        it.each(['How many did we put aside?', 'How many whistles are set aside?', 'Who are they for?'])('where nothing came back on that order: "%s"', async (heard) => {
+          const text = await toldFor(heard)
+          expect(text).toContain(OPEN)
+          expect(text).toContain('they told Kite: "Set aside eighteen whistles for the school group."')
+        })
+        it.each(['How much is a ticket for a child?', 'When does the play begin?', 'Is the gate dry?'])('and not where no order of theirs is of it: "%s"', async (heard) => {
+          reader.write(reader.agents().find(({ name }) => name === 'Site')!, 'person', 'A ticket for a child is five euros.')
+          expect(await toldFor(heard)).not.toContain(OPEN)
+        })
+        it('nor once its agent has written', async () => {
+          reader.write(reader.agents().find(({ name }) => name === 'Kite')!, 'agent', 'Eighteen whistles are set aside.')
+          await devices.until(() => true)
+          expect(await toldFor('How many did we put aside?')).not.toContain(OPEN)
+        })
+        it.each(['Forget the whistles.', 'Forget them.', "Don't set the whistles aside."])('nor once they took it back, which is said with what search finds: "%s"', async (back) => {
+          await orders(back)
+          const text = await toldFor('How many did we put aside?')
+          expect(text).not.toContain(OPEN)
+          expect(text).toMatch(new RegExp(`${BACK}, as they told Kite since: ".*${back.slice(1)}"`))
+        })
+        // "Put the red key under the mat.", "Move it to the shelf.": "under the mat" was told (2027-01-02).
+        it.each([
+          ['Put the red key under the mat.', 'Move it to the shelf.', 'Where did we put the red key?', 'mat'], ['Set aside forty drums.', 'Add five more.', 'How many drums did we set aside?', 'forty'],
+          ['Open the gate at noon.', 'Do that an hour later.', 'When do we open the gate?', 'noon'],
+        ])('and what was changed since goes along with what changed it, and code tells neither: "%s" "%s"', async (order, change, heard, old) => {
+          await orders(order); await orders(change)
+          expect(await toldFor(heard)).toMatch(new RegExp(`they told Kite: "${order}", and then: "[^\n]*${change.slice(1)}"`, 'u'))
+          mind = [says("Kite hasn't said that.")]
+          expect(await say(heard)).not.toContain(old)
+        })
+        it.each(['Forget the school lunch.', 'Cancel the group photo.', 'Skip the wrapping of the whistles.', 'Never mind, keep them.'])('what names more than that order takes nothing of it back: "%s"', async (words) => {
+          await orders(words)
+          const text = await toldFor('How many whistles did we put aside?')
+          expect([text.includes(OPEN), text.includes(BACK)]).toEqual([true, false])
+        })
+        it.each(['Drop the whistles.', "We don't need the whistles any more.", 'Oh, forget the whistles.', "Don't bother with the whistles."])('and in other words for it: "%s"', async (words) => {
+          await orders(words)
+          const text = await toldFor('How many did we put aside?')
+          expect([text.includes(OPEN), text.includes(BACK)]).toEqual([false, true])
+        })
+        it('which of two it is, by its name', async () => {
+          await orders('Open the gate at noon.'); await orders('Put the whistles back.')
+          const text = await toldFor('How many whistles did we put aside?')
+          expect([text.includes(OPEN), text.includes(BACK)]).toEqual([false, true])
+          expect(await toldFor('When do we open the gate?')).toContain(OPEN)
+        })
+        it('a bare number goes with what it changes, and both are taken back', async () => {
+          await orders('Use twenty.')
+          expect(await toldFor('How many did we put aside?')).toMatch(/and then: "[^\n]*se twenty[.]"/u)
+          await orders('Forget it.')
+          expect(await toldFor('How many did we put aside?')).not.toContain(OPEN)
+        })
+        it('the one that has a time is not lost behind three that have none', async () => {
+          await orders('Open the gate at noon.')
+          for (const one of ['Paint the gate green.', 'Wash the gate first.', 'Draw the gate for the poster.']) await orders(one)
+          expect(await toldFor('When does the gate open?')).toContain('Open the gate at noon.')
+          expect(await toldFor('How many did I ask Kite for?')).toContain('eighteen')
+        })
+        // "Forget them.", "Stop Shop?", "Yes.": "Please stop that: I changed my mind." went, and eighteen was told as if it stood, 2 times of 2 (2027-01-02).
+        it.each([true, false])('and by a word to stop, there already or on its way: %s', async (isThere) => {
+          if (!isThere) devices.taking = async () => ({ ok: true, held: true, id: 'h1' })
+          await orders('Please stop that: I changed my mind.')
+          const text = await toldFor('How many did we put aside?')
+          expect([text.includes(OPEN), text.includes(BACK)]).toEqual([false, true])
+        })
+        it('and no agent is asked for what they took back', async () => {
+          await orders('Forget the whistles.')
+          const had = went().length
+          mind = [says("Eighteen at first, then you told Kite to forget them, and Kite hasn't said yet.")]
+          expect([await say('How many did we put aside?'), went().length]).toEqual(["Eighteen at first, then you told Kite to forget them, and Kite hasn't said yet.", had])
+        })
+        it('a taking back of all of it, in no word of what it was', async () => {
+          await orders("Don't do that after all.")
+          const text = await toldFor('How many whistles did we put aside?')
+          expect([text.includes(OPEN), text.includes(BACK)]).toEqual([false, true])
+        })
+        it('and a taking back of another thing takes nothing else', async () => {
+          await orders('Paint the gate green.'); await orders('Forget the gate.')
+          const text = await toldFor('How many whistles did we put aside?')
+          expect([text.includes(OPEN), text.includes(BACK)]).toEqual([true, false])
+        })
+      })
       it('what has no word of its own is of what was spoken of last', async () => {
         mind = [says('The list has the gate and the fence.')]
         await say('What is on the painting list?')

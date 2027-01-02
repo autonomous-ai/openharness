@@ -33,7 +33,7 @@ import { isBehind, type Behind } from './speech.js'
 import { makeRoom, sectionsOf, stamp, type Left, type Section } from './page.js'
 import { aloudOf } from './passing.js'
 import { asksOfSending } from './claims.js'
-import { asksWhatGiven, fellOf } from './trueWords.js'
+import { asksWhatGiven, fellOf, ordersFor, wentTo, type Went } from './trueWords.js'
 
 /** How many exchanges a new session is told. */
 export const EXCHANGES = 6
@@ -57,6 +57,8 @@ const MOST_NAMED = 500, MOST_STOPPED = 20
 /** What they lately decided or ordered, and what came of it. */
 const DONE_SHOWN = 6
 export const LATELY_MS = 24 * 60 * 60_000
+/** Of their own orders so many stand beside a question for what they gave in one. */
+const ORDERS_TOLD = 3
 /** So many orders of which an agent got nothing are told of, the newest. */
 const FELL = 2
 /** A pause this long and they are talking again, not still. */
@@ -582,7 +584,15 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
           + (asksReason(turn.heard) ? 'They ask why. What was written that speaks for it or against it is the answer, also where nobody calls it the reason: say that. Only where nothing of the kind was written has nobody said why.\n' : '')
       }
       // "How many did we put aside?", right behind their own "set aside eighteen": it said 5 times of 5 that Shop had not said how many (2027-01-02).
-      if (done.length && asksWhatGiven(turn.heard)) text += 'What they ordered they know: where what they ask for stands in an order of theirs in <done>, a number, a time, a place or for whom, that is the answer, also where nothing came back since. Say it, and that its agent has not confirmed it yet: "Ten, as you told Otter; it has not confirmed that yet." Say that nobody has said only of what stands in no order of theirs.\n'
+      if (asksWhatGiven(turn.heard)) {
+        const orders = ordersFor(turn.heard, wentTo(past, nameOf, at), all.map(({ id }) => nameOf(id))).slice(-ORDERS_TOLD), has = (...of: Went[]): string => of.map((one) => `"${oneLine(one.went, 160)}"`).join(', and then: ')
+        const wroteAfter = (one: Went): boolean => all.some(({ id }) => nameOf(id) === one.who && Date.parse(lastWords.get(id)?.at ?? '') > one.at)
+        // Only what nothing came back on: a price of yesterday, by which its agent had long worked, was "not confirmed yet" 8 times of 8 (2027-01-02).
+        const open = orders.filter(({ order, then, back }) => !back && !wroteAfter(then.at(-1) ?? order)), over = orders.filter(({ back }) => back)
+        if (open.length) text += `What they ordered they know, and nothing came back on this yet: ${open.map(({ order, then }) => `they told ${order.who}: ${has(order, ...then)}`).join(' ')} What came later counts. Where what they ask for stands in it, a number, a time, a place or for whom, that is the answer: say it, and that its agent has not confirmed it yet, as in "Ten, as you told Otter; it has not confirmed that yet."\n`
+        // Search finds the old order, and nothing in it says that it is over: "Eighteen, as you told Shop", right behind "Forget the whistles.", 3 times of 4 (2027-01-02).
+        if (over.length) text += `${over.map(({ order, back }) => `They told ${order.who}: ${has(order)} They took that back, as they told ${back!.who} since: ${has(back!)}`).join(' ')} Where they ask of it, never say it as if it stood: "Ten at first, and then you told Otter to forget them." Where its agent wrote since that it was not undone, say that too.\n`
+      }
       // Of two that one agent waited for only the first was told, 2 times of 15 (2027-01-01).
       if (WAITS_FOR.test(plain(turn.heard))) text += 'They ask what it waits for: where that is more than one thing, your sentence names each of them, with what there is to choose from.\n'
       // What was written stands before the model from the turn before: it is not found anew for this one.

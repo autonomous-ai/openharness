@@ -4,6 +4,7 @@
  * It is so only word for word: whatever is told in other words goes to the judge, as before.
  */
 import { LATELY_MS, type Exchange } from './brief.js'
+import { isStopping } from './change.js'
 import { COMMON, content, isOrder, isQuestion, plain, tongueOf } from './heard.js'
 import type { Decision } from '../types.js'
 
@@ -188,7 +189,44 @@ const ASKED_FOR: ReadonlyArray<[asks: RegExp, has: (order: string) => boolean]> 
 ]
 /** How it stands by now is its agent's to tell, whatever was ordered. */
 const BY_NOW = /(?:^| )(?:left|remain\w*|so far|already|still|yet|(?<!just )now|done|ready|finished|more|(?:do|does|did|will|would) .+ have|have(?! (?:we|i|you) )|has|got|when (?:was|were)|(?:was|were) (?!set |put )\w+ed|còn|rồi|xong)(?= |$)/u
-const GIVING = new Set(content('put did done make take give ask told order want wanted set pick choose chose say said where time mấy just again earlier keep save reserve')), OVER = /^(?:(?:no|ok|okay|and|please|actually|wait|sorry) )*(?:forget|don t(?! forget)|do not(?! forget)|never ?mind|cancel|none|undo|skip|leave it|put .+ back|bỏ|thôi|đừng|khỏi)(?= |$)/u, JUST_MS = 10 * 60_000
+const GIVING = new Set(content('put did done make take give ask told order want wanted set pick choose chose say said where time mấy just again earlier keep save reserve')), OVER = /^(?:(?:no|oh|well|so|ok|okay|and|please|actually|wait|sorry|we|i) )*(?:forget|drop|scrap|stop(?= (?:that|it|them)(?: |$))|don t (?:need|bother with)|don t(?! forget)|do not(?! forget)|never ?mind(?! (?:keep|leave))|cancel|none|undo|skip|leave it|put(?= .+ back(?: |$))|(?:bỏ|thôi|đừng|khỏi)(?: (?:bỏ|đừng|khỏi))*)(?= |$)/u, JUST_MS = 10 * 60_000
+const firstOf = (went: string): string => went.split('\n\n')[0]!.trim()
+/** "About "eighteen whistles": forget them.": what "them" is goes with such an order (second.ts). */
+const ABOUT = /^About (.+): (?=\S)/su
+/** "Forget the whistles." takes back "set aside eighteen whistles"; "Forget it." names nothing, and is of the order right before it. "Don't put the whistles outside." takes nothing back. */
+function takesBack(by: string, of: string): 'named' | 'last' | undefined {
+  if (isStopping(firstOf(by))) return 'last'
+  const about = ABOUT.exec(firstOf(by)), text = plain(firstOf(by).replace(ABOUT, '')), found = OVER.exec(text)
+  if (!found) return undefined
+  const rest = content(text.slice(found[0].length).replace(/(?:^| )(?:none|all of|after all|any ?more|altogether|please|now|back)(?= |$)/gu, ' ')).filter((word) => !GIVING.has(word)), its = new Set(content(firstOf(of))), isIn = (word: string): boolean => its.has(word)
+  if (!rest.length && about) return content(about[1]!).some(isIn) ? 'named' : undefined
+  return !rest.length ? 'last' : rest.every(isIn) ? 'named' : undefined
+}
+/** "Move it to the shelf.", "Add five more.": of the order right before it, in a way that no code tells. */
+const CHANGES = /(?:^| )(?:make|do) (?:it|that|them)(?= |$)|(?:^| )(?:it|them|that|those|these|this|nó|đó)(?= (?:to|at|on|in|by|from|with|instead|after|for|because|first|all|again|down|back|up|sang|lúc|ở)(?: |$)|$)|(?:^| )(?:more|fewer|less|double|half|nữa|bớt|thêm)(?= |$)/u
+const changes = (went: string): boolean => {
+  const text = plain(firstOf(went).replace(ABOUT, '')), all = text.split(' '), counts = (word: string): boolean => NUMBER.test(word)
+  // "Use twenty." names nothing of its own either.
+  return CHANGES.test(text) || (all.some(counts) && content(all.filter((word) => !counts(word) && !/^(?:use|only|instead)$/u.test(word)).join(' ')).every((word) => GIVING.has(word)))
+}
+export interface Ordered { order: Went; /** What changed it since, in turn. */ then: Went[]; back?: Went }
+/** What they ordered lately of what they ask now, with what changed it, and each with the order that took it back. No question of theirs is an order, and what never got there is none. */
+export function ordersFor(question: string, went: readonly Went[], names: readonly string[]): Ordered[] {
+  const all: Ordered[] = [], bare = (one: Went): Went => ({ ...one, went: firstOf(one.went) })
+  for (const order of went) {
+    if (order.isLost || !order.went || firstOf(order.went).endsWith('?')) continue
+    const same = all.filter((one) => one.order.who === order.who && !one.back), last = same.at(-1), how = same.map((one) => takesBack(order.went, one.order.went))
+    if (how.some(Boolean)) same.forEach((one, i) => { if (how[i] === 'named' || (how[i] === 'last' && one === last)) one.back = order })
+    // What they took back is so for them from then on, and not once it is read.
+    else if (!order.isThere) continue
+    else if (last && changes(order.went)) last.then.push(order)
+    else all.push({ order, then: [] })
+  }
+  const own = new Set(names.filter((name) => named(question, name)).flatMap((name) => content(name))), of = content(question).filter((word) => !GIVING.has(word) && !own.has(word))
+  // Those that have a time, where they ask for one, stand last: of many the first are left out.
+  const has = ASKED_FOR.find(([kind]) => kind.test(plain(question)))?.[1], tells = ({ order, then }: Ordered): number => Number([order, ...then].some((one) => has?.(plain(firstOf(one.went)))))
+  return all.sort((a, b) => tells(a) - tells(b)).filter(({ order }) => { const its = new Set(content(firstOf(order.went))); return of.length ? of.some((word) => its.has(word)) : order.ago < JUST_MS }).map(({ order, then, back }) => ({ order: bare(order), then: then.map(bare), ...(back && { back: bare(back) }) }))
+}
 /** They ask for a number, a time, a place or whom something is for, and not how that stands by now. */
 export const asksWhatGiven = (question: string): boolean => { const asks = plain(question); return !BY_NOW.test(asks) && ASKED_FOR.some(([kind]) => kind.test(asks)) }
 /** The order of theirs in which what they ask for stands: they gave it themselves, and no agent is asked for it (2027-01-02). The newest that tells it, and none where a newer one did not get there. */
@@ -205,13 +243,21 @@ export function standsInOrder(question: string, went: readonly Went[], names: re
     // "Where is the gate?" is not in "put the sign on the gate".
     const of_ = /(?:^| )where(?= |$)/u.test(asks) ? new Set(content(text.split(/ (?:in|on|at|under|behind|beside|near|into|inside|with|to|by) (?:the|a|my|our) /u)[0]!)) : undefined
     // "Use twenty." and "Make it twenty." are of the order before; "Tell Dana that the cake comes at three." is not.
-    const rest = content(text.split(' ').filter((word) => !NUMBER.test(word) && !/^(?:use|only|instead|noon|midnight)$/u.test(word)).join(' ')).filter((word) => !GIVING.has(word)), before = new Set(content(last?.went ?? '')), isOver = OVER.test(text) && (rest.some((word) => before.has(word)) || !rest.length || / (?:it|them|none)(?= |$)/u.test(text))
-    if (!isOfIt && !(isNext && (isOver || rest.every((word) => before.has(word))))) continue
+    const rest = content(text.split(' ').filter((word) => !NUMBER.test(word) && !/^(?:use|only|instead|noon|midnight)$/u.test(word)).join(' ')).filter((word) => !GIVING.has(word)), before = new Set(content(last?.went ?? '')), isOver = last !== undefined && takesBack(order.went, last.went) !== undefined
+    if (!isOfIt && !(isNext && (isOver || rest.every((word) => before.has(word))))) {
+      if (isNext && changes(order.went)) found = undefined
+      continue
+    }
     if (isOver) { last = order; found = undefined; continue }
     last = order
     if (has(text) && of.every((word) => of_?.has(word) ?? true)) found = order.isThere ? order : undefined
   }
   return found
+}
+/** What they ask for stood in an order that they took back: no agent is asked for it. */
+export function tookItBack(question: string, went: readonly Went[], names: readonly string[]): boolean {
+  const own = new Set(names.filter((name) => named(question, name)).flatMap((name) => content(name))), of = content(question).filter((word) => !GIVING.has(word) && !own.has(word)), last = asksWhatGiven(question) ? ordersFor(question, went, names).at(-1) : undefined
+  return last?.back !== undefined && of.every((word) => content(last.order.went).includes(word))
 }
 /** [one] gives of that order what they did not say themselves as they asked: the number, where they ask for one. */
 export function givesIt(one: string, question: string, { went }: Went): boolean {
