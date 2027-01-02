@@ -14,7 +14,7 @@ import { nearer, openRoom, toWhom, type Overheard } from './toWhom.js'
 describe('a judge that is wrong as it can be', () => {
   let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, site: ChiefAgent, beta: Decision
   /** What the model says of whom words were for, what it was asked of, and what the talk's own model was. */
-  let odds: number | undefined | (() => Promise<number | undefined>), overheard: Overheard[], coded: string[], asked: string[], voices: number, ahead: number
+  let odds: number | undefined | (() => Promise<number | undefined>), overheard: Overheard[], coded: string[], logged: string[], asked: string[], voices: number, ahead: number
   let mind: string, book: Book
   beforeEach(async () => {
     book = new Book(folder())
@@ -24,13 +24,14 @@ describe('a judge that is wrong as it can be', () => {
     decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
     overheard = []
     coded = []
+    logged = []
     asked = []
     voices = 0
     ahead = 0
     odds = -5
     mind = '<say>[calm] I see.</say>'
     const delivery = openDelivery({ reader, decisions, devices }), session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => { asked.push(text); return { text: mind, tokens: 1 } }), close: async () => {} }
-    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, trace: ((step: { code?: string[] }) => { coded.push(...step.code ?? []); return 'x' }) as never, now: () => Date.now() + ahead, whom: async (what) => { overheard.push(what); return typeof odds === 'function' ? await odds() : odds }, claims: readsSent((one, said) => one === 'I see.' && said === 'the first one') })
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: (line) => { logged.push(line) }, trace: ((step: { code?: string[] }) => { coded.push(...step.code ?? []); return 'x' }) as never, now: () => Date.now() + ahead, whom: async (what) => { overheard.push(what); return typeof odds === 'function' ? await odds() : odds }, claims: readsSent((one, said) => one === 'I see.' && said === 'the first one') })
     talk.line({ touch: 'talk' })
   })
   afterEach(async () => { await talk.close(); decisions.stop() })
@@ -235,18 +236,45 @@ describe('a judge that is wrong as it can be', () => {
   // Who has just tapped stands at the Pro.
   it('N7 the first words after a tap are theirs whatever they are about, but for a voice from much farther away', async () => {
     await known(false); odds = -2
-    for (const [loud, answer] of [[-21, 'I see.'], [-34, '']] as const) {
+    for (const [loud, answer] of [[-21, 'I see.'], [-34, 'Was that for me?']] as const) {
       talk.line({ over: 'tap' }); talk.line({ touch: 'talk' })
       expect(await say('the soup was too hot', loud), `${loud}`).toBe(answer)
     }
   })
-  it.each([['another Chief', "I'm passing that on. Sent to Shop!", -21], ['somebody further off', 'the soup was too hot', -34]])('N9 they tap and say nothing, and %s speaks: what waits is brought all the same, once', async (_who, words, loud) => {
-    await known(false); odds = -4; await puts(); talk.line({ over: 'tap' }); talk.line({ touch: 'talk' })
-    expect(await say(words, loud)).toContain('Open it to the testers tonight?')
-    expect(devices.clips.at(-1)).toMatchObject({ answers: `v${voices}`, about: beta.id })
-    expect(await say('she took the train', -34)).toBe(''); odds = 6
-    await named('yes, Site', -21)
-    expect(whose()).toHaveLength(1)
+  // Behind a tap a whole sentence of theirs was taken for somebody else's, and as if they had said nothing what waits was read out, open for an answer: a yes had gone to that (2027-01-02).
+  const taps = async (): Promise<void> => { await known(false); odds = -5; for (const words of ['they sat there for an hour', 'she took the train home']) await say(words, -33); await puts(); talk.line({ over: 'tap' }); talk.line({ touch: 'talk' }) }
+  it.each(['So what would you take along for a whole week by the sea with two small kids?', 'Are the shops open on Sunday?', 'the soup was too hot', 'Nên mang gì đi biển một tuần?'])('N9 the first sentence behind a tap is theirs who tapped, in a room of many too: "%s"', async (words) => {
+    await taps()
+    expect(await say(words, -21)).toBe('I see.')
+    odds = 6; await named('yes', -21); expect(whose()).toEqual([])
+  })
+  it.each([['from further away', 'the soup was too hot', -34], ['to somebody by name', 'Daniel, did you lock the door?', -21]])('N9c what is said %s then is asked about, and brings nothing that waits', async (_how, words, loud) => {
+    await taps()
+    expect(await say(words, loud)).toBe('Was that for me?')
+    expect(devices.clips.at(-1)).not.toHaveProperty('about')
+    expect(await say('she took the train', -34)).toBe('')
+    odds = 6; asked.length = 0; expect(await say('No.', -21)).toBe('Noted.'); expect(asked).toEqual([]); await named('yes', -21); expect(whose()).toEqual([])
+  })
+  it('N9d and their yes to that has those words answered, and goes to nothing else', async () => {
+    await taps(); await say('what does it cost by the sea', -34)
+    odds = 6; asked.length = 0; expect(await named('Yes.', -21)).toBe('I see.')
+    expect(asked.join()).toContain('what does it cost by the sea'); expect(whose()).toEqual([])
+  })
+  it('N9e what would go by those words is asked first', async () => {
+    await taps(); await say('Daniel, tell Shelf to use the short title', -34)
+    odds = 6; await named('Yes.', -21); expect(whose()).toEqual([])
+  })
+  it('N9f another Chief is not asked, and nothing is brought for its words', async () => {
+    await taps(); expect(await say("I'm passing that on. Sent to Shop!", -21)).toBe('')
+    odds = 6; expect(await say('what does it cost', -21)).toBe('I see.'); expect(whose()).toEqual([])
+  })
+  it('N9g each time words are left to somebody else the log has one line of numbers, and no word of theirs', async () => {
+    await taps(); logged.length = 0
+    await say('the soup was too hot', -34)
+    expect(logged.filter((one) => one.startsWith('talk: whose words'))).toEqual(['talk: whose words · for=another near=far under=14 odds=-5.0 tap=yes in=0 out=5'])
+    talk.line({ over: 'tap' }); talk.line({ touch: 'talk' }); odds = 6; await say('how is Site', -21); odds = undefined; logged.length = 0
+    await say('they sat there for an hour', -21)
+    expect(logged.filter((one) => one.startsWith('talk: whose words'))).toEqual(['talk: whose words · for=another near=near under=1 odds=late tap=no in=0 out=6'])
   })
   it.each([['another Chief', "I'm passing that on. Sent to Shop!", -21], ['somebody further off', 'the soup was too hot', -34]])('N9b and with a second tap, where %s was all that it heard, nothing is: they want it to rest', async (_who, words, loud) => {
     await known(false); odds = -4; await puts(); talk.line({ over: 'tap' }); talk.line({ touch: 'talk' })

@@ -251,7 +251,8 @@ describe('in a talk', () => {
     for (const words of ['a ladder, no, the small one', 'somebody tried to call you', 'we sat there for an hour', 'is the lift still broken?']) expect(await say(words), words).toBe('')
     // Only what asks something may be asked of the model beside that, where the judge has not said by then whose it is, and nobody hears its answer.
     expect([devices.clips.length, devices.missed]).toEqual([clips, 4]); expect(asked.length - models).toBeLessThanOrEqual(1)
-    expect(overheard.map(({ heard }) => heard)).toHaveLength(5)
+    // The first behind their tap asks something: no judge is asked of that.
+    expect(overheard.map(({ heard }) => heard)).toHaveLength(4)
     // What was theirs to hear is before them still.
     expect(overheard.at(-1)!.past.map(({ heard }) => heard)).toEqual(['how is Site'])
   })
@@ -259,7 +260,7 @@ describe('in a talk', () => {
     odds = 3
     await theirs('how is Site'); await puts()
     for (const words of ['they sat there for a day', 'he left it by the door']) await say(words)
-    expect(overheard.slice(1).map(({ heard, isTouched }) => [heard, isTouched])).toEqual([['they sat there for a day', true], ['he left it by the door', undefined]])
+    expect(overheard.map(({ heard, isTouched }) => [heard, isTouched])).toEqual([['they sat there for a day', true], ['he left it by the door', undefined]])
   })
   it('answers what the model takes for its own', async () => {
     await theirs('how is Site')
@@ -291,11 +292,11 @@ describe('in a talk', () => {
     expect(await say('they sat there for a day')).toBe('')
   })
   // But of how loud it is to be: "Louder." harms nobody, whoever says it (volume.ts).
-  it('asks the judge of every word, also of an agent by its name and of an answer to what it asked', async () => {
+  it('asks the judge of every word but what they ask first behind their tap, also of an agent by its name and of an answer to what it asked', async () => {
     odds = 5
     const all = ['how is Shelf doing', 'Chief, what do you think', 'what is going on', 'yes, open it']
     for (const words of all) { if (words.startsWith('yes')) await puts(); expect(await say(words), words).not.toBe('') }
-    expect(overheard.map(({ heard }) => heard)).toEqual([all[0], 'what do you think', ...all.slice(2)].map((one) => expect.stringContaining(one!)))
+    expect(overheard.map(({ heard }) => heard)).toEqual(['what do you think', ...all.slice(2)].map((one) => expect.stringContaining(one!)))
     expect(devices.sends).toHaveLength(1)
   })
   // "Close the window please, it's cold" has a word of "Keep it closed" in it. Code was sure of that, and asked them "Shall I tell Site: close
@@ -364,7 +365,7 @@ describe('in a talk', () => {
     let tell = (_: number): void => {}
     odds = () => new Promise((done) => { tell = done })
     talk.line({ heard: { id: 'half', text: 'we sat there for an hour' } })
-    await devices.until(() => overheard.length === 2)
+    await devices.until(() => overheard.length === 1)
     odds = 3
     const says = say('and how is Shelf')
     tell(3)

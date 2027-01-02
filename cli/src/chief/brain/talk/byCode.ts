@@ -2824,6 +2824,7 @@ export function openByCode(talk: Talking): ByCode {
       const off = talk.decisions.get(later), said = off ? askThen(turn, off, undefined, 'they said yes to that', (until) => hoursSaid(until, talk.now(), talk.tongue)) : SAID.sure[talk.tongue]
       return did('they want it put off, as Chief had offered', () => talk.finish(turn, said, { goesOn: true }))
     }
+    if (stands.forMe !== undefined && isNo(heard)) return did('that was not for Chief: nothing is done with it', () => talk.finish(turn, SAID.okay[talk.tongue]))
     // Not later: "no, wait with it" had been sent for that no.
     if (later && asked && (isNo(heard) || (AFTER_NO.test(heard) && !content(heard.replace(AFTER_NO, '')).length))) return did('they do not want it put off: it is put to them again', () => talk.finish(turn, questionsIn(asked.spoken) || asked.spoken, { asks: asked.id }))
     // "The other one is Shop, right?" "Yes.": what was asked is known, and it goes also where no model answers (2026-12-31).

@@ -199,6 +199,8 @@ export interface Answering extends Turn {
   isMeasure?: boolean
   /** Others are about, and that was more likely one of them, or nobody can be sure that it was not: counted where Chief speaks to it (talk.ts `counts`). */
   isOthers?: 'other' | 'unsure'
+  /** What the judge gave of whom these words were for, or that it came too late. */
+  whomOdds?: number | 'late'
   /** The first they said after a touch of theirs, whatever that was: who touches the Pro stands at it. */
   isAfterTouch?: true
   /** Nobody can be sure that it was theirs at all: what it would send is asked first. */
@@ -314,7 +316,7 @@ export interface Words extends Stands { text: string; answers?: string; from: st
 /** It put something of its own to them: a yes is to that, and not to the question before it. */
 export const putsOwn = ({ offer, crowd, things, again, leaves }: Stands = {}): boolean => [offer, crowd, things, again, leaves].some((one) => one !== undefined)
 /** What of a line stands for their next words. */
-export const standsOf = ({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, means, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near, which, place, several, isPast, looks }: Stands): Stands => Object.fromEntries(Object.entries({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, means, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near, which, place, several, isPast, looks }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, means, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near, which, place, several, isPast, looks, forMe }: Stands): Stands => Object.fromEntries(Object.entries({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, means, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near, which, place, several, isPast, looks, forMe }).filter(([, one]) => one !== undefined))
 
 /** What Chief said that it would do of what it asked, or read back as theirs. */
 export const wouldDo = (last: Before | undefined): number | undefined => last?.put?.option ?? last?.advice?.option
@@ -429,7 +431,7 @@ export interface Given extends Required<Omit<TalkOptions, 'trace'>> {
 /** What changes as a talk goes on. */
 export interface State {
   /** The talk that is on, a block of all that happens in it for whoever watches. */
-  talking?: { step: string; at: number; /** They were asked back with this, and nobody had made out what they wanted (silence.ts). */ askedBack?: string; /** What was said last to somebody else in the room, as far as the model could tell. */ passedAt?: number; /** What an offer of the model's has in this talk alone (offerMark.ts). */ offerCode: string; isLater?: true; /** An idea of Chief's own came in it: one in a talk. */ hadIdea?: true; /** They heard in it what Chief took for them. */ hasTook?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean; /** They stopped it with a touch, mostly to speak themselves. */ isStopped?: boolean; /** They sent what they were saying with a tap, so that is all of it. Until the microphone is open again. */ isSent?: true; /** Its last answer was no more than which, or what, they meant. */ hasAsked?: true; /** What came of orders they took back, not said yet. */ canceled?: string; /** Words that sound like an agent's name, and were asked about (nearName.ts). */ maybeNames?: string[] }
+  talking?: { step: string; at: number; /** They were asked whether what was heard behind their tap was for Chief: once is enough. */ hasAskedWhose?: true; /** They were asked back with this, and nobody had made out what they wanted (silence.ts). */ askedBack?: string; /** What was said last to somebody else in the room, as far as the model could tell. */ passedAt?: number; /** What an offer of the model's has in this talk alone (offerMark.ts). */ offerCode: string; isLater?: true; /** An idea of Chief's own came in it: one in a talk. */ hadIdea?: true; /** They heard in it what Chief took for them. */ hasTook?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean; /** They stopped it with a touch, mostly to speak themselves. */ isStopped?: boolean; /** They sent what they were saying with a tap, so that is all of it. Until the microphone is open again. */ isSent?: true; /** Its last answer was no more than which, or what, they meant. */ hasAsked?: true; /** What came of orders they took back, not said yet. */ canceled?: string; /** Words that sound like an agent's name, and were asked about (nearName.ts). */ maybeNames?: string[] }
   /** What thinks gives way while they talk, a minute past the last word at most: a talk whose end was never told holds nothing. */
   holding?: { release: () => void; idle: NodeJS.Timeout }
   endedAt: number

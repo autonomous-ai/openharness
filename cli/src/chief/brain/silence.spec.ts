@@ -173,8 +173,8 @@ describe('who opened the talk themselves, and is the only voice', () => {
   it.each(['Hi Chief.', 'Hello.', 'Good morning, Chief.', 'Chào Chief.'])('and so is what they tell behind "%s"', async (words) => {
     await taps(); odds = 4; await say(words); odds = -5; expect(await say(TELLS[0]!)).toBe('That sounds nice.')
   })
-  it.each(['Are we going for lunch?', 'Could you open the window please?', 'Who took my mug?', 'Send me that file when you have it.', 'Okay, see you tomorrow.'])('what asks or orders there is left to the judge: "%s"', async (words) => {
-    await taps(); expect(await say(words)).toBe(''); expect(devices.sends).toEqual([])
+  it.each(['Are we going for lunch?', 'Could you open the window please?', 'Who took my mug?', 'Send me that file when you have it.', 'Okay, see you tomorrow.'])('and so is what asks or orders there, whoever it may be to: nothing goes by it. "%s"', async (words) => {
+    await taps(); expect(await say(words)).not.toBe(''); expect(devices.sends).toEqual([])
   })
   it.each([['Did she like the house?', 'a question'], ['Greta, the kettle is on.', 'a name']])('"%s" behind it is left to the judge: %s', async (words) => {
     await taps(); await say(TELLS[0]!); expect(await say(words)).toBe('')
@@ -189,16 +189,16 @@ describe('who opened the talk themselves, and is the only voice', () => {
     await taps(); gives = '<say></say>'
     expect(await say('Tell Site to sweep the yard.')).toMatch(/\?$/); expect(devices.sends).toEqual([])
   })
-  it.each(['Greta, did you call the dentist?', 'I deleted it, Mum, the photo is gone.', 'Minh ơi, người ta đợi kìa.'])('not where they call somebody by name: "%s"', async (words) => {
-    await taps(); expect(await say(words)).toBe('')
+  it.each(['Greta, did you call the dentist?', 'I deleted it, Mum, the photo is gone.', 'Minh ơi, người ta đợi kìa.'])('not where they call somebody by name, and they are asked: "%s"', async (words) => {
+    await taps(); expect(await say(words)).toBe('Was that for me?')
   })
-  it('not from further away than they are', async () => {
+  it('not from further away than they are, and they are asked', async () => {
     const at = async (text: string, loud: number): Promise<string> => { const from = devices.clips.length; talk.line({ heard: { id: randomUUID(), text, ms: 2_000, loud } }); await pass(8_000); return devices.clips.slice(from).map((one) => one.text).join(' ') }
     await taps(); odds = 4; await at('How is Site?', -20); await at('And how is Garden?', -20)
-    await taps(); expect(await at(TELLS[0]!, -40)).toBe('')
+    await taps(); expect(await at(TELLS[0]!, -40)).toBe('Was that for me?')
   })
-  it('not with others in the room', async () => {
-    await wasMany(); await taps(); expect(await say(TELLS[0]!)).toBe('')
+  it('with others in the room too: who tapped speaks', async () => {
+    await wasMany(); await taps(); expect(await say(TELLS[0]!)).toBe('That sounds nice.')
   })
   it('not in a talk that Chief began, which the room may go on beside', async () => {
     await opens(); odds = -5; gives = '<say>That sounds nice.</say>'

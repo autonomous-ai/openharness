@@ -4046,6 +4046,16 @@ describe('a tap in an office', () => {
     expect(pro.sentOf('chief.end')).toEqual([])
   })
 
+  // What waits was read out over a question of theirs that was taken for somebody else's: a yes had gone to it (2027-01-02).
+  it.each(['the recording is over', 'the Pro says so'])('where a letter was heard nothing that waits is brought, whoever it was from: %s', (how) => {
+    const { lines, pro } = tapped()
+    pro.words = { text: 'did you', behindMs: 200, listenedMs: 1_000, isFinal: false, unsure: [] }
+    pro.pro.listened()
+    if (how === 'the Pro says so') pro.control('nothing')
+    else { expect(pro.pro.leads()).toBe(false); pro.pro.heard('', 200) }
+    expect(nothings(lines)).toBe(0)
+  })
+
   it('a word that is made out after all is what is answered', async () => {
     const { desk, lines, pro } = tapped()
     pro.pro.leads()

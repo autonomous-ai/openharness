@@ -178,7 +178,7 @@ const FAR_BELOW = 9
 export const isFarBelow = (loud: number | undefined, theirs: readonly number[]): boolean => loud !== undefined && theirs.length > 0 && loud <= usualOf(theirs) - FAR_BELOW
 /** So far below, and their voice is known: it is as likely somebody else, also where nobody else was heard yet. */
 export const isNoneOf = (loud: number | undefined, theirs: readonly number[]): boolean => theirs.length >= KNOWN && isFarBelow(loud, theirs)
-const usualOf = (theirs: readonly number[]): number => [...theirs].sort((a, b) => a - b)[Math.floor(theirs.length * MOSTLY)]!
+export const usualOf = (theirs: readonly number[]): number => [...theirs].sort((a, b) => a - b)[Math.floor(theirs.length * MOSTLY)]!
 /** For Chief, or against it, by how loud it was against how loud they mostly are. Both in dB of full scale. */
 export function nearer(loud: number | undefined, theirs: readonly number[]): number {
   if (loud === undefined || !theirs.length) return 0

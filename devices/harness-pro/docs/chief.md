@@ -116,8 +116,11 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    it. What is for the room gets silence.
    An order behind a word to somebody who wants them just now ("Greta, one second. Tell Pixel to make the button round.") is read without that word (`orderBehind` in `brain/room.ts`).
    In a talk with nobody else heard, words that name an agent of theirs or steer Chief are never met with silence for the words alone: they are for Chief, and what they would send is asked first.
-   So is the first that somebody says behind their touch, with nobody else heard: they may just tell something ("I talked to my sister about the summer.", `isOnlyVoice`). Not so where it
+   Whoever taps to talk speaks, and to Chief: the first behind that tap, as near as they mostly are and with nobody else heard since it, is for Chief, also in a room of many (`isBehindTap`). What asks or orders
+   something there waits for no judge, and an answer that is written by then is said (`asksBehindTap`); what they only tell ("I talked to my sister about the summer.") is for Chief whatever the judge says. Not so where it
    calls somebody by name, comes from further away, or is a call; and in a talk that goes on two people may turn to each other, so there the judge is heard where it is sure.
+   Each time words are left to somebody else, or are answered where they may have been somebody else's, the log has one line of numbers and no word: near or far, how many dB under theirs, the judge's odds or `late`,
+   whether it was behind a tap, and how many words were taken and left ("talk: whose words").
    What they tell on behind Chief's answer to that is for Chief too ("She wants to rent a house by the lake.", `goesOnTelling`): in the same voice, within 20 s, with nothing of an agent's before them and nobody else heard in the talk. So is a word or two to what Chief asked them back. What asks, orders or calls somebody by name is left to the judge.
    But who has talked with Chief in this talk, in the same voice, as near as before and with nobody else heard in it, has an answer to a whole question where the judge is not sure that it is the room's
    ("How much is a ticket for a child?", at -2.4 in a slow minute of the server, `asksInTalk`), and where no judge comes in time or it fails, in whatever language they ask. Under -3 the judge is heard, as two people may turn to each other:
@@ -326,7 +329,8 @@ said; one more puts it to rest.
 4. A tap with nothing said yet, or while it thinks: it rests. While it speaks: it stops, and listens.
 
 - They begin: one tap on a light. The microphone is open at once and Chief says nothing, as they lead. Nothing heard for
-  2.5 s and something waits: Chief brings the first.
+  2.5 s and something waits: Chief brings the first. Only where not one letter was heard: words that were taken for somebody else's had what waits read out, and a yes would have gone to that (2027-01-02).
+  To words behind the tap that nobody took, Chief asks "Was that for me?", once in a talk, and nothing else is open then: a yes has those words answered, and what they would send is asked first (`forMe`). What another Chief says is no question to them.
 - Chief begins: it speaks, and the microphone opens after it.
 - From then on nobody has to tap. After every clip of Chief's, "Sent" too, the microphone is open for 20 s in all, over as many
   recordings as that takes, and a turn of theirs or Chief's begins them anew. 20 s without a word of theirs end the talk,

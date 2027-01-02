@@ -626,7 +626,7 @@ interface Aside { n: number; from: number; to: number; at: number; /** When the 
 /** A note for an agent, from their press on its key. [letters]: so many are made out of it, [lookedMs]: so far into it. */
 interface Note { to: string; at: number; letters: number; lookedMs: number; /** As [ChiefPro.newMs]. */ newMs: number; /** Its words up to the last of theirs, as they were followed. */ theirs?: string; isByTime?: boolean; /** It broke off. */ isCut?: true; /** Its agent has it: whatever is made out of it later goes nowhere. */ isSaid?: true }
 interface Talk { /** Their twenty seconds run from here: the touch it began with, their last word that was for it, the end of the last clip. */ freshAt: number; began: 'they' | 'Chief'; at: number; turns: number;
-  /** How loud they were in their last turn that was for it. */ loud?: number; still?: NodeJS.Timeout; about?: string; isLed?: true; /** Its microphone was open. */ hasRecorded?: true }
+  /** How loud they were in their last turn that was for it. */ loud?: number; still?: NodeJS.Timeout; about?: string; isLed?: true; /** A letter was heard in it, whoever it was from: nothing that waits is brought over that. */ hasLetters?: true; /** Its microphone was open. */ hasRecorded?: true }
 
 export class ChiefPro {
   asleep: boolean
@@ -1094,6 +1094,7 @@ export class ChiefPro {
     const all = this.port.words()
     if (!all?.text) return
     if (this.note) return this.notes(this.note, all)
+    if (this.talk) this.talk.hasLetters = true
     // Where a word stood in the one language says nothing of the other.
     if (this.isOther !== !!all.isOther) this.unlooked()
     this.isOther = !!all.isOther
@@ -1430,7 +1431,7 @@ export class ChiefPro {
    *  Pro from saying so itself. Chief is told, once a talk, and the light thinks until what waits is brought. */
   leads(): boolean {
     const { talk } = this
-    if (!talk || talk.began !== 'they' || talk.turns || talk.about || talk.isLed || this.isShut || !this.lightThinks || !this.desk.rows.length) return false
+    if (!talk || talk.began !== 'they' || talk.turns || talk.about || talk.isLed || talk.hasLetters || this.isShut || !this.lightThinks || !this.desk.rows.length) return false
     talk.isLed = true
     this.isUnknown = false
     this.think(undefined, LEAD_MS)
@@ -1600,7 +1601,7 @@ export class ChiefPro {
         this.desk.tell({ screen })
         return
       case 'nothing':
-        if (!this.talk || this.talk.isLed) return
+        if (!this.talk || this.talk.isLed || this.talk.hasLetters) return
         this.talk.isLed = true
         this.listens = performance.now() + LISTEN_MS
         this.desk.tell({ nothing: true })
