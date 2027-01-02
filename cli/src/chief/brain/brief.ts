@@ -9,6 +9,7 @@ import type { TwoThings } from './otherThing.js'
 import type { ReadBack } from './second.js'
 import type { Theirs } from './toldChief.js'
 import type { Was } from './whereWas.js'
+import type { Becomes } from './changed.js'
 import { asksIn, outward } from './outward.js'
 import { asksPast, followsPast } from './back.js'
 import { errorKind } from '../../lib/log.js'
@@ -84,7 +85,7 @@ export interface Exchange {
   /** Of their order, the part for one who got nothing, where Chief asked whom that is. */
   rest?: string
   /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. [asks]: that agent asks something first. */
-  sent?: Array<{ agent: string; ok: boolean; /** Nobody knows whether it arrived. */ unknown?: true; held?: boolean; asks?: true; id?: string; text?: string; /** What it was told, the first line of it, for as long as it is asked about. */ went?: string; decision?: string; unwanted?: true }>
+  sent?: Array<{ agent: string; ok: boolean; /** Nobody knows whether it arrived. */ unknown?: true; held?: boolean; asks?: true; id?: string; text?: string; /** What it was told, the first line of it, for as long as it is asked about. */ went?: string; decision?: string; unwanted?: true; /** To what that agent had asked. */ answers?: true; /** What it makes of orders before it (`makes`). */ makes?: NonNullable<Exchange['makes']>['of'] }>
   /** The one that asked was told that another does it: no order of theirs, and it has that all the same. */
   knows?: Exchange['sent']
   /** What was to go to [agent] and not to the one that asked [of], and did not get there: once it has, that question is over. */
@@ -135,6 +136,8 @@ export interface Exchange {
   unwanted?: string[]
   /** What came of words that an agent did not have yet when they were sent, by their id: no exchange of its own. */
   landed?: { id: string; ok: boolean; /** Nobody knows. */ unknown?: true }
+  /** What the order at [nth] of what went at [t] makes of others before it, each by the same two, read a moment later (talk/makes.ts): no exchange of its own. */
+  makes?: { t: string; nth: number; of: Array<{ t: string; nth: number; is: Becomes }> }
 }
 /** What their next words are to, after something Chief said. */
 export interface Stands {

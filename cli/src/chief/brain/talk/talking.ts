@@ -1,5 +1,6 @@
 /** What the parts of a talk share: a turn as it is answered, what changes as the talk goes on, and each other. */
 import type { CalledOff } from '../callsOff.js'
+import type { Becomes, MaybeChanged } from '../changed.js'
 import type { MaybeName } from '../nearName.js'
 import type { OtherTopic, Topics } from '../topics.js'
 import type { Book } from '../../shared/book.js'
@@ -22,6 +23,7 @@ import type { Begins, Run, Session } from '../session.js'
 import { strays, type Behind } from '../speech.js'
 import type { Fronted } from '../speech.js'
 import type { Clip, Voice } from '../voice.js'
+import type { Makes } from './makes.js'
 import type { StandsOn } from './stands.js'
 import type { Silent } from '../silence.js'
 import type { Late } from './late.js'
@@ -383,6 +385,8 @@ export interface TalkOptions {
   orders?: (asked: MaybeOrder, signal: AbortSignal) => Promise<boolean | undefined>
   /** Whether what stands where a name does is an agent's, misheard, or a word of its own (nearName.ts). Left out, nobody could say. */
   isMisheard?: (asked: MaybeName, signal: AbortSignal) => Promise<boolean | undefined>
+  /** What an order makes of those before it to the same agent (changed.ts). Left out, or undefined of one of them: nobody could say. */
+  becomes?: (asked: MaybeChanged, signal: AbortSignal) => Promise<Array<Becomes | undefined>>
   /** An order that was read back and what they leave out of it, as the one order that is left (oneOrder.ts). Undefined: nobody could write it. */
   oneOrder?: (asked: TwoInOne, signal: AbortSignal) => Promise<string | undefined>
   /** A decision as its agent wrote it, where [decisions] has it in the language they talk in (inTheirs.ts). */
@@ -649,4 +653,4 @@ export interface Turns {
 }
 
 /** One talk: what its parts share, and how each reaches the others. */
-export interface Talking extends Given, State, Turns, StandsOn, Answers, Says, AsksBack, ByList, ByCode, Standing, ByModel, Early, Lost, OwedAnswers, Self, Tooks, Stretches {}
+export interface Talking extends Given, State, Turns, Makes, StandsOn, Answers, Says, AsksBack, ByList, ByCode, Standing, ByModel, Early, Lost, OwedAnswers, Self, Tooks, Stretches {}

@@ -75,6 +75,7 @@ import { loudness } from './volume.js'
 import { speaksOfIt } from './could.js'
 import { mostly, readingSaid, type Reading } from './reads.js'
 import { asksLater } from './when.js'
+import { openMakes } from './talk/makes.js'
 import { openStandsOn } from './talk/stands.js'
 import { openSays, type Unsent } from './talk/says.js'
 import { openAsksBack } from './talk/asksBack.js'
@@ -227,9 +228,9 @@ const MOST_JUDGED = 12
 /** While it is put together. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), isCutOff = () => false, isLimited = () => false, whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, touches, tells, opensNothing, wroteSo, isDone, ends, isQuietOver, claims, orders, called, isMisheard, oneOrder, topicElse, asWritten = (d) => d, ideas, isElsewhere = false, isApart = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, report, standing, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), isCutOff = () => false, isLimited = () => false, whom = async () => undefined, through = async () => undefined, aside = async () => undefined, reads, bears, touches, tells, opensNothing, wroteSo, isDone, ends, isQuietOver, claims, orders, called, isMisheard, becomes, oneOrder, topicElse, asWritten = (d) => d, ideas, isElsewhere = false, isApart = false, isTheirs, tryNow = () => {}, ended = () => {}, onLive = () => false, heardThere = () => false, modes = { get: () => 'ask', set: () => {} }, isMicHeld, watchMic = () => () => {} }: TalkOptions): Talk {
   const talk = {
-    book, reader, decisions, notes, delivery, devices, session, report, standing, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, isCutOff, isLimited, whom, through, aside, reads, bears, touches, tells, opensNothing, wroteSo, isDone, ends, isQuietOver, claims, orders, called, isMisheard, oneOrder, asWritten, ideas, isElsewhere, isTheirs, tryNow, ended, onLive, heardThere, modes,
+    book, reader, decisions, notes, delivery, devices, session, report, standing, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, isCutOff, isLimited, whom, through, aside, reads, bears, touches, tells, opensNothing, wroteSo, isDone, ends, isQuietOver, claims, orders, called, isMisheard, becomes, oneOrder, asWritten, ideas, isElsewhere, isTheirs, tryNow, ended, onLive, heardThere, modes,
     topics: openTopics(topicElse),
     moment: openMoment(now),
     endedAt: 0,
@@ -1982,7 +1983,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return talk.trace({ id: heard.step, ...step, ms: all, spent: [{ what: 'They spoke', ms: all - made }, { what: 'Their words made out', ms: made }] })
   }
 
-  Object.assign(talk, openStandsOn(talk), openAnswers(talk), openSays(talk), openAsksBack(talk), openByList(talk), openByCode(talk), openStanding(talk), openByModel(talk), openEarly(talk), openLost(talk), openOwed(talk), openSelf(talk), openTooks(talk), openStretches(talk), { raise, nameOf, whoHas, hasHeard, stayOn, iso, isNews, namesIn, looksLike, unfinished, turnOf, isSaid, run, tellAnew, go, orderOf })
+  Object.assign(talk, openMakes(talk), openStandsOn(talk), openAnswers(talk), openSays(talk), openAsksBack(talk), openByList(talk), openByCode(talk), openStanding(talk), openByModel(talk), openEarly(talk), openLost(talk), openOwed(talk), openSelf(talk), openTooks(talk), openStretches(talk), { raise, nameOf, whoHas, hasHeard, stayOn, iso, isNews, namesIn, looksLike, unfinished, turnOf, isSaid, run, tellAnew, go, orderOf })
   talk.trace = Object.assign((step: Parameters<Trace>[0]) => talk.write({ ...(talk.talking && step.kind !== 'conversation' && { talk: talk.talking.step }), ...step }), { words: talk.write.words })
   talk.brief = openBrief({ reader: talk.reader, decisions: talk.decisions, notes: talk.notes, log: talk.log, now: talk.now })
   talk.reports = openReports({
@@ -2578,6 +2579,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       cut()
       letGo()
       unwatchMic?.()
+      talk.endMakes()
       talk.topics.close()
       talk.unfollow()
       talk.opening.close()

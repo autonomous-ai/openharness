@@ -81,7 +81,7 @@ const NOT_THEIRS = 'what it added of another agent is not said: they had not ask
 const ASKED_MS = 60 * 60_000, MOST_ASKED = 3
 /** What went, as an exchange keeps it. [isFact]: a fact that they had told Chief, whose words are kept with it. */
 export const sentOf = (sent: readonly Sent[], isFact = false): NonNullable<Exchange['sent']> => sent.map(({ agent, ok, unknown, held, asks, id, text: words, decision }) => ({
-  agent, ok, ...(unknown && { unknown }), ...(held && { held }), ...(asks && { asks }), ...(id && { id, text: words, ...(decision && { decision }) }), ...(isFact && ok && { text: words }), ...(words && { went: words.split('\n')[0]!.slice(0, 200) }),
+  agent, ok, ...(unknown && { unknown }), ...(held && { held }), ...(asks && { asks }), ...(id && { id, text: words, ...(decision && { decision }) }), ...(isFact && ok && { text: words }), ...(words && { went: words.split('\n')[0]!.slice(0, 200) }), ...(decision && { answers: true as const }),
 }))
 
 export interface Says {

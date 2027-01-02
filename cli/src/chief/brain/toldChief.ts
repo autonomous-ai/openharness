@@ -120,8 +120,9 @@ export async function toldToday(book: Book, now: number): Promise<Theirs[]> {
 function wentWithYes(lines: Exchange[], i: number): boolean {
   const offer = lines[i]?.stands?.offer
   if (offer?.fact === undefined) return false
-  const next = lines[i + 1], second = next?.stands?.offer
-  const reply = next?.stands?.second && second?.fact === offer.fact && second.agent === offer.agent && second.words === offer.words ? lines[i + 2] : next
+  // What came of an order, or what it makes of one before, is no word between the two.
+  const [next, after] = lines.slice(i + 1).filter((one) => !one.makes && !one.landed), second = next?.stands?.offer
+  const reply = next?.stands?.second && second?.fact === offer.fact && second.agent === offer.agent && second.words === offer.words ? after : next
   return reply?.sent?.some((sent) => sent.agent === offer.agent && sent.ok && isAsSent(sent.text, offer.words)) === true
 }
 

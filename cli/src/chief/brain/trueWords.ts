@@ -5,6 +5,7 @@
  */
 import { LATELY_MS, type Exchange } from './brief.js'
 import { isStopping } from './change.js'
+import type { Becomes } from './changed.js'
 import { COMMON, content, isOrder, isQuestion, plain, shares, tongueOf } from './heard.js'
 import type { Decision } from '../types.js'
 
@@ -12,11 +13,13 @@ import type { Decision } from '../types.js'
 export const REMEMBERED = 50
 
 /** What was sent to an agent, or was to be. */
-export interface Went { who: string; went: string; /** When, in ms, and how long that is ago. */ at: number; ago: number; /** It reached whom it was for. */ isThere: boolean; /** It did not, and that is known. */ isLost?: true }
+export interface Went { who: string; went: string; /** When, in ms, and how long that is ago. */ at: number; ago: number; /** It reached whom it was for. */ isThere: boolean; /** It did not, and that is known. */ isLost?: true; /** Which it was of what went then. */ nth?: number; /** What it makes of those before it, where that was read (changed.ts), by their [orderKey]. */ makes?: ReadonlyMap<string, Becomes> }
+/** Two of one breath have one time. */
+export const orderKey = ({ at, nth = 0 }: Pick<Went, 'at' | 'nth'>): string => `${at} ${nth}`
 
 /** What was sent of late, in its order. What did not arrive, or waits, is in it: behind that an older one is no answer. */
 export const wentTo = (past: readonly Exchange[], nameOf: (id: string) => string, now: number): Went[] => past.filter(({ t }) => now - Date.parse(t) < LATELY_MS)
-  .flatMap(({ t, sent }) => (sent ?? []).map(({ agent, ok, unknown, held, asks, unwanted, went = '' }) => ({ who: nameOf(agent), went, at: Date.parse(t), ago: now - Date.parse(t), isThere: ok && !unknown && !held && !asks && !unwanted && went !== '', ...(!ok && !unknown && !unwanted && { isLost: true as const }) })))
+  .flatMap(({ t, sent }) => (sent ?? []).map(({ agent, ok, unknown, held, asks, unwanted, went = '', makes }, nth) => ({ who: nameOf(agent), went, at: Date.parse(t), nth, ago: now - Date.parse(t), isThere: ok && !unknown && !held && !asks && !unwanted && went !== '', ...(!ok && !unknown && !unwanted && { isLost: true as const }), ...(makes && { makes: new Map(makes.map((one) => [orderKey({ at: Date.parse(one.t), nth: one.nth }), one.is])) }) })))
 
 const words = (text: string): string[] => plain(text).split(' ').filter(Boolean)
 const named = (text: string, who: string): boolean => ` ${plain(text)} `.includes(` ${plain(who)} `)
@@ -190,7 +193,7 @@ const ASKED_FOR: ReadonlyArray<[asks: RegExp, has: (order: string) => boolean]> 
 /** How it stands by now is its agent's to tell, whatever was ordered. */
 const BY_NOW = /(?:^| )(?:left|remain\w*|so far|already|still|yet|(?<!just )now|done|ready|finished|more|(?:do|does|did|will|would) .+ have|have(?! (?:we|i|you) )|has|got|when (?:was|were)|(?:was|were) (?!set |put )\w+ed|còn|rồi|xong)(?= |$)/u
 const GIVING = new Set(content('put did done make take give ask told order want wanted set pick choose chose say said where time mấy just again earlier keep save reserve add')), OVER = /^(?:(?:no|oh|well|so|ok|okay|and|please|actually|wait|sorry|we|i) )*(?:forget|drop(?! .+ (?:under|in|into|on|at|by|behind|beside|with) )|scrap|scratch|call off|call(?= .+ off(?: |$))|(?:that|it) (?:s|is) off|no need for|not any ?more|(?:have |ve )?changed my mind|huỷ|hủy|stop(?= (?:that|it|them)(?: |$))|don t (?:need|bother with)|(?:don t|do not)(?! forget)(?!.* any ?more \p{L})|never ?mind(?! (?:keep|leave))|cancel|none|undo|skip|leave it(?! (?:there|here|as|like|in|on|at|under|by|with|to))|put(?= .+ back(?: |$))|(?:bỏ|thôi|đừng|khỏi)(?: (?:bỏ|đừng|khỏi))*(?! (?:cứ|để)(?= |$)))(?= |$)/u, JUST_MS = 10 * 60_000
-const firstOf = (went: string): string => went.split('\n\n')[0]!.trim()
+export const firstOf = (went: string): string => went.split('\n\n')[0]!.trim()
 /** "About "eighteen whistles": forget them.": what "them" is goes with such an order (second.ts). */
 const ABOUT = /^About (.+): (?=\S)/su
 const NO_THING = /^(?:(?:oh|actually|ok|okay|sorry|well|please)[, ]+)*no (?!need )([^,.!?]+)/iu
@@ -231,15 +234,28 @@ function chains(went: readonly Went[]): Ordered[] {
     const named = same.findLast((one) => its.some((word) => content(firstOf(one.order.went)).includes(word))), newest = before.get(order.who)
     // "No, three maps.", where no map was ordered: that is none of them.
     const next = named ?? (its.length && COUNTS_ONE.test(plain(firstOf(order.went))) ? undefined : newest), how = same.map((one) => [one.order, ...one.then].map(({ went: of }) => takesBack(order.went, of)))
-    const over = same.filter((one, i) => how[i]!.includes('named') || (how[i]!.includes('last') && one === (newest ?? same.at(-1))))
+    // Of those that were read (changed.ts) that tells; of the others the words do.
+    const read = (one: Ordered): Becomes | undefined => order.makes?.get(orderKey(one.order)), isAnyRead = same.some((one) => { const is = read(one); return is === 'back' || is === 'changed' })
+    const over = same.filter((one, i) => (read(one) ? read(one) === 'back' : how[i]!.includes('named') || (!isAnyRead && how[i]!.includes('last') && one === (newest ?? same.at(-1)))))
+    const changed = same.filter((one) => (read(one) ? read(one) === 'changed' : !over.length && !isAnyRead && one === next && changes(order.went, one.order.went)))
     before.delete(order.who)
     // What they took back is so for them from then on, and not once it is read.
-    if (over.length) for (const one of over) one.back = order
-    else if (next && changes(order.went, next.order.went)) { next.then.push(order); before.set(order.who, next) }
-    else { const one = { order, then: [] }; all.push(one); before.set(order.who, one) }
+    for (const one of over) one.back = order
+    for (const one of changed) { one.then.push(order); before.set(order.who, one) }
+    if (over.length || changed.length) continue
+    const one = { order, then: [] }
+    all.push(one)
+    before.set(order.who, one)
   }
   return all
 }
+/** Those of [who] that stand, by when each was ordered or changed last: "it" is of the last. */
+export const standing = (went: readonly Went[], who: string): Ordered[] => {
+  const last = ({ order, then }: Ordered): number => went.indexOf(then.at(-1) ?? order)
+  return chains(went).filter((one) => one.order.who === who && !one.back).sort((a, b) => last(a) - last(b))
+}
+/** One of them in words, with what changed it. */
+export const orderText = ({ order, then }: Ordered): string => [order, ...then].map(({ went }) => firstOf(went)).join(' Then: ')
 const ownWords = (question: string, names: readonly string[]): string[] => { const own = new Set(names.filter((name) => named(question, name)).flatMap((name) => content(name))); return content(question).filter((word) => !GIVING.has(word) && !own.has(word)) }
 /** Those of them that are of what they ask now. */
 export function ordersFor(question: string, went: readonly Went[], names: readonly string[]): Ordered[] {
