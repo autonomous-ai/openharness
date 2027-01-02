@@ -34,6 +34,7 @@ import { righted } from './withChange.js'
 import { withoutClock } from './ownClock.js'
 import { waitsInApp } from '../blocked.js'
 import { otherMeant } from './behindIt.js'
+import { isOldOne, type NewOrder } from './newOrder.js'
 import { allOfOne, asOne, askedLeft, callsAnother, ownWordsFor, eachAsked, eachIn, filledUp, hasWait, isAnothersToo, partOfEach, splitFor, toThem, withThing, notFor } from './eachOwn.js'
 import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, notItsAsker, saysIt, saysMany, saysThem } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
@@ -262,6 +263,8 @@ export interface Turn {
   last?: string
   /** Told when their yes was to a question that did not hold what would go: that is asked, with it. Nothing: what they had said last was not in it either. */
   onAsked?: (order: { agents: string[]; words: string; decision?: string } | undefined, d?: Decision) => void
+  /** What they said is an order of its own, and [open] still waits for their yes (newOrder.ts). */
+  newOrder?: NewOrder & { open: string }
   /** Told when what was to go cannot be taken back, and they have not said yes to the whole of it: they are asked. */
   onSecond?: (second: Second) => void
   /** What may belong to an order that goes: they are asked that behind it, or behind the question about it. */
@@ -1491,6 +1494,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         for (const some of [to, resting]) some.splice(0, some.length, ...some.filter(({ id }) => !none.includes(id)))
         if (!to.length && !resting.length) return no(`They left ${none.map((id) => names.get(id) ?? id).join(' and ')} out of it. Nothing was sent there, and nothing is to be.`)
       }
+      const { newOrder } = said.turn
+      if (newOrder && !input.isById && isOldOne(input.message, newOrder, newOrder.open)) return no(`That is what you had asked them, and no order of now: they said "${heard}". Nothing was sent. Call tell with what they said now: "${newOrder.words}". The other is asked again behind it.`)
       const other = input.isById || input.isSure ? undefined : notBehind(said.turn, [...to, ...resting].map(({ id }) => id))
       if (other) return other
       // "Ask Garden to publish the map and Bakery to publish the menu.": both had got both (2027-01-01). No agent gets words that stand with the name of another: what says itself who gets what

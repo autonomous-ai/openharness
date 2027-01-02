@@ -38,6 +38,7 @@ import { isGreeting } from '../opening.js'
 import { remindsOf } from '../when.js'
 import { asksForIdea } from '../initiative.js'
 import { asksFirst, asksWhatWaits, stuckSaid, topicsSaid, wantsTopic } from '../picking.js'
+import { newOrderIn } from '../newOrder.js'
 import { onlyNames, othersNamed, whomTold } from '../other.js'
 import { SessionFailed, type Run } from '../session.js'
 import { keyOf, limitsIt } from '../second.js'
@@ -937,7 +938,9 @@ export function openByModel(talk: Talking): ByModel {
     const told_ = !isYesOrNo(heard) && isOrder(heard) && !isReported() ? whomTold(heard, talk.reader.agents()) : []
     /** "Hỏi Sóng mở két thế nào." has a question's form, and is an order: with nothing from the model it was lost (2027-01-01). */
     // "Shop, close the window.": by its name alone.
-    const byName_ = turn.orderToOne ?? (isQuestion(heard) ? undefined : orderToOne(heard, talk.reader.agents(), '')), isToAsk = !told_.length && (byName_ !== undefined || asksNamed(heard, mentioned(talk.reader.agents(), heard).map((one) => one.heard)))
+    // "Tell Garden twenty menus, not twelve." says no doing, and is a word to Garden all the same.
+    const plain__ = turn.newOrder ?? newOrderIn(talk.reader.agents(), heard, ''), plainly_ = plain__?.to.length === 1 ? { agent: plain__.to[0]!, words: plain__.words } : undefined
+    const byName_ = turn.orderToOne ?? (isQuestion(heard) ? undefined : orderToOne(heard, talk.reader.agents(), '')), isToAsk = !told_.length && (byName_ !== undefined || plainly_ !== undefined || asksNamed(heard, mentioned(talk.reader.agents(), heard).map((one) => one.heard)))
     /** [text] only tells how things are. "The window is open.", to "Tell Shop to close the window.", has a word of the order, and says as little of it as any other (2027-01-02). To "ask Shop how it is going" that is the answer, and so is "Shop already closed the window." */
     const isBesideIt = (text: string): boolean => !questionsIn(text) && !ASKS_HOW_IT_STANDS.test(plain(heard)) && !(IS_DONE.test(plain(text)) && shares(text, mentioned(talk.reader.agents(), heard).reduce((words, one) => words.replaceAll(one.heard, ' '), plain(heard))))
     /** What of its words is so, by what it was told, and whether that is all that they wanted an agent asked for: "Ask Docs when the show starts." "Docs says it starts at seven thirty." Then nothing is left
@@ -1012,7 +1015,7 @@ export function openByModel(talk: Talking): ByModel {
       const said = answer ? ordered() : ofBeside.length ? besideAsk() : heard, from = clauses(said).find((one) => said.includes(one) && whomTold(one, talk.reader.agents()).length), whole = from === undefined ? said : said.slice(said.indexOf(from))
       // "Tell Shop to send the sign to Docs" is for Shop, though it names both.
       const whom = mentioned(talk.reader.agents(), whole).map((one) => ({ agent: one.agent.id, heard: one.heard, words: partOf(whole, one.heard) })).filter(({ words }) => words !== whole), besideTo = ofBeside.length === 1 ? onlyOf(talk.reader.agents(), besideAsk(), ofBeside[0]!) : undefined
-      const [one] = all ? [{ ...all, heard: talk.nameOf(all.agent) }] : besideTo !== undefined ? [{ agent: ofBeside[0]!, heard: talk.nameOf(ofBeside[0]!), words: withWait(talk.reader.agents(), besideAsk(), ofBeside[0]!, besideTo) }] : whom.length || !byName_ ? whom : [{ ...byName_, heard: talk.nameOf(byName_.agent) }]
+      const [one] = all ? [{ ...all, heard: talk.nameOf(all.agent) }] : besideTo !== undefined ? [{ agent: ofBeside[0]!, heard: talk.nameOf(ofBeside[0]!), words: withWait(talk.reader.agents(), besideAsk(), ofBeside[0]!, besideTo) }] : whom.length ? whom : [byName_ ?? plainly_].flatMap((one) => (one ? [{ ...one, heard: talk.nameOf(one.agent) }] : []))
       if (!one || (!all && besideTo === undefined && whom.length > 1) || talk.isTwice(turn, one.agent, one.words)) return false
       code.push('they told an agent something by its name, and nothing went: they are asked for just that')
       // What cannot be taken back is read back by the name of the thing, or they are asked what it is.

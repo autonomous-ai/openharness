@@ -2,6 +2,7 @@
  * What needs no model: a choice, their own words for it, an order, whether it was done, why, and what they decided. In the time speech
  * takes.
  */
+import { newOrderIn } from '../newOrder.js'
 import { askedLeft, joined, limitEach, onlyOf, partOfEach, someOf, splitFor } from '../eachOwn.js'
 import { orderAskedWhy, theirReasonSaid, type TheirOrder } from '../whyTheirs.js'
 import { takesOne, answerAskedWhy } from '../thatOne.js'
@@ -1618,6 +1619,15 @@ export function openByCode(talk: Talking): ByCode {
       const { text, stands } = talk.secondOf({ ...turn, second: undefined, put: undefined, asked: undefined, stands: {} }, { key: keyOf(nextOne.agents, nextOne.words), ...nextOne })
       if (stands.second && afterIt.length) stands.second.next = afterIt
       turn.also = { text, stands, again: [], isNext: true }
+    }
+    // "Tell Garden twenty menus, not twelve.", to "Shall I tell Garden: wash nine towels?", was read as an answer in their own words, and the towels went (2027-01-02). It goes by itself, and the other is asked again behind it.
+    const open = turn.stands.offer?.words ?? turn.stands.crowd?.message ?? (turn.second ? turn.before : undefined)
+    const own = open === undefined || turn.forRoom || turn.isWhose || turn.mayBeCall ? undefined : newOrderIn(talk.reader.agents(), turn.whole ?? turn.heard, `${open} ${turn.before}`)
+    if (own) {
+      const { offer, crowd, again, ...stands } = turn.stands
+      turn.code.push(`an order of its own, and no answer to what was asked: ${own.isInstead ? 'that is off' : 'that is asked again behind it'}`)
+      if (!own.isInstead && !offer?.isChiefs) turn.also = { text: questionsIn(turn.before) || turn.before, stands: { ...turn.stands, ...(turn.second && { second: turn.second }), ...(turn.put && { put: turn.put }) }, again: [], isNext: true }
+      Object.assign(turn, { newOrder: { ...own, open: `${open} ${turn.before}` }, second: undefined, put: undefined, isBack: undefined, earlier: undefined, before: '', stands })
     }
     // "Yes, but not before six.", "Only the map.", to what two are asked for, each its own: which of the two it changes the model tells, and that is read back anew. It had been put to the last of them.
     const { crowd: own_ } = turn.stands

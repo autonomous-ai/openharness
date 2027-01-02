@@ -1147,8 +1147,11 @@ Chief to devices:
   discount line hidden?" "Yes.": the option says nothing of that line, so nothing goes yet, and what is read back holds their own words for it.
   The same for a number, a day, a shade, an order of theirs and an idea of Chief's, whoever worded the question.
 - **What was read back is what the yes sends** (`isAsked` in `brain/deliver.ts`). It is known by whom it is for, what it was asked for and what goes: a plain yes
-  right behind it sends just that, once, and no word of it is weighed again. The newest one read back takes the older one's place, and another question, another
-  order, a no or an agent that is gone ends it.
+  right behind it sends just that, once, and no word of it is weighed again. The newest one read back takes the older one's place, and another question, a no or an agent
+  that is gone ends it.
+- **An order of its own is no answer to what waits for their yes** (`brain/newOrder.ts`): "Tell Garden twenty menus, not twelve.", to "Shall I tell Garden: wash nine towels?", names an agent and speaks of something else. No reader weighs it.
+  It goes by itself, as any order does, to the same agent or another, and the other is asked again right behind it, once: "Told Garden: twenty menus, not twelve. Shall I tell Garden: wash nine towels?" Where the new one has to be asked too, that
+  comes first, and the older one with their answer to it. "Tell Garden to go ahead." and "Tell Garden eight towels, not nine." are of what was asked; with "No," or "Actually," before it the older one is off.
 - **Who is offered to hear something, and asks for just that, hears it** (`wantsOffered` in `brain/readOut.ts`): "What's going on with Shop?", "Tell me about the bread bags.", and "Go with the second one.", which chooses between what they have not heard yet. It is read out at once, and the offer is not made again.
 - **A change to what was read back is read back in its place** (`amends` in `brain/deliver.ts`): "Make it three tins, not four.", also with a "No," before it. "Make it so." is a yes. One thing more is a change too: "Add a wide brush to that." has both read back in one. "No, keep them after all.", to "should I ask Docs to delete them?", is the other option, and goes.
 - **A no that says what they want instead is a yes to that** (`brain/instead.ts`): "No, 60.", straight to "Pay the bill of 80 euros?", has 60 paid, and is as weighty as the bill is: it is read back with the

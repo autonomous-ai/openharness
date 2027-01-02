@@ -26,7 +26,7 @@ import { afterYes, asksToWeigh, asksTheQuestion, within, asksOfAll, asksWhatFirs
 import { enoughUntil, putOffBefore } from '../opening.js'
 import { isOfTheYes, isToOther, takesYesBack, toldTo, whomTold } from '../other.js'
 import { narrows } from '../narrows.js'
-import { behindAnswer, insteadSaid, inside, keyOf, isMore, limitsIt as limitsYes } from '../second.js'
+import { behindAnswer, insteadSaid, inside, keyOf, isMore, limitsIt as limitsYes, type Second } from '../second.js'
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
 import { givesIt, standsInOrder, tookItBack, tellsWhatWent, wentTo } from '../trueWords.js'
 import { ownWordsFor } from '../eachOwn.js'
@@ -840,6 +840,16 @@ export function openSays(talk: Talking): Says {
         if (!turn.asked) talk.lapsed = { ...turn.also.stands, text: turn.also.text, at: talk.now(), step: '', broke: true, isBehind: true, isAsked: true }
         said_ = [...sentences(said_).filter((one) => !one.endsWith('?')), askingSaid([talk.nameOf(agent)], talk.tongue)].join(' ')
         mark = undefined
+      }
+    }
+    // What they ordered behind a question of Chief's is asked itself: that question comes with their answer to this.
+    const open = turn.newOrder && turn.also?.isNext ? turn.also.stands : undefined
+    if (open && stands !== open) {
+      const wordsOf = ({ offer, crowd }: Stands): Pick<Second, 'agents' | 'words'> | undefined => (offer ? { agents: [offer.agent], words: offer.words } : crowd && { agents: crowd.agents, words: crowd.message }), was = wordsOf(open), now = wordsOf(stands)
+      if (was && (now || stands.second)) {
+        stands.second ??= { key: keyOf(now!.agents, now!.words, stands.offer?.decision), agents: now!.agents }
+        stands.second.next = [...(stands.second.next ?? []), was]
+        turn.also = undefined
       }
     }
     // Not into the quiet that they want, nor over a question of code's own, which is of another order, or one that is all the answer: then it is asked later (talk.ts).
