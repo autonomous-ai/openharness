@@ -324,13 +324,14 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   /** The Pro speaks: a talk is on there, also where the last one ended while this was on its way. News had been said so, and the question behind it was in no talk, and had silence (2027-01-02).
    *  What it puts to them stands before them, though the end had cleared that. */
   const speaksIn = ({ step, answers }: Clip): void => {
-    let from = talk.talking && saidHere().some((one) => one.heard !== '') ? talk.talking.at : undefined
     if (!talk.talking) {
+      // Theirs goes on: what was said in it is said here. "Quiet, please." was the room's where that was not known (2027-01-02).
+      const goesOn = lastTalk && talk.now() - lastTalk.at < LATE_MS ? lastTalk.from : undefined
       const its = [talk, endedOn].find((one) => one?.before?.step === step), { before, table } = its ?? {}
-      if (lastTalk && talk.now() - lastTalk.at < LATE_MS) from = lastTalk.from
-      talkBegins(answers === undefined ? 'chief' : 'person', answers === undefined ? 'what Chief had to say was on its way as the last talk ended' : 'their words were made out after the end, and are answered', [], false, newest !== undefined && newest.turn.id === answers ? newest.turn.since : talk.now())
+      talkBegins(answers === undefined ? 'chief' : 'person', answers === undefined ? 'what Chief had to say was on its way as the last talk ended' : 'their words were made out after the end, and are answered', [], false, goesOn ?? (newest !== undefined && newest.turn.id === answers ? newest.turn.since : talk.now()))
       if (its) Object.assign(talk, { before, table })
     }
+    const from = saidHere().some((one) => one.heard !== '') ? talk.talking!.at : undefined
     if (answers === undefined && ownSaid?.step !== step) ownSaid = { step, at: talk.now(), ...(from !== undefined && { from }) }
   }
   /** What they said last, what stood before them then, and whether they heard its answer to the end. */

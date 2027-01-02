@@ -1221,6 +1221,28 @@ describe('what Chief says as the talk ends', () => {
     const from = await told(); await pass(20_000); await over(); await pass(10 * 60_000)
     expect(clips(from)).toBe(ROWS[0]!.said)
   })
+  // "Quiet, please." there was taken for the room: the talk was new, and in it nobody had said anything yet (2027-01-02).
+  it.each([['as the talk ended', true], ['in their talk', false]])('"Quiet, please." behind news %s makes it quiet, whatever the judge says', async (_when, ends) => {
+    await told(ends); await pass(3_000); odds = -5
+    expect(await sayAt('Quiet, please.', -21)).not.toBe('')
+    expect(devices.clips.at(-1)!.quiet).toBeDefined()
+  })
+  it.each([['as the talk ended', true], ['in their talk', false]])('nor is "Stop." behind news %s for somebody else', async (_when, ends) => {
+    await told(ends); await pass(3_000); odds = -5; logged = []
+    await sayAt('Stop.', -21)
+    expect(logged.filter((one) => one.includes('for=another'))).toEqual([])
+  })
+  it.each([['as the talk ended', true], ['in their talk', false]])('and an order for an agent of theirs behind news %s is asked first', async (_when, ends) => {
+    await told(ends); await pass(3_000); odds = -5; says = ''
+    does = () => delivery.tell(talk.turn(), { agents: ['Harbor'], message: 'Paint the gate green.', words: talk.turn()!.heard })
+    const from = devices.sends.length
+    expect(await sayAt('Tell Harbor to paint the gate green.', -21)).toContain('paint the gate green?')
+    expect(devices.sends).toHaveLength(from)
+  })
+  it('but not once somebody else was heard in the talk that ended', async () => {
+    await told(true, others); await pass(3_000); odds = -5; says = ''
+    expect(await sayAt('Tell Harbor to paint the gate green.', -21)).toBe('')
+  })
   it('words made out after the end, with nothing said behind it, break nothing', async () => {
     await talk.close(); odds = 5; await open(new Book(folder()), whom)
     await sayAt('how is Falcon', -21); await heardAll(); await over(); odds = -6
