@@ -130,6 +130,8 @@ const NO_PERSON = new Set('everybody everyone folks guys personally both whateve
   // What only begins a sentence is nobody's name: "Tell Docs to wait. Well, tell Shop to wait too."
   .concat(' well oh ah hey hi so and but then now next also plus besides meanwhile finally lastly first second third right alright okay ok yes yeah no good great fine perfect cool nice sure please thanks instead rather otherwise maybe perhaps à ờ ừ ơ dạ vâng rồi xong thôi còn với nữa mà được đúng tiện sẵn ngoài thêm').split(' '))
 
+/** What goes on with the word before its comma, as nobody begins who has just called somebody: "White, with a thin border.", "Yellow, if you have it." To a question it may be their answer, and had got no word at all. */
+const GOES_ON = /^(?:with|without|if|like|as|and|or|but|not|in|for|unless|nhưng|nếu|với|và)(?= )/u
 /** Whom [heard] is for, and by what. */
 export function forWhom(heard: string, { agents, waits, asked, before = '', isNear = false }: Stood): Whom {
   const said = plain(heard), words = said.split(' ').filter(Boolean)
@@ -160,7 +162,7 @@ export function forWhom(heard: string, { agents, waits, asked, before = '', isNe
   const isOurs = picked !== null || named.length > 0 || isNear || waits.some(({ topic }) => shares(heard, topic)) || (asked !== undefined && shares(heard, `${asked.question} ${isToSomebody ? '' : asked.spoken} ${asked.options.join(' ')}`))
     || WORK.test(said) || LOUD.test(said) || TO_DO.test(said) || isForChief(heard) || [asksPicture, asksStatus, asksView, wantsMore, asksBackground, asksDecided, saysBye, hadEnough, saysThanks].some((asks) => asks(heard)) || shortOf(heard) !== undefined || (asksBeside(heard) && !isToSomebody)
   const isAnswer = (words: string): boolean => words !== heard && !isQuestion(words) && (doubts(words) || leavesIt(words) || understood({ options: [], ...asked, spoken: asked?.spoken ?? before }, words) !== undefined)
-  const mayAnswer = before.trim().endsWith('?') && signs.every(({ weight, is }) => weight < 2 || THEIR_DAY.has(is) || (is === BY_NAME && isAnswer(heard.replace(/^[^,]*,\s*/u, ''))))
+  const mayAnswer = before.trim().endsWith('?') && signs.every(({ weight, is }) => weight < 2 || THEIR_DAY.has(is) || (is === BY_NAME && ((isToSomebody === 'perhaps' && GOES_ON.test(plain(heard.replace(/^[^,]*,\s*/u, '')))) || isAnswer(heard.replace(/^[^,]*,\s*/u, '')))))
   const isNameOnly = isToSomebody === 'perhaps' && signs.length === 1, ofRoom = against >= 2 && !isNameOnly && { isOfRoom: true as const }
   if (against >= 2 && !isOurs && !mayAnswer) return { to: 'room', why: `it ${signs.map(({ is }) => is).join(' and ')}, and names nothing of theirs`, ...ofRoom, ...(isNameOnly && { isLoose: true }) }
   return { to: 'unsure', isTheirs: isOurs, ...ofRoom, why: against && isOurs ? `it ${signs[0].is}, and may be about something of theirs` : isOurs ? 'it may be about something of theirs' : 'nothing in it tells' }

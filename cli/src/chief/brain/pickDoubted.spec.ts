@@ -132,3 +132,19 @@ describe('words that leave one option out are never that one', () => {
     expect(devices.sends).toMatchObject([{ text: expect.stringMatching(new RegExp(`^${COLOUR.options[option]}`, 'iu')) }])
   })
 })
+describe('an answer of their own that begins with one word and a comma', () => {
+  const COMMA: Array<[Asks, string]> = [[COLOUR, 'White, with a thin border.'], [COLOUR, 'Yellow, if you have it.'], [COLOUR, 'Purple, like the door.'], [COLOUR, 'Silver, and keep it small.'], [SHELF, 'Maple, if it is dry.'], [SHELF, 'Walnut, but not too dark.']]
+  it.each(COMMA)('%o: "%s" goes where a reader of answers has it', async (asks, heard) => {
+    await talk.close(); decisions.stop(); await begin(true)
+    const line = await said([asks, heard, [], undefined])
+    expect([devices.sends.map(({ text }) => text.split('\n')[0]), line.includes('?')]).toEqual([[heard], false])
+  })
+  it.each(COMMA)('%o: "%s" is heard by the talk\'s model without one', async (asks, heard) => {
+    await put(asks); writes = 'Shall I tell Shop just that?'
+    expect([await say(heard), devices.sends]).toEqual([writes, []])
+  })
+  it.each(['Peter, dinner is ready.', 'Peter, wait for me.'])('"%s" to the same question is for somebody in the room', async (heard) => {
+    await put(COLOUR); writes = 'What is that about?'
+    expect([await say(heard), devices.sends]).toEqual(['', []])
+  })
+})
