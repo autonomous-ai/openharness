@@ -40,7 +40,7 @@ import { newCode } from './offerMark.js'
 import { isBareYes, isUnsure, type Again, type Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
 import { handsTo } from './hands.js'
-import { addsToIt, asksThem, afterYes, clauses, isShaky, sendsOff, thinksAloud, asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, beginsNo, breaksOff, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isBareHum, isHum, isNo, isNoRetry, isNoise, isNote, isOrder, isQuestion, isRetry, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, type Tongue, tongueOf, wantsMore, wantsQuiet, namesAThing, asksForIt, stopsShort, saysStop, leavesAsIs } from './heard.js'
+import { addsToIt, asksThem, afterYes, clauses, isShaky, sendsOff, thinksAloud, asksAgain, asksAPerson, asksBackground, asksDecided, asksIfSo, asksPicture, asksStatus, asksView, asksWhatFor, asksWhy, beginsNo, breaksOff, content, doubts, hadEnough, isAnswer, isBegun, isForChief, isBareHum, isHum, isNo, isNoRetry, isNoise, isNote, isOrder, isQuestion, isRetry, isYes, isYesOrNo, letsItBe, namesThing, onlyAnswers, ordersIt, plain, readsAsAnswer, saysBye, shares, shortOf, type Tongue, tongueOf, wantsMore, wantsQuiet, namesAThing, asksForIt, stopsShort, saysStop, leavesAsIs, takesUp } from './heard.js'
 import { withLoose, asSaid, bareWords, callsChief, callsEm, withJoin } from './lead.js'
 import { agrees_, letsGo } from './letgo.js'
 import { EXACT, handles, mentioned, NAMED, named, namedIn, onlyNames as isOnlyOf, yourComputer } from './names.js'
@@ -195,6 +195,8 @@ const AGAINST = -2
 const SURELY_ROOMS = -3, OURS_SURELY_ROOMS = -4.3
 /** Behind what Chief said by itself the usual judge has to be surer still: the person's own question had -3.5 there, and a colleague's to the next desk -5 (2027-01-02). */
 const NEWS_SURELY_ROOMS = -4
+/** So long what was spoken of with Chief is what they ask about, where their question takes it up. */
+const TAKES_UP_MS = 60 * 60_000
 const WENT_ON = 'they went on, so this is not answered any more'
 /** What they ordered is Chief's to see to for a day. */
 const ORDERED_MS = 24 * 60 * 60_000
@@ -757,7 +759,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
 
   /** When another voice than theirs was heard last, as far as loudness tells: who is as near as they mostly are said it to somebody in the room themselves ("Do you want some tea?"). */
   let strangerAt = -Infinity
-  const notesVoice = ({ loud }: Answering): void => { if (loud === undefined || !louds().length || nearer(loud, louds()) < 0) strangerAt = talk.now() }
+  /** And as somebody was who may sit beside them: no soft stray word from across the room. */
+  let besideAt = -Infinity
+  const notesVoice = ({ loud }: Answering): void => {
+    const voice = loud === undefined || !louds().length ? undefined : nearer(loud, louds())
+    if (voice === undefined || voice < 0) strangerAt = talk.now()
+    if (voice === undefined || (voice < 0 && voice > FAR)) besideAt = talk.now()
+  }
   /** Somebody else is here. What Chief has just said, heard back by its own microphone, is nobody. */
   const notesOther = (turn: Answering): void => {
     const { heard, loud } = turn
@@ -794,11 +802,18 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
    *  in the seventh turn, as in a slow minute of the server another judge gave it -2.4 (2027-01-02). What a judge was not sure of and Chief has answered was nobody else.
    *  Where a question of an agent's stands before them the judge is heard: a yes to who asked beside it had gone to that agent. What Chief has read back of theirs is no such question: it stays open, and after the answer a
    *  yes has it read back once more. "How much is a ticket for a child?" behind "Should I ask Poster to make a small version?" had silence twice over (2027-01-02). */
-  const asksInTalk = (turn: Answering): boolean => {
+  const asksInTalk = (turn: Answering, othersAt = strangerAt): boolean => {
     const { talking } = talk, words = turn.whole ?? turn.heard, agents = talk.reader.agents()
     return talking !== undefined && saidHere().some((one) => one.heard !== '') && turn.asked === undefined && !(turn.stood ?? []).some((one) => ownOf(words, one)) && isQuestion(words) && !isYesOrNo(words) && !stopsShort(words) && nearer(turn.loud, louds()) >= 0
-      && !room.hasChief() && strangerAt < talking.at
+      && !room.hasChief() && othersAt < talking.at
       && !turn.isCall && !turn.mayBeCall && !callsSomebody(words, agents) && namesSomebody(words, agents) === undefined
+  }
+  /** They ask of what was spoken of with Chief in the last hour, in whatever talk: what it told them, or an order of theirs. "Where did we put the brass cloth?", four seconds behind "the brass clock is on the windowsill", had silence, as its
+   *  "we" is the room's to every judge, and so had "How many plum pies did we set aside?", ordered in the talk before (2027-01-02). Not by the sound: "train" is as near to "trail" as "cloth" is to "clock".
+   *  A soft stray word from across the room in this talk says nothing against it (besideAt). */
+  const asksOfHere = (turn: Answering): boolean => {
+    const spoken = talk.past.filter((one) => Date.parse(one.t) >= turn.from - TAKES_UP_MS).flatMap(({ heard, said, sent }) => [said.replace(/\[\w+\] ?/g, ''), sent?.length ? heard : ''])
+    return takesUp(turn.whole ?? turn.heard, spoken.join('\n'), talk.reader.agents().flatMap(({ id, name }) => [name, talk.nameOf(id)]))
   }
   /** They tell something, and ask or order nothing: "She wants to rent a house by the lake.", "I might go with them.". */
   const isStory = (heard: string): boolean => plain(heard).split(' ').length > 2 && !asksSomething(heard) && !isOrder(heard) && !isForChief(heard) && !isYesOrNo(heard) && !isHum(heard) && !saysBye(heard)
@@ -1078,8 +1093,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     }
     const isOn = sure < 0 && !turn.isToChief && !isToAnother && !isToThem && goesOnTelling(turn), asksHere = sure < 0 && !turn.isToChief && !isToAnother && !isToThem && asksInTalk(turn), isRoomsSurely = odds < (turn.isByOurs ? OURS_SURELY_ROOMS : SURELY_ROOMS), isInTalk = asksHere && !isRoomsSurely && !asksAPerson(all)
     const isOwns = sure < 0 && !turn.isToChief && !isToAnother && !isToThem && odds >= (turn.isByOurs ? OURS_SURELY_ROOMS : NEWS_SURELY_ROOMS) && isBehindOwn(turn)
-    if (isOn || isInTalk || isOwns || (sure < 0 && !turn.isToChief && !isToAnother && !isToThem && isBehindTap(turn))) {
-      turn.code.push(`its words alone speak against it (${odds.toFixed(1)}), and ${isOn ? 'they go on with what they told Chief' : isInTalk ? 'they ask it in the middle of their talk with Chief' : isOwns ? 'it is the first behind what Chief said by itself' : 'it is the first behind their touch'}, with nobody else heard: it is for Chief, and what it would send is asked first`)
+    const isOfHere = sure < 0 && !turn.isToChief && !isToAnother && !isToThem && (asksInTalk(turn, besideAt) || (isQuestion(all) && isBehindOwn(turn))) && !asksAPerson(all) && asksOfHere(turn)
+    if (isOn || isInTalk || isOwns || isOfHere || (sure < 0 && !turn.isToChief && !isToAnother && !isToThem && isBehindTap(turn))) {
+      turn.code.push(`its words alone speak against it (${odds.toFixed(1)}), and ${isOn ? 'they go on with what they told Chief' : isOfHere ? 'they ask of what was spoken of with Chief in the last hour' : isInTalk ? 'they ask it in the middle of their talk with Chief' : isOwns ? 'it is the first behind what Chief said by itself' : 'it is the first behind their touch'}, with nobody else heard: it is for Chief, and what it would send is asked first`)
       turn.isToChief = true
       turn.vague = turn.forRoom = turn.isDoubt = undefined
       doubtsWhose(true)

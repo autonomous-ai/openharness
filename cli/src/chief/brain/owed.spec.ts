@@ -1243,6 +1243,48 @@ describe('what Chief says as the talk ends', () => {
     await told(true, others); await pass(3_000); odds = -5; says = ''
     expect(await sayAt('Tell Harbor to paint the gate green.', -21)).toBe('')
   })
+  // "Where did we put the brass cloth?", four seconds behind "the brass clock is on the windowsill", had -5 for its "we", and silence (2027-01-02).
+  describe('a question that takes up what was spoken of with Chief in the last hour', () => {
+    /** They order it of Harbor, which is done with it [ms] later: the news comes in their talk, or as that ends. */
+    const puts = async (order: string, done: string, ends = false, before = async (): Promise<void> => {}): Promise<void> => {
+      await talk.close(); odds = 5; isOurs = false; await open(new Book(folder()), whom)
+      await sayAt('how is Falcon', -21); await heardAll(); await before(); says = ''
+      does = () => delivery.tell(talk.turn(), { agents: ['Harbor'], message: order, words: talk.turn()!.heard })
+      await sayAt(`Tell Harbor to ${order[0]!.toLowerCase()}${order.slice(1)}`, -21); await heardAll()
+      reader.write(harbor, 'person', devices.sends.at(-1)!.text, { state: 'working' })
+      if (ends) devices.takes = () => { devices.takes = () => true; talk.line({ over: 'silence' }); return true }
+      const from = devices.clips.length
+      wrote = '{"done":"yes","said":""}'; reader.write(harbor, 'agent', done, { state: 'idle' }); await pass(8_000)
+      expect(clips(from)).not.toBe('')
+      await heardAll(); await pass(4_000); odds = -5; says = 'On the windowsill.'
+    }
+    const CLOCK = ['Put the brass clock on the windowsill.', 'The brass clock is on the windowsill.'] as const, LANTERN = ['Put the red lantern by the door.', 'The red lantern is by the door.'] as const
+    it.each([['Where did we put the brass cloth?', CLOCK], ['Where did we put the brass clock?', CLOCK], ['Where did we put the lantern?', LANTERN]] as const)('is for Chief, whatever the judge says: "%s"', async (words, [order, done]) => {
+      await puts(order, done); expect(await sayAt(words, -21)).toContain('windowsill')
+      await puts(order, done, true); expect(await sayAt(words, -21)).toContain('windowsill')
+    })
+    it.each(['Are you coming to lunch?', 'What time is your train?', 'Where did we put the ladder?', 'Is the harbor open?', 'We moved the brass clock.', 'Dana, where did we put the brass clock?'])('but "%s" is not', async (words) => {
+      await puts(...CLOCK); expect(await sayAt(words, -21)).toBe('')
+    })
+    it.each([[20, 'windowsill'], [61, '']])('"How many plum pies did we set aside?", ordered in a talk %d minutes before, six seconds behind a word of a far voice', async (minutes, answer) => {
+      await puts('Put six plum pies aside.', 'Six plum pies are set aside.'); await over(); await pass(minutes * 60_000)
+      talk.line({ touch: 'talk' }); odds = 5; await sayAt('how is Falcon', -21); await heardAll(); await pass(3_000)
+      odds = -5; expect(await sayAt('certainly', -32)).toBe(''); await pass(3_000); says = 'On the windowsill.'
+      const said = await sayAt('How many plum pies did we set aside?', -21)
+      if (answer) expect(said).toContain(answer); else expect(said).toBe('')
+    })
+    it('also with a read-back open and a soft stray word of the room between', async () => {
+      await puts(...CLOCK); odds = 5; says = ''
+      does = () => delivery.ask(talk.turn()!, { agents: ['Harbor'], words: talk.turn()!.heard })
+      await sayAt('Where is the brass cloth?', -21); await heardAll(); await pass(3_000)
+      odds = -5; await sayAt('over there', -38); await pass(2_000); says = 'On the windowsill.'
+      expect(await sayAt('Where did we put the brass clock?', -21)).toContain('windowsill')
+    })
+    it('nor one from further off, or one in a talk in which others were heard', async () => {
+      await puts(...CLOCK); expect(await sayAt('Where did we put the brass clock?', -38)).toBe('')
+      await puts(...CLOCK, false, others); odds = -5; expect(await sayAt('Where did we put the brass clock?', -21)).toBe('')
+    })
+  })
   it('words made out after the end, with nothing said behind it, break nothing', async () => {
     await talk.close(); odds = 5; await open(new Book(folder()), whom)
     await sayAt('how is Falcon', -21); await heardAll(); await over(); odds = -6

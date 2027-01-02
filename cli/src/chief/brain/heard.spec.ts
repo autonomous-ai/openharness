@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Decision } from '../types.js'
 import { choiceOf } from './choice.js'
 import { bareWords } from './lead.js'
-import { against, isOtherPart, agrees, answersIt, askedBehindYes, asksAFact, asksWhyNot, asksAgain, asksAPerson, asksBackground, asksByNo, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksTold, asksWhatEach, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, ordersIt, passesOn, readsAsAnswer, saysBye, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, type Put, understood, lastTongues, type Tongue, viewOf, wantsAnswer, wantsForMe, within, wrongTongue, asksOpenly, isLimitAlone } from './heard.js'
+import { against, isOtherPart, agrees, answersIt, askedBehindYes, asksAFact, asksWhyNot, asksAgain, asksAPerson, asksBackground, asksByNo, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksTold, asksWhatEach, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, ordersIt, passesOn, readsAsAnswer, saysBye, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, type Put, understood, lastTongues, type Tongue, viewOf, wantsAnswer, wantsForMe, within, wrongTongue, asksOpenly, isLimitAlone, takesUp } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -627,4 +627,14 @@ describe('a limit alone, with no yes and nothing to do in it', () => {
 describe('"mấy" at the head is "those", and asks only where the rest asks', () => {
   it.each(['Mấy tấm đó của Ben.', 'Mấy cái ở biển là của vợ anh.', 'Mấy thư mục của mẹ thì để lại.', 'Mấy tấm của ông nội ở trong.', 'Mấy món chay thì má còn nấu', 'Mấy trang này xong rồi.', 'Mấy ngày qua bận quá.'])('"%s" asks nothing', (text) => { expect(isQuestion(text)).toBe(false) })
   it.each(['Mấy giờ rồi', 'Mấy giờ phải trả lời.', 'Mấy giờ thì phải chọn', 'Mấy tấm?', 'Mấy tấm', 'Mấy trang vậy', 'Mấy trang vậy.', 'Mấy ngày nữa xong', 'Mấy cái đó của ai', 'Mấy cái đó xong chưa', 'Mấy tấm đó có đẹp không', 'Mấy chuyến vào rồi?', 'Có mấy tấm?'])('"%s" does', (text) => { expect(isQuestion(text)).toBe(true) })
+})
+
+describe('a question that takes up what was said', () => {
+  const SAID = 'Shop is done: the brass clock is on the windowsill.', NAMES = ['Shop', 'Harbor']
+  it.each(['Where did we put the brass cloth?', 'Which windowsill?', 'Did you move the clocks?'])('"%s" does', (words) => { expect(takesUp(words, SAID, NAMES)).toBe(true) })
+  it.each(['Are you coming to lunch?', 'What time is your train?', 'Is the shop open?', 'Are you done?', 'Where did we put it?'])('"%s" does not', (words) => { expect(takesUp(words, SAID, NAMES)).toBe(false) })
+  it('nor does an everyday word that both have, or a name', () => {
+    expect([takesUp('What time is your train?', 'The review takes a long time.', []), takesUp('How long is the break today?', 'The trail is four kilometres long today.', []), takesUp('Has Dana called you?', "Shop is done: Dana's list is printed.", []), takesUp('Mấy giờ anh về?', 'Hôm nay mấy giờ cũng được.', [])]).toEqual([false, false, false, false])
+  })
+  it('in Vietnamese too', () => { expect(takesUp('Mình để cái đèn lồng ở đâu?', 'Shop xong rồi: đèn lồng đỏ ở cạnh cửa.', NAMES)).toBe(true) })
 })
