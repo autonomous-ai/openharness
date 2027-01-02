@@ -1713,7 +1713,7 @@ export function openByCode(talk: Talking): ByCode {
         return false
       }
       // What they said of a part before stands with the question. Their yes to a sentence of the model's own settles that part, and sends nothing: code reads the whole back once, and the yes to that does.
-      const d_ = asked && !isIdea(asked) && asked.yes !== undefined && !turn.second && !turn.put && !putsOwn(turn.stands) && !turn.stands.later && !turn.stands.rest && !turn.forRoom && !turn.isWhose && !turn.also && turn.rest === undefined && isPlainYes(heard) && !isShaky(heard, turn.unsure) && turn.before.includes('?') && !leavesAll(asked, turn.before) ? asked : undefined, part = d_ && talk.stoodFor(d_)
+      const d_ = asked && !isIdea(asked) && asked.yes !== undefined && !turn.second && !turn.put && !putsOwn(turn.stands) && !turn.stands.later && !turn.stands.rest && !turn.forRoom && !turn.isWhose && !turn.also && turn.rest === undefined && isPlainYes(heard) && !isShaky(heard, turn.unsure) && turn.before.includes('?') && !leavesAll(asked, turn.before) && !goesOrStays(questionsIn(turn.before), asked) ? asked : undefined, part = d_ && talk.stoodFor(d_)
       if (d_ && part !== undefined && speaksOf(d_, part, turn.before)) {
         const words = withLimit(d_.options[d_.yes!]!, lowered(part))
         return did('a yes, and what they had said of a part stands with it: it is read back with that', () => talk.askSecond(turn, { key: keyOf([d_.agent], words, d_.id), agents: [d_.agent], words, decision: d_.id }))
@@ -1769,6 +1769,12 @@ export function openByCode(talk: Talking): ByCode {
       const ways = questionsIn(turn.before), isBareYes = isYes(heard) && isYesOrNo(heard) && !isNo(heard) && !turn.forRoom && !turn.isWhose && !turn.second && !turn.put && turn.before.trimEnd().endsWith('?') && namesTwoWays(ways) && !asksWhichOf(ways, talk.reader.agents().map(({ id }) => talk.nameOf(id)))
       // "Do it.", to "Fix it, or leave it?", is to fix it. And two ways that are none of what an agent asked, as how far a limit goes or whom an order is for, are the model's.
       const isIts = asked !== undefined && (isAllNamed(asked, ways, talk.nameOf(asked.agent)) || goesOrStays(ways, asked)), doesIt = /(?:^| )(?:do|làm)(?= |$)/u.test(plain(heard)) && asked?.options.filter(isResting).length === 1
+      // A second "Yes." to it means the doing, most likely: the whole of it is read back, and only the yes to that counts. The same question had come three times (2027-01-02).
+      const last_ = talk.past.at(-1), isAgain = last_ !== undefined && isPlainYes(last_.heard) && plain(last_.said.replace(/\[\w+\] ?/gu, '')) === plain(turn.before.replace(/\[\w+\] ?/gu, ''))
+      if (isBareYes && isIts && !doesIt && !isIdea(asked) && isAgain && asked.yes !== undefined && goesOrStays(ways, asked)) {
+        const part = talk.stoodFor(asked), option = asked.options[asked.yes]!, words = part === undefined ? option : withLimit(option, lowered(part))
+        return did('a second yes to two ways: the whole of the first is read back', () => talk.askSecond(turn, { key: keyOf([asked.agent], words, asked.id), agents: [asked.agent], words, decision: asked.id, ...(part === undefined && { option: asked.yes! }) }))
+      }
       if (isBareYes && isIts && !doesIt && !asked.advice && !isIdea(asked)) return did('they said yes to two ways: they are asked which, and nothing goes', () => (goesOrStays(ways, asked) && asked.options.some(isYesOrNo) ? talk.finish(turn, ways, { asks: asked.id }) : talk.askOptions(turn, asked, true)))
       // "My boss has to say that… what?" "Yes.": before a reader takes it for no answer.
       if (asked && !isIdea(asked) && asksRest(turn.before) && isPlainYes(heard) && !turn.forRoom && !turn.isWhose) {

@@ -180,6 +180,11 @@ describe('a yes to what Chief said last', () => {
     const back = await say({ heard: yes })
     expect([went(), decisions.open().length]).toEqual([[], 1]); expect(back).toMatch(/ (?:or|hay) .*\?$/u); expect(back).not.toMatch(/Should I ask|đúng không/u)
   })
+  it.each([[RECIPES, ['Yes', 'No'], PIE, 'Delete them, or leave them?', 'Yes.'], [RECIPES, OWN, PIE, 'Delete them, or leave them?', 'Yes.'], [CÔNG, ['Xóa hết', 'Giữ lại'], CHÈ, 'Xóa hay để lại?', 'Ừ.']])('"%s" %j "%s" "%s", and "%s" twice: the one question comes back once, and then the whole delete is read back', async (question, options, beside, says, yes) => {
+    await asked(question, options); await say({ heard: beside, says }); const which = await say({ heard: yes }), back = await say({ heard: yes }), its = new RegExp(beside.slice(1, -1), 'u')
+    expect(which).toMatch(/ (?:or|hay) .*\?$/u); expect([went(), back]).toEqual([[], expect.stringMatching(question === CÔNG ? /^Bảo Attic xóa 12 công thức.*đúng không\?$/u : /^Should I ask Attic to delete the 12 old recipes/u)]); expect(back).toMatch(its)
+    await say({ heard: yes }); expect([went().length, its.test(went()[0] ?? '')]).toEqual([1, true])
+  })
   it.each([[CÔNG, ['Xóa hết', 'Giữ lại'], CHÈ, 'Chuyện đó thì mình chịu. Xóa 12 công thức cũ nhé?', 'Ừ.'], [RECIPES, OWN, PIE, 'The pie can wait a moment — delete the 12 old recipes?', 'Yes.'], [RECIPES, OWN, 'My sister still wants the pie.', 'Delete the 12 old recipes?', 'Yes.']])('"%s" %j "%s": somebody waits for a thing, and no judge leaves that out of what is read back and sent', async (question, options, beside, says, yes) => {
     judge = () => false; await asked(question, options); await say({ heard: beside, says })
     const its = new RegExp(beside.slice(1, -1), 'u'), back = await say({ heard: yes })
