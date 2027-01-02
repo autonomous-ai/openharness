@@ -15,6 +15,8 @@ const TURNS_DOWN = /^(?:(?:actually|well|oh|um|uh|hmm|sorry|à|ờ|khoan) )*(?:n
 const NOT_NOW = /^(?:but |nhưng )?(?:no|not (?:now|yet|today|tonight|right now|just yet|at the moment)|later|later on|(?:để |lúc )?(?:sau|lúc khác|mai)|chưa|chưa phải (?:lúc này|bây giờ)|không phải (?:lúc này|bây giờ)|không)(?: (?:please|then|though|nhé|nha|đi|đã))*$/u
 /** What is of a part of it, or of when. Chief had not asked them this, so "Yes, go ahed." and "Yes, tell me everything." may be to anything. */
 const OF_IT = /^(?:and |nhưng |but )?(?:apart from|other than|besides|minus|skip|if|when|once|as long as|from|in|on|at|for|with|and|tomorrow|tonight|today|next|nếu|khi|miễn|ngày|tuần)(?= |$)/u
+/** "Both of them, one after the other.": how they want to hear what waits. */
+const IN_TURN = /^(?:one (?:after the other|after another|by one|at a time)|in turn|lần lượt|từng (?:cái|việc|câu)(?: một)?)(?: (?:please|then|nhé|nha|đi))*$/u
 /** "Go ahead", "delete them": what [d] asks for, and nothing of its own. "Delete the blue lamp" is another thing than the notes. */
 const isJustIt = (first: string, d: Decision): boolean => {
   if (goesAhead(d, first) !== undefined) return true
@@ -29,7 +31,7 @@ export function limitAhead(heard: string, d: Decision, name: string): string | u
   const is = yesIn(heard, of, leads) ?? (!isLedByAnswer(heard) && !REMOVES.test(plain(heard).split(' ')[0]!) && (ALL_BUT.test(plain(heard)) || limitsIt(heard) || saysWhatStays(heard, d.question)) ? yesIn(`Yes, ${heard}`, of, leads) : undefined)
   if (is?.is !== 'limit') return undefined
   const said = plain(is.limit), isOfIt = [A_LIMIT, POINTS_AT, OF_IT].some((one) => one.test(said)) || limitsIt(`Yes, ${is.limit}`) || saysWhatStays(is.limit, d.question)
-  return !isOfIt || ALL_STAYS.test(said) || NOT_NOW.test(said) ? undefined : is.limit
+  return !isOfIt || IN_TURN.test(said) || ALL_STAYS.test(said) || NOT_NOW.test(said) ? undefined : is.limit
 }
 /** "No, keep them.", "Never mind, leave them." and "Keep them.", to what would take something away: the no to it, though nobody had read it out. */
 export function keepsAll(heard: string, d: Decision): boolean {

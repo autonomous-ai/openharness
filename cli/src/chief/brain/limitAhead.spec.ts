@@ -108,7 +108,7 @@ describe('a delete answered before it was read out', () => {
   })
   // No limit in it: the question itself is put to them, as before.
   it.each(['Yes.', 'Yes, mum.', 'Delete the blue lamp, but keep the cord.', 'Yes, but keep',
-    'Yes, but is it backed up?', 'Yes, but not now.', 'Yes, but not yet.', 'Yes, but later.', 'Actually no, keep the third one.', 'Hold on, keep the third one.', 'Yes, but no.'])('"%s" is none: the question is put to them, and nothing goes', async (words) => {
+    'Yes, one after the other.', 'Yes, one at a time.', 'Yes, but is it backed up?', 'Yes, but not now.', 'Yes, but not yet.', 'Yes, but later.', 'Actually no, keep the third one.', 'Hold on, keep the third one.', 'Yes, but no.'])('"%s" is none: the question is put to them, and nothing goes', async (words) => {
     await open('en')
     const back = await say(words)
     expect([back.endsWith(ITS.en.question), back.includes('Should I'), sent()]).toEqual([true, false, []])
