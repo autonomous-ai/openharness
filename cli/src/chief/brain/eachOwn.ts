@@ -461,12 +461,22 @@ function letKnowIn(agents: ChiefAgent[], heard: string, to: readonly string[]): 
   const others = namedIn(agents, is), rest = namedIn(agents, heard.replace(is, ''))
   return others.length && !others.some(({ id }) => id === to[0]) && rest.length === 1 && rest[0]!.id === to[0] ? is : undefined
 }
+/** "To print the map", where those of [to] are asked how long "it" takes. */
+function takenBy(agents: ChiefAgent[], heard: string, to: readonly string[]): string | undefined {
+  const own = ownIn(agents, heard, to)
+  return own?.length === 1 ? / takes? (to .+?)[.?!]*$/iu.exec(own[0]!.words)?.[1] : undefined
+}
+/** [part] of what they said aloud, as those of [to] read it: with what "it" is, set apart from their own words. A message with "to delete the old lists" in it does not go by itself, so it may be here alone. */
+export const withThing = (agents: ChiefAgent[], heard: string, to: readonly string[], part: string, message: string): string => {
+  const thing = HOW_LONG.test(part) ? takenBy(agents, heard, to) : undefined
+  return thing === undefined || plain(message).includes(plain(thing)) ? part : part.replace(HOW_LONG, (is) => `${is} [${thing}]`)
+}
 /** "Ask Shop how many pages there are, then close the window.", of which the model tells Shop one alone: the other was lost without a word (2027-01-02). [message] with what is missing, in their own words and where they
  *  said it. [told]: what else goes to it in this breath. [waits]: what is open, which a part of their words may answer. 'asks': a time or a condition stands with that, so it is theirs to hear first, all of [words]. Undefined: nothing is missing, or nobody can say what. */
 export function filledUp(agents: ChiefAgent[], said: string, to: readonly string[], message: string, told: readonly string[] = [], waits: readonly string[] = []): { message: string } | { asks: string } | undefined {
   const all_ = withoutClock(agents, said), know = letKnowIn(agents, all_, to)
   if (HOW_LONG.test(message)) {
-    const own = ownIn(agents, all_, to), [, thing] = (own?.length === 1 && / take[s]? (to .+?)[.?!]*$/iu.exec(own[0]!.words)) || []
+    const thing = takenBy(agents, all_, to)
     return thing === undefined ? undefined : { message: message.replace(HOW_LONG, (is) => `${is} ${thing}`) }
   }
   if (know) {

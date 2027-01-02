@@ -145,8 +145,8 @@ describe('named at the head of a sentence, with somebody in it who is called nea
     expect([all, went()]).toEqual([all, ['bakery: Have you paid the baker?', 'garden: Delete the old lists.']])
   })
   it('where what is for it cannot be told they are asked, and their answer goes to it', async () => {
-    tells = [['bakery', 'Harbor, print the map for Bakery.']]
-    expect([await say('Harbor, print the map for Bakery.'), went()]).toEqual(['What should bakery do?', []])
+    tells = [['bakery', 'Harbor print the map for Bakery.']]
+    expect([await say('Harbor print the map for Bakery.'), went()]).toEqual(['What should bakery do?', []])
     tells = [['bakery', 'Bake the rolls.']]
     const said = await say('Bake the rolls.')
     expect([said, went()]).toEqual([said, ['bakery: Bake the rolls.']])
@@ -173,7 +173,7 @@ describe('named at the head of a sentence, with somebody in it who is called nea
   })
   const BESIDE: Array<[heard: string, garden: string, bakery: string, told: string]> = [
     ['Garden, delete the old lists. Bakery, is the menu ready?', 'Delete the old lists.', 'Is the menu ready?', 'Is the menu ready?'], ['Bakery, is the menu ready? Garden, delete the old lists.', 'Delete the old lists.', 'Is the menu ready?', 'Is the menu ready?'],
-    ['Tell Garden to delete the old lists and ask Bakery how long it takes.', 'Delete the old lists.', 'How long it takes.', 'How long does it take?'], ['Ask Bakery how long it takes and tell Garden to delete the old lists.', 'Delete the old lists.', 'How long it takes.', 'How long does it take?'],
+    ['Tell Garden to delete the old lists and ask Bakery how long it takes.', 'Delete the old lists.', 'How long it takes to delete the old lists.', 'How long does it take?'], ['Ask Bakery how long it takes and tell Garden to delete the old lists.', 'Delete the old lists.', 'How long it takes.', 'How long does it take?'],
     ['Tell Garden to delete the old lists. Ask Bakery how many pages there are.', 'Delete the old lists.', 'How many pages there are.', 'How many pages are there?'], ['Garden, delete the old lists. Ask Bakery when it opens.', 'Delete the old lists.', 'When it opens.', 'When do you open?'],
     ['Hey Garden, delete the old lists. Hey Bakery, have you paid the baker?', 'Delete the old lists.', 'Have you paid the baker?', 'Have you paid the baker?'], ['Hey Garden, delete the old lists. Hey Bakery, how many muffins are left?', 'Delete the old lists.', 'How many muffins are left?', 'How many muffins are left?'],
   ]
@@ -191,7 +191,7 @@ describe('named at the head of a sentence, with somebody in it who is called nea
     await delivery.takeBack(turn(), [bakery], 'Tell Garden to delete the old lists and ask Bakery how long it takes.')
     await delivery.takeBack(turn(), [bakery], 'Garden, delete the old lists.')
     await delivery.takeBack(turn(), [garden], 'Ask Bakery for the list and print it.')
-    expect(went()).toEqual(['bakery: How long it takes.', 'garden: Ask Bakery for the list and print it.'])
+    expect(went()).toEqual(['bakery: How long it takes to delete the old lists.', 'garden: Ask Bakery for the list and print it.'])
   })
   it.each(['Okay.', 'The old lists are from May.', 'The question for bakery comes behind that.', 'The baker is next.', ''].flatMap((line) => ['each', 'the first alone'].flatMap((how) => (['so', 'open', 'late'] as const).map((is) => [line, how, is] as const))))('only an answer to it from that one will do: the model writes "%s" and tells %s, a judge %s', async (line, how, is) => {
     tells = MODEL[how]!([['garden', 'Delete the old lists.'], ['bakery', 'Have you paid the baker?']]); writes = line; judge = (message) => (message.startsWith('Have') ? is : 'so')
@@ -444,7 +444,7 @@ describe('several things for one agent, of which the model tells some', () => {
     const said = [await say(heard)]
     tells = []
     for (const yes of ['Yes.', 'Yes.']) if (said.at(-1)!.endsWith('?')) said.push(await say(yes))
-    expect([said, order().filter((one) => one.startsWith('garden: ')), order().filter((one) => one.startsWith('bakery: ')).map((one) => [other.test(one), /map|window/u.test(one)])]).toEqual([said, [`garden: ${ITS}`], [[true, false]]])
+    expect([said, order().filter((one) => one.startsWith('garden: ')), order().filter((one) => one.startsWith('bakery: ')).map((one) => [other.test(one), /map|window/u.test(one.replaceAll('it takes to draw the map and close the window', 'it takes'))])]).toEqual([said, [`garden: ${ITS}`], [[true, false]]])
   })
   // What is to be done stands behind the "when …,": the order to the other was lost without a word (2027-01-02).
   const LATER: Array<[heard: string, garden: RegExp, bakery: RegExp]> = [
@@ -591,6 +591,13 @@ describe('whom the one is to let know, and what "it" is that somebody is asked a
     const said = await say(heard)
     if (said.endsWith('?')) await say('Yes.')
     expect(sent()).toEqual([`bakery: ${asks}`, 'garden: Print the map.'])
+  })
+  it('where its message does not say it, what it reads of their words does', async () => {
+    tells = [['garden', 'Delete the old lists.'], ['bakery', 'How long does it take?']]
+    const said = [await say('Tell garden to delete the old lists and ask bakery how long it takes.')]
+    for (let n = 0; n < 2 && said.at(-1)!.endsWith('?'); n++) said.push(await say('Yes.'))
+    const its = devices.sends.filter((one) => reader.agent(one.agentId)!.name === 'bakery').map((one) => one.text)
+    expect([said, its]).toEqual([said, [expect.stringContaining('how long it takes [to delete the old lists]')]])
   })
   it('with nothing before it, it stays as they said it', async () => {
     tells = [['bakery', 'How long does it take?']]

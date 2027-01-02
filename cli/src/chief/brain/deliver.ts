@@ -33,7 +33,7 @@ import { righted } from './withChange.js'
 import { withoutClock } from './ownClock.js'
 import { waitsInApp } from '../blocked.js'
 import { otherMeant } from './behindIt.js'
-import { allOfOne, asOne, askedLeft, callsAnother, ownWordsFor, eachAsked, eachIn, filledUp, hasWait, isAnothersToo, partOfEach, splitFor, toThem, notFor } from './eachOwn.js'
+import { allOfOne, asOne, askedLeft, callsAnother, ownWordsFor, eachAsked, eachIn, filledUp, hasWait, isAnothersToo, partOfEach, splitFor, toThem, withThing, notFor } from './eachOwn.js'
 import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, notItsAsker, saysIt, saysMany, saysThem } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
@@ -1816,7 +1816,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       }
       const shown = await showing
       // Of what they said to several each reads its own part, and nothing where that cannot be told.
-      const withTheirs = (message: string, all: string): string => { const aloud = withoutClock(reader.agents(), all); const part = partOfEach(reader.agents(), aloud, ids); return part === null || callsAnother(reader.agents(), part ?? aloud, ids) ? message : `${message}\n\nWhat I said aloud to Chief: "${part ?? aloud}"` }
+      const withTheirs = (message: string, all: string): string => { const aloud = withoutClock(reader.agents(), all); const part = partOfEach(reader.agents(), aloud, ids); return part === null || callsAnother(reader.agents(), part ?? aloud, ids) ? message : `${message}\n\nWhat I said aloud to Chief: "${withThing(reader.agents(), aloud, ids, part ?? aloud, message)}"` }
       const textOf = (aloud: string): string => input.warning ? what : turn?.currentFact ? message : plain(message) === plain(aloud) ? aloud : earlier && plain(message) === plain(earlier) && isBare(heard) ? message : withTheirs(message, aloud)
       // One order is known by all that they said, not by what of it is quoted: a second call for it may quote more or less.
       const text = textOf(shown), order = plain(textOf(aloud))
