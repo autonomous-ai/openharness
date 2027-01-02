@@ -750,10 +750,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const asksBehindTap = (turn: Answering): boolean => { const words = turn.whole ?? turn.heard; return isBehindTap(turn) && (isQuestion(words) || isOrder(words) || asksForIt(words)) && !((room.isOfMany() || room.hasOthers()) && asksMode(words, talk.modes.get(), turn.before) !== undefined) }
   /** They talk with Chief, and nobody else was heard in this talk: what they ask in the same voice, as near as before, is for Chief, but where a judge is sure that it is not (SURELY_ROOMS). "How much is a ticket for a child?" had silence
    *  in the seventh turn, as in a slow minute of the server another judge gave it -2.4 (2027-01-02). What a judge was not sure of and Chief has answered was nobody else.
-   *  Where a question stands before them the judge is heard: a yes to who asked beside it had gone to an agent. */
+   *  Where a question of an agent's stands before them the judge is heard: a yes to who asked beside it had gone to that agent. What Chief has read back of theirs is no such question: it stays open, and after the answer a
+   *  yes has it read back once more. "How much is a ticket for a child?" behind "Should I ask Poster to make a small version?" had silence twice over (2027-01-02). */
   const asksInTalk = (turn: Answering): boolean => {
     const { talking } = talk, words = turn.whole ?? turn.heard, agents = talk.reader.agents()
-    return talking !== undefined && saidHere().some((one) => one.heard !== '') && turn.asked === undefined && turn.second === undefined && talk.before?.second === undefined && !putsOwn(turn.stands) && !(turn.stood ?? []).some((one) => ownOf(words, one)) && isQuestion(words) && !stopsShort(words) && nearer(turn.loud, louds()) >= 0
+    return talking !== undefined && saidHere().some((one) => one.heard !== '') && turn.asked === undefined && !(turn.stood ?? []).some((one) => ownOf(words, one)) && isQuestion(words) && !isYesOrNo(words) && !stopsShort(words) && nearer(turn.loud, louds()) >= 0
       && !room.hasChief() && strangerAt < talking.at
       && !turn.isCall && !turn.mayBeCall && !callsSomebody(words, agents) && namesSomebody(words, agents) === undefined
   }
