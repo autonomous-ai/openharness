@@ -3,7 +3,7 @@
  * for both, and each got the other's as well (2027-01-01). Whose words are whose is told here, by where the names stand: no agent gets words that stand with the name of another.
  */
 import type { ChiefAgent } from '../types.js'
-import { content, isQuestion, plain, shares, saysWhen, tongueOf, type Tongue } from './heard.js'
+import { content, isOrder, isQuestion, plain, shares, saysWhen, tongueOf, type Tongue } from './heard.js'
 import { mentioned, NAMED } from './names.js'
 import { withoutClock } from './ownClock.js'
 import { asksToKnow, withLimit } from './second.js'
@@ -174,11 +174,12 @@ export function eachIn(agents: ChiefAgent[], said_: string): Each | 'unsure' | u
   /** "Can Garden publish it, and can Bakery delete them?": it stands before the name, at the start of their part. */
   const isCan = (at: number): boolean => /^(?:can|could|would|will)$/u.test(words[at]?.is ?? '') && !words[at]!.ends && (at === 0 || words[at - 1]!.ends || TURNS.has(words[at - 1]!.is))
   const groups: Array<{ agents: string[]; from: number; to: number }> = []
-  /** "Docs, send the docs to Dana.": with a "the" and a small letter, in the part of that very one, it is a thing. In a sentence of its own "tell the docs" tells it once more. */
+  /** "Ask Garden to send the docs to Dana.": with a "the" and a small letter, behind what is done with it, it is a thing. Docs was offered "dana" (2027-01-02). So it is in the part of that very one, but in a sentence of
+   *  its own "tell the docs" tells it once more. */
   const isThing = (at: number, id: string): boolean => {
     const last = groups.at(-1), the = words[at - 1], lead = words[at - 2]
-    if (!last?.agents.includes(id) || !the || the.ends || !THE.has(the.is) || !/^\p{Ll}/u.test(words[at]!.raw)) return false
-    return !(!lead || lead.ends || TELLS.has(lead.is) || TURNS.has(lead.is)) || (last.agents.length === 1 && !words.slice(last.from, at).some(({ raw }) => /[.!?…]$/u.test(raw)))
+    if (!last || !the || the.ends || !THE.has(the.is) || !/^\p{Ll}/u.test(words[at]!.raw)) return false
+    return !(!lead || lead.ends || TELLS.has(lead.is) || TURNS.has(lead.is)) || (last.agents.length === 1 && last.agents[0] === id && !words.slice(last.from, at).some(({ raw }) => /[.!?…]$/u.test(raw)))
   }
   for (let at = 0; at < words.length; at++) {
     const one = found.get(at)
@@ -446,7 +447,9 @@ function givenTo(agents: ChiefAgent[], heard: string, to: readonly string[]): st
 /** "Ask Shop how many pages there are, then close the window.", of which the model tells Shop one alone: the other was lost without a word (2027-01-02). [message] with what is missing, in their own words and where they
  *  said it. [told]: what else goes to it in this breath. [waits]: what is open, which a part of their words may answer. 'asks': a time or a condition stands with that, so it is theirs to hear first, all of [words]. Undefined: nothing is missing, or nobody can say what. */
 export function filledUp(agents: ChiefAgent[], said: string, to: readonly string[], message: string, told: readonly string[] = [], waits: readonly string[] = []): { message: string } | { asks: string } | undefined {
-  const heard = withoutClock(agents, said), given = givenTo(agents, heard, to), tongue = tongueOf(heard), parts = given === undefined || PUTS_RIGHT.test(given) || TELLS_AGAIN.test(given) || TELLS_ONE.test(given.replace(/^\S+/u, '')) || ONE_DOES.test(given) ? [] : thingsIn(given, tongue)
+  const heard = withoutClock(agents, said), tongue = tongueOf(heard), its = to.length === 1 ? allOfOne(agents, heard) : undefined
+  if (its?.isMore && its.agent === to[0] && !told.length && [message].flatMap((one) => thingsIn(one, tongue, true)).length < thingsIn(its.words, tongue).length && !namedIn(agents, message).some(({ id }) => id !== to[0])) return { message: its.words }
+  const given = givenTo(agents, heard, to), parts = given === undefined || PUTS_RIGHT.test(given) || TELLS_AGAIN.test(given) || TELLS_ONE.test(given.replace(/^\S+/u, '')) || ONE_DOES.test(given) ? [] : thingsIn(given, tongue)
   if (parts.length < 2 || !isClean(parts) || (tongueOf(message, tongue) !== tongue && !plain(message).split(' ').every((word) => ` ${plain(heard)} `.includes(` ${word} `)))) return undefined
   const went = [message, ...told].flatMap((one) => thingsIn(one, tongue, true)).map((one) => one.words)
   // As many things went as they gave it: it is said in other words.
@@ -538,12 +541,12 @@ export function ownWordsFor(agents: ChiefAgent[], said: string, to: readonly str
 const FIRST = /^(?:(?:please|first|then|now|next|later|today|tonight|tomorrow|(?:on |this |next )?(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:at|by) \S+)[\s,]+)+/iu
 /** "Garden, when you are done, tell Bakery to start." and "Garden, ask Bakery for the list and print it.": all of it is for the one that it calls, whoever else is named in it. Bakery had been offered "start" without the "when" (2027-01-02).
  *  Undefined: it is not so, or nobody can tell. */
-export function allOfOne(agents: ChiefAgent[], heard: string): { agent: string; words: string; /** More than one thing is in it, so that no part of it is to be told to the other. */ isMore: boolean } | undefined {
+export function allOfOne(agents: ChiefAgent[], heard: string): { agent: string; words: string; /** More than one thing is in it, or the other is only spoken of: no part of it is to be told to that one. */ isMore: boolean } | undefined {
   const named = namedIn(agents, heard)
   if (new Set(named.map(({ id }) => id)).size < 2 || eachIn(agents, heard) !== undefined) return undefined
   for (const { id, heard: name } of named) {
-    const words = new RegExp(String.raw`^\s*(?:(?:hey|hi|hello|ok|okay|alright|so|and|now|please|tell|ask|này|ê)[\s,]+)*${name.split(' ').map((one) => one.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`)}\s*[,:]\s*(\S.*)$`, 'isu').exec(heard)?.[1]
-    if (words !== undefined) return !words.endsWith('?') && does_(words.replace(FIRST, '')) && !callsAnother(agents, words, [id]) ? { agent: id, words: order(words), isMore: thingsIn(words, tongueOf(heard)).length > 1 } : undefined
+    const words = new RegExp(String.raw`^\s*(?:(?:hey|hi|hello|ok|okay|alright|so|and|now|please|này|ê)[\s,]+)*(?:(?:(?:can|could|would) you )?(?:please )?(?:tell|ask) (?:the )?)?${name.split(' ').map((one) => one.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`)}(?:\s*[,:]\s*|\s+to\s+)(\S.*)$`, 'isu').exec(heard)?.[1]?.replace(/\?$/u, (mark) => (isOrder(heard) ? '' : mark))
+    if (words !== undefined) return !words.endsWith('?') && does_(words.replace(FIRST, '')) && !callsAnother(agents, words, [id]) ? { agent: id, words: order(words), isMore: thingsIn(words, tongueOf(heard)).length > 1 || !named.some((one) => one.id !== id && new RegExp(String.raw`(?:${TELLING}|have|let|get)\s+(?:the\s+)?${one.heard.split(' ').join(String.raw`[\s\-]+`)}(?![\p{L}\p{M}\p{N}])`, 'iu').test(words)) } : undefined
   }
   return undefined
 }

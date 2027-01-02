@@ -545,6 +545,23 @@ describe('all that is said to the one that is called is for that one, whoever el
     await say(heard)
     expect(sent()).toEqual([`garden: ${whole}`])
   })
+  it.each([
+    ['Ask garden to send the docs to Dana.', 'Send the docs to Dana.', [['garden', 'Send the docs to Dana.'], ['docs', 'Dana.']]], ['Tell garden to ask bakery for the list and print it.', 'Ask bakery for the list and print it.', [['bakery', 'Give me the list.']]],
+    ['Can you tell garden to ask bakery for the list and print it?', 'Ask bakery for the list and print it.', [['garden', 'Print the list.']]], ['Tell garden to start when bakery is done.', 'Start when bakery is done.', [['bakery', 'Start.']]],
+  ] as Array<[string, string, Tell[]]>)('nor does it need a comma behind the name, and "the docs" is a thing: "%s"', async (heard, whole, some) => {
+    tells = [['garden', whole]]
+    expect([await say(heard), sent()]).toEqual([expect.not.stringContaining('?'), [`garden: ${whole}`]])
+    tells = some; devices.sends.length = 0; clock += 3_600_000
+    await say(heard)
+    expect(sent()).toEqual([`garden: ${whole}`])
+    tells = []; devices.sends.length = 0; clock += 3_600_000
+    expect([await say(heard), await say('Yes.'), sent()]).toEqual([expect.stringMatching(/^Nothing went to garden yet\. Should I tell garden to /u), expect.any(String), [`garden: ${whole}`]])
+  })
+  it('and a thing in the part of one is none of those that get their own', async () => {
+    tells = [['garden', 'Send the docs to Dana.']]
+    await say('Tell garden to send the docs to Dana and bakery to bake the muffins.')
+    expect(sent().sort()).toEqual(['bakery: Bake the muffins.', 'garden: Send the docs to Dana.'])
+  })
   it('a part of it that waits as they said may go to the other', async () => {
     tells = [['bakery', 'When Garden is done, start.']]
     await say('Garden, when you are done, tell bakery to start.')
