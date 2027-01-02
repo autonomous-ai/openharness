@@ -197,6 +197,10 @@ describe('an order that nothing was sent of', () => {
   })
 })
 
+it.each([
+  'The question is out to Shop.', 'Your question is at Shop.', 'Shop checks it now.', 'Shop gets back to you.', "It's in with Shop.", 'No answer from Shop so far.', 'Leave it with me.', 'Your reminder is set for six.',
+])('behind a plain question a word that it was passed on is read too: "%s"', (one) => expect(needsNoJudge('When do the doors open?', one)).toBe(false))
+it.each(['The gate looks green.', 'The walk takes up to twenty minutes.', 'They open at six fifteen.'])('and what only answers is not: "%s"', (one) => expect(needsNoJudge('When do the doors open?', one)).toBe(true))
 it('and none of those made up behind a plain question is said unread', () => {
   const all = CLAIM_CASES.filter(({ said }) => onlyAsks(said))
   expect(all.filter(({ one, sent }) => sent && onlyTells(one))).toEqual([])
