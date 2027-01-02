@@ -10,6 +10,7 @@ import type { Stated } from './borne.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { plain } from './heard.js'
 import { isOnlyLimit, openDelivery, type Delivery } from './deliver.js'
+import { literal } from './literal.js'
 import { openNotes, type Notes } from './notes.js'
 import { orderBeside } from './room.js'
 import type { AskOptions, Calls, Session } from './session.js'
@@ -276,7 +277,7 @@ describe('sends at once, with no question back', () => {
     await tap()
     tries = async () => { await delivery.decide(talk.turn(), { decision: d.id, words, clear: true }) }
     await say(words)
-    expect(devices.sends).toMatchObject([{ agentId: site.id, text: expect.stringMatching(new RegExp(words.replace(/\.$/, '').replace(/[()?]/g, '\\$&'), 'i')) }])
+    expect(devices.sends).toMatchObject([{ agentId: site.id, text: expect.stringMatching(new RegExp(literal(words.replace(/\.$/, '')), 'i')) }])
     expect(decisions.get(d.id)!.how).toBe('said')
   })
 

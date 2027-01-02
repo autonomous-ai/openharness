@@ -2189,12 +2189,14 @@ export function openByCode(talk: Talking): ByCode {
     }
     if (turn.corrects && await corrects(turn, turn.corrects, did)) return true
     // Before all else: somebody may be there who is not to hear what waits, or what the model would tell.
-    if (talk.hushed && !talk.hushed.isTold && talk.isQuiet() && turn.quietAfter === undefined) {
+    const wish = turn.hush !== undefined || turn.quietAfter !== undefined || turn.isLast || (asked && optionOf(asked.options, heard) !== undefined) ? undefined : wishOf(turn, turn.whole ?? heard, talk.now(), `${turn.before} ${asked ? `${asked.question} ${asked.options.join(' ')}` : ''}`)
+    // Quiet that was cut off before they heard of it holds here. Said once more it is the new one that counts, with its own time: it had gone to the model as an order, and nothing was said (2027-01-02).
+    if (!wish && talk.hushed && !talk.hushed.isTold && talk.isQuiet() && turn.quietAfter === undefined) {
       turn.hush ??= talk.hushed.until
       // "Send it.", once more of what is on its way, is none.
       turn.isOwed ??= whomTold(heard, talk.reader.agents()).length > 0
     }
-    const hush = turn.hush !== undefined || turn.quietAfter !== undefined || turn.isLast || (asked && optionOf(asked.options, heard) !== undefined) ? undefined : wishOf(turn, turn.whole ?? heard, talk.now(), `${turn.before} ${asked ? `${asked.question} ${asked.options.join(' ')}` : ''}`)
+    const hush = turn.hush === undefined ? wish : undefined
     // A bare "be quiet" is for ten minutes, below; "Docs, be quiet" is to Docs.
     if (hush && !(!hush.rest && !hush.isThere && wantsQuiet(turn.whole ?? heard)) && !(!hush.isThere && /^\S+(?: \S+)?$/u.test(hush.rest) && talk.namesIn(hush.rest).length)) {
       const { rest, until } = hush, isAsked = asked !== undefined || questionsIn(turn.before) !== ''

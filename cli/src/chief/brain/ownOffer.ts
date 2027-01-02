@@ -4,6 +4,7 @@
  */
 import type { ChiefAgent, Reader } from '../types.js'
 import { isOrder, plain, tongueOf, type Tongue } from './heard.js'
+import { literal } from './literal.js'
 import { sentences, takesYes } from './speech.js'
 
 /** An agent's own question, before them: a yes to it is read back as the answer to that agent. [words]: what the answer says yes to. */
@@ -57,7 +58,7 @@ const REMARKS = /^(?:that|this|it|there|these|those|they|he|she|i|we)(?: s| is| 
 const DOES: Record<Tongue, string> = { en: '(?:should|shall|must|can|could|to|has to)', vi: '(?:nên|sẽ|cần|phải|cứ|được)' }
 /** What is no question by itself, but the rest of what stands before it: "every five minutes, not every one?" */
 const GOES_ON = /^(?:not|and|but|or|instead|rather|không|chứ|mà|nhưng|và|hay|thay)(?= |$)/u
-const either = (names: readonly string[]): string => names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('|') || '(?!)'
+const either = (names: readonly string[]): string => names.map(literal).join('|') || '(?!)'
 /** What a question of Chief's own asks for, without what it says beside that: "pay them", of "Harbor builds and tests, not the bills — did you mean Walnut should pay them?".
  *  [who]: the names, that of the agent that waits first. [acts]: how the options begin. [to]: who is to do it. Undefined: it only asks. */
 export function askedIn(question: string, who: readonly string[], acts: readonly string[], tongue: Tongue): { act: string; to?: string } | undefined {

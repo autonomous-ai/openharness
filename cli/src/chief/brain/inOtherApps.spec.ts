@@ -5,6 +5,7 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
+import { literal } from './literal.js'
 import { openNotes } from './notes.js'
 import { areThereSaid, bothSaid, leaveSaid, optionsSaid, outcomeSaid } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
@@ -104,8 +105,8 @@ describe('an order for two, of whom one takes nothing', () => {
     [BLOCKED.question.reason, "Docs can't take a message right now.", 'Lúc này Docs chưa nhận được tin nhắn.'],
   ])('is not said to have sent nothing: %s', (reason, en, vi) => {
     for (const more of [{}, { held: true }]) {
-      expect(outcomeSaid(told(reason, more), 'en')).toMatch(new RegExp(`Shop.*\\[sorry\\] ${en.replace(/[.?]/gu, '\\$&')}$`, 'u'))
-      expect(outcomeSaid(told(reason, more), 'vi')).toMatch(new RegExp(`Shop.*\\[sorry\\] ${vi.replace(/[.?]/gu, '\\$&')}$`, 'u'))
+      expect(outcomeSaid(told(reason, more), 'en')).toMatch(new RegExp(`Shop.*\\[sorry\\] ${literal(en)}$`, 'u'))
+      expect(outcomeSaid(told(reason, more), 'vi')).toMatch(new RegExp(`Shop.*\\[sorry\\] ${literal(vi)}$`, 'u'))
     }
   })
 })

@@ -5,6 +5,7 @@
 import type { ChiefAgent } from '../types.js'
 import { leftAlone, partOfEach } from './eachOwn.js'
 import { afterYes, content, isQuestion, isYes, isYesOrNo, plain, saysNot, tongueOf } from './heard.js'
+import { literal } from './literal.js'
 import { handles, mentioned, NAMED, SURE } from './names.js'
 import { questionsIn } from './speech.js'
 
@@ -233,7 +234,7 @@ export function justThose(agents: ChiefAgent[], { heard, before = '', talk = [] 
 }
 /** Whom a sentence of Chief's is of. It writes an agent as it is called: "Shop has the new docs ready" is of no agent Docs. */
 const toldOf = (agents: ChiefAgent[], said: string): string[] => {
-  const all = inOrderIn(agents, said), names = handles(agents), isWritten = (id: string): boolean => [names.get(id), agents.find((one) => one.id === id)?.name].some((name) => !!name && new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u').test(said)), written = all.filter(isWritten)
+  const all = inOrderIn(agents, said), names = handles(agents), isWritten = (id: string): boolean => [names.get(id), agents.find((one) => one.id === id)?.name].some((name) => !!name && new RegExp(`(?<![\\p{L}\\p{N}])${literal(name)}(?![\\p{L}\\p{N}])`, 'u').test(said)), written = all.filter(isWritten)
   return written.length ? written : all
 }
 /** "Both are at work": others, and no name says which. */

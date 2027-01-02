@@ -1391,4 +1391,73 @@ describe('a turn in which Chief itself breaks', () => {
     expect(await say('Tell Harbor to paint the gate green.')).not.toContain('Once more')
     expect(devices.sends).toHaveLength(1)
   })
+  // "Chief, be quiet until Monday at eight." had silence three times, and no quiet: the turn that held the wish broke, and nothing was said of either (2027-01-02).
+  const HOUR = 3_600_000
+  it.each([['What time does the fair open?', "Quiet for an hour."], ['Hội chợ mở cửa lúc mấy giờ?', 'Im lặng trong một tiếng.']])('with a wish for quiet in it, it is quiet all the same, and they hear so: "%s"', async (words, said) => {
+    talk.line({ touch: 'talk' })
+    does = async () => { talk.turn()!.hush = Date.now() + HOUR; throw new TypeError('x') }
+    expect(await say(words)).toBe(said)
+    expect(devices.clips.at(-1)).toMatchObject({ quiet: new Date(2026, 11, 31, 15, 0).toISOString(), ends: true })
+  })
+  it('and what they asked beside the quiet is not passed over', async () => {
+    talk.line({ touch: 'talk' }); breaks()
+    expect(await say('What time does the fair open? And be quiet for an hour.')).toBe("That isn't done yet. Quiet for an hour.")
+  })
+  it('says so behind "Just a second." too', async () => {
+    talk.line({ touch: 'talk' })
+    does = async () => { await new Promise((done) => setTimeout(done, 5_000)); throw new TypeError('x') }
+    const from = devices.clips.length
+    await say('What time does the fair open?'); await pass(6_000)
+    expect(clips(from)).toMatch(/^.+ I couldn't make that out\. Once more\?$/)
+  })
+  it('and to who taps and asks while it is quiet', async () => {
+    talk.line({ touch: 'talk' })
+    expect(await say('Be quiet for an hour.')).toBe('Quiet for an hour.')
+    await heardAll(); await over(); await pass(60_000)
+    talk.line({ touch: 'talk' }); breaks()
+    expect(await say('What time does the fair open?')).toBe("I couldn't make that out. Once more?")
+  })
+  it('where their words were put together with those before them as well', async () => {
+    talk.line({ touch: 'talk' })
+    does = () => new Promise((done) => setTimeout(done, 3_000))
+    talk.line({ heard: { id: `o${++voices}`, text: 'What time does the fair open' } }); await pass(200)
+    const agents = reader.agents.bind(reader)
+    let left = Infinity
+    vi.spyOn(reader, 'agents').mockImplementation(() => { if (--left === 0) throw new TypeError('x'); return agents() })
+    talk.line({ heard: { id: `o${++voices}`, text: 'on Sunday?' } }); left = 1
+    const from = devices.clips.length
+    await pass(2_000)
+    expect(logged.filter((one) => /failed/.test(one))).toHaveLength(1)
+    expect(clips(from)).toBe("I couldn't make that out. Once more?")
+  })
+})
+
+describe('a wish for quiet that they never heard the answer of', () => {
+  it.each([
+    ['Chief, be quiet until Monday at eight.', 'Quiet until Monday at 8.'], ['Chief, be quiet for two hours.', 'Quiet for 2 hours.'], ['Be quiet until Monday at eight.', 'Quiet until Monday at 8.'], ['Chief, be quiet until Monday at eight. The red tulips.', 'Quiet until Monday at 8.'],
+    ['Chief, im lặng hai tiếng nhé.', 'Im lặng trong 2 tiếng.'],
+  ])('leaves the next one to code, with its own time: "%s"', async (words, said) => {
+    talk.line({ touch: 'talk' })
+    // The model took it for quiet, and they went on before they heard so.
+    does = async () => { talk.turn()!.hush = Date.now() + 3_600_000; await new Promise((done) => setTimeout(done, 3_000)) }
+    talk.line({ heard: { id: `o${++voices}`, text: 'Hold all calls.' } }); await pass(500)
+    expect(given).toHaveLength(1)
+    expect(await say(words)).toBe(said)
+    // What is said beside it is still read by the model, and nobody hears more of it.
+    if (!words.includes('tulips')) expect(given).toHaveLength(1)
+    expect(devices.clips.at(-1)).toMatchObject({ ends: true })
+  })
+  it('and so behind a question that they went on from', async () => {
+    talk.line({ touch: 'talk' })
+    does = () => new Promise((done) => setTimeout(done, 3_000))
+    talk.line({ heard: { id: `o${++voices}`, text: 'What time does the fair open? And be quiet for an hour.' } }); await pass(500)
+    says = 'It opens at nine.'
+    expect(await say('Chief, be quiet until Monday at eight.')).toMatch(/Quiet until Monday at 8\.$/)
+  })
+  it('and holds where the next words have none', async () => {
+    talk.line({ touch: 'talk' })
+    does = () => new Promise((done) => setTimeout(done, 3_000))
+    talk.line({ heard: { id: `o${++voices}`, text: 'What time does the fair open? And be quiet for an hour.' } }); await pass(500)
+    expect(await say('Tell Harbor to paint the gate green.')).toMatch(/Quiet for an hour\.$/)
+  })
 })

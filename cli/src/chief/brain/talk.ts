@@ -614,14 +614,24 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
 
   /** Chief's own code failed in [turn]. Their words are there, and silence said that nobody had heard them (2027-01-02): they are asked for them once more. Not where any of it went to an agent, as
-   *  they would send that twice, nor where they were not for Chief. */
+   *  they would send that twice, nor where they were not for Chief. Quiet that they wanted in it begins all the same, and they hear so: it had been neither said nor kept. */
   const brokeDown = async (turn: Answering, error: unknown): Promise<void> => {
     const isGone = turn.sent.length > 0 || turn.underway !== undefined, isOthers = turn.isRooms || turn.isCall || turn.isChiefs || turn.forRoom !== undefined || (!turn.verdict && nearer(turn.loud, louds(turn.loud)) <= FAR)
-    const isAsked = !isGone && !isOthers && !turn.words && !turn.isAnswered && turn.hush === undefined && !talk.isQuiet()
+    // What they asked beside it has no answer, and they hear that too.
+    if (turn.hush === undefined && turn.quietAfter !== undefined && !turn.isHushTold) Object.assign(turn, { hush: turn.quietAfter, isOwed: !turn.isAnswered })
+    const isHushed = turn.hush !== undefined && !turn.isHushTold && !isOthers
+    // Who taps and asks while it is quiet is answered.
+    const isShut = turn.hush !== undefined || (talk.isQuiet() && (!turn.isOnQuiet || !talk.talking)), isAsked = !isGone && !isOthers && !turn.words && !turn.isAnswered && !isShut
     const at = placeOf(error)
     talk.log(`talk: a turn failed: ${errorKind(error)}`)
-    talk.trace({ kind: 'fault', title: 'Something of Chief\'s own broke in this turn', from: [turn.step], code: [`${errorKind(error)}${at && ` at ${at}`}`, isAsked ? 'they are asked to say it again' : 'nothing more is said of it'] })
+    talk.trace({ kind: 'fault', title: 'Something of Chief\'s own broke in this turn', from: [turn.step], code: [`${errorKind(error)}${at && ` at ${at}`}`, isHushed ? 'they wanted quiet: it is, and they hear so' : isAsked ? 'they are asked to say it again' : 'nothing more is said of it'] })
     if (turn.signal.aborted || talk.closed) return
+    if (isHushed) {
+      // What broke may stand in the way of this as well: then they hear of the quiet alone.
+      if (!turn.spoken) await talk.finish(turn, '').catch((again: unknown) => talk.log(`talk: its quiet was not told whole: ${errorKind(again)}`))
+      if (!turn.isHushTold) await talk.speak({ text: '', answers: turn.id, from: [turn.step] })
+      return
+    }
     if (!isAsked && !isGone) return await talk.listenOn(isOthers ? undefined : true)
     const text = isAsked ? SAID.sorry[talk.tongue] : turn.clip ? '' : talk.outcome(turn) || SAID.underway[talk.tongue]
     if (await talk.speak({ text, answers: turn.id, from: [turn.step], ...(talk.before && { keeps: talk.before }) }) === undefined || !isAsked) return
@@ -1718,7 +1728,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return undefined
   }
   const run = async (said: Answering): Promise<void> => {
-    const one = said.ahead?.length || said.off ? await together(said, said.ahead ?? []) : said
+    const one = said.ahead?.length || said.off ? await together(said, said.ahead ?? []).catch((fault: unknown) => brokeDown(said, fault)) : said
     if (!one) { for (const release of said.release) release(); return }
     let turn: Answering = one
     const { step: first } = turn, its = talk.talking

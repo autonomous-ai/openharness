@@ -6,6 +6,7 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, ChiefClip, Decision, Step, Trace } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
+import { literal } from './literal.js'
 import { openNotes, type Notes } from './notes.js'
 import { codeLine } from './offerMark.js'
 import { redact } from '../listen/redact.js'
@@ -19,7 +20,7 @@ import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { coded, FakeDevices, FakeReader, folder, obeys, readsSent, takenIn, written } from './testing/fakes.js'
 
 /** The last line of a request, whatever the code: behind [before], and nothing after it. */
-const endsWithCode = (before: RegExp): RegExp => new RegExp(`${before.source}\\n${codeLine('~').replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('~', '\\w+')}$`)
+const endsWithCode = (before: RegExp): RegExp => new RegExp(`${before.source}\\n${literal(codeLine('~')).replace('~', '\\w+')}$`)
 
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, delivery: Delivery, talk: Talk
 let site: ChiefAgent, docs: ChiefAgent, dir: string

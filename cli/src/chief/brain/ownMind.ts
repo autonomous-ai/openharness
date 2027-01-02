@@ -2,6 +2,7 @@
  *  to tell yet (2026-12-31). And whom they do not want told yet: that one gets no question of Chief's own either. */
 import type { Exchange } from './brief.js'
 import { isQuestion, plain, shares } from './heard.js'
+import { literal } from './literal.js'
 
 /** What stands between two marks: "Never mind, tell Shop." says nothing of not telling. Marks are kept. */
 const parts = (text: string): string[] => text.split(/(?<=[,.;:!?…–—])\s+|\s+(?:but|nhưng|mà)\s+/iu).filter((one) => /\p{L}/u.test(one))
@@ -38,7 +39,7 @@ export const asksOwnMind = (text: string): boolean => (isQuestion(text) || /^(?:
   return !LEADS.test(said) && (EN.test(said) || (!OF_ANOTHER.test(said) && !OF_THAT.test(said.replace(/^(?:thế thì|vậy thì|thì) /u, '')) && VI.test(said)))
 })
 
-const escaped = (name: string): string => plain(name).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+const escaped = (name: string): string => literal(plain(name))
 /** By [said] they themselves have not told [names] something: that is no gap in an answer. "You have not told Shop how many." is one. */
 export const saysTheyKeptIt = (said: string, names: readonly string[]): boolean => {
   const who = names.map(escaped).filter(Boolean), whom = [...who, 'it', 'them', 'nobody', 'anybody', 'anyone', 'nó', 'ai'].join('|'), agent = who.length ? `(?<!(?:^| )(?:${who.join('|')}) )` : ''

@@ -7,6 +7,7 @@ import { LATELY_MS, type Exchange } from './brief.js'
 import { isStopping } from './change.js'
 import type { Becomes } from './changed.js'
 import { COMMON, content, isOrder, isQuestion, plain, shares, tongueOf } from './heard.js'
+import { literal } from './literal.js'
 import type { Decision } from '../types.js'
 
 /** What is remembered of the talk at once. The file keeps a month of it (shared/share.ts). */
@@ -136,7 +137,7 @@ export function toldIn(one: string, all: readonly string[], isOfSending = false)
   const inIt = names.filter((_, i) => ` ${at} `.includes(` \u0001${i} `))
   return names.flatMap((who, i) => {
     const its = ` ${at} `.replaceAll(` \u0001${i} `, ' x ').trim(), isIt = inIt.includes(who) && (inIt.length === 1 ? OF_IT : OF_THEM).test(at)
-    const got = isOfSending && new RegExp(`(?:^|[^\\p{L}])${who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')} (?:just |only )?(?:got|heard|received|nhận được)[:,]? ["“]`, 'iu').test(one)
+    const got = isOfSending && new RegExp(`(?:^|[^\\p{L}])${literal(who)} (?:just |only )?(?:got|heard|received|nhận được)[:,]? ["“]`, 'iu').test(one)
     return isIt || got || TOLD_TO.some((to) => to.test(its)) ? [{ who, of: its.slice(Math.max(0, its.search(/(?:^| )x(?= |$)/u))).split('\u0001')[0]! }] : []
   })
 }

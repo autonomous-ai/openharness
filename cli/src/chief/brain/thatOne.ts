@@ -3,6 +3,7 @@
  * pictures that Garden asks about had got the reason for a tea, as Bakery's question was still the last that was put to them; "And the other
  * one?" had got the list of all that waits, and once more where others were still to come behind that question (2026-12-31).
  */
+import { literal } from './literal.js'
 import { namesTwoWays, withDigits } from './sound.js'
 import { isOfThemselves } from './quickOne.js'
 import { bareOption, INSIDE, saysUntold, sentences, startsDoing } from './speech.js'
@@ -108,7 +109,7 @@ export function picksOf(d: Pick<Decision, 'options'>, { heard, all }: { heard: s
 }
 /** "Tell Shop to take the lighthouse, please.", said to what [name] asked: which option that is. Undefined where more is in it. */
 export function takesOne(options: string[], heard: string, name: string): number | undefined {
-  const takes = new RegExp(`^(?:(?:ok|okay|yes|so|please|ừ) )*(?:(?:tell|ask|have|get|let|bảo|nhờ|nói|nhắn|kêu|để)(?: (?:với|cho))? )?${plain(name).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')} (?:(?:to|should|please|nên|cứ) )*(?:take|use|pick|choose|go (?:with|for)|lấy|dùng|chọn|xài) `, 'u')
+  const takes = new RegExp(`^(?:(?:ok|okay|yes|so|please|ừ) )*(?:(?:tell|ask|have|get|let|bảo|nhờ|nói|nhắn|kêu|để)(?: (?:với|cho))? )?${literal(plain(name))} (?:(?:to|should|please|nên|cứ) )*(?:take|use|pick|choose|go (?:with|for)|lấy|dùng|chọn|xài) `, 'u')
   const all = plain(heard), words = all.replace(takes, '').replace(/ (?:please|then|đi|nhé|nha)$/u, ''), bare = (text: string): string => text.replace(/^(?:the|a|an) /u, '')
   // "The family ticket", of "A: one family ticket covering five guests": what stands behind it, or behind a comma, is told of it. Of "Skip the harbor" and "The harbor goes" nobody takes the harbor.
   const own = (one: string): string => plain(one.replace(/^(?:\p{Lu}|\d{1,2})[.:)]\s+/u, '')).replace(/^(?:take|use|pick|choose|go (?:with|for)|lấy|dùng|chọn) /u, '').replace(/^(?:the|an?|one|một) /u, ''), told = /^ (?:for|with|of|at|from|in|on|that|which|covering|including|costing|cho|với|có|gồm|giá) /u
