@@ -770,13 +770,16 @@ describe('files looked at by their size', () => {
   it('are looked at 64 at a time, also when no more than that are due and others soon after', async () => {
     for (let n = 0; n < 128; n++) await make(`many ${n}`)
     const own = files as unknown as { tick(): void; lookAt(): Promise<void>; arm(): void; byKey: Map<string, { due: number }> }
-    const looked = vi.spyOn(own, 'lookAt').mockResolvedValue(), tick = own.tick.bind(files), at: number[] = []
-    own.tick = () => { at.push(performance.now()); tick() }
+    const looked = vi.spyOn(own, 'lookAt').mockResolvedValue(), tick = own.tick.bind(files), each: Array<{ at: number; looks: number }> = []
+    own.tick = () => { const at = performance.now(), before = looked.mock.calls.length; tick(); each.push({ at, looks: looked.mock.calls.length - before }) }
     const now = performance.now()
     ;[...own.byKey.values()].forEach((one, i) => { one.due = now + (i < 64 ? 20 : 60) })
     own.arm()
     await until(() => expect(looked).toHaveBeenCalledTimes(128))
-    expect(at[1] - at[0]).toBeGreaterThan(245)
+    // A timer may come a hair before they are due: that tick looks at none, and comes again at once.
+    const [first, next] = each.filter(({ looks }) => looks)
+    expect([first.looks, next.looks]).toEqual([64, 64])
+    expect(next.at - first.at).toBeGreaterThan(245)
   })
 })
 
