@@ -29,6 +29,11 @@ export const CHANGED_CASES: ChangedCase[] = [
   // The one that was changed last stands last.
   ...of([GATE, `${WHISTLES} Then: No, twenty whistles.`], ['stands', 'back'], 'Forget it.', 'Cancel that.'),
   ...of([GATE, `${WHISTLES} Then: No, twenty whistles.`], ['stands', 'changed'], 'Ten more, please.', 'For the choir instead.'),
+  // Two things told in one: one of them called off leaves the other.
+  ...of(['Print twelve menus. Wash nine towels.'], ['changed'], 'Forget the towels.', "Don't print the menus.", 'Ten towels, please.', 'Leave out the towels.', 'Khỏi giặt khăn nữa.'),
+  ...of(['Print twelve menus. Wash nine towels.'], ['back'], 'Forget all of that.', 'Forget the menus and the towels.'),
+  ...of(['Print twelve menus. Wash nine towels.'], ['stands'], 'Forget the lamp.', 'Sweep the yard.'),
+  ...of([GATE, 'Print twelve menus and wash nine towels.'], ['stands', 'changed'], 'Forget the towels.', 'No need to print the menus.'),
   // As an agent is told it: whole, in Chief's words.
   ...of([WHISTLES, GATE], ['changed', 'stands'], 'Set aside twenty whistles instead of eighteen.', 'The whistles are for the choir, not for the school group.'),
   ...of([WHISTLES, GATE], ['stands', 'changed'], 'Open the gate at two instead of noon.', 'Open the gate tomorrow morning instead.'),
