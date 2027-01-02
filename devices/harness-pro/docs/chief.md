@@ -1278,7 +1278,8 @@ Chief to devices:
   has worked by since is told as it stands. Behind "Forget the whistles." the order before it is given as taken back, and is not told as if it stood.
   Whether an order takes back or changes one of the three before it to that agent, or is one of its own, a one-word question tells (`changed`, `brain/changed.ts`), asked in the background once the order is sent: "Tomorrow morning is better." changes
   the gate at noon. No answer waits for it. Its word is kept beside the order, by times alone (`brain/talk/makes.ts`), and is there after a start and at the other computers. Of one that is further back, or where the word is late or unsure, lists of how one says so tell (`brain/trueWords.ts`).
-  Two orders of one breath are two, and an answer to what an agent asks is not read so.
+  Two orders of one breath are two, and an answer to what an agent asks is not read so. Where an order has two things and one is called off, it is changed. The model is told
+  what changed it, and that the old part is over, as search finds the first order too.
   Measure: `npx tsx src/chief/brain/testing/changedScore.ts`.
   Who says that an agent is asked has asked it (`promisedAsk` in `brain/speech.ts`): and where there is none to ask, that is not said.
   An order and a question in one breath both go, the question to who would know: "Sent to Docs! I'm asking Shop what it is called."
