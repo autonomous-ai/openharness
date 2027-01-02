@@ -193,6 +193,8 @@ const AGAINST = -2
 /** And under this it is sure enough to leave a question unanswered in a talk with nobody else heard. The one that is asked first gives what people ask each other -3.3 to -6. Ours, which answers in a slow
  *  minute of the other, gave one that was for Chief down to -3.9, and seven that people ask each other -4.9 or -5.0, 33 times of 35 (2027-01-02). */
 const SURELY_ROOMS = -3, OURS_SURELY_ROOMS = -4.3
+/** Behind what Chief said by itself the usual judge has to be surer still: the person's own question had -3.5 there, and a colleague's to the next desk -5 (2027-01-02). */
+const NEWS_SURELY_ROOMS = -4
 const WENT_ON = 'they went on, so this is not answered any more'
 /** What they ordered is Chief's to see to for a day. */
 const ORDERED_MS = 24 * 60 * 60_000
@@ -774,11 +776,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     && !((saidHere().at(-1)?.sent?.length ?? 0) > 0 && STOPS.test(plain(turn.heard))) && !isSaidAgain(turn.heard) && (isOfElse(turn) || (isYesOrNo(turn.heard) && askedAfter !== undefined && askedAfter === talk.before))
   /** "I deleted it, Mum, the photo's gone" was put into Chief's question, and a yes to that sent it (2026-12-30). */
   const callsAnother = (turn: Answering): boolean => !(turn.isNamed === true || callsChief(turn.heard, turn.whole)) && (turn.before.endsWith('?') || (room.isOfMany() && hasAsked(turn.before, turn.stands))) && callsSomebody(turn.heard, talk.reader.agents())
-  /** The first behind their tap, or behind what Chief said by itself, as near as they mostly are and with nobody else heard since: whoever tapped speaks, and to Chief, also in a room of many. "I talked to my sister about the summer." was for the
-   *  room to the judge, at -5, 3 times of 3 (2027-01-01). Somebody called by name, a voice from further away and a call are somebody else all the same.
-   *  Nobody has touched it where Chief spoke by itself: there it is a voice as near as theirs is, and no softer one. */
-  const isBehindTap = (turn: Answering): boolean => (turn.isFresh === true ? nearer(turn.loud, louds()) > FAR : turn.behindOwn !== undefined && nearer(turn.loud, louds()) >= 0) && !room.saidSince(Math.max(turn.isFresh ? touchedAt : 0, turn.behindOwn ?? 0))
-    && !turn.isChiefs && !turn.isCall && !turn.mayBeCall && !callsSomebody(turn.whole ?? turn.heard, talk.reader.agents()) && namesSomebody(turn.whole ?? turn.heard, talk.reader.agents()) === undefined
+  /** The first behind their tap, as near as they mostly are and with nobody else heard since: whoever tapped speaks, and to Chief, also in a room of many. "I talked to my sister about the summer." was for the
+   *  room to the judge, at -5, 3 times of 3 (2027-01-01). Somebody called by name, a voice from further away and a call are somebody else all the same. */
+  const isBehindTap = (turn: Answering): boolean => turn.isFresh === true && nearer(turn.loud, louds()) > FAR && !room.saidSince(touchedAt) && callsNobody(turn)
+  const callsNobody = (turn: Answering): boolean => !turn.isChiefs && !turn.isCall && !turn.mayBeCall && !callsSomebody(turn.whole ?? turn.heard, talk.reader.agents()) && namesSomebody(turn.whole ?? turn.heard, talk.reader.agents()) === undefined
+  /** The first behind what Chief said by itself, in a voice as near as theirs, with nobody else heard since. Nobody has touched it there: a colleague at the same desk was answered 7 times of 8 (2027-01-02), so the
+   *  judge is heard, and it is for Chief but where that is sure that it is not (NEWS_SURELY_ROOMS). */
+  const isBehindOwn = (turn: Answering): boolean => turn.behindOwn !== undefined && nearer(turn.loud, louds()) >= 0 && !room.saidSince(turn.behindOwn) && callsNobody(turn) && !asksAPerson(turn.whole ?? turn.heard)
   /** What plainly asks or orders there is said to Chief whatever a judge says: none is waited for. "So what would you take along for a whole week?" was taken for somebody else's, with its answer written (2027-01-02).
    *  But a mode they ask for with others about: in Auto Chief answers agents by itself, so that waits for the judge, and with no word of it nothing changes. */
   const asksBehindTap = (turn: Answering): boolean => { const words = turn.whole ?? turn.heard; return isBehindTap(turn) && (isQuestion(words) || isOrder(words) || asksForIt(words)) && !((room.isOfMany() || room.hasOthers()) && asksMode(words, talk.modes.get(), turn.before) !== undefined) }
@@ -1001,7 +1005,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // A colleague says an order twice as well: what would go is said back first.
     const isAgainst = isMany && wasPassed && passed?.isAgainst === true && !isNamed
     if (!isToAnother && !isToThem && asksBehindTap(turn)) {
-      turn.code.push(`the first behind ${turn.isFresh ? 'their tap' : 'what Chief said by itself'}, and it asks or orders something: it is for Chief, and no judge is waited for`)
+      turn.code.push('the first behind their tap, and it asks or orders something: it is for Chief, and no judge is waited for')
       turn.isToChief = turn.isMine = true
       turn.vague = turn.forRoom = turn.isDoubt = passed = undefined
       // Whose wish a mode is asks the judge (`whoseWish`): with nobody else about it is theirs who tapped.
@@ -1041,7 +1045,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         turn.code.push('no judge in time, and they ask it in the middle of their talk with Chief, with nobody else heard: it is for Chief')
         turn.forRoom = turn.isDoubt = undefined
       }
-      if (isMany && !isForIt && !wasPassed && !((turn.isFresh || turn.isAfterTouch) && !isBetween) && (isToAnother || isToThem || !isBehindTap(turn))) return isRooms()
+      if (isMany && !isForIt && !wasPassed && !((turn.isFresh || turn.isAfterTouch) && !isBetween) && (isToAnother || isToThem || !isBehindOwn(turn) || !(isQuestion(all) || isOrder(all) || asksForIt(all)))) return isRooms()
       if (turn.forRoom !== undefined && !turn.isDoubt && !turn.isFresh) { room.heard(-Infinity); notesOther(turn); return true }
       isTheirsAgain()
       // At home a judge that is late holds up nothing that code is sure of: it is as if nobody had to be asked.
@@ -1069,8 +1073,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       return true
     }
     const isOn = sure < 0 && !turn.isToChief && !isToAnother && !isToThem && goesOnTelling(turn), asksHere = sure < 0 && !turn.isToChief && !isToAnother && !isToThem && asksInTalk(turn), isRoomsSurely = odds < (turn.isByOurs ? OURS_SURELY_ROOMS : SURELY_ROOMS), isInTalk = asksHere && !isRoomsSurely && !asksAPerson(all)
-    if (isOn || isInTalk || (sure < 0 && !turn.isToChief && !isToAnother && !isToThem && isBehindTap(turn))) {
-      turn.code.push(`its words alone speak against it (${odds.toFixed(1)}), and ${isOn ? 'they go on with what they told Chief' : isInTalk ? 'they ask it in the middle of their talk with Chief' : turn.isFresh ? 'it is the first behind their touch' : 'it is the first behind what Chief said by itself'}, with nobody else heard: it is for Chief, and what it would send is asked first`)
+    const isOwns = sure < 0 && !turn.isToChief && !isToAnother && !isToThem && odds >= (turn.isByOurs ? OURS_SURELY_ROOMS : NEWS_SURELY_ROOMS) && isBehindOwn(turn)
+    if (isOn || isInTalk || isOwns || (sure < 0 && !turn.isToChief && !isToAnother && !isToThem && isBehindTap(turn))) {
+      turn.code.push(`its words alone speak against it (${odds.toFixed(1)}), and ${isOn ? 'they go on with what they told Chief' : isInTalk ? 'they ask it in the middle of their talk with Chief' : isOwns ? 'it is the first behind what Chief said by itself' : 'it is the first behind their touch'}, with nobody else heard: it is for Chief, and what it would send is asked first`)
       turn.isToChief = true
       turn.vague = turn.forRoom = turn.isDoubt = undefined
       doubtsWhose(true)

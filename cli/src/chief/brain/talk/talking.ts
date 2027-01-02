@@ -252,7 +252,7 @@ export interface Answering extends Turn {
   tongueWas?: Tongue
   /** The first they say after a tap: for Chief, whatever they are about. */
   isFresh?: boolean
-  /** The first they say behind what Chief said by itself, and when that was: as behind a tap. */
+  /** The first they say behind what Chief said by itself, and when that was. */
   behindOwn?: number
   /** What they said after a yes that had a full stop behind it: that is heard after it. */
   rest?: string
