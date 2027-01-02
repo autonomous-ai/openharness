@@ -5,6 +5,7 @@
 import type { ChiefAgent } from '../types.js'
 import { content, isQuestion, plain, shares, saysWhen, tongueOf, type Tongue } from './heard.js'
 import { mentioned, NAMED } from './names.js'
+import { withoutClock } from './ownClock.js'
 import { asksToKnow, withLimit } from './second.js'
 import { ASKS_IT, namesSaid, startsDoing, toDo } from './speech.js'
 import { A_NUMBER } from './withChange.js'
@@ -424,8 +425,8 @@ function givenTo(agents: ChiefAgent[], heard: string, to: readonly string[]): st
 }
 /** "Ask Shop how many pages there are, then close the window.", of which the model tells Shop one alone: the other was lost without a word (2027-01-02). [message] with what is missing, in their own words and where they
  *  said it. [told]: what else goes to it in this breath. [waits]: what is open, which a part of their words may answer. 'asks': a time or a condition stands with that, so it is theirs to hear first, all of [words]. Undefined: nothing is missing, or nobody can say what. */
-export function filledUp(agents: ChiefAgent[], heard: string, to: readonly string[], message: string, told: readonly string[] = [], waits: readonly string[] = []): { message: string } | { asks: string } | undefined {
-  const given = givenTo(agents, heard, to), tongue = tongueOf(heard), parts = given === undefined || PUTS_RIGHT.test(given) || TELLS_AGAIN.test(given) || TELLS_ONE.test(given.replace(/^\S+/u, '')) || ONE_DOES.test(given) ? [] : thingsIn(given, tongue)
+export function filledUp(agents: ChiefAgent[], said: string, to: readonly string[], message: string, told: readonly string[] = [], waits: readonly string[] = []): { message: string } | { asks: string } | undefined {
+  const heard = withoutClock(agents, said), given = givenTo(agents, heard, to), tongue = tongueOf(heard), parts = given === undefined || PUTS_RIGHT.test(given) || TELLS_AGAIN.test(given) || TELLS_ONE.test(given.replace(/^\S+/u, '')) || ONE_DOES.test(given) ? [] : thingsIn(given, tongue)
   if (parts.length < 2 || !isClean(parts) || (tongueOf(message, tongue) !== tongue && !plain(message).split(' ').every((word) => ` ${plain(heard)} `.includes(` ${word} `)))) return undefined
   const went = [message, ...told].flatMap((one) => thingsIn(one, tongue, true)).map((one) => one.words)
   // As many things went as they gave it: it is said in other words.
@@ -506,7 +507,8 @@ function callsOther(agents: ChiefAgent[], text: string, to: string): boolean {
   })
 }
 /** What of [text] may go to those of [to], or be offered to them: all of it, or where it calls another by name what is theirs in it. Undefined: that cannot be told, and nothing of it may. */
-export function ownWordsFor(agents: ChiefAgent[], text: string, to: readonly string[]): string | undefined {
+export function ownWordsFor(agents: ChiefAgent[], said: string, to: readonly string[]): string | undefined {
+  const text = withoutClock(agents, said)
   if (!callsAnother(agents, text, to) || (to.length > 1 && splitFor(agents, text, to))) return text
   const own = ((to.length === 1 ? ownIn(agents, text, to) : undefined) ?? []).filter((one) => one.isDoing || one.words.endsWith('?') || isWhole(one.words))
   const words = own.length === 1 ? order(own[0]!.words) : undefined

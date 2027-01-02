@@ -30,6 +30,7 @@ import { behindAnswer, insteadSaid, inside, keyOf, isMore, limitsIt as limitsYes
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
 import { givesIt, standsInOrder, tookItBack, tellsWhatWent, wentTo } from '../trueWords.js'
 import { ownWordsFor } from '../eachOwn.js'
+import { asksClock } from '../ownClock.js'
 import { isOfLast, isUnnamed, wentAlong, whichThingSaid, withoutWhatBefore, withoutWhatOf } from '../thatOne.js'
 import { asksWhatWaits, leftSaid, thoseSaid } from '../picking.js'
 import { bringsUp, nearTo } from '../near.js'
@@ -143,6 +144,8 @@ const MAY_BEGIN = 1 / 4
 /** What comes of an order that has gone for less than this is told in the same clip: it had come 0.9 s after the microphone opened. */
 const YOUNG_MS = 4_000
 
+/** That there is no clock is said already, or asked about. */
+const OF_A_CLOCK = /(?:^| )(?:reminders?|remind|timers?|alarms?|nhắc|báo thức|hẹn giờ)(?= |$)/u
 export function openSays(talk: Talking): Says {
   /** What Chief had said before the clip of this step. */
   const heardBefore = (step: string): Before | undefined => { const last = talk.before; return last?.step === step ? last.was : last && { ...last, was: undefined } }
@@ -727,6 +730,13 @@ export function openSays(talk: Talking): Says {
     // What stays of a delete stands in what they say yes to: offered as an order of its own it was gone with the next words, and all nine were deleted (2027-01-02).
     const stays = goesTo && own === goesTo.words && !asksWhatStays(said_) && !(made && talk.lostIn(turn, made)) ? talk.withStays(turn, goesTo, stands.offer?.decision) : undefined
     if (stays) return await stays()
+    // "Garden, water the plants, and set a timer for ten minutes.": Garden gets its own, and they hear that Chief has no clock. Nobody had said so (2027-01-02).
+    if (!turn.isClockTold && asksClock(talk.reader.agents(), turn.whole ?? turn.heard) && !OF_A_CLOCK.test(plain(`${turn.words} ${said_}`))) {
+      const all = sentences(said_)
+      turn.isClockTold = true
+      turn.code.push('they want a clock beside that, and there is none: they hear it')
+      said_ = [...all.filter((one) => !one.endsWith('?')), SAID.noReminders[talk.tongue], ...all.filter((one) => one.endsWith('?'))].join(' ')
+    }
     // Whatever was asked of the model in between: no yes can be to such an offer.
     if (mark && mark !== 'broken' && talk.isBareMark(turn, mark)) {
       turn.code.push('what it offers does not say what it is about: it is not asked')

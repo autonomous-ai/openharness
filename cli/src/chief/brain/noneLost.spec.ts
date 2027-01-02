@@ -490,3 +490,29 @@ describe('several things for one agent, of which the model tells some', () => {
     ['Close the window.', 'en', 'Should I ask garden to close the window?'], ['Có mấy trang, rồi in ra.', 'vi', 'Hỏi garden có mấy trang, rồi in ra, đúng không?'], ['In bản đồ.', 'vi', 'Bảo garden in bản đồ, đúng không?'],
   ] as const)('what they want to know is asked, and read back so: "%s"', (words, tongue, line) => expect(wholeSaid('garden', { heard: words }, tongue)).toBe(line))
 })
+
+// Garden had got the timer, with its quote of all that was said, and nobody heard what became of it (2027-01-02).
+describe('a clock that they want beside an order is no agent\'s', () => {
+  const sent = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text}`), CLOCK = /timer|alarm|remind|wake|báo thức|nhắc/iu, NONE = /can't set reminders yet|chưa đặt được lời nhắc/u
+  const SAID: Array<[heard: string, order: string]> = [
+    ['Garden, water the plants. Set a timer for ten minutes.', 'Water the plants.'], ['Garden, water the plants and set a timer for ten minutes.', 'Water the plants.'], ['Tell garden to water the plants, and start a ten minute timer.', 'Water the plants.'], ['Tell garden to water the plants. Set an alarm for six.', 'Water the plants.'],
+    ['Tell garden to water the plants, and remind me to call Anna.', 'Water the plants.'], ['Garden, water the plants, and wake me at six.', 'Water the plants.'], ['Set a timer for ten minutes, and tell garden to water the plants.', 'Water the plants.'], ['Garden, water the plants. Oh, and remind me in ten minutes.', 'Water the plants.'],
+    ['Garden, water the plants, set a timer for ten minutes, and count the chairs.', 'Water the plants, and count the chairs.'], ['Bảo garden tưới cây, và đặt báo thức lúc sáu giờ.', 'Tưới cây.'], ['Bảo garden tưới cây, rồi nhắc anh gọi Anna.', 'Tưới cây.'],
+  ]
+  it.each(SAID.flatMap(([heard, order]) => (heard.startsWith('Set') ? ['its own'] : ['its own', 'all', 'nothing']).map((how) => [heard, how, order] as const)))('"%s", with %s told by the model', async (heard, how, order) => {
+    tells = how === 'nothing' ? [] : [['garden', how === 'all' ? heard.replace(/^(?:Garden, |Tell garden to |Bảo garden )/u, '').replace(/^\p{Ll}/u, (one) => one.toUpperCase()) : order]]
+    const said = [await say(heard)]
+    tells = []
+    if (said[0]!.endsWith('?')) said.push(await say(heard.startsWith('Bảo') ? 'Ừ.' : 'Yes.'))
+    expect([said, sent().length, sent().some((one) => CLOCK.test(one)), sent().every((one) => words(one.split('\n')[0]!) === words(`garden: ${order}`)), said.filter((one) => NONE.test(one)).length]).toEqual([said, 1, false, true, 1])
+  })
+  it.each(['Garden, set a timer for ten minutes.', 'Hey garden, please set a timer for ten minutes.', 'Tell garden to set a timer for ten minutes.', 'Garden, draw the quiz and set a timer for a minute on the page.', 'Garden, print the map and remind me when it is done.', 'Garden, water the plants and remind Dana.'])('but what they have that one do is its own: "%s"', async (heard) => {
+    tells = [['garden', heard.replace(/^(?:hey )?garden, (?:please )?|^tell garden to /iu, '').replace(/^\p{Ll}/u, (one) => one.toUpperCase())]]
+    const said = await say(heard)
+    expect([said, sent().length, sent().every((one) => CLOCK.test(one.split('\n')[0]!)), NONE.test(said)]).toEqual([said, 1, true, false])
+  })
+  it.each(['', "I can't set reminders yet.", 'I have no timer yet.', "I'll remind you."])('that there is none is said once, whatever the model writes: "%s"', async (text) => {
+    tells = [['garden', 'Water the plants.']]; writes = text
+    expect(await say('Tell garden to water the plants, and remind me to call Anna.')).toBe("Told garden: water the plants. I can't set reminders yet.")
+  })
+})

@@ -358,7 +358,7 @@ const AROUND = '(?:after (?:breakfast|lunch|dinner|work)|sau (?:khi ăn|bữa|gi
   + '|nhớ|nhé|nha|nhá|đi|với|giúp|giùm|dùm|cái|ơi|em|dạ|à|ờ|ừ|nửa|phút|giờ|tiếng|ngày|tuần|nữa|sau|sáng|trưa|chiều|tối|đêm|khuya|mai|mốt|hôm|nay|kia|thứ|chủ|nhật|lát|tí|chút|xíu|đến|tới|khi|lúc|vào|tầm|khoảng|đúng|rưỡi|kém|một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín|mười|mươi|lăm)'
 /** "Một tiếng nữa nhắc anh nhé", "at two ask me again": the time first, and nothing named that it is of. */
 const THEN_AGAIN = new RegExp(`^(?:${AROUND} )+(?:remind (?:me|us)(?: again)?|ask (?:me )?again|(?:nhắc|hỏi)(?: lại)?(?: (?:anh|chị|mình|tôi|em|tui))?(?: lại)?)(?: ${AROUND})*$`, 'u')
-const REMINDS = new RegExp(`^(?<before>(?:${AROUND} )*)(?:(?:remind|wake) (?:me|us)(?: up)?|(?:set|give|need|want) (?:me |up )*(?:an?|another) (?<clock>reminder|alarm|timer)|(?:nhắc|nhắc nhở) (?:lại )?(?:cho )?(?:anh|chị|mình|tôi|em|tui)|(?<wakes>gọi (?:anh|chị|mình|tôi|em|tui) dậy|đánh thức (?:anh|chị|mình|tôi|em|tui)|(?:đặt|hẹn) (?:cái )?(?:báo thức|nhắc hẹn|hẹn giờ)))(?= |$)(?<rest>.*)$`, 'u')
+const REMINDS = new RegExp(`^(?<before>(?:${AROUND} )*)(?:(?:remind|wake) (?:me|us)(?: up)?|(?:set|start|give|need|want) (?:me |up )*(?:an?|another) (?:${AROUND} )*(?<clock>reminder|alarm|timer)|(?:nhắc|nhắc nhở) (?:lại )?(?:cho )?(?:anh|chị|mình|tôi|em|tui)|(?<wakes>gọi (?:anh|chị|mình|tôi|em|tui) dậy|đánh thức (?:anh|chị|mình|tôi|em|tui)|(?:đặt|hẹn) (?:cái )?(?:báo thức|nhắc hẹn|hẹn giờ)))(?= |$)(?<rest>.*)$`, 'u')
 const ONLY_AROUND = new RegExp(`^(?:${AROUND}(?: |$))*$`, 'u')
 /** "Remind me about the lamp at six", "remind me to answer Docs at six", "sáu giờ nhắc anh vụ cái đèn": of what, in their words, with the time in them. Not what somebody did or said, nor an
  *  order beside it. */

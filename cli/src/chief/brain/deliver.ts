@@ -30,6 +30,7 @@ import { findAgent, handles, mentioned, NAMED } from './names.js'
 import { byEar, doubtsWhom } from './nearName.js'
 import { holdsBoth } from './withChange.js'
 import { righted } from './withChange.js'
+import { withoutClock } from './ownClock.js'
 import { waitsInApp } from '../blocked.js'
 import { otherMeant } from './behindIt.js'
 import { askedLeft, callsAnother, ownWordsFor, eachAsked, eachIn, filledUp, isAnothersToo, partOfEach, splitFor, toThem, notFor } from './eachOwn.js'
@@ -1812,7 +1813,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       }
       const shown = await showing
       // Of what they said to several each reads its own part, and nothing where that cannot be told.
-      const withTheirs = (message: string, aloud: string): string => { const part = partOfEach(reader.agents(), aloud, ids); return part === null || callsAnother(reader.agents(), part ?? aloud, ids) ? message : `${message}\n\nWhat I said aloud to Chief: "${part ?? aloud}"` }
+      const withTheirs = (message: string, all: string): string => { const aloud = withoutClock(reader.agents(), all); const part = partOfEach(reader.agents(), aloud, ids); return part === null || callsAnother(reader.agents(), part ?? aloud, ids) ? message : `${message}\n\nWhat I said aloud to Chief: "${part ?? aloud}"` }
       const textOf = (aloud: string): string => input.warning ? what : turn?.currentFact ? message : plain(message) === plain(aloud) ? aloud : earlier && plain(message) === plain(earlier) && isBare(heard) ? message : withTheirs(message, aloud)
       // One order is known by all that they said, not by what of it is quoted: a second call for it may quote more or less.
       const text = textOf(shown), order = plain(textOf(aloud))

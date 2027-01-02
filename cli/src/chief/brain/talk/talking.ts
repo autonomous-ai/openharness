@@ -270,6 +270,8 @@ export interface Answering extends Turn {
   isWithNext?: true
   /** Whose words these are is known already, and nobody is asked again. */
   verdict?: boolean
+  /** They heard that there is no clock for what they want beside an order (ownClock.ts). */
+  isClockTold?: true
   /** What came of the orders that they took back first, before [heard]. */
   unsent?: string
   /** All they said, where a part of it is done already and [heard] is the rest. */
