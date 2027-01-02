@@ -578,7 +578,7 @@ describe('"the same" is told to the other as well', () => {
   const ASKS = ['Tell garden to DO', 'Garden, DO'], TWO = ['garden', 'bakery'], THREE = [...TWO, 'harbor']
   const TOO: Array<[behind: string, whom: string[]]> = [
     [', and bakery too.', TWO], [' and bakery too.', TWO], [', bakery too.', TWO], [', and bakery as well.', TWO], [', and bakery also.', TWO], [', and bakery too, please.', TWO], [', and the bakery too.', TWO], [', and bakery the same.', TWO], [', and bakery to do the same.', TWO],
-    [', and bakery should do the same.', TWO], [', and bakery should too.', TWO], [', bakery likewise.', TWO], [', and the same for bakery.', TWO], [', and the same goes for bakery.', TWO], [', and so should bakery.', TWO], [', and bakery and harbor too.', THREE], [', and bakery, and harbor as well.', THREE],
+    [', and bakery should do the same.', TWO], [', and bakery should too.', TWO], [', bakery likewise.', TWO], [', and the same for bakery.', TWO], [', same for bakery.', TWO], [', and the same goes for bakery.', TWO], [', and so should bakery.', TWO], [', and bakery and harbor too.', THREE], [', and bakery, and harbor as well.', THREE],
     [', and tell bakery to do the same.', TWO], [', and tell bakery the same.', TWO], [', and tell bakery too.', TWO], [' and tell bakery to do it too.', TWO], [', and ask bakery as well.', TWO], [', and have bakery do the same.', TWO], [', and tell bakery and harbor to do the same.', THREE], [', and ask bakery and harbor too.', THREE],
   ]
   const ROWS = ASKS.flatMap((ask) => ['print the map', 'delete the old lists'].flatMap((does) => TOO.map(([behind, whom]) => [`${ask.replace('DO', does)}${behind}`, `${does.charAt(0).toUpperCase()}${does.slice(1)}.`, whom] as const)))

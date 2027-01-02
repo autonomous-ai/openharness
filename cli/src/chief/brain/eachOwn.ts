@@ -244,7 +244,7 @@ export function eachIn(agents: ChiefAgent[], said_: string): Each | 'unsure' | u
     if (!group.agents.length) { all.push(its); continue }
     if (n + 1 < groups.length && RIGHTS.test(said)) return content(its.replace(/\p{L}+$/u, '')).length ? 'unsure' : undefined
     const before = each.at(-1)
-    if (before && SAME.test(said)) { before.agents.push(...group.agents.filter((id) => !before.agents.includes(id))); before.said = `${before.said}, ${cut(group.from)}`; continue }
+    if (before && SAME.test(said.replace(/ (?:please|thanks|nhé|nha)$/u, ''))) { before.agents.push(...group.agents.filter((id) => !before.agents.includes(id))); before.said = `${before.said}, ${cut(group.from)}`; continue }
     if (said === '') { if (groups.filter((one) => one.agents.length).length < 2) return undefined; return 'unsure' }
     const same = each.find((one) => plain(one.words) === said)
     if (same) { same.agents.push(...group.agents.filter((id) => !same.agents.includes(id))); continue }
@@ -604,9 +604,9 @@ const BACK_IN = /[,;]\s*(?:no|wait|sorry|actually|stop|cancel|never ?mind|forget
 function sameTold(agents: ChiefAgent[], words: string, names: readonly string[]): string | undefined {
   const name = String.raw`(?:the\s+)?(?:${names.map(nameIn).join('|')})(?![\p{L}\p{M}\p{N}])`, and = String.raw`(?:\s*[,.;]\s*(?:(?:and|then|also|và|rồi|còn|cả)\s+)*|\s+(?:(?:and|then|also|và|rồi|còn|cả)\s+)+)`, tells = `(?:(?:${TELLING}|have|let|get)\\s+)`
   const its = words.trim().replace(/,?\s+(?:please|thanks|nhé|nha)(?=[\s.!]*$)/iu, '').replace(/[\s.!]+$/u, ''), ends = new RegExp(String.raw`(?:${and}${tells}?${name})+$`, 'iu')
-  const isFor = new RegExp(String.raw`^(.*\S)${and}(?:the\s+same(?:\s+goes)?\s+(?:for|to|with)|so\s+(?:should|must|can|does)|(?:y|như)\s+vậy\s+(?:cho|với))\s+${name}(?:${and}${name})*$`, 'iu').exec(its), is = isFor ?? new RegExp(String.raw`^(.*\S)${and}${tells}?${name}(.*)$`, 'iu').exec(its)
+  const isFor = new RegExp(String.raw`^(.*\S)${and}(?:(?:the\s+)?same(?:\s+goes)?\s+(?:for|to|with)|so\s+(?:should|must|can|does)|(?:y|như)\s+vậy\s+(?:cho|với))\s+${name}(?:${and}${name})*$`, 'iu').exec(its), is = isFor ?? new RegExp(String.raw`^(.*\S)${and}${tells}?${name}(.*)$`, 'iu').exec(its)
   if (!is) return undefined
-  const same = plain(is[2] ?? ''), own = is[1]!.replace(ends, '')
+  const same = plain(is[2] ?? ''), bare = (one: string): string => one.replace(/[\s,.;:]+$/u, ''), own = bare(bare(is[1]!).replace(ends, ''))
   if (!isFor && (!SAME.test(same) && !/^(?:should|must|can) too$/u.test(same) || /^(?:to )?(?:do )?(?:it|that|so)$/u.test(same))) return undefined
   return does_(own) && !namedIn(agents, own).some(({ heard }) => new RegExp(String.raw`${tells}(?:the\s+)?${nameIn(heard)}(?![\p{L}\p{M}\p{N}])`, 'iu').test(own)) ? own : undefined
 }
