@@ -84,7 +84,7 @@ describe('a whole talk', () => {
   })
 
   // Each had below its own order all that was said, the other's delete too; of one read back the first got the paying as well; and "tell Dove's to wash the car" went to nobody (2027-01-02).
-  it.each([["Yarrow's", "Dove's"], ['Yarrow’s', 'Dove’s'], ['north-side', 'south-side'], ['Crane.kit', 'Otter.den'], ['Ferry (new)', 'Crane [old]'], ['Stall·blue', 'Kite·red'], ['Garden', "Dove's"], ['North side', 'South side', 'north-side', 'south-side'], ['north-side', 'south-side', 'north side', 'south side'], ['Garden', 'Harbor']])('%s and %s each get their own of two orders, and nothing of the other', async (one, two, a = one, b = two) => {
+  it.each([["Yarrow's", "Dove's"], ['Yarrow’s', 'Dove’s'], ['north-side', 'south-side'], ['Crane.kit', 'Otter.den'], ['Ferry (new)', 'Crane [old]'], ['Stall·blue', 'Kite·red'], ['Garden', "Dove's"], ['North side', 'South side', 'north-side', 'south-side'], ['north-side', 'south-side', 'north side', 'south side'], ['Ribbon', 'PM-Ribbon'], ['PM-Ribbon', 'Ribbon'], ['Kite', 'Kite two'], ['Kite two', 'Kite'], ['Shop-2', 'Shop'], ['Garden', 'Harbor']])('%s and %s each get their own of two orders, and nothing of the other', async (one, two, a = one, b = two) => {
     const theirs = (from = 0): string[][] => devices.sends.slice(from).map(({ agentId, text }) => [agentId, text])
     const ids = async (): Promise<string[]> => { await open([one, two]); return readers.agents().map(({ id }) => id) }
     for (const [heard, mine, other, isForeign] of [

@@ -8,5 +8,13 @@ const SIGN = String.raw`[!-\/:-@\[-\x60{-©«-±´¶-¸»¿×÷\u2010-\u206f\u20
 /** Between the words of a name: a blank, or signs as in "Dove's" and "Crane 1.2", with a blank before them too, "Ferry (new)", and behind a "-". "Print. Shop" is no name: a sentence ends there.
  *  Each character fits one way alone: with two for the "-", the time doubled with each in a row of names, and Chief stood still (2027-01-02). */
 const GAP = String.raw`(?:\s+(?:${SIGN}+\s*)?|${SIGN}+(?:(?<=-)\s+)?)`, OPENS = String.raw`[(\[{“"‘«$@#]*`, CLOSES = String.raw`[)\]}”"»+*#]*`
-/** A name, as it is written or as `plain` has it, wherever it stands with its signs: those in it, and those around it. For a pattern with the `u` flag. */
-export const literalName = (name: string): string => `${OPENS}${name.split(/[^\p{L}\p{N}\p{M}]+/u).filter(Boolean).map(literal).join(GAP) || literal(name)}${CLOSES}`
+const wordsOf = (name: string): string[] => name.split(/[^\p{L}\p{N}\p{M}]+/u).filter(Boolean)
+const inARow = (words: string[]): string => words.map(literal).join(GAP)
+/** A name, as it is written or as `plain` has it, wherever it stands with its signs: those in it, and those around it. Inside a longer one of [others] it is not that name: "Ribbon" in "PM-Ribbon", "Docs" in "Docs two".
+ *  For a pattern with the `u` flag. */
+export const literalName = (name: string, others: readonly string[] = []): string => {
+  const own = wordsOf(name), within = own.length ? others.map(wordsOf).filter((one) => one.length > own.length) : []
+  const sides = within.flatMap((one) => one.flatMap((_, at) => (own.every((word, n) => one[at + n]?.toLowerCase() === word.toLowerCase()) ? [{ before: one.slice(0, at), behind: one.slice(at + own.length) }] : [])))
+  const before = sides.flatMap((one) => (one.before.length ? [`(?<!(?<![\\p{L}\\p{N}\\p{M}])${inARow(one.before)}${GAP})`] : [])), behind = sides.flatMap((one) => (one.behind.length ? [`(?!${GAP}${inARow(one.behind)}(?![\\p{L}\\p{N}\\p{M}]))`] : []))
+  return `${before.join('')}${OPENS}${inARow(own) || literal(name)}${behind.join('')}${CLOSES}`
+}

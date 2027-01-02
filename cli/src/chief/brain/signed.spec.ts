@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChiefAgent } from '../types.js'
 import { allOfOne, callsAnother, eachAsked, eachIn, isAnothersToo, joined, leftAlone, looksTold, notFor, onlyOf, orderedOf, ownWordsFor, partOfEach, partsLeft, sameFor, splitFor, toThem, wasTold } from './eachOwn.js'
+import { literal } from './literal.js'
 import { FakeReader } from './testing/fakes.js'
 
 const team = (...names: [string, string]): ChiefAgent[] => { const its = new FakeReader(); for (const name of names) its.add(name); return its.agents() }
@@ -14,8 +15,8 @@ const SAID = [
 const WENT = ['Print the map.', 'Print the map. Delete the letters.', 'Print the map, and A, pay the baker.', 'Tell B to wash the car.', 'B, pay the baker.', 'Print the map, and B, pay the baker.']
 const readAll = (agents: ChiefAgent[], [a, b]: [string, string]): string[] => {
   const put = (text: string): string => text.replace(/(?<!\p{L})[AB](?!\p{L})/gu, (one) => (one === 'A' ? a : b)), [one, two] = agents.map(({ id }) => id) as [string, string]
-  const nameOf = (id: string): string => (id === one ? a : b)
-  const back = (is: unknown): string => JSON.stringify(is, (_, value: unknown) => (value === undefined ? 'none' : typeof value === 'string' ? value.replaceAll(one, '@1').replaceAll(two, '@2').replaceAll(a, 'A').replaceAll(b, 'B') : value)) ?? 'none'
+  const nameOf = (id: string): string => (id === one ? a : b), anyOf = (some: string[]): RegExp => new RegExp(some.sort((x, y) => y.length - x.length).map(literal).join('|'), 'gu'), names = anyOf([a, b]), ids = anyOf([one, two])
+  const back = (is: unknown): string => JSON.stringify(is, (_, value: unknown) => (value === undefined ? 'none' : typeof value === 'string' ? value.replace(ids, (id) => (id === one ? '@1' : '@2')).replace(names, (name) => (name === a ? 'A' : 'B')) : value)) ?? 'none'
   return SAID.flatMap((text) => {
     const heard = put(text), is = { in: eachIn(agents, heard), asked: eachAsked(agents, heard, nameOf), alone: leftAlone(agents, heard), not: notFor(agents, heard), all: allOfOne(agents, heard), same: sameFor(agents, heard), left: partsLeft(agents, heard, [one]) }
     const each = [one, two].map((id) => ({ part: partOfEach(agents, heard, [id]), own: ownWordsFor(agents, heard, [id]), only: onlyOf(agents, heard, id), ordered: orderedOf(agents, heard, id), looks: looksTold(agents, heard, id), was: wasTold(agents, heard, id), calls: callsAnother(agents, heard, [id]), them: toThem(agents, heard, [id]), split: splitFor(agents, heard, [id]), went: WENT.map((went) => [isAnothersToo(agents, { heard }, [id], put(went)), splitFor(agents, put(went), [id]), toThem(agents, put(went), [id])]) }))
@@ -30,6 +31,11 @@ const differs = (names: [string, string], heard: [string, string], as: [string, 
 describe('whose words are whose, with a sign in the names', () => {
   it.each<[string, string]>([["Yarrow's", "Dove's"], ['Yarrow’s', 'Dove’s'], ['north-side', 'south-side'], ['Ferry (new)', 'Crane [old]'], ['Mira–Lane', 'Otter-Den'], ['Kite & Co', 'Oak & Son'], ['Garden', "Dove's"], ["Yarrow's", 'Harbor'], ['Kite_kit', 'Ink/den'], ['Crane++', 'Otter'], ['Crane', '“Otter”'], ['North Side', 'South Side']])('%s and %s are read as Garden and Harbor', (...names) => {
     expect(differs(names, names, ['Garden', 'Harbor'])).toEqual([])
+  })
+  // One name inside the other: the longest that fits is the one meant, and each has its own.
+  it.each<[string, string]>([['Ribbon', 'PM-Ribbon'], ['PM-Ribbon', 'Ribbon'], ['Kite', 'Kite two'], ['Kite two', 'Kite'], ['Shop', 'Shop-2'], ['Shop-2', 'Shop'], ['north', 'north side'], ['north side', 'north'], ['Otter', 'Old Otter den'], ['Old Otter den', 'Otter']])('%s and %s are read as Garden and Harbor', (...names) => {
+    // Where the other is but a word in what the one is told, all of it is that one's either way.
+    expect(differs(names, names, ['Garden', 'Harbor']).filter((one) => !/^Tell A (?:that B is done|to print the map for B)\. > (?:all|only @2|ordered @2)/u.test(one))).toEqual([])
   })
   // Names with a number are near each other with a space too.
   it.each<[string, string]>([['Crane 1.2', 'Crane 3.4'], ['Stall·2', 'Stall·3'], ['Trại-gà', 'Mai–Lan']])('%s and %s are read as with a space there', (...names) => {

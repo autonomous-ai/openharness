@@ -470,7 +470,13 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   // was lost without a word (2027-01-01). A closed Gordon stays beside a running Garden: that is another name.
   const all = [...best.values()], isBehind = (one: Mention): boolean => !runs(one.agent) && all.some((other) => other.heard === one.heard && runs(other.agent) && other.score >= one.score)
   // "Ask Garden to draw what the old Garden had.": the one that runs is named too, by itself.
-  const alone = (one: Mention, other: Mention): boolean => runs(one.agent) && !runs(other.agent) && ` ${words.join(' ')} `.replaceAll(` ${other.heard} `, ' | ').includes(` ${one.heard} `)
+  const alone = (one: Mention, other: Mention): boolean => runs(one.agent) && (runs(other.agent) ? isToldToo(one, other) : ` ${words.join(' ')} `.replaceAll(` ${other.heard} `, ' | ').includes(` ${one.heard} `))
+  /** "Tell PM-Ribbon to print the map. Tell Ribbon to pay the baker.": one inside the other, and each is told something by its own name. All of it had gone to the first (2027-01-02). */
+  const isToldToo = (one: Mention, other: Mention): boolean => one.heard === tokens(names.get(one.agent.id)!.say).join(' ') && text.split(/[.,;:!?…]+/u).some((clause) => {
+    const [before, ...behind] = ` ${tokens(clause).join(' ')} `.replaceAll(` ${other.heard} `, ' | ').split(` ${one.heard} `)
+    const last = before!.trim().split(' ').filter((word) => !DETERMINERS.has(word)).at(-1)
+    return behind.length > 0 && (!last || isTeller(last) || /^(?:and|or|then|but|hey|ok|okay|please|not|except|told|asked|can|could|should|would|will|và|còn|rồi|với|hay|trừ)$/u.test(last))
+  })
   // A name inside another's ("Site" in "Site planner") is not said when the longer one is.
   return all.filter((one) => !isBehind(one)).sort((a, b) => b.score - a.score || b.heard.length - a.heard.length)
     .filter((one, index, all) => !all.slice(0, index).some((other) => other.heard !== one.heard && ` ${other.heard} `.includes(` ${one.heard} `) && !alone(one, other)))
