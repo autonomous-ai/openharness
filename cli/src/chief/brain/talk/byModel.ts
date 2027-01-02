@@ -16,7 +16,7 @@ import { EVERYDAY, EXCHANGES, LAST_WORDS, LATELY_MS, oneLine, took, type Exchang
 import { alike, isBreach, isIdea } from '../check.js'
 import { asksOfSending, mayClaim, needsNoJudge, onlyAsks, onlyTells } from '../claims.js'
 import { orderToOne } from '../orderToOne.js'
-import { isToAskOf, asksTheQuestion, asksNamed, clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, promisesEach, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, asksAgain, asksOfIt, asksOptions, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, asksHowOneIs, asksWhether, asksNicely, saysTheOther } from '../heard.js'
+import { isAllDoubted, isToAskOf, asksTheQuestion, asksNamed, clauses, asksFact, asksOfAll, asksWhatFirst, asksHowMuch, answersIt, asksToHear, asksForIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksTaste, asksView, asksWhatFor, asksWhy, content, doubts, echoes, hasMoreParts, isAnswer, isForChief, isNote, isOrder, isQuestion, isYesOrNo, ordersIt, passesOn, plain, promisesEach, type PutOf, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsAnswer, asksAgain, asksOfIt, asksOptions, wantsMore, wantsFrom, wishesForWork, within, wrongTongue, afterYes, isYes, optionOf, namesAThing, asksHowOneIs, asksWhether, asksNicely, saysTheOther } from '../heard.js'
 import { asksJustSo } from '../heard.js'
 import { callsChief, asSaid, withJoin } from '../lead.js'
 import { hasLeftOut, saysKept, veiled, VEILED_BY } from '../notAloud.js'
@@ -256,7 +256,7 @@ export function openByModel(talk: Talking): ByModel {
         if (turn.spoken) return
         code.push(option === undefined ? 'nobody can follow these words, so they are not sent' : `nobody can follow these words, so they are not sent: they may have been "${d.options[option]}"`)
         if (isIdea(d)) return await talk.askOptions(turn, d)
-        const whole = option !== leaving(d) ? talk.askWhole(turn, d) : undefined
+        const whole = (option !== undefined && isAllDoubted(heard, turn.unsure) ? talk.askTheirs(turn, d, option) : undefined) ?? (option !== leaving(d) ? talk.askWhole(turn, d) : undefined)
         if (whole) return await whole
         // The option says nothing of what they said beside it: the model's own question does, or theirs is said back (askOwn).
         const leans = option ?? (isYes(heard.slice(0, heard.length - afterYes(heard).length)) ? d.yes : undefined)

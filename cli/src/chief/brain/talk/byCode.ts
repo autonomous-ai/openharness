@@ -1364,8 +1364,9 @@ export function openByCode(talk: Talking): ByCode {
       if (startsDoing(plain(order), talk.tongue) && !PICKS_ONE.test(plain(order)) && !within(plain(order).replace(MAKES_IT, ''), `${d.question} ${d.spoken} ${d.options.join(' ')}`)) { turn.read = undefined; turn.code.push('an order to the one that asks, to do another thing than it asks: that is no answer'); return undefined }
     }
     if (asks) {
-      if (is === 'own') return did('nobody is sure of it: what they said is said back once', () => talk.askWhether(turn, d, false))
-      return did('nobody is sure of it: it is asked once, short', () => askShort(turn, d, is as number))
+      if (is === 'own') return did('nobody is sure of it: what they said is said back once', () => (isAllDoubted(heard, turn.unsure) && afterYes(heard) !== heard && d.yes !== undefined ? talk.askTheirs(turn, d, d.yes) : undefined) ?? talk.askWhether(turn, d, false))
+      const theirs = (): Promise<unknown> | undefined => (isAllDoubted(heard, turn.unsure) ? talk.askTheirs(turn, d, is as number) : undefined)
+      return did('nobody is sure of it: it is asked once, short', () => theirs() ?? askShort(turn, d, is as number))
     }
     if (is === 'over') return did('they need it no more', () => letGo(turn, d.id))
     if (typeof is === 'number' || is === 'own') {
@@ -3121,7 +3122,10 @@ export function openByCode(talk: Talking): ByCode {
     }
     const theirs = chosenElsewhere(turn, named)
     if (theirs) {
-      if (shaky && (doubtsAnswer(talk.reader.agents(), theirs.d, heard, turn.unsure, theirs.option) || lastingIn(theirs.d, theirs.option, ours) !== undefined)) return askFirst(theirs.d.agent, bareOption(theirs.d.options[theirs.option]), theirs.d.id)
+      if (shaky && (doubtsAnswer(talk.reader.agents(), theirs.d, heard, turn.unsure, theirs.option) || lastingIn(theirs.d, theirs.option, ours) !== undefined)) {
+        const own = isAllDoubted(heard, turn.unsure) ? talk.askTheirs(turn, theirs.d, theirs.option) : undefined
+        return own ? did('one of these words may have been heard wrong: they are asked, and nothing is sent', () => own) : askFirst(theirs.d.agent, bareOption(theirs.d.options[theirs.option]), theirs.d.id)
+      }
       const own = await talk.delivery.decide(turn, { decision: theirs.d.id, option: theirs.d.options[theirs.option], words: heard })
       if (turn.asking) return await asks()
       if (own.ok) return did(`they named that one, and chose "${theirs.d.options[theirs.option]}"`, () => talk.finish(turn, ''))

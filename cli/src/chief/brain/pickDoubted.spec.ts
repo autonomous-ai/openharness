@@ -148,3 +148,31 @@ describe('an answer of their own that begins with one word and a comma', () => {
     expect([await say(heard), devices.sends]).toEqual(['', []])
   })
 })
+
+const PAY: Asks = { question: 'Pay the baker forty dollars?', options: ['Pay it', 'Hold the payment'], yes: 0, no: 1 }, STALL: Asks = { question: 'Open the stall window tonight?', options: ['Yes, open it', 'No, leave it shut'], yes: 0, no: 1 }
+describe('with every word of it doubted, what is read back holds all that they said', () => {
+  const ALL: Array<[Asks, string, number, string]> = [
+    [PAY, 'Yes, but only thirty.', 0, 'thirty'], [PAY, 'Pay it tomorrow.', 0, 'tomorrow'], [STALL, 'Yes, but only until nine.', 0, 'until nine'], [STALL, 'Open it at nine.', 0, 'at nine'], [STALL, 'No, it is too cold.', 1, 'too cold'],
+    [DRAFTS, 'Yes, but keep the ones from May.', 0, 'May'], [DRAFTS, 'Yes, delete them tomorrow.', 0, 'tomorrow'], [COLOUR, 'Not navy, dark green.', 1, 'not navy'], [COLOUR, 'Navy, with white letters.', 0, 'white letters'],
+  ]
+  for (const withReader of [true, false]) it.each(ALL)(`%o: "%s", ${withReader ? 'with' : 'without'} a reader of answers`, async (asks, heard, option, part) => {
+    await talk.close(); decisions.stop(); await begin(withReader)
+    const line = await said([asks, heard, heard.split(' '), option])
+    expect([line.endsWith('?'), line.toLowerCase().includes(part.toLowerCase()), devices.sends]).toEqual([true, true, []])
+    takes = { option: 0 }; await say('Yes.')
+    expect(devices.sends.map(({ text }) => text.split('\n')[0]!.toLowerCase().includes(part.toLowerCase()))).toEqual([true])
+  })
+  it.each([[PAY, 'Yes, but only thirty.', 'Should I ask Shop to pay the baker forty dollars, but only thirty?'], [DRAFTS, 'Yes, but keep the ones from May.', 'Should I ask Shop to delete the old drafts, but keep the ones from May?'], [PAY, 'Let me look at the bill.', 'Shall I tell Shop: let me look at the bill?']] as Array<[Asks, string, string]>)('%o: "%s", taken for words of their own, is read back whole at once, and not twice', async (asks, heard, line) => {
+    await talk.close(); decisions.stop(); await begin(true)
+    expect([await said([asks, heard, heard.split(' '), undefined]), devices.sends]).toEqual([line, []])
+  })
+  it('"Not now." that a reader takes for the no is read back as they said it', async () => {
+    await talk.close(); decisions.stop(); await begin(true)
+    expect([await said([STALL, 'Not now.', ['Not', 'now.'], 1]), devices.sends]).toEqual(['Shall I tell Shop: not now?', []])
+  })
+  it.each([[PAY, 'Yes, pay it.', 0], [STALL, 'No, leave it shut.', 1], [COLOUR, 'Navy, please.', 0], [COLOUR, 'Shop, use navy for the sign.', 0], [COLOUR, 'Go with the dark green.', 1]] as Array<[Asks, string, number]>)('%o: "%s" says no more than the option', async (asks, heard, option) => {
+    await talk.close(); decisions.stop(); await begin(true)
+    const line = await said([asks, heard, heard.split(' '), option])
+    expect([line.startsWith('Shall I tell'), line.endsWith('?'), devices.sends]).toEqual([false, true, []])
+  })
+})

@@ -7,7 +7,7 @@ import type { ChiefAgent, Decision } from '../../types.js'
 import { isIdea } from '../check.js'
 import type { Exchange, Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
-import { afterYes, beginsNo, breaksOff, content, doubts, forbidden, isAllDoubted, isLedByAnswer, isNo, isOrder, isQuestion, isYes, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, shares, stopsShort, tongueOf, wishesForWork, within, wrongTongue, reportsOf, type Choice, type PutOf } from '../heard.js'
+import { saysAll, afterYes, beginsNo, breaksOff, content, doubts, forbidden, isAllDoubted, isLedByAnswer, isNo, isOrder, isQuestion, isYes, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, shares, stopsShort, tongueOf, wishesForWork, within, wrongTongue, reportsOf, type Choice, type PutOf } from '../heard.js'
 import { isUnsure, toldOf } from '../deliver.js'
 import { giveSaid, ideaBack } from '../initiative.js'
 import { agrees_, leaving } from '../letgo.js'
@@ -29,6 +29,9 @@ import { narrows, waitsForLook, wantsAll, whoLooked } from '../narrows.js'
 import { askedIn, asksNow, asTold, isRemark, yesSaid, yesTo, yesWords } from '../ownOffer.js'
 import { lastingIn, lastingOf } from '../lasting.js'
 import { asOne, askedLeft, ownWordsFor, eachAsked, eachIn, eachSaid, joined, onlyOf, orderedOf, owedOf, partsLeft, sameFor, splitFor } from '../eachOwn.js'
+import { saidTo } from '../whichOpen.js'
+import { taken } from '../choice.js'
+import { putsOff } from '../when.js'
 import { goesToo, lostLimit } from '../lostLimit.js'
 import { justOf, saysIt, saysThem, talkOfWhom } from '../saidWhom.js'
 import { knowsIt } from '../lacksIt.js'
@@ -100,6 +103,8 @@ export interface AsksBack {
   askUnread(turn: Answering, d: Decision, goes: number | 'own' | 'over', is: number | Way, to?: string): Promise<void>
   /** They answered, and named something else as well: is it to the one before them? A yes to that sends what they had said. */
   askWhether(turn: Answering, d: Decision, isBare?: boolean): Promise<void>
+  /** Their own words back to them, where they say more than the option that they were taken for: undefined where that says all of it. */
+  askTheirs(turn: Answering, d: Decision, option: number): Promise<void> | undefined
   /** Which agent [message] is for: [some] of them, or whoever it is. */
   askWhich(turn: Answering, message: string, some?: { agents: string[]; n: number }): Promise<void>
   /** They were asked a moment ago whether that agent is to be told something, and [words] are neither yes nor no to it, nor an order of
@@ -261,7 +266,14 @@ export function openAsksBack(talk: Talking): AsksBack {
   /** Says one option back, short and in their language, as a question that their next yes answers. [isHeard]: as what they most
    *  likely said. */
   const backOf = (d: Decision, option: string): string => saidBackTo(option, { topic: talk.topics.of(talk.asWritten(d), talk.tongue) ?? d.topic, who: talk.nameOf(d.agent) }, talk.tongue)
+  const askTheirs = (turn: Answering, d: Decision, option: number): Promise<void> | undefined => {
+    if (isIdea(d) || isYesOrNo(turn.heard) || (!putsOff(turn.heard, talk.now()) && saysAll(d.options[option]!, taken(saidTo(talk.reader.agents(), turn.heard).rest), `${d.spoken} ${d.question} ${talk.nameOf(d.agent)}`, [], d.options.filter((_, at) => at !== option)))) return undefined
+    turn.code.push('they said more than that option: it is their own words that are read back')
+    return lastingIn(d, option, talk.namesIn(turn.heard)) === undefined ? askWhether(turn, d, false) : askSecond(turn, { key: keyOf([d.agent], turn.heard, d.id), agents: [d.agent], words: turn.heard, decision: d.id })
+  }
   const sayBack = async (turn: Answering, d: Decision, choice: Choice, isHeard = false): Promise<void> => {
+    const theirs = isAllDoubted(turn.heard, turn.unsure) ? askTheirs(turn, d, choice.option) : undefined
+    if (theirs) return theirs
     // "Do you mean yes?", to "the doubles are enough": a yes to that is to all of it.
     const whole = choice.option !== leaving(d) ? askWhole(turn, d) : undefined
     if (whole) return whole
@@ -914,5 +926,5 @@ export function openAsksBack(talk: Talking): AsksBack {
 
   const isTwice = ({ stands: { offer: now }, refused: offer = now }: Answering, agent: string, words: string): boolean => offer?.agent === agent && (plain(offer.words) === plain(words) || !(isOrder(words) || ordersIt(words, [talk.nameOf(agent)]) || ordersIt(words, [])))
 
-  return { stoodFor, sortsOut, isTwice, askWhich, askOwn, askUnread, putIn, isItsQuestion, offerOf, unseen, sayBack, backOf, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, heldOf, asBefore, asLimited, withStays, lostIn, secondOf, askNeeded, askWhether, inOwnWords, notSent, isBareMark }
+  return { stoodFor, sortsOut, isTwice, askWhich, askOwn, askUnread, putIn, isItsQuestion, offerOf, unseen, sayBack, backOf, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, heldOf, asBefore, asLimited, withStays, lostIn, secondOf, askNeeded, askWhether, askTheirs, inOwnWords, notSent, isBareMark }
 }

@@ -28,8 +28,10 @@ export function choiceOf(d: Asked, heard: string): Choice | undefined {
 }
 
 const TAKES = /^\s*(?:(?:ok|okay|yes|so|then|well|right|sure|ừ|vậy|thôi)[,\s]+)*(?:(?:let['’]?s|let us|i['’]?d(?: rather| like to)?|i would|i['’]?ll|i will|we['’]?ll|we will|i want to|i think i['’]?d)\s+)?(?:go(?:ing)? (?:with|for)|take|pick|choose|use|have|prefer|want|cho|lấy|chọn|dùng)\s+/iu
+/** What they take, without the word that takes it: "use the toy boat". */
+export const taken = (words: string): string => words.replace(TAKES, '')
 /** One of its options is picked by its own words, whoever it was that told them of it: "Let's take the close-up.", and not "the second one". */
-export const picksOne = (d: Asked, heard: string): boolean => [heard, heard.replace(TAKES, '')].some((words) => { const its = choiceOf(d, words); return its?.sure === true && shares(words, d.options[its.option]!) })
+export const picksOne = (d: Asked, heard: string): boolean => [heard, taken(heard)].some((words) => { const its = choiceOf(d, words); return its?.sure === true && shares(words, d.options[its.option]!) })
 
 const FORWARD = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes'])}(?:go ahead|go for it|go on with it|move (?:forward|ahead)|do it|let s (?:do it|go)|proceed|why not|get it (?:done|out)|make it happen|làm đi|làm luôn|tiến hành|triển luôn|sao không)(?: (?:with (?:it|that|this)|and do it|then|please|now|chief|đi|luôn|nhé))*$`, 'u')
 /** "Go ahead", "move forward with it", "why not": the option that does the thing, whichever way the question was put. "Hold it?" took them
