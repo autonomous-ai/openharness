@@ -252,7 +252,7 @@ export function ruleEnd(text: string, now: number): End | Day | 'unclear' | unde
   const today = says(said, 'today|tonight|hôm nay|tối nay|đêm nay|midnight|nửa đêm')
   const tomorrow = says(said, 'tomorrow|ngày mai|mai')
   const weekday = DAYS.findIndex((day, i) => says(said, `${day}|${DAYS_VI[i]}`))
-  const clock = says(said, '\\d{1,2} ?(?:am|pm|giờ|h)|noon|midday|\\d{1,2} giờ \\d{2}') || /\d{1,2}[:h]\d{2}\b/.test(text)
+  const clock = says(said, '\\d{1,2} ?(?:am|pm|giờ|h)|noon|midday|\\d{1,2} giờ \\d{2}') || /\d{1,2}[:h]\d{2}\b/.test(text) || says(said, 'after (?:lunch|dinner|supper)|sau (?:(?:bữa|khi ăn|ăn) )(?:trưa|tối)')
   if (clock && (limited || today || tomorrow)) {
     const until = timeIn(text, now)
     if (until === undefined || until <= now) return 'unclear'

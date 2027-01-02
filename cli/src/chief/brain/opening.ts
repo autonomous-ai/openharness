@@ -756,7 +756,7 @@ const NO_TIME = [
 const NOT_NOW = [
   NO_TIME, '(?:i m|i am|we re) (?:all )?(?:good|fine|set)(?: thanks| thank you)?', 'not really(?: now)?|not at all|rather not|i d rather not', 'no|nope|nah|no no|no thanks|no thank you|sorry|i m sorry', 'leave me alone|go away|(?:be )?quiet|shut up|sh+|stop(?: it| talking)?|not interested|please|but|i|let me finish(?: this)?', 'giờ|bây giờ|lúc này', 'thôi(?: khỏi)?|khỏi(?: (?:cần|đi))?', 'im(?: (?:đi|lặng))?|đừng (?:làm phiền|nói)(?: nữa)?|trật tự', 'xin lỗi',
 ].join('|')
-const N_OF = '(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|\\d{1,2}|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười)', SHORT_WHILE = '(?:sec|secs|second|seconds|moment|tick|bit)'
+const N_OF = '(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|\\d{1,2}|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười)', SHORT_WHILE = '(?:sec|secs|second|seconds|moment|tick|bit)'
 /** They want a moment first. */
 const WAIT = [
   `(?:just |only |give me |gimme |in )*(?:a|one|1|another|two) ${SHORT_WHILE}`, `(?:hold|hang) on(?: (?:a|one) (?:${SHORT_WHILE}|minute|min))?`, `wait(?: (?:up|for me|a (?:${SHORT_WHILE}|minute|min)))?`, 'just a (?:minute|min)', '(?:(?:i ll |i will |will |ll )(?:be )?(?:right |straight )?|be (?:right |straight )?|right |straight )(?:back|there|with you)(?: (?:in a (?:sec|second|moment|minute|bit)|soon|shortly))?', '(?:i m |i am )?back (?:in a (?:sec|second|moment|minute|bit)|soon|shortly)', 'brb', '(?:i m |i am )?(?:almost|nearly) (?:done|there|finished|ready)', 'let me (?:just )?finish(?: this)?(?: first)?', 'not (?:just )?yet', 'soon|shortly',

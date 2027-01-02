@@ -7,7 +7,7 @@
 import { isYesOrNo, plain, type Tongue } from './heard.js'
 import { whenIn } from './opening.js'
 import { sentences } from './speech.js'
-import { whenSaid } from './when.js'
+import { figures, whenSaid } from './when.js'
 import { led } from './words.js'
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE
@@ -21,7 +21,7 @@ const WISH = [
   '(?:(?:em|chief|mày|bạn) )?(?:hãy |làm ơn |cứ )?(?:giữ |ở )?(?:im lặng|yên lặng|im|trật tự)', '(?:(?:em|chief) )?(?:hãy |làm ơn )?(?:đừng|ngưng|ngừng|thôi) (?:nói|lên tiếng|làm phiền|làm ồn|ồn|quấy rầy|đọc (?:to|lớn|lên|thành tiếng|ra))(?: (?:gì|chuyện|nữa|hết|cả|to|lên|ra|anh|chị|tôi|mình|lúc này))*', '(?:(?:em|chief) )?nói (?:nhỏ|khẽ)(?: (?:lại|thôi|tiếng))*', '(?:anh|chị|tôi|mình) (?:cần|muốn) (?:yên tĩnh|im lặng|yên lặng)', 'để (?:anh|chị|tôi|mình) yên', '(?:suỵt|xuỵt)',
 ].join('|')
 const WHO = '(?:clients?|customers?|visitors?|guests?|company|some(?:one|body)(?: else)?|people|others|colleagues?|(?:my |the )?(?:boss|manager|investors?|partners?|patients?|students?|family|wife|husband|kids?|parents|mother|father|friends?|neighbou?rs?|team))'
-const NUMBER = '(?:an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|\\p{N}+)', KHÁCH = '(?:(?:mấy |các |một |ông |bà )?(?:khách(?: hàng)?|sếp|đối tác|bạn(?: bè)?|đồng nghiệp|người(?: (?:khác|lạ|ta))?|bệnh nhân|học sinh))'
+const NUMBER = '(?:an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\\p{N}+)', KHÁCH = '(?:(?:mấy |các |một |ông |bà )?(?:khách(?: hàng)?|sếp|đối tác|bạn(?: bè)?|đồng nghiệp|người(?: (?:khác|lạ|ta))?|bệnh nhân|học sinh))'
 /** And what goes on after it: for how long, until when, why. "Don't say anything about the price" and "stop talking when it fails" are none. */
 const GOES_ON = '(?:please|now|right now|then|today|tonight|thanks|thank you|okay|ok|chief|again|here|this (?:morning|afternoon|evening)|(?:all|the whole) (?:day|night|week|morning|afternoon|evening)(?: long)?|overnight|this weekend|hết ngày|đêm nay|qua đêm|cả đêm|giúp(?: (?:anh|chị|tôi|mình|em))?|nhé|nha|đi|nào|em|với|ạ|chút|(?:một |1 )?(?:chút|lát|lúc|xíu|tí)|lúc này|bây giờ|hôm nay|cả ngày|(?:sáng|chiều|tối) nay)'
 const TIME = `(?:for|in|during|over) (?:(?:the|my|our|this) (?:next|rest|whole|call|meeting|visit|day|night|week|weekend|morning|afternoon|evening)|half|another|now|today|tonight|this|me|us|some|as long|a (?:while|bit|moment|minute|little)|${NUMBER})(?: .*)?|(?:until|till) (?:i|he|she|they|we|you|my|then|later|tonight|tomorrow|midnight|noon|lunch|dinner|(?:about |around )?(?:half past |(?:a )?quarter (?:past|to) )?${NUMBER}(?: .*)?|(?:the|this) (?:end|client|customer|visitor|guest|meeting|call|evening|morning|afternoon|weekend)|morning|after .+|further notice|next week|(?:next )?(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?: .*)?`
@@ -71,8 +71,10 @@ function pieces(heard: string): Piece[] {
   if (from < heard.length) all.push({ text: heard.slice(from), behind: '' })
   return all.filter(({ text }) => plain(text))
 }
-const COUNTED: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, một: 1, hai: 2, ba: 3, bốn: 4, năm: 5, sáu: 6, bảy: 7, tám: 8, chín: 9, mười: 10 }
+const COUNTED: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, một: 1, hai: 2, ba: 3, bốn: 4, năm: 5, sáu: 6, bảy: 7, tám: 8, chín: 9, mười: 10 }
 const counted = (word: string): number => COUNTED[word] ?? Number(word)
+/** "Forty minutes" was an hour (2027-01-02): numbers past twelve are read as figures. */
+const inFigures = (words: string): string => figures(words).map(({ word }) => word).join(' ')
 const at_ = (now: number, hour: number, minute = 0): number => new Date(now).setHours(hour, minute, 0, 0)
 const DAY = 24 * HOUR
 /** The time of what everybody says of a day or a week. "Until" a part of the day is its beginning (`whenIn`), and anything else its end. What only they know the end of is until the day ends, and at night until the morning. */
@@ -103,7 +105,7 @@ function everyday(said: string, now: number): number | undefined {
 }
 /** Until when: their time where they name one, and an hour. "Thứ 6" is how speech is often written down. */
 function untilWhen(heard: string, now: number): number {
-  const words = heard.replace(/(?<=thứ )[2-7](?!\p{N})/giu, (one) => ['hai', 'ba', 'tư', 'năm', 'sáu', 'bảy'][Number(one) - 2]!)
+  const words = inFigures(heard).replace(/(?<=thứ )[2-7](?!\p{N})/giu, (one) => ['hai', 'ba', 'tư', 'năm', 'sáu', 'bảy'][Number(one) - 2]!)
   const said = plain(words), half = /(?:^| )(\p{L}+|\p{N}+) hours? and a half(?= |$)|(?:^| )(\p{L}+|\p{N}+) and a half hours?(?= |$)|(?:^| )(\p{L}+|\p{N}+) (?:tiếng|giờ) rưỡi(?= |$)/u.exec(said)
   const n = half && counted((half[1] ?? half[2] ?? half[3])!)
   if (n && Number.isFinite(n)) return now + (n + 1 / 2) * HOUR
@@ -136,7 +138,7 @@ export function quietWish(heard: string, now: number, before = ''): QuietWish | 
     // "Chief, …": that is to whom.
     if (CALLS.test(said) && !(before.trim() && OKAY.test(said))) { calls.add(piece); continue }
     const isQuestion = piece.behind.includes('?'), is = !isQuestion && NOT_ALONE.test(said)
-    const isWish = is || WANTS.test(said)
+    const isWish = is || WANTS.test(inFigures(said))
     if (!isWish && (isQuestion || !WANTS_OPEN.test(said))) continue
     isOpen ||= !isWish
     isOurs ||= !isOfWork(said, before, all.length === 1)

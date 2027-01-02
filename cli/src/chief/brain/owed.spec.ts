@@ -1544,3 +1544,9 @@ describe('quiet for a time that everybody says', () => {
     expect(Date.parse(devices.clips.at(-1)!.quiet!)).toBeLessThanOrEqual(Date.now())
   })
 })
+it.each([['Please, no news until after lunch.', 'Got it. no news until 1:30 pm.'], ['No deploys until after dinner.', 'Got it. No deploys until 8 pm.'], ['Đừng deploy đến sau bữa trưa.', 'Đã rõ. Không deploy đến 1 giờ 30 trưa.']])('a rule is not asked about how long where that stands in it: "%s"', async (words, said) => {
+  vi.setSystemTime(new Date(2026, 11, 31, 9, 0))
+  await talk.close(); await open(new Book(folder()), async () => 9)
+  talk.line({ touch: 'talk' })
+  expect(await say(words)).toBe(said)
+})
