@@ -387,7 +387,9 @@ said; one more puts it to rest.
   follows within 0.7 s is theirs, softer or not (`isOneBreath` in `cli/src/cable/voiceLevel.ts`), and left out only where the model hears another and it is three words or more, all told. A hum is nothing. The
   recognizer tells a second of words at once, so the first of somebody else may come with their last: as much of it as sounds behind the near voice (`behindNear`) is asked about like the rest, where a pause or a new
   sentence of three words begins there; in one breath it stays until the model hears another, and nothing waits for that. What comes softer after a pause, and nobody tells of, stays out, also where they were in the
-  middle of something: what they said is answered, or its rest asked for (2027-01-02). Where nobody
+  middle of something: what they said is answered, or its rest asked for (2027-01-02). But what may limit it ("but not today", "only the first two", "trừ hai cái đầu", `LIMITS`) stays in, and is doubted: what was read back without it was not
+  what they wanted. So does "and …" behind what was not whole yet. Within one look no pause is ever seen: the fading end of their own voice counts there as the next sound, so what came in that look stays as in one breath.
+  That count is left so: with it mended 390 of 2,016 plays lost words of theirs. Where nobody
   could tell whose they were, or words were left out right behind theirs, every word is doubted: a send is read back, a question is answered. What was known at the pause is not told ahead then. In a room where others are known to speak
   what they say later is no doubt. How many words were kept and left out, and why, is in the log. With no reading at all it is over
   after 2.55 s, 5 s behind one that is overdue, and after 14 s whatever was read.

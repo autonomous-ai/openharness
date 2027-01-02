@@ -82,6 +82,8 @@ const STOOD_MS = 6_000, STOOD_MOST_MS = 15_000
 const READ_MS = 700
 /** Whether a farther voice's words were theirs is waited for so long, and a word was begun so long before the look that shows it. */
 const ASIDE_MS = 700
+/** What may limit what they said before a pause begins so: softly said, and told of by nobody, it stays in and is doubted, as what is read back without it is not what they want. An "and" alone goes on with what was not whole yet (MORE): behind what stood whole it may begin anybody's sentence. */
+const LIMITS = /^[^\p{L}]*(?:and )?(?:but|not|only|except|unless|nhưng|không|chỉ|trừ)(?![\p{L}\p{M}])/iu, MORE = /^[^\p{L}]*and(?![\p{L}\p{M}])/iu
 const BEGUN_MS = 300
 /** So few words behind theirs say nothing of who says them: "Shop.", "tomorrow". */
 const FEW = 2
@@ -621,7 +623,7 @@ function lastOf(words: string[], share: number): { count: number; isNew: boolean
   return { count: near ?? n, isNew: near !== undefined }
 }
 
-interface Aside { n: number; from: number; to: number; at: number; /** When the first of it was begun, at the latest. */ begunAt?: number; listenedMs: number; askedAt?: number; timer?: NodeJS.Timeout; isTheirs?: boolean; /** Chief told. */ isTold?: true; /** Theirs, behind what had stood whole without it. */ isLoose?: boolean; /** It is no word. */ isHum?: boolean; /** It follows theirs in one breath: it is theirs but where another voice shows. */ isNext?: boolean; /** Told at once with the end of theirs: it stays until Chief hears another in it, and nothing waits for that. */ isIn?: true; /** It came before they had begun, and is theirs where nobody tells. */ isBefore?: true }
+interface Aside { n: number; /** It may limit what they had said before the pause (LIMITS), or only goes on with it (MORE). */ limits?: 'surely' | 'perhaps'; from: number; to: number; at: number; /** When the first of it was begun, at the latest. */ begunAt?: number; listenedMs: number; askedAt?: number; timer?: NodeJS.Timeout; isTheirs?: boolean; /** Chief told. */ isTold?: true; /** Theirs, behind what had stood whole without it. */ isLoose?: boolean; /** It is no word. */ isHum?: boolean; /** It follows theirs in one breath: it is theirs but where another voice shows. */ isNext?: boolean; /** Told at once with the end of theirs: it stays until Chief hears another in it, and nothing waits for that. */ isIn?: true; /** It came before they had begun, and is theirs where nobody tells. */ isBefore?: true }
 
 /** A note for an agent, from their press on its key. [letters]: so many are made out of it, [lookedMs]: so far into it. */
 interface Note { to: string; at: number; letters: number; lookedMs: number; /** As [ChiefPro.newMs]. */ newMs: number; /** Its words up to the last of theirs, as they were followed. */ theirs?: string; isByTime?: boolean; /** It broke off. */ isCut?: true; /** Its agent has it: whatever is made out of it later goes nowhere. */ isSaid?: true }
@@ -1168,9 +1170,10 @@ export class ChiefPro {
 
   /** The words up to [to] came while only farther voices were heard. */
   private farther(to: number, { text, listenedMs, behindMs }: { text: string; listenedMs: number; behindMs: number }, isNext: boolean, isIn = false): void {
-    const last = this.asides.at(-1), at = performance.now(), isHum = HUMS.test(wordsOf(text).slice(this.counted, to).join(' '))
+    const last = this.asides.at(-1), at = performance.now(), words = wordsOf(text).slice(this.counted, to).join(' ').normalize('NFC'), isHum = HUMS.test(words)
+    const limits = isNext ? undefined : LIMITS.test(words) ? 'surely' : MORE.test(words) ? 'perhaps' : undefined
     if (last && last.askedAt === undefined && last.to === this.counted && last.isNext === isNext && !last.isIn && !isIn) Object.assign(last, { to, at, listenedMs, isHum: last.isHum && isHum })
-    else this.asides.push({ n: ownId(), from: this.counted, to, at, begunAt: at - behindMs - BEGUN_MS, listenedMs, isNext, ...(isIn && { isIn }), isHum })
+    else this.asides.push({ n: ownId(), from: this.counted, to, at, begunAt: at - behindMs - BEGUN_MS, listenedMs, isNext, ...(isIn && { isIn }), ...(limits && { limits }), isHum })
   }
 
   /** Chief is asked of the first that it does not know, behind words that it was told of. */
@@ -1223,8 +1226,17 @@ export class ChiefPro {
     return isNext === true && !isHum && !this.hearsOthers && (!all.some(({ isTold, isTheirs }) => isTold && !isTheirs) || all.reduce((sum, { from, to }) => sum + to - from, 0) <= FEW)
   }
 
+  /** What they said before the pause was not whole. */
+  private get isInMiddle(): boolean { return this.stoodAt === undefined && this.perhaps !== undefined && isMiddle(this.perhaps.known) }
+
+  /** With what goes on in one breath behind it: the recognizer tells it word by word. */
+  private mayLimit({ isTold, limits, isNext, from }: Aside): boolean {
+    const before = isNext ? this.asides.find(({ to }) => to === from) : undefined
+    return !isTold && (limits === 'surely' || (limits === 'perhaps' && this.isInMiddle) || (before !== undefined && this.mayLimit(before)))
+  }
+
   /** Nobody could tell whether what followed theirs was theirs too, or it was left out right behind them; or it stood whole without that, and has not been read as whole with it. */
-  private get isDoubt(): boolean { return this.asides.some(({ isLoose }) => isLoose) || !this.hearsOthers && this.asides.some(({ isBefore, isHum, isIn, isTold, isTheirs }) => !isBefore && !isHum && !(isTold ? isTheirs : isIn)) }
+  private get isDoubt(): boolean { return this.asides.some((aside) => aside.isLoose || this.mayLimit(aside)) || !this.hearsOthers && this.asides.some(({ isBefore, isHum, isIn, isTold, isTheirs }) => !isBefore && !isHum && !(isTold ? isTheirs : isIn)) }
 
   /** Each word is doubted then: what would be sent is read back first. */
   doubted(): (text: string, isOther?: boolean) => string[] | undefined {
@@ -1235,7 +1247,7 @@ export class ChiefPro {
   /** What of [text], all the words of this recording, is theirs: without what others in the room said. What is not known by its end ([isOver]) goes where they were in the middle of something.
    *  Of words in the other language it says nothing: they stand elsewhere in those. */
   theirs(isOver = false): (text: string, isOther?: boolean) => string {
-    const { counted, isOther: was } = this, inMiddle = isOver && this.stoodAt === undefined && this.perhaps !== undefined && isMiddle(this.perhaps.known)
+    const { counted, isOther: was } = this, inMiddle = isOver && this.isInMiddle
     /** Somebody else goes on: the last that Chief told of right before it were another's. */
     const goesOn = ({ from }: Aside): boolean => {
       const before = this.asides.find(({ to }) => to === from)
@@ -1245,6 +1257,7 @@ export class ChiefPro {
       if (isOver && this.isLeftOver(aside)) return false
       if (aside.isTold ? aside.isTheirs : aside.isIn) return true
       if (!isOver || aside.isBefore) return aside.isTheirs ?? (isOver && aside.isBefore === true)
+      if (this.mayLimit(aside)) return true
       if (aside.isNext && !this.hearsOthers) return this.isLikely(aside)
       return aside.isTheirs ?? (inMiddle && aside.isNext === true && !goesOn(aside))
     }

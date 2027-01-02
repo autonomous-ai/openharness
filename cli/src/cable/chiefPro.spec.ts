@@ -3147,6 +3147,31 @@ describe('others are heard farther off', () => {
     expect([perhapsIn(lines).map(({ text }) => text), pro.pro.theirs(true)(pro.words!.text), pro.pro.doubted()('And tell her that') !== undefined]).toEqual([['And tell her that'], 'And tell her that', true])
   })
 
+  // A limit that they said softly behind a pause was missing in what is read back: 244 of 1,728 plays (2027-01-02).
+  it.each([['And tell her that', 0.1], ['Tell Shop to open.', 1]] as const)('but what may limit it stays in, in doubt, with no word from Chief on it: behind "%s"', async (front, chance) => {
+    for (const [rest, isIn] of [['but not today.', true], ['Only the first two.', true], ['not the prices.', true], ['except on Sunday.', true], ['unless it rains.', true], ['and only once.', true], ['and bring the big one.', chance < 1], ['nhưng hôm nay thì chưa.', true], ['trừ hai cái đầu.', true], ['chỉ hai cái thôi.', true], ['không phải hôm nay.', true], ['it can wait.', false], ['nothing much.', false], ['android is fine.', false]] as const) {
+      const { desk, lines, pro } = await asked(front)
+      desk.through(perhapsIn(lines)[0]!.id, { chance, ready: true })
+      adds(pro, rest, 3_400)
+      await pass(750)
+      expect([rest, pro.pro.theirs(true)(pro.words!.text), pro.pro.doubted()(front) !== undefined]).toEqual([rest, isIn ? `${front} ${rest}` : front, true])
+    }
+  })
+  it('and so does what goes on in one breath behind it, as the recognizer tells it word by word', async () => {
+    const { desk, lines, pro } = await asked('And tell her that')
+    desk.through(perhapsIn(lines)[0]!.id, { chance: 0.1 })
+    adds(pro, 'but', 3_400); await pass(100); adds(pro, 'not today.', 3_700); await pass(750)
+    expect([pro.pro.theirs(true)(pro.words!.text), pro.pro.doubted()('And tell her that') !== undefined]).toEqual(['And tell her that but not today.', true])
+  })
+  it('and is out where Chief says that it was another', async () => {
+    const { desk, lines, pro } = await asked('And tell her that')
+    desk.through(perhapsIn(lines)[0]!.id, { chance: 0.1 })
+    adds(pro, 'but not today.', 3_400)
+    await pass(100)
+    desk.through(perhapsIn(lines)[0]!.id, { aside: { n: asidesIn(lines)[0]!.n, isTheirs: false } })
+    expect(pro.pro.theirs(true)(pro.words!.text)).toBe('And tell her that')
+  })
+
   // An order stood whole, and what others said behind it was taken for theirs, each word of it on the strength of the one before: the microphone was open for 38.7 s, and nothing was answered (2027-01-01).
   /** They say it whole. From [from] ms on others talk, [every] so many ms, until [until]; of the first of it Chief says that it is theirs, and of the rest [then]. All that is made of it from there reads as [reads]. */
   const talkedOver = async ({ from = 1_200, every = 1_400, until = 30_000, then = null as boolean | null, reads = 0.02, isPause = true } = {}) => {
