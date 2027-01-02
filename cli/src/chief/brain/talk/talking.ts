@@ -1,5 +1,6 @@
 /** What the parts of a talk share: a turn as it is answered, what changes as the talk goes on, and each other. */
 import type { CalledOff } from '../callsOff.js'
+import type { Becomes, MaybeChanged } from '../changed.js'
 import type { MaybeName } from '../nearName.js'
 import type { OtherTopic, Topics } from '../topics.js'
 import type { Book } from '../../shared/book.js'
@@ -22,6 +23,7 @@ import type { Begins, Run, Session } from '../session.js'
 import { strays, type Behind } from '../speech.js'
 import type { Fronted } from '../speech.js'
 import type { Clip, Voice } from '../voice.js'
+import type { Makes } from './makes.js'
 import type { StandsOn } from './stands.js'
 import type { Silent } from '../silence.js'
 import type { Late } from './late.js'
@@ -264,6 +266,16 @@ export interface Answering extends Turn {
   isAnswered?: true
   /** It is for Chief by where it was said, whoever the judge takes it for (silence.ts `isToChief`). */
   isToChief?: true
+  /** From much farther away than they are: what they hear of it, and nothing else comes of it. */
+  asksCloser?: string
+  /** To their answer from there to that question: what they hear, and [drops] that the order is gone. What was asked stands on otherwise. */
+  fromFar?: { text: string; drops: boolean }
+  /** From there it was asked or said while a question of Chief's stood before them: that stands on behind it. */
+  keepsOpen?: Before
+  /** From there, and nothing came of it: none of it is theirs, and nothing of it stands with their next words. */
+  isNoneOfTheirs?: true
+  /** From there it says stop, while something of theirs goes on: they are asked whether that is to stop. */
+  isFarStop?: true
   /** What they said beside an open question is an order to another agent, and what that one is to do (orderToOne.ts). */
   orderToOne?: { agent: string; words: string }
   /** What they had said right before this and got no answer to, as this came while it was thought about: the first of it first. */
@@ -274,6 +286,8 @@ export interface Answering extends Turn {
   verdict?: boolean
   /** They heard that there is no clock for what they want beside an order (ownClock.ts). */
   isClockTold?: true
+  /** What they want of Chief itself beside an order was done, or they heard that it cannot (ofChief.ts). */
+  isOwnTold?: true
   /** What came of the orders that they took back first, before [heard]. */
   unsent?: string
   /** All they said, where a part of it is done already and [heard] is the rest. */
@@ -383,6 +397,8 @@ export interface TalkOptions {
   orders?: (asked: MaybeOrder, signal: AbortSignal) => Promise<boolean | undefined>
   /** Whether what stands where a name does is an agent's, misheard, or a word of its own (nearName.ts). Left out, nobody could say. */
   isMisheard?: (asked: MaybeName, signal: AbortSignal) => Promise<boolean | undefined>
+  /** What an order makes of those before it to the same agent (changed.ts). Left out, or undefined of one of them: nobody could say. */
+  becomes?: (asked: MaybeChanged, signal: AbortSignal) => Promise<Array<Becomes | undefined>>
   /** An order that was read back and what they leave out of it, as the one order that is left (oneOrder.ts). Undefined: nobody could write it. */
   oneOrder?: (asked: TwoInOne, signal: AbortSignal) => Promise<string | undefined>
   /** A decision as its agent wrote it, where [decisions] has it in the language they talk in (inTheirs.ts). */
@@ -601,7 +617,25 @@ export interface Turns {
   /** [words] only stop, right behind what went and cannot be taken back, and the question of another that came with it is not about a stop: they are to what went. */
   stopsForGood(turn: Answering, words: string): 'goes' | 'asks' | 'which' | undefined
   /** A no in any form right behind an order of theirs, and the last that was said is of that alone: that order stops. `asks`: the no is of a part of it, or may only put it off. */
+  /** From when a no counts as right behind the order that went last. */
+  behindFrom(): number
   stopsFlat(turn: Answering, words: string): 'goes' | 'asks' | undefined
+  /** In so many words something is to stop: a bare no is none. */
+  callsStop(words: string): boolean
+  /** Whom [words] would stop, of those who got something of theirs in [here]: who works on it still, or was to do what cannot be taken back. */
+  wouldStop(words: string, here: readonly Exchange[]): string[]
+  /** Something went in [here] that cannot be taken back. */
+  hasLasting(here: readonly Exchange[]): boolean
+  /** When they last heard that they sound far away. */
+  closerAt?: number
+  /** "Stop Site?" */
+  askToStop(turn: Answering, agents: string[], words?: string): Promise<{ said: string; stands?: Stands }>
+  /** The agent whose order of these seconds they put right, naming nobody. */
+  rightsWho(turn: Answering): string | undefined
+  /** [message], that went to another in these seconds, is for [agent] by what they say now: that other is told to stop. */
+  /** They do not want [order] after all. */
+  isOff(words: string, order: string): boolean
+  movesTo(turn: Answering, agent: string, message: string): ReturnType<NonNullable<Answering['moves']>>
   /** They are asked whether it is for those. */
   askBehind(turn: Answering, agents: string[]): Promise<void>
   stayOn(): void
@@ -649,4 +683,4 @@ export interface Turns {
 }
 
 /** One talk: what its parts share, and how each reaches the others. */
-export interface Talking extends Given, State, Turns, StandsOn, Answers, Says, AsksBack, ByList, ByCode, Standing, ByModel, Early, Lost, OwedAnswers, Self, Tooks, Stretches {}
+export interface Talking extends Given, State, Turns, Makes, StandsOn, Answers, Says, AsksBack, ByList, ByCode, Standing, ByModel, Early, Lost, OwedAnswers, Self, Tooks, Stretches {}

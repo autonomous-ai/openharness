@@ -156,7 +156,7 @@ it('gives a model of others no key, no code and a few sentences of a message, an
 
 describe('who may use what', () => {
   it('quiet: for as long as they said, or an hour', async () => {
-    const now = Date.now(), quietly = async (args: object) => { const its = saying('some words of theirs'), { text } = await use('talk', 'quiet', args); return [text, its.hush && Math.round((its.hush - now) / 60_000)] }
+    const now = Date.now(), quietly = async (args: object) => { const its = saying('Be quiet, please.'), { text } = await use('talk', 'quiet', args); return [text, its.hush && Math.round((its.hush - now) / 60_000)] }
     expect(await quietly({ minutes: 30 })).toEqual(['It is quiet from here on. Write nothing.', 30])
     expect(await quietly({})).toEqual(['It is quiet from here on. Write nothing.', 60])
   })
@@ -816,4 +816,21 @@ describe('look_back', () => {
     expect((await use('ideas', 'look_back', { words: 'payments', to: stamp(ago(20).getTime()) })).text).toContain('Nothing was kept of those days. Of other days')
   })
   it('is none of Think\'s: what it writes is of now', async () => { expect((await use('think', 'look_back', { words: 'payments' }).catch(() => ({ refused: true }))).refused).toBe(true) })
+})
+describe('quiet', () => {
+  it.each([
+    'Tell Docs to add a plum muffin to the menu. Turn off the lights.', 'Turn off the lights.', 'Turn down the heating.', 'Close the door.', 'Tell Docs to add a page. Turn it off.', 'Turn off the music in the hall.', 'Tell Docs to keep the noise down.', 'Tell Docs to call the client. Lock the gate.', 'Bảo Docs thêm một trang. Tắt đèn đi.', 'Dim the screen for an hour.', 'Turn off the oven.', 'Lock the gate and turn off the lights.', 'Water the plants.', 'Print ten menus.', 'Mở cửa sổ ra.', 'Chief, please turn off the lights.', 'Can you close the window?',
+  ])('is not theirs where they said nothing of it, and nothing changes: "%s"', async (heard) => {
+    const of = saying(heard), { text, refused } = await use('talk', 'quiet', {})
+    expect([refused, of.hush, text]).toEqual([true, undefined, expect.stringContaining('asks you to be quiet')])
+  })
+  it.each([
+    'Be quiet.', 'Tell Docs to add a page. Be quiet.', 'Chief, be quiet while I talk to Docs.', "I've got someone with me.", 'My mother is sleeping.', 'The baby just fell asleep.', "I'm in a meeting.", 'I am on a call.', 'Not in front of the client.', 'Somebody walked in.', "Don't read that out.", 'Hush.', 'Leave me alone for an hour.', "That's enough for now.", 'Switch off for an hour.', 'Turn yourself off.',
+    'Good night.', 'Let me sleep.', 'Anna is here.', 'They can hear you.', 'Mute.', 'Em nhỏ tiếng thôi.', 'Con anh đang ngủ.', 'Đang họp.', 'Có người ở đây.', 'Thôi đừng nói nữa.',
+    'I need to focus.', 'I need to concentrate.', 'I have a visitor.', 'We are recording.', 'I am recording.', 'Pause for ten minutes.', 'Take a break.', 'Give me a break.', 'Give me an hour.', 'Leave me for an hour.', 'I am in an interview.', 'We are on air.', 'I am going to bed.', 'Not in front of the kids.', 'Zip it.', 'Shut up.', 'Stop it.', 'Hold off for a while.', 'Stop for now.', 'No more for today.', 'No more questions today.', 'No more news now.', 'Come back in an hour.', 'Wait an hour.', 'I am working.', 'Let me work.', 'Let me think.', 'Do not disturb.', 'Save it for later.', 'I am in the middle of something.', 'The client is arriving.', 'My boss is coming.', 'The kids are home.', 'I have a headache.', 'I am with a client.', 'Dana is sitting here.', 'I am off for lunch.', 'I am done for today.', 'That is all for today.', 'Rest now.', 'Go to sleep.', 'Turn off.', 'Switch to text.', 'Text only.', 'Only write.', 'Just show it.', 'On the screen only.', 'Keep it down.', 'Stay out of this.', 'Leave us.', 'Tạm dừng một tiếng.', 'Anh đang tập trung.', 'Để anh làm việc.', 'Anh đang quay phim.', 'Có người đến.', 'Anh đi ngủ đây.', 'Nghỉ một lát đi.', 'Đừng nhắc nữa.', 'Lát nữa nhé.', 'Anh đang bận.',
+    'Tell Docs to add a page. I need to focus.', 'Stop the questions.', 'Pause the news for an hour.', 'Turn off the sound.', 'Tắt đi.',
+  ])('is theirs where something they said is of it: "%s"', async (heard) => {
+    const of = saying(heard)
+    expect([(await use('talk', 'quiet', { minutes: 30 })).refused, of.hush !== undefined]).toEqual([false, true])
+  })
 })

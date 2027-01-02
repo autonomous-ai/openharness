@@ -3,7 +3,7 @@
  * model that did nothing with one left it unsent, and what a model does not do is never done for it (deliver.ts, byModel.ts).
  */
 import type { Decision } from '../types.js'
-import { type Advice, type Choice, content, isNo, isQuestion, isYes, plain, restsIn, saysHowItStands, saysNot, shares, tellsOf, understood, wantsForMe } from './heard.js'
+import { type Advice, type Choice, content, isNo, isQuestion, isYes, anyBut, plain, restsIn, saysHowItStands, saysNot, shares, tellsOf, understood, wantsForMe } from './heard.js'
 import { led } from './words.js'
 
 const HEAD = /^\s*(yes|yeah|yep|yup|sure|ok|okay|no|nope|nah|có|không|ừ|vâng|dạ|được)\s*[,.!–-]+\s*(?=\S)/iu
@@ -11,7 +11,7 @@ type Asked = Pick<Decision, 'question' | 'options' | 'spoken' | 'yes' | 'no'> & 
 
 const only = (d: Asked, words: string): number | undefined => {
   const said = content(words), own = d.options.map((option) => new Set(content(option))), asks = new Set(content(`${d.question} ${d.spoken}`))
-  if (!said.length || !said.every((word) => asks.has(word) || own.some((one) => one.has(word)))) return undefined
+  if (!said.length || anyBut(words) || !said.every((word) => asks.has(word) || own.some((one) => one.has(word)))) return undefined
   // What is said is one option's and the question's, and no word of it another's alone ("keep it open"); and it says not where that does.
   const fits = own.flatMap((one, index) => said.some((word) => one.has(word) && !own.some((other, at) => at !== index && other.has(word))) && said.every((word) => one.has(word) || (asks.has(word) && !own.some((other) => other.has(word)))) ? [index] : [])
   return fits.length === 1 && saysNot(words) === saysNot(d.options[fits[0]!]!) ? fits[0] : undefined
@@ -28,8 +28,10 @@ export function choiceOf(d: Asked, heard: string): Choice | undefined {
 }
 
 const TAKES = /^\s*(?:(?:ok|okay|yes|so|then|well|right|sure|ừ|vậy|thôi)[,\s]+)*(?:(?:let['’]?s|let us|i['’]?d(?: rather| like to)?|i would|i['’]?ll|i will|we['’]?ll|we will|i want to|i think i['’]?d)\s+)?(?:go(?:ing)? (?:with|for)|take|pick|choose|use|have|prefer|want|cho|lấy|chọn|dùng)\s+/iu
+/** What they take, without the word that takes it: "use the toy boat". */
+export const taken = (words: string): string => words.replace(TAKES, '')
 /** One of its options is picked by its own words, whoever it was that told them of it: "Let's take the close-up.", and not "the second one". */
-export const picksOne = (d: Asked, heard: string): boolean => [heard, heard.replace(TAKES, '')].some((words) => { const its = choiceOf(d, words); return its?.sure === true && shares(words, d.options[its.option]!) })
+export const picksOne = (d: Asked, heard: string): boolean => [heard, taken(heard)].some((words) => { const its = choiceOf(d, words); return its?.sure === true && shares(words, d.options[its.option]!) })
 
 const FORWARD = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'okays', 'yes'])}(?:go ahead|go for it|go on with it|move (?:forward|ahead)|do it|let s (?:do it|go)|proceed|why not|get it (?:done|out)|make it happen|làm đi|làm luôn|tiến hành|triển luôn|sao không)(?: (?:with (?:it|that|this)|and do it|then|please|now|chief|đi|luôn|nhé))*$`, 'u')
 /** "Go ahead", "move forward with it", "why not": the option that does the thing, whichever way the question was put. "Hold it?" took them

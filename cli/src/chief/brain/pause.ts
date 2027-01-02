@@ -49,7 +49,7 @@ const MM = /^\W*m{2,}\s*[.!]?\s*$/iu
 /** A pause is told so long after their last sound. */
 const TOLD_MS = 450
 
-export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<Chances | undefined>, devices: Pick<Devices, 'through' | 'aside'>, whose: (asked: HeardThere, signal: AbortSignal) => Promise<number | undefined> = async () => undefined, /** What [id] told surely only tells something, and nothing came behind it. */ onlyTells: (id: string) => void = () => {}): Pause {
+export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<Chances | undefined>, devices: Pick<Devices, 'through' | 'aside'>, whose: (asked: HeardThere, signal: AbortSignal) => Promise<number | undefined> = async () => undefined, /** Softer than theirs it is never taken for theirs, whoever says so: it would send what cannot be taken back. */ isNever: (words: string) => boolean = () => false, /** What [id] told surely only tells something, and nothing came behind it. */ onlyTells: (id: string) => void = () => {}): Pause {
   let now: { stood: Stood; said: string; before: string | undefined; id: string; stop: AbortController; since: number; next?: NodeJS.Timeout; /** They only tell something, as the last look read it. */ tells?: boolean; /** Whether it is small talk is asked once. */ isAsked?: true; /** Ends what is. */ small?: NodeJS.Timeout; /** What the longest silence read until now says. */ last?: { at: number; chance: number } } | undefined
   /** How their words read at the longest silence of up to five seconds. At half a second one whole sentence in ten reads as half, and from ten on the model lets go of
    *  everything, as its prompt says: what it read until then tells which it was. */
@@ -116,7 +116,7 @@ export function openPause(read: (asked: Paused, signal: AbortSignal) => Promise<
       if (!its) return
       // A lamp that answers, or a hum of somebody's.
       if (words && isBefore && (isHum(words) || isNoise(words))) return
-      if (!words || isHum(words) || isNoise(words)) return void devices.aside(id, n, false)
+      if (!words || isHum(words) || isNoise(words) || isNever(words)) return void devices.aside(id, n, false)
       whose({ heard: words, [isBefore ? 'ahead' : 'behind']: its.said, before: [], ...(its.before !== undefined && { last: its.before }) }, its.stop.signal).then((odds) => {
         if (odds !== undefined && now === its) void devices.aside(id, n, isTheirs(odds))
       }, () => { /* the devices know what to do where nobody tells */ })

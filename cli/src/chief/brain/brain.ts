@@ -12,6 +12,7 @@ import { openInTheirs, writeTheirs } from './inTheirs.js'
 import { fitOf } from './fits.js'
 import { settledOf } from './settled.js'
 import { isMisheard } from './nearName.js'
+import { becomesOf } from './changed.js'
 import { writeOneOrder } from './oneOrder.js'
 import { topicElse } from './topics.js'
 import { isOpenWhich } from './which.js'
@@ -240,6 +241,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     orders: (asked, signal) => isOrdered(asked, word, signal),
     called: (asked, signal) => isCalled(asked, word, signal),
     isMisheard: (asked, signal) => isMisheard(asked, word, signal),
+    becomes: (asked, signal) => becomesOf(asked, word, signal),
     oneOrder: (asked, signal) => writeOneOrder(asked, accessFor('talk'), signal),
     asWritten: theirs.asWritten,
     topicElse: (asked, signal) => topicElse(asked, accessFor('think'), signal),

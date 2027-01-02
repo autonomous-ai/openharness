@@ -5,7 +5,7 @@
  */
 import { namesTwoWays, withDigits } from './sound.js'
 import { isOfThemselves } from './quickOne.js'
-import { bareOption, INSIDE, saysUntold, sentences } from './speech.js'
+import { bareOption, INSIDE, saysUntold, sentences, startsDoing } from './speech.js'
 import { hasAll } from './second.js'
 import { asksWhy, content, isOrder, isQuestion, isYesOrNo, plain, shares, tongueOf, within, type Tongue } from './heard.js'
 import type { Decision } from '../types.js'
@@ -287,6 +287,40 @@ const ANYWHERE = new Set(['today', 'tomorrow', 'now', 'done', 'work', 'works', '
 const SAID_LETTERS = 160
 /** What begins so below a message is no part of their order. */
 export const JUST_BEFORE = 'Just before that I said to Chief: "'
+/** And so does this: "Không, mấy cái ghế." had gone as "Đếm mấy cái ghế." alone, and that agent went on with the lamps as well (2027-01-02). */
+export const PUTS_RIGHT = 'This puts right what I said just before: '
+export const putsRight = (order: string): string => `${PUTS_RIGHT}"${order.replace(/["“”]/gu, "'")}"`
+/** They begin by saying that it was not so, and what they say then is no more beside it. "No problem. Tell Kite to …" begins otherwise. */
+export const isPutRight = (heard: string): boolean => /^(?:(?:oh|sorry|wait|actually|à|ơ|ấy) )*(?:no|nope|nah|not|i (?:meant|said)|không|nhầm|ý (?:là|mình|tôi|em|anh|chị))(?= )/u.test(plain(heard)) && !/^(?:no|not|không) (?:problem|worries|rush|idea|need|thanks|thank|way|hurry|bad|sure|now|yet|sao|có gì|vội|cần|biết)(?= |$)|(?:^| )(?:fine|good|okay|ok|all|also|too|as well|and|but|besides|more|after|then|next|later|cũng|nữa|thêm|và|sau|rồi|xong)(?= |$)/u.test(plain(heard))
+const NOT_THE = /(?:^|[\s,.;])(?:not|không phải)\s+((?:the|a|my|your|cái|con|bản)\s+[^,.;!?…]+)(?:[,.;!?…]+\s*|$)/iu
+/** "Not the mat, the map.": what it is not. */
+export const notThe = (words: string): string => NOT_THE.exec(words)?.[1] ?? ''
+/** What they say behind their no: "the map" of "No, I said the map.", and of "Not the mat, the map.". */
+const putFor = (words: string): string => words.replace(NOT_THE, ' ').replace(/^[\s\p{P}]*(?:(?:oh|sorry|wait|actually|no|nope|nah|not|i (?:meant|said)|à|ơ|không|nhầm)(?!\p{L})[\s,.!…]*)+/iu, '')
+/** How, and not what. */
+const HOW = new Set(content('instead quickly quick fast now please again actually right away nhanh ngay giùm giúp'))
+/** Every word of that is in the order that came of it, and that is another one: "No, the map designer.", "No, the one with the mat." say whom they mean. */
+export const isInOrder = (words: string, message: string, was: string): boolean => {
+  const known = new Set(content(message)), its = content(putFor(words)).filter((word) => !HOW.has(word))
+  return its.length > 0 && its.every((word) => known.has(word)) && !` ${plain(was)} `.includes(` ${plain(message)} `)
+}
+/** "No, both.", "No, not only Kite.": another has it as well, and nobody gives it up. "Không, chỉ Site." has a comma between, and is for Site alone. */
+export const saysMore = (words: string): boolean => /(?:^| )(?:both|all|everybody|everyone|either|plus|cả|mọi người|tất cả)(?= |$)/u.test(plain(words)) || /(?<!\p{L})(?:not|không(?: phải)?) (?:only|just|chỉ)(?!\p{L})/iu.test(words)
+/** "No, Site.", "No, not Kite, Site.", "Không, Site cơ.": they say whom they meant and nothing else, or ("No, Kite.") the one that has it. [names]: what they call each. */
+const WHOM_ALONE = /^(?:no|nope|nah|not|sorry|oh|wait|actually|i|meant|mean|said|it|s|was|is|for|to|tell|ask|give|that|one|only|just|please|instead|không|phải|chỉ|nhầm|ý|là|mà|mình|tôi|em|anh|chị|bảo|nhắn|nói|cho|đưa|cơ|nhé|nha|chứ|à|ơ)$/u
+export const isWhomAlone = (words: string, names: readonly string[]): boolean => {
+  const all = plain(words), rest = names.reduce((text, name) => text.replaceAll(` ${plain(name)} `, ' '), ` ${all} `).split(' ').filter(Boolean)
+  return !isQuestion(words) && rest.length > 0 && rest.every((word) => WHOM_ALONE.test(word)) && /(?:^| )(?:no|nope|nah|not|sorry|i (?:said|meant|mean)|instead|không|nhầm|ý)(?= |$)/u.test(all) && !saysMore(words)
+}
+/** Not that one: "Not Kite, Site." */
+export const saysNotOne = (words: string, name: string): boolean => new RegExp(`(?:^| )(?:not|không phải) (?:for |to |cho )?${plain(name)}(?= |$)`, 'u').test(plain(words))
+/** "No, the map." puts "Print the mat." right, and so does "No, print the map.". An order of something else, another agent, a question or what only tells of something does not. */
+export const rightsOrder = (words: string, order: string): boolean => {
+  const what = putFor(words)
+  return isPutRight(words) && !isQuestion(words) && sentences(what).length < 2 && !/(?:^| )(?:other|others|another|else|agent|one on|someone|somebody|everybody|everyone|both|them|is|are|was|were|has|have|had|needs?|looks?|khác|kia|cả hai|họ|ai|bị|đang|vẫn)(?= |$)/u.test(plain(what)) && (!(isOrder(what) || startsDoing(what, tongueOf(words))) || shares(what, order))
+}
+/** Which of [orders] to one agent [message] puts right: the newest that has a word of it. Of none it says nothing, as that agent might drop what is still wanted. */
+export const putRightOf = (message: string, orders: readonly string[]): string | undefined => orders.findLast((one) => plain(one) !== plain(message) && shares(one, message))
 const SAME = /(?:^| )the same(?: (\p{L}+))?(?= |$)(?! as(?: |$))/u
 /** What goes below "Use the same green.", to who was told it beside another: whose that is. */
 export const SAME_AS = 'The same as I told '

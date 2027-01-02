@@ -171,7 +171,7 @@ const MOSTLY = 0.7
 const PER_DB = 0.3
 /** Their voice is known by so many sentences. By fewer it says less: the first may have been a loud "Hello?". Nothing at all until then let
  *  a yes from the next table through in the first talk of whoever is new. */
-const KNOWN = 5
+export const KNOWN = 5
 /** Of 56 recordings in an office those said to Chief lay within 2.4 dB of each other, and the room's in which nobody speaks by the sound 9 and more below them. A soft "Yes."
  *  has no speech in it either, by the sound, but is 6 below, or 8 (2026-12-31). */
 const FAR_BELOW = 9
@@ -184,6 +184,15 @@ export function nearer(loud: number | undefined, theirs: readonly number[]): num
   if (loud === undefined || !theirs.length) return 0
   const usual = usualOf(theirs), n = Math.min(KNOWN, theirs.length)
   return Math.max(-3, Math.min(3, n / (n + 1) * (KNOWN + 1) / KNOWN * PER_DB * (loud - usual + FURTHER)))
+}
+
+/** From so far under [theirs] on it is not who speaks with Chief, where what they say cannot be taken back: a loudspeaker's "Yes." sent "Delete them" 24 times of 24, as no judge tells it from theirs (2027-01-02). */
+const NOT_THEIRS = 8
+/** [ordered]: how loud they were as they ordered what it is about, from where they stood then. Nothing where no loudness is known. */
+export function isNotThem(loud: number | undefined, theirs: readonly number[], ordered?: number): boolean {
+  if (loud === undefined || (!theirs.length && ordered === undefined)) return false
+  const usual = theirs.length ? usualOf(theirs) : ordered!
+  return loud <= (ordered !== undefined && ordered > usual - NOT_THEIRS ? Math.min(usual, ordered) : usual) - NOT_THEIRS
 }
 
 const WAS = '(?:yes|yeah|yep|yup|sure|of course|right|(?:it|that|this) (?:was|is)|(?:it|that) s|(?:it|that) was (?:for|to) (?:you|chief)|for (?:you|chief)|to you|có|ừ+|ừa|vâng|dạ|đúng|phải|(?:(?:nói|hỏi) )?(?:cho|với) (?:em|chief|bạn|cậu))', BESIDE = '(?:chief|please|rồi|đó|đấy|mà|nhé|nha|ạ)'

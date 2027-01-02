@@ -205,9 +205,11 @@ describe('a yes is to what Chief said last', () => {
     await say('Yes.', undefined, NEAR)
     expect(went()).toEqual([expect.stringMatching(/^Oven: Bake two trays of rolls/)])
   })
-  it.each(['Yes, tell Oven.', 'Yes, two trays.', 'Chief, yes, and add a loaf.', 'Chief, yes.', 'No, be quiet.'])('"%s" from further away, which is of what was offered, is not theirs', async (heard) => {
+  it.each(['Yes, tell Oven.', 'Yes, two trays.', 'Chief, yes, and add a loaf.', 'Chief, yes.', 'No, be quiet.'])('"%s" from further away, which is of what was offered, does nothing and is asked about once, and the yes behind it goes', async (heard) => {
+    for (const _ of [1, 2]) await say('How is Mill?', undefined, NEAR)
     await known(); await others(['Did you lock the shed?'])
-    expect(await say(heard, undefined, AWAY)).not.toBe('')
+    expect(await say(heard, undefined, AWAY)).toMatch(/^You sound far away\. .*\?$/); expect(went()).toEqual([])
+    await say('Yes.', undefined, NEAR); expect(went()).toEqual([expect.stringMatching(/^Oven: Bake two trays of rolls/)])
   })
   it('a question of theirs that nobody has answered may be what the yes is to: they are asked once more', async () => {
     await known(); await others(['Is the kettle on?'])

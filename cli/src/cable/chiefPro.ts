@@ -573,6 +573,8 @@ interface Clip {
   /** The agent whose key it is for, and the voice it has. */
   to?: string
   voice?: string
+  /** It tells something by itself: nothing that they said is answered with it. */
+  news?: true
   stop: AbortController
   /** The talk is over with it, as its last piece says. */
   ends: boolean
@@ -1488,8 +1490,10 @@ export class ChiefPro {
     const isAll = perhaps !== undefined && isSame(text, perhaps.text)
     // It was nothing, and what Chief says by now, or is about to, answers the words before it.
     const isBeside = !text && this.clip !== undefined
+    // Nor does that recording itself, made out once more, end news that was begun since: nobody spoke into that. It was told nowhere then (2027-01-02).
+    const isAgain = known !== undefined && this.told?.text === known && this.clip?.news === true
     if (isBeside) this.clip!.go()
-    else this.cut(true)
+    else if (!isAgain) this.cut(true)
     // These were made out, whatever became of those before them.
     if (text && this.owes === 'away') this.owes = undefined
     // Words end it by themselves.
@@ -1736,7 +1740,7 @@ export class ChiefPro {
     const pieces: Array<[text: string, isLast: boolean]> = []
     let begins = (_is: boolean): void => {}
     const begun = new Promise<boolean>((resolve) => { begins = resolve })
-    const mine: Clip = { begun, begins, still: clip.answers === undefined ? STILL_MS : ANSWER_STILL_MS, id: clip.id, ...(clip.to !== undefined && { to: clip.to }), ...(clip.voice !== undefined && { voice: clip.voice }), stop: new AbortController(), ends: false, isWhole: false, own,
+    const mine: Clip = { begun, begins, still: clip.answers === undefined ? STILL_MS : ANSWER_STILL_MS, id: clip.id, ...(clip.to !== undefined && { to: clip.to }), ...(clip.voice !== undefined && { voice: clip.voice }), ...(clip.news && { news: true }), stop: new AbortController(), ends: false, isWhole: false, own,
       go: () => { mine.waits = undefined }, hush: () => {}, over: Promise.resolve(),
       add: (...piece) => { pieces.push(piece) }, acked: () => {}, played: () => {}, told: (ok) => {
         mine.told = () => {}

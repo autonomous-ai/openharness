@@ -356,6 +356,11 @@ export function stoppedSaid(told: Told[], tongue: Tongue, isBeside = false): str
   const isOnWay = told.every((one) => one.ok)
   return `${isVi ? `[calm] ${isOnWay ? 'Đang' : 'Đã thử'} nhắn ${who} dừng lại.` : isOnWay ? `[calm] I'm telling ${who} to stop.` : `[calm] I tried to tell ${who} to stop.`} ${outcomeSaid(told, tongue).replace(/\[\w+\] /gu, '')}`
 }
+/** They want back what these have finished with already. Whether it came out as they wanted nobody has looked at. [isUndone]: they are asked whether it is to be made as it was. */
+export function throughSaid(who: string[], isUndone: boolean, tongue: Tongue): string {
+  const isVi = tongue === 'vi', all = some(who, isVi ? 'và' : 'and', (n) => `${n} ${isVi ? 'agent khác' : 'others'}`), isOne = who.length === 1
+  return isVi ? `[calm] ${all} làm xong việc đó rồi.${isUndone ? ` Bảo ${all} hoàn tác nhé?` : ''}` : `[calm] ${all} ${isOne ? 'has' : 'have'} finished with that already.${isUndone ? ` Should I ask ${isOne ? 'it' : 'them'} to undo it?` : ''}`
+}
 /** What was read back for more of them went to [to] alone. */
 export function othersWaitSaid(to: string[], others: string[], tongue: Tongue): string {
   const isVi = tongue === 'vi', n = others.length, count = COUNTS[tongue][n] ?? String(n), who = list(to, isVi ? 'và' : 'and')
@@ -804,6 +809,20 @@ export const endsUntold = (text: string, names: string[]): boolean => text.split
 export const untoldSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `${who} chưa nói.` : `${who} hasn't said.`
 /** Nothing carried an order of theirs: said before they are asked for it. */
 export const nothingWentSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `[calm] Chưa gửi gì cho ${who}.` : `[calm] Nothing went to ${who} yet.`
+/** What they wanted of Chief itself beside an order, and it has no way to do. */
+export const cannotSaid = (what: string, tongue: Tongue): string => {
+  const its = what.replace(/[\s.!…]+$/u, '').replace(/^\p{Lu}(?=\p{Ll})/u, (first) => first.toLowerCase())
+  return its.length > 60 ? (tongue === 'vi' ? '[sorry] Phần còn lại thì chưa làm được.' : "[sorry] The rest of that I can't do yet.") : tongue === 'vi' ? `[sorry] Còn "${its}" thì chưa làm được.` : `[sorry] As for "${its}", I can't do that yet.`
+}
+const AGAIN = /(?<=(?:^|[^\p{L}])(?:send|tell|ask|pass|try)(?: (?!to )[^\s?"“]+){0,2})\s+again(?![\p{L}])(?! and again)|(?<=(?:^|[^\p{L}])(?:gửi|nhắn|bảo|hỏi))\s+lại(?![\p{L}])/giu
+/** [asks], of what never went: "Shall I send it again?" says that it had. */
+export const withoutAgain = (asks: string): string => asks.replace(AGAIN, '')
+/** [says] without that one of [names], or any agent, cannot do it: nobody knows that before it is asked. */
+export function withoutTheirs(says: string, names: readonly string[]): string {
+  const who = ['your agents', ...names.map((one) => one.replace(/[^\p{L}\p{M}\p{N}\s]/gu, '\\$&'))].join('|'), none = '(?:none|neither|any) of (?:your|the|them)(?: agents)?|no agent'
+  const its = new RegExp(String.raw`(?:^|[\s,;]+(?:(?:and|but|so|và|mà)[\s,]+)?)(?:(?:neither|nor) can (?:${who}|${none})|(?:${none}) can|(?:${who}) (?:can(?:no|['’])t|is(?:n['’]t| not) able|are(?:n['’]t| not) able|(?:cũng )?(?:không|chưa|chẳng)))(?![\p{L}])[^.!?;,]*`, 'giu')
+  return sentences(says).map((one) => one.replace(its, '')).filter((one) => /[\p{L}]/u.test(one.replace(/\[\w+\]/gu, ''))).map((one) => (/[.!?…]$/u.test(one) ? one : `${one}.`)).join(' ')
+}
 /** Whether [said] told them so, and asked whether it goes now. */
 export const asksUnsent = (said: string): boolean => /(?:Nothing went to \S.* yet[.]|Chưa gửi gì cho [^.]+[.]) .*[?]$/u.test(said)
 /** They do not want it told now. */
@@ -946,7 +965,7 @@ const MEANING = /\b(?:which|(?:you|that) mean|did you say|what was that|catch (?
 const DOES = /\b(?:shall|should|can|could|may) (?:I|we)\b|\b(?:want|like) me to\b|(?:^|[^\p{L}])(?:nhé|nha)\?$/iu
 /** [question] asks only what they meant: "Which one, the door or the lamp?" What it offers to do for them is an answer to them. */
 export const asksMeaning = (question: string): boolean => MEANING.test(question) && !DOES.test(question)
-const UNSEEN = /^(?:(?:I|we) (?:have not|haven['’]t|have) (?:seen|heard|read) (?:anything|nothing)|(?:nobody|no one) has (?:said|told|written)|(?:em |tôi |mình )?(?:chưa|không) (?:thấy|nghe) (?:gì|ai|có gì)|chưa (?:có )?ai (?:nói|báo|viết))/iu
+const UNSEEN = /^(?:(?:I|we) (?:have not|haven['’]t|have) (?:seen|heard|read) (?:anything|nothing)|(?:nobody|no one)(?: has|['’]s) (?:said|told|written)|(?:em |tôi |mình )?(?:chưa|không) (?:thấy|nghe) (?:gì|ai|có gì)|chưa (?:có )?ai (?:nói|báo|viết))/iu
 /** "Falcon hasn't said how long it takes.", "Nobody has said yet.", "Falcon chưa nói mất bao lâu.": what they ask nobody has told. "Falcon hasn't said anything new." is how it stands. */
 export const saysUntold = (text: string, names: string[]): boolean => {
   const who = ['it', 'they', ...names.map(plain).filter(Boolean)].join('|'), ai = ['nó', 'bên đó', ...names.map(plain).filter(Boolean)].join('|')
@@ -1016,6 +1035,14 @@ export const noYesSaid = (then: string, tongue: Tongue): string => `${tongue ===
 /** What is said when there is no answer to give. */
 export const SAID = {
   forMe: { en: '[curious] Was that for me?', vi: '[curious] Câu vừa rồi là cho Chief à?' },
+  closer: { en: '[calm] You sound far away. {question}', vi: '[calm] Nghe xa quá. {question}' },
+  /** Who answers "You sound far away. Shall I ...?" from where they sit does not know that it has to be said from nearer. */
+  comeCloser: { en: '[calm] Come a little closer and say yes.', vi: '[calm] Lại gần hơn một chút rồi nói có nhé.' },
+  /** And who said no, or picks one of two. */
+  againCloser: { en: '[calm] Come a little closer and say it again.', vi: '[calm] Lại gần hơn một chút rồi nói lại nhé.' },
+  /** Their no from there, to an order that waits for their yes. */
+  noneFromFar: { en: '[calm] Okay, nothing sent.', vi: '[calm] Được, chưa gửi gì cả.' },
+  sayCloser: { en: 'Could you say that again, closer to me?', vi: 'Lại gần nói lại giúp nhé?' },
   open: { en: 'Got it. Still open: {question}', vi: 'Nghe rồi. Vẫn còn câu này: {question}' },
   openStill: { en: 'Got it. That question is still open.', vi: 'Nghe rồi. Câu hỏi đó vẫn còn.' },
   notIn: { en: 'I only got part of that. Could you say the whole message again?', vi: 'Mới nghe được một phần. Nói lại cả câu giúp nhé?' },

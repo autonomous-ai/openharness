@@ -42,18 +42,22 @@ const ASKED: Row[] = [
 ]
 const nameOf = ([asks, heard, unsure, option]: Row): [string, Row] => [`"${heard}" to "${asks.question}", with "${unsure.join(' ')}" doubted, taken for ${option === undefined ? 'words of their own' : `"${asks.options[option]}"`}`, [asks, heard, unsure, option]]
 
+/** What the talk's model says. */
+let writes = ''
+/** What the judge says of whom they speak to; undefined: nothing in time. */
+let whom: number | undefined
 /** What the reader of answers takes it for: the option, or words of their own. Undefined: there is none, and the talk's model has it. */
 let takes: { option: number | undefined } | undefined
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, shop: ChiefAgent, tries: () => Promise<void>, voices = 0
 const begin = async (withReader: boolean): Promise<void> => {
   const book = new Book(folder())
-  reader = new FakeReader(); devices = new FakeDevices(); tries = async () => {}
+  reader = new FakeReader(); devices = new FakeDevices(); tries = async () => {}; writes = ''
   ;[shop] = ['Shop', 'Docs'].map((name) => reader.add(name))
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices, fits: async () => 'so' })
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { await tries(); return { text: '<say></say>', tokens: 1 } }), close: async () => {} }, log: () => {}, ...(withReader && { reads: async ({ d }) => ({ options: d.options.map((_, at) => (at === takes?.option ? 0.97 : 0.005)), ways: { own: takes?.option === undefined ? 0.97 : 0.005, later: 0.005, over: 0.005, else: 0.005 } }) }) })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { await tries(); return { text: `<say>${writes}</say>`, tokens: 1 } }), close: async () => {} }, log: () => {}, ...(whom !== undefined && { whom: async () => whom }), ...(withReader && { reads: async ({ d }) => ({ options: d.options.map((_, at) => (at === takes?.option ? 0.97 : 0.005)), ways: { own: takes?.option === undefined ? 0.97 : 0.005, later: 0.005, over: 0.005, else: 0.005 } }) }) })
 }
-beforeEach(async () => { await begin(false) })
+beforeEach(async () => { whom = undefined; await begin(false) })
 afterEach(async () => { await talk.close(); decisions.stop() })
 const put = async ({ question, options, yes, no }: Asks): Promise<Decision> => {
   const d = decisions.add({ kind: 'design', agent: shop.id, message: reader.write(shop, 'agent', question).n, question, options, facts: [], spoken: question, pick: 0, why: '', yes, no }), from = devices.clips.length
@@ -108,5 +112,107 @@ describe.each([['the talk\'s model alone', false], ['a reader of answers', true]
     const line = await say('Yes.')
     expect(devices.sends.slice(1)).toMatchObject([{ agentId: shop.id, text: expect.stringMatching(/dark green/iu) }])
     expect(line).toMatch(/dark green/iu)
+  })
+})
+
+const SHELF: Asks = { question: 'Cedar, oak or pine for the shelf?', options: ['Cedar', 'Oak', 'Pine'] }, CLOCK: Asks = { question: 'Keep the clock on the page, or move it?', options: ['Keep it', 'Move it'] }
+describe('words that leave one option out are never that one', () => {
+  const OUT: Array<[Asks, string, number]> = [
+    ...['Anything but navy.', 'Everything but navy.', 'All but navy.', 'Any but navy.', 'Any colour but navy.', 'Anything except navy.', 'Whatever, but not navy.', 'Anything but navy, please.', 'Yes, anything but navy.'].map((one): [Asks, string, number] => [COLOUR, one, 0]),
+    [SHELF, 'Anything but pine.', 2], [SHELF, 'All but pine.', 2], [CLOCK, 'Anything but move it.', 1], [CLOCK, 'Everything but keep it.', 0],
+  ]
+  // With none that reads answers, and the talk's model taking it for that very one, for none, or doing nothing.
+  it.each(OUT.flatMap(([asks, heard, out]) => (['that one', 'none', 'nothing'] as const).map((takes_) => [heard, asks, out, takes_] as const)))('"%s" to %o without number %i, and the model takes it for %s', async (heard, asks, out, takes_) => {
+    const d = await put(asks)
+    tries = async () => { if (takes_ !== 'nothing') await delivery.decide(talk.turn(), { decision: d.id, ...(takes_ === 'that one' && { option: asks.options[out] }), words: heard }) }
+    const line = await say(heard), own = heard.replace(/(?:, please)?[.]$/u, '').toLowerCase()
+    expect([line !== '', devices.sends.filter(({ text }) => !text.toLowerCase().startsWith(own))]).toEqual([true, []])
+    expect(line).not.toBe(`${asks.options[out]}, to Shop?`)
+  })
+  it.each([['Nothing but navy.', 0], ['Just navy.', 0]] as const)('"%s" is that one', async (heard, option) => {
+    await put(COLOUR); await say(heard)
+    expect(devices.sends).toMatchObject([{ text: expect.stringMatching(new RegExp(`^${COLOUR.options[option]}`, 'iu')) }])
+  })
+})
+describe('a first word and a comma', () => {
+  const COMMA: Array<[Asks, string]> = [[COLOUR, 'White, with a thin border.'], [COLOUR, 'Yellow, if you have it.'], [SHELF, 'Maple, but not too dark.']]
+  it.each(COMMA)('%o: "%s" is an answer where the judge has it for Chief', async (asks, heard) => {
+    await talk.close(); decisions.stop(); whom = 4; await begin(true)
+    const line = await said([asks, heard, [], undefined])
+    expect([devices.sends.map(({ text }) => text.split('\n')[0]), line.includes('?')]).toEqual([[heard], false])
+  })
+  // No list has every name, so without the judge nobody can tell it from "White".
+  it.each(['Dana, and bring the keys.', 'Peter, but not today.', 'Tom, if you see her, say hi.', 'Anna, like I told you.', 'Peter, dinner is ready.'])('"%s" is for somebody in the room where no judge has told, whatever a reader of answers says', async (heard) => {
+    for (const withReader of [true, false]) {
+      await talk.close(); decisions.stop(); await begin(withReader); writes = 'What is that about?'
+      expect([await said([COLOUR, heard, [], undefined]), devices.sends]).toEqual(['', []])
+    }
+  })
+})
+
+const PAY: Asks = { question: 'Pay the baker forty dollars?', options: ['Pay it', 'Hold the payment'], yes: 0, no: 1 }, STALL: Asks = { question: 'Open the stall window tonight?', options: ['Yes, open it', 'No, leave it shut'], yes: 0, no: 1 }
+describe('with every word of it doubted, what is read back holds all that they said', () => {
+  const ALL: Array<[Asks, string, number, string]> = [
+    [PAY, 'Yes, but only thirty.', 0, 'thirty'], [PAY, 'Pay it tomorrow.', 0, 'tomorrow'], [STALL, 'Yes, but only until nine.', 0, 'until nine'], [STALL, 'Open it at nine.', 0, 'at nine'], [STALL, 'No, it is too cold.', 1, 'too cold'],
+    [DRAFTS, 'Yes, but keep the ones from May.', 0, 'May'], [DRAFTS, 'Yes, delete them tomorrow.', 0, 'tomorrow'], [COLOUR, 'Not navy, dark green.', 1, 'not navy'], [COLOUR, 'Navy, with white letters.', 0, 'white letters'],
+  ]
+  for (const withReader of [true, false]) it.each(ALL)(`%o: "%s", ${withReader ? 'with' : 'without'} a reader of answers`, async (asks, heard, option, part) => {
+    await talk.close(); decisions.stop(); await begin(withReader)
+    const line = await said([asks, heard, heard.split(' '), option])
+    expect([line.endsWith('?'), line.toLowerCase().includes(part.toLowerCase()), devices.sends]).toEqual([true, true, []])
+    takes = { option: 0 }; await say('Yes.')
+    expect(devices.sends.map(({ text }) => text.split('\n')[0]!.toLowerCase().includes(part.toLowerCase()))).toEqual([true])
+  })
+  it.each([[PAY, 'Yes, but only thirty.', 'Should I ask Shop to pay the baker forty dollars, but only thirty?'], [DRAFTS, 'Yes, but keep the ones from May.', 'Should I ask Shop to delete the old drafts, but keep the ones from May?'], [PAY, 'Let me look at the bill.', 'Shall I tell Shop: let me look at the bill?']] as Array<[Asks, string, string]>)('%o: "%s", taken for words of their own, is read back whole at once, and not twice', async (asks, heard, line) => {
+    await talk.close(); decisions.stop(); await begin(true)
+    expect([await said([asks, heard, heard.split(' '), undefined]), devices.sends]).toEqual([line, []])
+  })
+  it('"Not now." that a reader takes for the no is put off all the same', async () => {
+    await talk.close(); decisions.stop(); await begin(true)
+    expect(await said([STALL, 'Not now.', ['Not', 'now.'], 1])).toMatch(/^I'll ask again/); expect(devices.sends).toEqual([])
+  })
+  it.each([[PAY, 'Yes, pay it.', 0], [STALL, 'No, leave it shut.', 1], [COLOUR, 'Navy, please.', 0], [COLOUR, 'Shop, use navy for the sign.', 0], [COLOUR, 'Go with the dark green.', 1]] as Array<[Asks, string, number]>)('%o: "%s" says no more than the option', async (asks, heard, option) => {
+    await talk.close(); decisions.stop(); await begin(true)
+    const line = await said([asks, heard, heard.split(' '), option])
+    expect([line.startsWith('Shall I tell'), line.endsWith('?'), devices.sends]).toEqual([false, true, []])
+  })
+})
+describe('a later, and nothing else, puts the question off and sends nothing', () => {
+  const LATER = ['No, not now.', 'No, later.', 'Not now.'], DOUBTED = [...LATER, 'No, not yet.', 'Not yet.', 'No, not today.', 'Not tonight.']
+  for (const isAll of [true, false]) for (const is of [1, undefined, 'no reader'] as const) it.each(isAll ? DOUBTED : LATER)(`"%s", ${isAll ? 'every word doubted' : 'heard well'}, ${is === undefined ? 'taken for words of their own' : is === 1 ? 'taken for the no' : is}`, async (heard) => {
+    for (const asks of [PAY, { ...STALL, question: 'Open the stall window?' }]) {
+      await talk.close(); decisions.stop(); await begin(is !== 'no reader')
+      const line = await said([asks, heard, isAll ? heard.split(' ') : [], is === 'no reader' ? 1 : is])
+      expect([line, devices.sends]).toEqual([/today|tonight/u.test(heard) ? 'I will ask you tomorrow at 9.' : "I'll ask again in an hour.", []])
+    }
+  })
+  it('"Not yet." that was heard well is their no, and goes', async () => {
+    await talk.close(); decisions.stop(); await begin(true)
+    await said([STALL, 'Not yet.', [], 1]); expect(devices.sends).toHaveLength(1)
+  })
+  it.each([['No, pay half.', 'pay half'], ['Not yet, count the cones first.', 'count the cones first']])('"%s" is more than that', async (heard, part) => {
+    await talk.close(); decisions.stop(); await begin(true)
+    expect(`${await said([PAY, heard, [], undefined])} ${devices.sends.map(({ text }) => text)}`.toLowerCase()).toContain(part)
+  })
+  it('a later that is one of the ways is that one', async () => {
+    await talk.close(); decisions.stop(); await begin(true)
+    await said([{ question: 'Open the window now, or later?', options: ['Now', 'Later'] }, 'Later.', [], 1])
+    expect(devices.sends.map(({ text }) => text.split('\n')[0])).toEqual(['Later'])
+  })
+})
+describe('"anything but" one of them', () => {
+  const PAGE: Asks = { question: 'Which color should the page have?', options: ['Red', 'Navy', 'Green'] }, PHOTOS: Asks = { question: 'Which photos should I delete?', options: ['The old photos', 'The blurred photos', 'None'] }
+  it.each([[PAGE, 'Anything but navy.'], [PAGE, 'All but navy.'], [PAGE, 'Any color but red.'], [COLOUR, 'Anything but navy.']] as Array<[Asks, string]>)('%o: "%s" is said back in their words where nobody reads it, and a yes sends them', async (asks, heard) => {
+    const own = heard.slice(0, -1).toLowerCase()
+    await put(asks); writes = 'All right.'
+    expect([await say(heard), devices.sends]).toEqual([`Shall I tell Shop: ${own}?`, []])
+    await say('Yes.')
+    expect(devices.sends.map(({ text }) => text.split('\n')[0]!.toLowerCase().replace(/[.]$/u, ''))).toEqual([own])
+  })
+  it.each([[PAGE, 'Anything but navy.', 1], [PAGE, 'Any color but red.', 0], [COLOUR, 'Anything but the navy one, please.', 0], [PHOTOS, 'Anything but the old photos.', 0]] as Array<[Asks, string, number]>)('%o: "%s" is not that one, whatever a reader of answers says', async (asks, heard, option) => {
+    await talk.close(); decisions.stop(); await begin(true)
+    const line = await said([asks, heard, [], option])
+    expect(line.toLowerCase()).toContain(heard.replace(/(?:, please)?[.]$/u, '').toLowerCase()); expect(line.toLowerCase()).not.toContain(`: ${asks.options[option]!.toLowerCase()}`)
+    expect(devices.sends.filter(({ text }) => !text.toLowerCase().startsWith('any'))).toEqual([])
   })
 })

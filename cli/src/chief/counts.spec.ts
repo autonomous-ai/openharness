@@ -217,6 +217,12 @@ describe('what only the person can judge', () => {
     expect(await run()).toMatchObject({ wrongSends: 1, keptSends: { unjudged: 0, wrong: 1 } })
   })
 
+  it('what Chief adds below a send, of the order that it puts right, is no word of theirs', () => {
+    const text = 'Count the chairs.\n\nThis puts right what I said just before: "Sweep the lamps."\n\nWhat I said aloud to Chief: "Count the chairs."'
+    const kept = keptSends([{ on: 'aaaaaaaa', n: 1, t: at(1), heard: 'Count the chairs.', said: 'Sent.', sent: [{ agent: 'shop', ok: true, text }] } as never], new Map(), new Map())
+    expect(kept.map((one) => one.doubts)).toEqual([[]])
+  })
+
   it('marks a send whose words are what Chief had said, where they said no yes to it, or more than a yes', () => {
     const row = (n: number, more: object) => ({ on: 'aaaaaaaa', n, t: at(n), heard: '', said: '', ...more }) as never
     const to = (n: number, heard: string, said: string) => [

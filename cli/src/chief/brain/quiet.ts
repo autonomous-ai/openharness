@@ -6,6 +6,7 @@
  */
 import { isYesOrNo, plain, type Tongue } from './heard.js'
 import { whenIn } from './opening.js'
+import { sentences } from './speech.js'
 import { whenSaid } from './when.js'
 import { led } from './words.js'
 
@@ -152,3 +153,17 @@ export const asksChief = (words: string): boolean => ASKS_CHIEF.test(plain(words
 /** What they said beside it was an answer or an order, and none of it, or not all, is done: to send it, or to take one back, Chief would have had to
  * ask first. */
 export const unsentSaid = (isRest: boolean, tongue: Tongue): string => (tongue === 'vi' ? (isRest ? 'Phần còn lại chưa làm.' : 'Việc đó chưa làm.') : isRest ? "The rest isn't done yet." : "That isn't done yet.")
+/** What a wish for quiet may have in it, however it is said: of talk and sound, of who is there or asleep, and of an end to it. */
+const OF_QUIET = new RegExp(String.raw`(?:^| )(?:quiet\p{L}*|silen\p{L}*|mute\p{L}*|hush|sh+|whisper\p{L}*|nois\p{L}*|loud\p{L}*|aloud|sounds?|voice|volume|talk\p{L}*|speak\p{L}*|say|read\p{L}* (?:\S+ )?(?:out|aloud|loud)|interrupt\p{L}*|disturb\p{L}*|bother\p{L}*|priva\p{L}*|peace|alone|listen\p{L}*|(?:over)?hear|meetings?|(?:on|in|have|got|taking) (?:a|an|the|another) call|on the phone|asleep|sleep\p{L}*|nap\p{L}*|enough|good ?night|yourself|go away|not now|later|busy`
+  + String.raw`|(?:walked|came|come|coming|walks|comes) in|(?:s|is|are|m|am|re) (?:\S+ )?(?:here|in the room)|with me|next to me|beside me|${WHO}|(?:switch|turn|power) off(?: (?:now|please|chief|for .+|until .+))?$`
+  + String.raw`|im|yên|lặng|nói|ồn|nhỏ|khẽ|tiếng|ngủ|họp|phiền|nghỉ|để sau|${KHÁCH}|suỵt|xuỵt)(?= |$)`, 'u')
+/** An order to do something to a thing: "turn off the lights", "print ten menus", "tắt đèn". "Take a break.", "Stop the questions." and "Give me an hour." are none. */
+const TO_IT = new RegExp(String.raw`^${LED}(?:(?:can|could|would|will) you )?(?:please )?(?:(?!(?:i|we|you|he|she|it|they|that|this|there|my|the|our|not|no|is|are|on|in|at|to|for|with|from|by|of|after|before|until|only|just|what|who|how|all)(?= ))\p{L}+ (?:(?:on|off|up|down|out|away) )?(?:the|my|our|your|all|both|his|her|their|this|that|these|those) (?!(?:\S+ ){0,2}(?:rest|break|hour|day|time|moment|questions?|news|updates?|reports?|messages?|reminders?|chatter|notifications?|announcements?|phone|mic|microphone|speaker)(?= |$))\p{L}+|(?:add|print|build|buy|copy|delete|deploy|publish|pay|order|remove|rename|replace|send|ship|sign|write|clean|cut|fix|merge|water|paint|lock|unlock|dim|heat) \S+)|^(?:(?:em|chief) )?(?:hãy |làm ơn )?(?:tắt|bật|mở|đóng|khoá|khóa|hạ|tăng|giảm|lau|dọn|in|thêm|xoá|xóa|gửi|tưới|sơn) (?!(?:đi|nhé|nha|giúp|với|máy|loa|em|mic|hết|lên|ra)(?= |$))\p{L}+`, 'u')
+/** "It" is a thing where an agent was just told of one: "Tell Docs to add a page. Turn it off." */
+const TO_THAT = /^(?:(?:and|then|please|now) )*(?:turn|switch|put|open|close|shut|lock|print|delete|send|move|clean|take) (?:it|them) (?:on|off|up|down|out|away)?/u
+/** Whether what they said may be a wish for quiet: all but orders to do something to a thing, and to an agent. "Turn off the lights." behind an order had the talk over and an hour of silence, as the model took its tool for that
+ *  (2027-01-02); and a list of the words that such a wish has missed two of three. */
+export const maySayQuiet = (heard: string, now: number, isOrder: (one: string) => boolean): boolean => {
+  const all = sentences(heard), own = all.filter((one) => !isOrder(one))
+  return quietWish(heard, now) !== undefined || own.some((one) => { const said = plain(one); return OF_QUIET.test(said) || !(TO_IT.test(said) || (own.length < all.length && TO_THAT.test(said))) })
+}

@@ -61,6 +61,14 @@ describe('what they tell Chief', () => {
     over()
     expect(heard()).toEqual(sent ? [] : [words])
   })
+  it.each([{ makes: { t: '2027-01-02T00:00:00.000Z', nth: 0, of: [] } }, { landed: { id: 'h1', ok: true } }])('and a line of what came of an order is none between that offer and their yes: %j', (line) => {
+    const words = 'The demo has moved to Friday.'
+    talk(words, { said: 'Tell Site the demo has moved to Friday?', stands: { offer: { agent: 'site', words, fact: 4 } } })
+    talk('', { said: '', ...line })
+    talk('yes', { sent: [{ agent: 'site', ok: true, text: words }] })
+    over()
+    expect(heard()).toEqual([])
+  })
 
   it('leaves out what was not taken as theirs, or was asked back', () => {
     talk('I will call you back, mum.', { said: '' })

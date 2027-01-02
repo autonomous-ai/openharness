@@ -2441,6 +2441,22 @@ describe('how loud what they said was', () => {
     })
   })
 
+  // Soft words of the room were known at the pause and left, and the news begun behind them: made out once more as fewer words 0.25 s later, they cut it, and it was told nowhere (2027-01-02).
+  it.each([['fewer', 'on the table over there', true], ['others', 'we could take the train', true], ['none that were known', 'we could take the train', false]])('the same recording made out once more, as %s, cuts no news that was begun since', async (_, text, isKnown) => {
+    const { desk, lines, plug } = deskOf(), pro = plug()
+    pro.control('talk'); pro.pro.begun()
+    pro.words = { text: 'and the plates are on the table over there', behindMs: 100, listenedMs: 0, isFinal: true, unsure: [] }
+    pro.control('pause'); pro.pro.recorded(true)
+    const known = pro.pro.ended(), { id } = lines.flatMap((line) => 'heard' in line ? [line.heard] : []).at(-1)!
+    pro.thinking = false; pro.pro.end(false, id)
+    expect(desk.say(clip({ id: 77, news: true }))).toBe(true)
+    pro.pro.heard(text, 300, isKnown ? known : undefined)
+    await settled()
+    expect(lines.filter((line) => 'said' in line)).toEqual([{ said: { id: 77, ok: isKnown } }])
+    // Chief is told of it as ever, and knows whether it brings anything.
+    expect(lines.flatMap((line) => 'heard' in line ? [line.heard.text] : []).at(-1)).toBe(text)
+  })
+
   // One "Yes." said, then made out as "Yes. Yes.": the order that it let go went to its agent twice (2026-12-31).
   it('is told no second time of words that were known and are only made out over again; of any other it is, by the same id', () => {
     const { lines, plug } = deskOf()

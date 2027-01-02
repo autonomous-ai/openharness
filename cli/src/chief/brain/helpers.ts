@@ -62,6 +62,7 @@ export const HELPERS: readonly Helper[] = [
   { name: 'one-order', given: 'an order that was read back to them and what they said to that, masked: the one order that is left', where: 'talk' },
   { name: 'needed', given: 'an order about to go to an agent and all that they said in that breath, masked, whether the agent has to know the rest of it (one word)', where: 'talk' },
   { name: 'picks', given: 'an order, which agent Chief asked it was for and what they said to that, masked, whether they pick the one they name (one word)', where: 'talk' },
+  { name: 'changed', given: 'an order that an agent has just got and up to three that it had before, masked, what that makes of each of them (one word)', where: 'talk' },
   { name: 'gone', given: 'a question of Chief\'s with its ways and what they said to it, masked, whether they state that it is done or not needed, or take their answer back (one word)', where: 'talk' },
   { name: 'orders', given: 'the names of the agents and what was just heard, masked, whether an order for an agent is in it (one word)', where: 'talk' },
   { name: 'order-for', given: 'the name of one agent and what was just heard, masked, whether an order for that one is in it, where another got one (one word)', where: 'talk' },

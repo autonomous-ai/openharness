@@ -66,7 +66,7 @@ const asksOnly = (text: string): boolean => /\?\s*$/.test(text) || (isQuestion(t
 const CALLED = /^(?:bản|buổi|cuốn|phần|bài|tờ|trang) /u
 const firstLine = (text: string): string => text.trim().split('\n')[0]!.trim()
 /** They want something done about [what]. */
-const asksFor = (text: string, what: string): boolean => {
+export const asksFor = (text: string, what: string): boolean => {
   const said = firstLine(text), about = content(what)
   return (!asksOnly(said) || ASKS_TO.test(plain(said))) && !isYesOrNo(said) && !HALTS.test(plain(said)) && content(said).some((word) => !about.includes(word))
 }

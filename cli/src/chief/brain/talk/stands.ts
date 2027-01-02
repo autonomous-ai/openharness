@@ -80,9 +80,10 @@ export function openStandsOn(talk: Talking): StandsOn {
     for (const one of all) if (one.to) for (const id of one.told ?? []) { talk.raise(id, Date.parse(one.t)); talk.counted.delete(id) } else heed(one)
     // Dropped at another computer, an order may wait at this one.
     for (const id of all.flatMap(({ unwanted }) => unwanted ?? [])) if (talk.underWay.has(id)) void talk.devices.drop(id).then((isOff) => { if (isOff) talk.forgo(id) }).catch(() => {})
-    const lines = all.filter((one) => !one.landed && !one.to && !one.lost && !one.unwanted), news = lines.filter((one) => !one.over)
+    const lines = all.filter((one) => !one.landed && !one.makes && !one.to && !one.lost && !one.unwanted), news = lines.filter((one) => !one.over)
     news.forEach(languages.remember)
     talk.past = [...talk.past, ...news].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-REMEMBERED)
+    for (const { makes } of all) if (makes) talk.heedMakes(makes)
     if (!talk.talking) talk.tongue = lastTongue(talk.pro?.device)
     const own = lines.filter((one) => !one.again), newest = own.length ? own.reduce((a, b) => (a.w > b.w ? a : b)) : undefined
     const lost = all.reduce((last, one) => (one.lost && one.w > last ? one.w : last), '')
@@ -219,6 +220,7 @@ export function openStandsOn(talk: Talking): StandsOn {
     try {
       talk.lastAt = talk.book.write('talk', { ...exchange, heard: redact(exchange.heard), said: redact(exchange.said), ...talk.withOthers() }, talk.lastAt).w
     } catch (error) { talk.log(`talk: an exchange was not kept: ${errorKind(error)}`) }
+    talk.readMakes(exchange)
   }
 
   /** They have just written to an agent whose question waits, at its own keyboard. Whether that was the answer is known a moment later: "Read me Bakery's question." read out the one that they

@@ -201,14 +201,14 @@ describe('what is held goes at nothing else', () => {
     await back(); await say('Yes.'); await say('Yes.')
     expect(sent()).toHaveLength(1)
   })
-  it('an order for another agent in between takes it away', async () => {
+  it('an order for another agent in between goes, and it is asked again behind that: only a yes to that sends it', async () => {
     await back()
     model = async () => { const turn = talk.turn(); if (turn) await delivery.tell(turn, { agents: ['Shop'], message: 'Use the blue cover.', words: turn.heard }) }
-    await say('Tell Shop to use the blue cover.')
+    const said = await say('Tell Shop to use the blue cover.')
     model = undefined
-    const had = sent().length
-    await say('Yes.')
-    expect(sent().slice(had).filter((one) => /prices|publish/i.test(one))).toEqual([])
+    expect([said, sent()]).toEqual([expect.stringMatching(/^Told Shop: use the blue cover\. .*publish.*prices.*\?$/iu), ['Use the blue cover.']])
+    await say('No.')
+    expect(sent()).toHaveLength(1)
   })
   it('another question in between takes it away', async () => {
     await back()

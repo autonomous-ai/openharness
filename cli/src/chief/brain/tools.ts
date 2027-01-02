@@ -32,6 +32,8 @@ import { untraced } from './steps.js'
 import type { Mind } from './session.js'
 import { asksOnly } from './deadline.js'
 import { setsTime } from './opening.js'
+import { whomTold } from './other.js'
+import { maySayQuiet } from './quiet.js'
 import { againAt } from './time.js'
 import { putsOff, timeIn } from './when.js'
 import { tellsUndone } from './undone.js'
@@ -335,6 +337,13 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     if (turn.isGuess) throw new Refused('They have not finished speaking. Nothing was done.')
     return turn
   }
+  /** For what Chief does by itself from then on: a voice from much farther away than theirs changes none of it, whatever the model makes of the words. */
+  const nearTurn = (): Turn => {
+    const turn = spokenTurn()
+    if (!turn.fromAfar && !turn.isFarVoice) return turn
+    turn.wouldSet = true
+    throw new Refused('That came from much farther away than they are, and may be somebody else. Nothing was changed, and code tells them so: write nothing of it.')
+  }
   const orderOf = (input: Input): Parameters<Delivery['tell']>[1] => ({
     agents: (Array.isArray(input.agents) ? input.agents : [input.agents ?? input.agent]).map(text).filter(Boolean), message: text(input.message), who: text(input.who), readBack: text(input.read_back), ...(notes.rules().some((rule) => theirWords(rule, text(input.read_back)) !== undefined) && { isRule: true as const }), words: text(input.words),
   })
@@ -396,7 +405,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       },
       required: [],
       async run(input) {
-        const turn = spokenTurn()
+        const turn = nearTurn()
         // The one it names, else the one they were just asked: a model once refused itself with an id that was none.
         const named = decisions.get(text(input.decision)), d = named && isOpen(named) ? named : decisions.get(turn.table ?? '')
         if (!d || !isOpen(d)) throw new Refused('That is not a waiting decision. Give the id of one that is.')
@@ -416,7 +425,9 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       properties: { minutes: { type: 'integer', description: 'For how long, if they said. Left out: an hour.' } },
       required: [],
       async run(input) {
-        const turn = spokenTurn(), minutes = typeof input.minutes === 'number' && input.minutes > 0 ? Math.min(input.minutes, 24 * 60) : 60
+        const turn = nearTurn(), minutes = typeof input.minutes === 'number' && input.minutes > 0 ? Math.min(input.minutes, 24 * 60) : 60
+        const said = turn.whole ?? turn.heard
+        if (!maySayQuiet(said, now(), (one) => whomTold(one, reader.agents()).length > 0)) throw new Refused(`Nothing in "${said}" asks you to be quiet. Nothing was changed. Answer what they said.`)
         turn.hush ??= now() + minutes * 60_000
         return 'It is quiet from here on. Write nothing.'
       },
@@ -431,7 +442,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       },
       required: [],
       async run(input) {
-        const turn = spokenTurn()
+        const turn = nearTurn()
         const drop = count(input.drop, 1, 1_000, 0)
         const heard = turn.whole ?? turn.heard
         const words = text(input.words) ? theirWords(heard, text(input.words)) : undefined

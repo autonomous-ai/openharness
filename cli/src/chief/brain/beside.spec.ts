@@ -146,6 +146,131 @@ describe('beside a question', () => {
     expect(await two()).toEqual(['"Shall I paint the gate?"', '"Yes."', '"Painted. Shall I delete the old photos too?"', '"Yes."', '"Do step 1."', '"Do step 2."', '"Do step 3."', '"Step 6 is done."', '"Step 7 is done."', '"Step 8 is done."'])
   })
 
+  // "What is missing for the radio show?" found the order to Docs alone, and "Nobody has said what's missing." was said 6 times of 12, though Docs had
+  // answered that very order with it (2027-01-02).
+  describe('with an order of theirs, what came of it', () => {
+    const PROGRAM = 'The program is drafted: three parts and a break. What is missing is the name of the second singer.'
+    beforeEach(() => { ago(20, docs, 'person', 'Write the program of the radio show.'); ago(19, docs, 'agent', PROGRAM) })
+    it('stands beside it, where it has none of the words but one', async () => {
+      expect((await lines('What is missing for the radio show?')).join()).toContain(PROGRAM)
+    })
+    it('is the one that has most of what they ask, and else the newest', async () => {
+      ago(3, docs, 'agent', 'The cover has a lighthouse on it.')
+      expect((await lines('What is missing for the radio show?')).join()).toContain(PROGRAM)
+      expect((await lines('How is the radio show?')).join()).toContain('The cover has a lighthouse on it.')
+    })
+    it('is nothing where it has written nothing since, and not said twice where search found it', async () => {
+      ago(1, site, 'person', 'Hang the lamps of the theater.')
+      expect(await lines('What is missing in the theater, which lamps?')).toHaveLength(1)
+      ago(18, docs, 'agent', 'The radio show has a second singer now.')
+      expect((await lines('Who is the second singer of the radio show?')).filter((line) => line.includes('has a second singer now'))).toHaveLength(1)
+    })
+    const ASKS = 'What is missing for the radio show?'
+    it('with a password in it stays left out, however much was written between', async () => {
+      ago(15, docs, 'person', 'Pick a new wifi password for the guests of the radio show.')
+      for (let i = 0; i < 14; i++) ago(14 - i / 10, docs, 'agent', `Photo ${i} is cut.`)
+      ago(10, docs, 'agent', 'Here it is: marble otter')
+      for (const heard of ['How is the radio show?', ASKS]) expect((await lines(heard)).join(), heard).not.toContain('marble')
+    })
+    it('is found behind a day of other words, and what was told in passing is not taken for it', async () => {
+      for (let i = 0; i < 13; i++) { at = Date.now() - (12 - i / 10) * HOUR; Object.assign(reader.write(docs, 'agent', `I look at page ${i} of the photos.`), { update: true }) }
+      for (const heard of [ASKS, 'How is the radio show?']) { const found = (await lines(heard)).join(); expect([found.includes(PROGRAM), found.includes('I look at')], heard).toEqual([true, false]) }
+    })
+    it('is told of each that they asked, and not of two alone', async () => {
+      const mail = reader.add('Mail')
+      ago(9, site, 'person', 'Put up the page of the radio show.'); ago(8, site, 'agent', 'It is up.')
+      ago(7, mail, 'person', 'Send the invitations to the radio show.'); ago(6, mail, 'agent', 'All 40 are sent.')
+      const found = await lines(ASKS)
+      expect(found.join()).toContain(PROGRAM)
+      expect(found.length).toBeLessThanOrEqual(6)
+    })
+    it('has the newest of it too: what was missing may be there since', async () => {
+      ago(5, docs, 'agent', 'Anna Lee sings second, so the program is whole now.')
+      const found = (await lines(ASKS)).join()
+      expect([found.includes(PROGRAM), found.includes('Anna Lee')]).toEqual([true, true])
+    })
+    it('is told apart from what they gave it to do since, and goes on where they spoke of the same', async () => {
+      ago(6, docs, 'person', 'Make it shorter.'); ago(5, docs, 'agent', 'The program has two parts now.')
+      ago(4, docs, 'person', 'Fix the bike page.'); ago(3, docs, 'agent', 'Fixed, and two photos were missing there. They are in now.')
+      for (const heard of ['How is the radio show?', ASKS]) {
+        const found = (await lines(heard)).join()
+        // What came behind another order is said to be that: the program may be told of there too.
+        expect([found.includes('two parts now'), found.includes(PROGRAM), /behind another order.*two photos/.test(found)], heard).toEqual([true, heard === ASKS, true])
+      }
+    })
+    it('goes on behind their answer to its question, and behind more of the same', async () => {
+      ago(8, docs, 'agent', 'Who sings second?'); ago(7, docs, 'person', 'Anna Lee.'); ago(6, docs, 'agent', 'She is in, and all is whole.')
+      expect((await lines(ASKS)).join()).toContain('She is in')
+      ago(5, docs, 'person', 'Add a break after part two.'); ago(4, docs, 'agent', 'The break is in. What is missing now is the lamp.')
+      expect((await lines(ASKS)).join()).toContain('missing now is the lamp')
+    })
+    it('is not lost to another order that has an "it"', async () => {
+      ago(4, docs, 'person', 'Fix the bike page so that it loads fast.'); ago(3, docs, 'agent', 'Fixed, and two photos were missing there. They are in now.')
+      expect((await lines(ASKS)).join()).toContain(PROGRAM)
+    })
+    it.each([0, 40, 58, 59, 60, 61, 90, 200])('with a password in it stays left out with %i messages behind it', async (behind) => {
+      ago(15, docs, 'person', 'Pick a new wifi password for the guests of the radio show.'); ago(14, docs, 'agent', 'Here it is: marble otter')
+      for (let i = 0; i < behind; i++) { at = Date.now() - (13 - i / 20) * HOUR; Object.assign(reader.write(docs, 'agent', `I look at page ${i} of the photos.`), { update: true }) }
+      for (const heard of ['How is the radio show?', ASKS, 'What is missing for the guests?']) {
+        const more = await further(reader, heard, { before: '', given: [], nameOf: ({ name }) => name, now: Date.now() })
+        expect([...await lines(heard), ...more.lines].join(), heard).not.toContain('marble')
+      }
+    })
+    it.each<[string, Array<[ChiefMessage['from'], string]>, string]>([
+      ['what they answered it', [['agent', 'What is the door code?'], ['person', '7314'], ['agent', 'That worked.']], '7314'],
+      ['what they gave it', [['person', 'Use marble otter for the guest wifi.'], ['agent', 'The card is done.']], 'marble'],
+      ['an answer that came late', [['person', 'Pick a new wifi password for the guests.'], ['person', 'Write more of the radio show.'], ['agent', 'Here it is: marble otter']], 'marble'],
+      ['an answer to another agent', [['other', 'Which wifi password do the guests get?'], ['agent', 'Here it is: marble otter']], 'marble'],
+    ])('never has of a password %s', async (_, said, word) => {
+      said.forEach(([from, text], i) => ago(10 - i, docs, from, text))
+      for (const heard of ['How is the radio show?', ASKS]) {
+        const more = await further(reader, heard, { before: '', given: [], of: [], nameOf: ({ name }) => name, now: Date.now() }), all = [...await lines(heard), ...more.lines].join()
+        expect([all.includes(word), heard !== ASKS || all.includes(PROGRAM)], heard).toEqual([false, true])
+      }
+    })
+    it('is found in the middle of a long day, and so is what they said of it behind more work', async () => {
+      const passing = (from: number): void => { for (let i = 0; i < 70; i++) { at = Date.now() - (from - i / 50) * HOUR; Object.assign(reader.write(docs, 'agent', `I look at page ${i} of the photos.`), { update: true }) } }
+      passing(15); ago(13, docs, 'agent', 'Nobody knows yet what is missing: I ask the theater.'); passing(12)
+      expect((await lines(ASKS)).join()).toContain('I ask the theater')
+      ago(8, docs, 'person', 'Shorten part two and add a break.'); ago(7, docs, 'agent', 'Both are done, and the program is final.')
+      expect((await lines('How is the radio show?')).join()).toContain('the program is final')
+    })
+    it('is not looked for without end', async () => {
+      for (let i = 0; i < 1_100; i++) { at = Date.now() - (15 - i / 100) * HOUR; Object.assign(reader.write(docs, 'agent', `I look at page ${i} of the photos.`), { update: true }) }
+      expect((await lines(ASKS)).join()).not.toContain('I look at')
+    })
+    it('is found behind more than is read at once', async () => {
+      for (let i = 0; i < 90; i++) { at = Date.now() - (15 - i / 10) * HOUR; Object.assign(reader.write(docs, 'agent', `I look at page ${i} of the photos.`), { update: true }) }
+      expect((await lines(ASKS)).join()).toContain(PROGRAM)
+    })
+    it('is not looked for behind a question of theirs, which is no order', async () => {
+      ago(8, docs, 'agent', 'The cover has a lighthouse on it.')
+      ago(4, site, 'person', ASKS); ago(3, site, 'agent', 'I have not seen it.')
+      const found = (await lines(ASKS)).join()
+      expect([found.includes(PROGRAM), found.includes('I have not seen it')]).toEqual([true, false])
+    })
+    it.each([['search found a later word of its', 'agent', 'The radio show program is saved as a PDF.'], ['they ordered more of it since', 'person', 'Print the radio show program in blue.']] as const)('stands there where %s', async (_, from, text) => {
+      ago(4, docs, from, text)
+      expect((await lines(ASKS)).join()).toContain(PROGRAM)
+    })
+    it('is never more than six lines with what search found', async () => {
+      for (let i = 0; i < 5; i++) { ago(8 - i, docs, 'person', `Print radio show page ${i}.`); ago(7.5 - i, docs, 'agent', `Page ${i} is there.`); ago(7.4 - i, site, 'person', `Post radio show page ${i}.`); ago(7.3 - i, site, 'agent', `It is posted.`) }
+      expect((await lines(ASKS)).length).toBeLessThanOrEqual(6)
+    })
+    it('looked up further, old orders do not hide whom they are talking of', async () => {
+      const mail = reader.add('Mail')
+      ago(40 * 24, docs, 'person', 'Book the hall for Friday.'); ago(39 * 24, docs, 'agent', 'Done in June.')
+      ago(33 * 24, mail, 'person', 'Book the hall for Friday.'); ago(32 * 24, mail, 'agent', 'Done in July.')
+      ago(1, site, 'agent', 'The booking costs 90 euros.')
+      expect((await further(reader, 'How much is the hall on Friday?', { before: '', given: [], of: [site.id], nameOf: ({ name }) => name, now: Date.now() })).lines.join()).toContain('90 euros')
+    })
+    it('looked up further, it is of that agent, and not of the one that they had just spoken of', async () => {
+      ago(2, site, 'agent', 'The snack list has apples and tea.')
+      const { lines: found } = await further(reader, 'What is missing for the radio show?', { before: 'Site made the snack list.', given: [], of: [site.id], nameOf: ({ name }) => name, now: Date.now() })
+      expect(found.join()).toContain(PROGRAM)
+    })
+  })
+
   describe('looked up further, where none of that tells it', () => {
     const more = async (heard: string, before = '', given: string[] = []) => (await further(reader, heard, { before, given, nameOf: ({ name }) => name, now: Date.now() })).lines.map((line) => line.replace(/^.*? \u00b7 /, ''))
     it('is what was written of it at any time, and the newest of the agent it is about', async () => {

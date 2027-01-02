@@ -11,6 +11,12 @@ import { keptBy } from './standsWith.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 
+/** Every write of the book asks the system when this process started, by a process of its own. That is the same all through: it is asked once. */
+vi.mock('../../lib/processLiveness.js', async (original) => {
+  const real = await original<typeof import('../../lib/processLiveness.js')>(), its = real.processLockIdentity(process.pid)
+  return { ...real, processLockIdentity: (pid: number) => (pid === process.pid ? its : real.processLockIdentity(pid)) }
+})
+
 let devices: FakeDevices, reader: FakeReader, decisions: Decisions, talk: Talk, says: string[], asks: number, isOrder: boolean | undefined, borne: (one: string) => boolean, found: boolean, odds: number, put: string, made: string[]
 const begin = async (): Promise<void> => {
   const book = new Book(folder())
@@ -39,12 +45,26 @@ beforeEach(() => { asksIt = undefined })
 beforeEach(() => { reading = undefined })
 let read: { who: readonly string[]; wrote: readonly string[] } | undefined
 beforeEach(() => { read = undefined })
+/** No row waits for a real clock: time goes on as a row lets it, and only once all that has begun is through. Real waits had this file take 400 s (2027-01-02). */
+beforeEach(() => { vi.useFakeTimers({ now: Date.now(), toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] }) })
 beforeEach(begin)
-afterEach(async () => { await talk.close(); decisions.stop() })
+afterEach(async () => { await talk.close(); decisions.stop(); vi.useRealTimers() })
+const STEP_MS = 10, STILL_MS = 2_000, SILENT_MS = 60_000
+/** Nothing is being read or written, and nobody has more to do. */
+const through = async (): Promise<void> => { for (let calm = 0; calm < 2; calm++) { await new Promise((done) => setImmediate(done)); if (process.getActiveResourcesInfo().some((one) => one.startsWith('FSReq'))) calm = -1 } }
+/** [ms] go by, and what Chief is at comes to its end. */
+const passes = async (ms: number, isOpen = false): Promise<void> => {
+  await through()
+  for (let gone = 0; gone < ms || (!isOpen && talk.turn()); gone += STEP_MS) {
+    if (gone >= ms + STILL_MS) throw new Error('it still answers')
+    await vi.advanceTimersByTimeAsync(STEP_MS)
+    await through()
+  }
+}
 const say = async (text: string): Promise<string> => {
   const from = devices.clips.length
   talk.line({ heard: { id: randomUUID(), text } })
-  await devices.until(() => devices.clips.length > from && !devices.clips.at(-1)!.more)
+  for (let gone = 0; !(devices.clips.length > from && !devices.clips.at(-1)!.more); gone += STEP_MS) { if (gone > SILENT_MS) throw new Error('nothing is said'); await passes(STEP_MS, true) }
   return devices.clips.slice(from).map(({ text: one }) => one.replace(/\[\w+\] ?/g, '')).join(' ')
 }
 const agent = (name: string) => reader.agents().find((one) => one.name === name)!
@@ -371,8 +391,7 @@ it.each([
   const text = await say('What is Otter still waiting for?')
   says = ['Which one?']
   talk.line({ heard: { id: randomUUID(), text: 'yes' } })
-  await new Promise((done) => setTimeout(done, 50))
-  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  await passes(50)
   expect(wentNow()).toEqual(text.endsWith('Send the crates tonight?') ? [expect.stringContaining(YES)] : [])
 })
 it('"an hour or two" is no choice, and what waits is put to them', async () => {
@@ -408,8 +427,7 @@ it.each([['Okay.', 7], ['Yeah.', -9]] as const)('but "%s" that is a note, or was
   const { length } = devices.clips
   odds = for_
   talk.line({ heard: { id: randomUUID(), text: then } })
-  await new Promise((done) => setTimeout(done, 50))
-  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  await passes(50)
   expect([devices.clips.length, devices.sends]).toEqual([length, []])
 })
 it.each([['What is Otter still waiting for?', true], ['What does Otter need from me?', true], ['How far is Otter?', false], ['What do you need?', false]] as const)('"%s": the model is told to name each thing it waits for: %s', async (heard, isTold) => {
@@ -422,8 +440,7 @@ it.each([['What is Otter still waiting for?', true], ['What does Otter need from
 it.each([['Can you sing me something?', false], ['Tell me a joke.', false], ['Sing me a song, please.', false], ['I\'m tired, you decide.', true], ['Would the weekend be better?', true], ['A joke on the page would be nice.', true], ['Are you sure?', true], ['How big is the pin?', true]] as const)('"%s" behind a question: the model has that question right before it: %s', async (heard, isPut) => {
   const id = waits('Otter', 'The pin is drawn. Crane or lynx?', PIN)
   talk.line({ touch: 'next', decision: typeof id === 'string' ? id : decisions.open()[0]!.id })
-  await new Promise((done) => setTimeout(done, 50))
-  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  await passes(50)
   says = ['La, la, la.']
   put = ''
   await say(heard)
@@ -433,8 +450,7 @@ it.each([['Can you sing me something?', false], ['Tell me a joke.', false], ['Si
 it.each([['Tell me a joke.', true], ['Do you have a joke for me?', true], ['Got a joke for me?', true], ['Give me another joke for me and the kids.', false], ['A joke on the page would be nice.', false]] as const)('"%s" behind a question: they want a moment off from it: %s', async (heard, isOff) => {
   const id = waits('Otter', 'The pin is drawn. Crane or lynx?', PIN)
   talk.line({ touch: 'next', decision: typeof id === 'string' ? id : decisions.open()[0]!.id })
-  await new Promise((done) => setTimeout(done, 50))
-  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  await passes(50)
   says = ['La, la, la.']; put = ''; await say(heard)
   expect([put !== '', put.includes('a moment off from work')]).toEqual([true, isOff])
 })
@@ -447,16 +463,14 @@ it.each([
   reader.add('Prices')
   waits('Otter', 'The beta is ready and all checks pass. Open it to the testers tonight?', BETA)
   talk.line({ touch: 'next', decision: decisions.open()[0]!.id })
-  await new Promise((done) => setTimeout(done, 50))
-  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  await passes(50)
   says = ['The invite mail is written but not scheduled yet. Prices in euros are untested, and it can be closed again within a minute.']
   await say('Tell me more.')
   says = [last]
   await say('More details please.')
   const { length } = devices.clips
   talk.line({ heard: { id: randomUUID(), text: 'Yes.' } })
-  await new Promise((done) => setTimeout(done, 80))
-  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  await passes(80)
   expect([devices.clips.slice(length).map(({ text }) => text).join(' '), wentNow()]).toEqual(['Open it, sent to Otter.', [expect.stringContaining('Yes, open it')]])
 })
 it.each([
@@ -471,26 +485,22 @@ it.each([
   reader.add('Prices')
   waits('Otter', 'The beta is ready and all checks pass. Open it to the testers tonight?', BETA)
   talk.line({ touch: 'next', decision: decisions.open()[0]!.id })
-  await new Promise((done) => setTimeout(done, 50))
-  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  await passes(50)
   says = [answer]
   await say(heard)
   talk.line({ heard: { id: randomUUID(), text: 'Yes.' } })
-  await new Promise((done) => setTimeout(done, 80))
-  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  await passes(80)
   expect(wentNow()).toEqual([])
 })
 it('but behind word of an agent that they asked for by name, a bare yes is not to the question', async () => {
   reader.add('Prices')
   waits('Otter', 'The beta is ready and all checks pass. Open it to the testers tonight?', BETA)
   talk.line({ touch: 'next', decision: decisions.open()[0]!.id })
-  await new Promise((done) => setTimeout(done, 50))
-  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  await passes(50)
   says = ['Prices has the three new plans on the page.']
   await say('How far is Prices?')
   talk.line({ heard: { id: randomUUID(), text: 'Yes.' } })
-  await new Promise((done) => setTimeout(done, 80))
-  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  await passes(80)
   expect(wentNow()).toEqual([])
 })
 // It had only written that it can pay it (2027-01-01).
@@ -539,28 +549,24 @@ it.each([
   for (const name of ['Site', 'Mail', 'Prices']) reader.add(name)
   waits('Site', 'The beta is ready and all checks pass. Open it to the testers tonight?', BETA)
   talk.line({ touch: 'next', decision: decisions.open()[0]!.id })
-  await new Promise((done) => setTimeout(done, 50))
-  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  await passes(50)
   says = ['All 31 checks pass, and it can be closed again within a minute. Prices in euros are untested, and the invite mail is written but not scheduled.']
   await say('Tell me more.')
   says = [last]
   const told = await say('More details please.'), { length } = devices.clips
   talk.line({ heard: { id: randomUUID(), text: 'Yes.' } })
-  await new Promise((done) => setTimeout(done, 80))
-  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  await passes(80)
   expect([told, devices.clips.slice(length).map(({ text }) => text).join(' ')]).toEqual([last, expect.stringMatching(/^Open it, sent to Site\.$|Open it to the testers tonight\?$/)])
 })
 describe('a yes behind small talk that has a word of the question in it', () => {
   const yesBehind = async (asks: string, answer: string) => {
     waits('Otter', 'The beta is ready and all checks pass. Open it to the testers tonight?', BETA)
     talk.line({ touch: 'next', decision: decisions.open()[0]!.id })
-    await new Promise((done) => setTimeout(done, 50))
-    while (talk.turn()) await new Promise((done) => setImmediate(done))
+    await passes(50)
     says = [answer]
     await say(asks)
     talk.line({ heard: { id: randomUUID(), text: 'Yes.' } })
-    await new Promise((done) => setTimeout(done, 80))
-    while (talk.turn()) await new Promise((done) => setImmediate(done))
+    await passes(80)
     return wentNow().length
   }
   it.each([['Is the shop open?', 'It is open until nine.'], ['Is the shop open?', 'Yes, it is open until nine.'], ['Is the museum open today?', 'The museum is open until five.'], ['What is on tonight?', 'There is a concert tonight.'],
@@ -572,7 +578,7 @@ describe('a yes behind small talk that has a word of the question in it', () => 
 })
 describe('a yes or a no alone behind something small they had asked is never met with silence', () => {
   const ROUND = { question: 'Otter wants to make the buttons round. Make them round?', options: ['Make the buttons round.', 'Keep them square.'], topic: 'Buttons', yes: 0, no: 1 }
-  const settled = async (): Promise<void> => { await new Promise((done) => setTimeout(done, 80)); await vi.waitFor(() => { if (talk.turn()) throw new Error('it still answers') }, 2_000) }
+  const settled = (): Promise<void> => passes(80)
   const then = async (words: string): Promise<string> => { const { length } = devices.clips; talk.line({ heard: { id: randomUUID(), text: words } }); await settled(); return devices.clips.slice(length).map(({ text }) => text).join(' ') }
   const asked = async (more: Partial<Decision> = {}): Promise<void> => { waits('Otter', 'Otter wants to make the buttons round. Make them round?', { ...ROUND, ...more }); talk.line({ touch: 'next', decision: decisions.open()[0]!.id }); await settled() }
   const SMALL = [['What time is it?', 'Just past eight in the morning.'], ['What is Lamp doing?', 'Lamp is working on the guide, and has said nothing more since yesterday.'], ['Are you there?', ''], ['Is it raining?', 'It is, until noon.']]
@@ -708,12 +714,14 @@ describe('a yes or a no alone behind something small they had asked is never met
       const back = await then('Only the ones from May.')
       isOrder = true
       await then('Lamp, paint the gate red.')
-      // The model let it lie: this yes is to Chief's own question about it.
-      await then('Yes.')
+      // The model let it lie: this yes is to Chief's own question about it, and what was open is asked again behind it (2027-01-02).
+      const said = await then('Yes.')
       isOrder = false
       reading = reads
-      expect(wentNow()).toHaveLength(1)
-      expect(await then('Yes.')).toBe(back)
+      expect([said.toLowerCase(), wentNow().length]).toEqual([expect.stringContaining('only the ones from may'), 1])
+      expect(back).toContain('from May')
+      await then('Yes.')
+      expect(wentNow()).toHaveLength(2)
     })
     it.each(['Tell the one with the food to use the short title.', "Tell Lamp to keep Dana's.", 'Only the first two.'])('what they said before it was asked is none of it: "%s"', async (words) => {
       says = ['All right.']

@@ -9,6 +9,7 @@ import type { TwoThings } from './otherThing.js'
 import type { ReadBack } from './second.js'
 import type { Theirs } from './toldChief.js'
 import type { Was } from './whereWas.js'
+import type { Becomes } from './changed.js'
 import { asksIn, outward } from './outward.js'
 import { asksPast, followsPast } from './back.js'
 import { errorKind } from '../../lib/log.js'
@@ -33,7 +34,7 @@ import { isBehind, type Behind } from './speech.js'
 import { makeRoom, sectionsOf, stamp, type Left, type Section } from './page.js'
 import { aloudOf } from './passing.js'
 import { asksOfSending } from './claims.js'
-import { asksWhatGiven, fellOf, ordersFor, wentTo, type Went } from './trueWords.js'
+import { asksWhatGiven, fellOf, firstOf, ordersFor, wentTo, type Ordered, type Went } from './trueWords.js'
 
 /** How many exchanges a new session is told. */
 export const EXCHANGES = 6
@@ -84,7 +85,7 @@ export interface Exchange {
   /** Of their order, the part for one who got nothing, where Chief asked whom that is. */
   rest?: string
   /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. [asks]: that agent asks something first. */
-  sent?: Array<{ agent: string; ok: boolean; /** Nobody knows whether it arrived. */ unknown?: true; held?: boolean; asks?: true; id?: string; text?: string; /** What it was told, the first line of it, for as long as it is asked about. */ went?: string; decision?: string; unwanted?: true }>
+  sent?: Array<{ agent: string; ok: boolean; /** Nobody knows whether it arrived. */ unknown?: true; held?: boolean; asks?: true; id?: string; text?: string; /** What it was told, the first line of it, for as long as it is asked about. */ went?: string; decision?: string; unwanted?: true; /** To what that agent had asked. */ answers?: true; /** What it makes of orders before it (`makes`). */ makes?: NonNullable<Exchange['makes']>['of'] }>
   /** The one that asked was told that another does it: no order of theirs, and it has that all the same. */
   knows?: Exchange['sent']
   /** What was to go to [agent] and not to the one that asked [of], and did not get there: once it has, that question is over. */
@@ -135,6 +136,8 @@ export interface Exchange {
   unwanted?: string[]
   /** What came of words that an agent did not have yet when they were sent, by their id: no exchange of its own. */
   landed?: { id: string; ok: boolean; /** Nobody knows. */ unknown?: true }
+  /** What the order at [nth] of what went at [t] makes of others before it, each by the same two, read a moment later (talk/makes.ts): no exchange of its own. */
+  makes?: { t: string; nth: number; of: Array<{ t: string; nth: number; is: Becomes }> }
 }
 /** What their next words are to, after something Chief said. */
 export interface Stands {
@@ -166,7 +169,7 @@ export interface Stands {
     /** The judge took their order for undecided, and they were asked for just that (deliver.ts). */ isLeft?: true;
     /** One of these words may have been heard wrong, or some are missing (`all`), and whether they were said back since. */ isDoubted?: true | 'all'; isSaid?: true;
     /** The model thought of it: what cannot be taken back is read back once more after their yes. */ isChiefs?: true;
-    /** What they asked Chief beside the order: it is answered once that went. */ besides?: string
+    /** What they asked Chief beside the order: it is answered once that went. */ besides?: string; /** Who had it by mistake, and is told to stop as this one gets it. */ notFor?: { agent: string; id?: string }
     /** The last of that agent's messages that had an answer, as it was asked: one that got another word since has gone on. */ answered?: number }
   /** It told what an agent asked, and that is before them: a yes is the answer to that agent, read back first (ownOffer.ts). */
   quote?: Quote
@@ -284,16 +287,16 @@ export interface Brief {
 
 /** Parts of what the model is told, each by its name: only what is new since the last turn goes in. */
 class Told {
-  private readonly parts = new Map<string, Map<string, string>>()
+  private readonly parts = new Map<string, Map<string, { text: string; called: string }>>()
   clear(): void { this.parts.clear() }
   get isEmpty(): boolean { return this.parts.size === 0 }
-  /** `<name>` with the entries that are new or not as they were, or nothing. */
-  part(name: string, entries: Array<[key: string, text: string]>, none: string): string {
+  /** `<name>` with the entries that are new or not as they were, or nothing. [called]: what one is called once it is there no more, where that is not its key. */
+  part(name: string, entries: Array<[key: string, text: string, called?: string]>, none: string): string {
     const before = this.parts.get(name)
-    const now = new Map(entries)
+    const now = new Map(entries.map(([key, text, called = key]) => [key, { text, called }]))
     this.parts.set(name, now)
-    const changed = entries.filter(([key, text]) => before?.get(key) !== text).map(([, text]) => text)
-    const gone = before ? [...before.keys()].filter((key) => !now.has(key)) : []
+    const changed = entries.filter(([key, text]) => before?.get(key)?.text !== text).map(([, text]) => text)
+    const gone = before ? [...before].flatMap(([key, { called }]) => (now.has(key) ? [] : [called])) : []
     if (before && !changed.length && !gone.length) return ''
     const lines = now.size ? [...changed, ...(gone.length ? [`Gone: ${gone.join(', ')}.`] : [])] : [none]
     return `<${name}>\n${lines.join('\n')}\n</${name}>\n\n`
@@ -311,6 +314,8 @@ export const oneLine = (text: string, most: number): string => {
   const flat = text.replace(/```[^]*?(?:```|$)/g, ' ').replace(/\s+/g, ' ').trim()
   return flat.length > most ? `${flat.slice(0, most).replace(/\s+\S*$/, '')}…` : flat
 }
+/** Ten sentences after "The drawer is better." ([n] changes): with "They changed that since" in its place the drawer alone was told 0 times of 40, and the shelf alone once; so 79 of 92 times, and the shelf never (2027-01-02). */
+const lastWins = (n: number): string => (n > 1 ? 'So an earlier one is over wherever a later one says another thing: answer with the last that says it, and from the ones before only what that leaves as it was.' : 'So the first is over wherever the last says another thing: answer with what they said last, and from the first only what that leaves as it was.')
 /** An agent's words on one line, as Talk's model of others may be given them (outward.ts). */
 const itsLine = (text: string, most: number): string => outward(text, { most, asks: asksIn(text), flat: true })
 
@@ -454,10 +459,11 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       const lately = (t: string): boolean => at - Date.parse(t) < LATELY_MS
       // "Ask Docs to print the map and Shop to count the chairs.", and only Docs was told: that Shop had it too was read out of their own words (2027-01-01).
       const fell = fellOf(past, nameOf, [...new Set(all.map(({ id }) => nameOf(id)))], at, (who) => all.find(({ id }) => nameOf(id) === who)?.personAt), nothingFor = ({ t }: Exchange): string => { const who = fell.filter((one) => one.t === t).map((one) => one.who); return who.length ? ` Of this nothing went to ${who.join(' or ')}.` : '' }
-      const done: Array<[at: string, key: string, text: string]> = [
-        ...[...decisions.all(), ...decisions.ideas()].filter((d) => d.called !== undefined && d.how !== undefined && d.how !== 'moved_on' && lately(d.called)).map((d): [string, string, string] => [d.called!, d.id, `${d.id} · ${isIdea(d) ? `your own idea, for ${who(d)}` : who(d)}: ${d.question} ${isIdea(d) && d.call === d.no ? `They want none of it: "${oneLine(d.words ?? '', 120)}" Do not bring it up again.` : became(d)}`]),
+      // Two orders of one minute are two: the first was told anew at every turn, as if nothing had come after it (2027-01-02).
+      const done: Array<[at: string, key: string, text: string, called?: string]> = [
+        ...[...decisions.all(), ...decisions.ideas()].filter((d) => d.called !== undefined && d.how !== undefined && d.how !== 'moved_on' && lately(d.called)).map((d): [string, string, string, string?] => [d.called!, d.id, `${d.id} · ${isIdea(d) ? `your own idea, for ${who(d)}` : who(d)}: ${d.question} ${isIdea(d) && d.call === d.no ? `They want none of it: "${oneLine(d.words ?? '', 120)}" Do not bring it up again.` : became(d)}`]),
         ...past.filter((one) => took(one).length && !one.table && lately(one.t))
-          .map((one): [string, string, string] => [one.t, `the order of ${stamp(one.t)}`, `${stamp(one.t)} · they told ${took(one).map(nameOf).join(' and ')}: "${oneLine(one.heard, 160)}" ${since(took(one), one.t)}${nothingFor(one)}`]),
+          .map((one): [string, string, string, string?] => [one.t, one.t, `${stamp(one.t)} · they told ${took(one).map(nameOf).join(' and ')}: "${oneLine(one.heard, 160)}" ${since(took(one), one.t)}${nothingFor(one)}`, `the order of ${stamp(one.t)}`]),
       ].sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-DONE_SHOWN)
 
       const { theirs, asking, failed } = cannot()
@@ -482,7 +488,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       text += told.part('page', projects.map(({ name, brief }) => [name, brief]), 'Nothing yet.')
       text += told.part('rules', notes.rules().map((rule, index) => [`rule ${index + 1}`, `${index + 1}. ${rule}`]), 'None yet.')
       text += told.part('waiting', within(ROOM.waiting, waiting.map((d) => [d.id, waits(d)]), (n) => `And ${n} more after these.`), 'Nothing waits for them.')
-      text += told.part('done', done.map(([, key, words]) => [key, words]), 'Nothing yet.')
+      text += told.part('done', done.map(([, ...one]) => one), 'Nothing yet.')
       text += told.part('stuck', stuck, 'No agent is stuck.')
       text += told.part('agents', [
         ...everyAgent(names, isBare), ...stopped(names),
@@ -580,20 +586,29 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         text += `They ask which agents cannot go on: only those in <stuck>, each by name, and on what. ${theirs.length ? 'They have just heard who waits for them: name none of these. ' : ''}Work that is slow, or a test or a pull request that fails, is not an agent that is stuck.\n`
       }
       if (turn.earlier) text += `You asked them back about this order of theirs: "${turn.earlier}". What they say now answers that. With it the order is whole: call tell.\n`
+      // "How many did we put aside?", right behind their own "set aside eighteen": it said 5 times of 5 that Shop had not said how many (2027-01-02).
+      const orders = asksWhatGiven(turn.heard) ? ordersFor(turn.heard, wentTo(past, nameOf, at), all.map(({ id }) => nameOf(id))).slice(-ORDERS_TOLD).sort((a, b) => a.order.at - b.order.at) : []
+      const has = (...of: Went[]): string => of.map((one) => `"${oneLine(one.went, 160)}"`).join(', and then: ')
+      const sinceOf = ({ then, back }: Ordered): string => `${then.length ? ` They changed that since: ${has(...then)}${back ? '' : ' What was said last counts; what no later word replaces still stands.'}` : ''}${back ? ` They took that back, as they told ${back.who} since: ${has(back)}` : ''}`
+      /** Search finds an order and not what became of it: "On the shelf", ten sentences after "The drawer is better.", 5 times of 6 (2027-01-02). */
+      const withSince = (line: string): string => {
+        const isIn = ({ who, went }: Went): boolean => { const text = oneLine(firstOf(went), 160), [, rest] = line.split(`they wrote to ${who}: "${text.replace(/…$/u, '')}`); return rest !== undefined && (text.endsWith('…') || /^(?:"| What I said aloud| Just before that I said| The same as I told| This puts right| This is for you)/u.test(rest)) }
+        // Said twice, the newest of them is how it stands.
+        for (const one of [...orders].reverse()) { const at = [one.order, ...one.then].findLastIndex(isIn); if (at >= 0) return line + sinceOf({ ...one, then: one.then.slice(at) }) }
+        return line
+      }
       if (written?.length && !isBare && !its?.isAll) {
-        text += `This is what search finds for ${namesIt(turn.heard) ? 'what they ask' : 'what you had just told them'}, the newest last: where they just talk with you, it has nothing to do with it. "You" and "your" in an agent's words are the person's own.\n${written.map((line) => `- ${line}`).join('\n')}\n`
+        text += `This is what search finds for ${namesIt(turn.heard) ? 'what they ask' : 'what you had just told them'}, the newest last: where they just talk with you, it has nothing to do with it. "You" and "your" in an agent's words are the person's own.\n${written.map((line) => `- ${withSince(line)}`).join('\n')}\n`
           + (isPast ? '' : 'Answer from it at once, with no tool: from the newest that tells it, as an older one may be over. Only where none of it tells what they ask, and nothing else you were given does, look further.\n')
           + (asksReason(turn.heard) ? 'They ask why. What was written that speaks for it or against it is the answer, also where nobody calls it the reason: say that. Only where nothing of the kind was written has nobody said why.\n' : '')
       }
-      // "How many did we put aside?", right behind their own "set aside eighteen": it said 5 times of 5 that Shop had not said how many (2027-01-02).
-      if (asksWhatGiven(turn.heard)) {
-        const orders = ordersFor(turn.heard, wentTo(past, nameOf, at), all.map(({ id }) => nameOf(id))).slice(-ORDERS_TOLD).sort((a, b) => a.order.at - b.order.at), has = (...of: Went[]): string => of.map((one) => `"${oneLine(one.went, 160)}"`).join(', and then: ')
+      if (orders.length) {
         const wroteAfter = (one: Went): boolean => all.some(({ id }) => nameOf(id) === one.who && Date.parse(lastWords.get(id)?.at ?? '') > one.at)
         // Only what nothing came back on: a price of yesterday, by which its agent had long worked, was "not confirmed yet" 8 times of 8 (2027-01-02).
         const open = orders.filter(({ order, then, back }) => !back && !wroteAfter(then.at(-1) ?? order)), over = orders.filter(({ back }) => back)
-        if (open.length) text += `What they ordered they know, and nothing came back on this yet: ${open.map(({ order, then }) => `they told ${order.who}: ${has(order, ...then)}`).join(' ')} What came later counts. Where what they ask for stands in it, a number, a time, a place or for whom, that is the answer: say it, and that its agent has not confirmed it yet, as in "Ten, as you told Otter; it has not confirmed that yet."\n`
+        if (open.length) text += `What they ordered they know, and nothing came back on this yet: ${open.map(({ order, then }) => (then.length ? `they told ${order.who} first: ${has(order)} Then they told it: ${has(...then)} ${lastWins(then.length)}` : `they told ${order.who}: ${has(order)}`)).join(' ')} Where what they ask for stands in it, a number, a time, a place or for whom, that is the answer: say it, and that its agent has not confirmed it yet, as in "Ten, as you told Otter; it has not confirmed that yet."\n`
         // Search finds the old order, and nothing in it says that it is over: "Eighteen, as you told Shop", right behind "Forget the whistles.", 3 times of 4 (2027-01-02).
-        if (over.length) text += `${over.map(({ order, back }) => `They told ${order.who}: ${has(order)} They took that back, as they told ${back!.who} since: ${has(back!)}`).join(' ')} Where they ask of it, never say it as if it stood: "Ten at first, and then you told Otter to forget them." Where its agent wrote since that it was not undone, say that too.\n`
+        if (over.length) text += `${over.map((one) => `They told ${one.order.who}: ${has(one.order)}${sinceOf(one)}`).join(' ')} Where they ask of it, never say it as if it stood: "Ten at first, and then you told Otter to forget them." Where its agent wrote since that it was not undone, say that too.\n`
       }
       // Of two that one agent waited for only the first was told, 2 times of 15 (2027-01-01).
       if (WAITS_FOR.test(plain(turn.heard))) text += 'They ask what it waits for: where that is more than one thing, your sentence names each of them, with what there is to choose from.\n'

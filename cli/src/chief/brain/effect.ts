@@ -6,7 +6,7 @@
  * the notes had no answer in time where it was busy. Asked only for what the words say, and of the talk's own model, it is 4 of them, and all 60 grave ones still are (2026-12-30).
  */
 import type { Decision } from '../types.js'
-import { isUndone, whoIn } from './lasting.js'
+import { isNotNeeded, isUndone, whoIn } from './lasting.js'
 import { asksFact, has, isOrder, plain } from './heard.js'
 import { asDigits } from './sound.js'
 import { prompt } from './prompts.js'
@@ -110,7 +110,7 @@ export const lastsBy = (access: LookAccess, agents: () => string[] = () => []): 
     const odds = await effectOf(going, access, signal, EFFECT_MS, agents())
     return odds === undefined ? undefined : odds > IS_GRAVE
   }
-  if (!going.d && !going.isNamed && onlyAsks(going.chosen)) return false
+  if (!going.d && !going.isNamed && (onlyAsks(going.chosen) || isNotNeeded(going.chosen))) return false
   const [lasts, guard] = await Promise.all([first(), guardOf(going, access, signal)])
   if (guard === 'blind') return guard
   return guard || lasts ? true : guard === undefined || lasts === undefined ? undefined : false

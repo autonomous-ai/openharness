@@ -20,7 +20,7 @@ const MOMENT_MS = 5_000
 const LOOKED_THROUGH = 600
 const NUMBERS = /[\w.,:;/+%$€#@-]*\d[\w.,:;/+%$€#@-]*(?: [\w.,:;/+%$€#@-]*\d[\w.,:;/+%$€#@-]*)*/g
 /** What Chief gives an agent for them (brain/deliver.ts): the same answer to the same question, as often as they give it. */
-export const GIVEN_BY_CHIEF = /\n\n(?:(?:That is my answer to|My answer to|What I said aloud to Chief:|Just before that I said to Chief:|The same as I told [^\n"]+:|That is Chief's idea, and I said yes to it:) "|This is for you, [^\n]+\. I said it aloud to Chief\.)|^I said yes to this idea of Chief's: "/
+export const GIVEN_BY_CHIEF = /\n\n(?:(?:That is my answer to|My answer to|What I said aloud to Chief:|Just before that I said to Chief:|The same as I told [^\n"]+:|This puts right what I said just before:|That is Chief's idea, and I said yes to it:) "|This is for you, [^\n]+\. I said it aloud to Chief\.)|^I said yes to this idea of Chief's: "/
 
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
 

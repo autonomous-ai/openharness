@@ -329,6 +329,12 @@ describe('how the model is asked', () => {
     if (is) { await askedFor(2); bodies.forEach((body, i) => answers(open[i]!, body.includes('loosens') ? 'plain' : 'never')) }
     expect([await lasts, open.length]).toEqual([is, is ? 2 : 0])
   })
+  // That one was read back five times of five, as the model weighed what might come of it (2027-01-02).
+  it.each([["We don't need the menus.", false], ["We don't need the backup.", true], ["We don't need the old photos.", true]])('a word that something is not needed orders nothing, but for what protects and what may be lost: "%s"', async (chosen, is) => {
+    const lasts = lastsBy(access())({ chosen }, never)
+    if (is) { await askedFor(2); bodies.forEach((body, i) => answers(open[i]!, body.includes('loosens') ? 'plain' : 'never')) }
+    expect([await lasts, open.length]).toEqual([is, is ? 2 : 0])
+  })
   const says = (first: string | undefined, guard: string): void => bodies.forEach((body, i) => { const word = body.includes('loosens') ? guard : first; if (word) answers(open[i]!, word) })
   it.each([
     ['I will raise the monthly limit to 900 pounds.', true],

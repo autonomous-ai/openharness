@@ -1055,6 +1055,35 @@ describe('every message is read before it goes', () => {
     expect(await tell('I meant the other painter.', 'Wait until Friday.', { talk, before: 'Dry.' })).toMatchObject({ ok: true })
     expect(devices.sends[0]!.text).toMatch(/Tell the painter to wait until Friday\..*I meant the other painter\./s)
   })
+  describe('what puts an order right says which one', () => {
+    const behind = (order: string, more: Partial<Turn> = {}): Partial<Turn> => ({ talk: [{ t: new Date().toISOString(), heard: `Tell Docs: ${order}`, said: 'Told Docs.', sent: [{ agent: reader.agents().find(({ name }) => name === 'Docs')!.id, ok: true, went: `${order}\n\nWhat I said aloud to Chief: "Tell Docs: ${order}"` }] }], before: 'Told Docs.', ...more })
+    const LINE = 'This puts right what I said just before: '
+    it.each([['No, the chairs.', 'Count the chairs.', 'Count the lamps.'], ['I meant the chairs.', 'Count the chairs.', 'Count the lamps.'], ['Không, mấy cái ghế.', 'Đếm mấy cái ghế.', 'Đếm mấy cái đèn.'], ['Nhầm, mấy cái ghế.', 'Đếm mấy cái ghế.', 'Đếm mấy cái đèn.']])('"%s": "%s" is in the place of "%s"', async (heard, message, was) => {
+      expect(await tell(heard, message, behind(was))).toMatchObject({ ok: true })
+      expect(devices.sends[0]!.text.split('\n\n').slice(0, 2)).toEqual([message, `${LINE}"${was}"`])
+    })
+    it.each<[string, string, Partial<Turn>]>([
+      ['Tell Docs to count the chairs.', 'Count the chairs.', {}], ['No, count the chairs too.', 'Count the chairs too.', {}], ['Không, đếm thêm mấy cái ghế.', 'Đếm thêm mấy cái ghế.', {}],
+      ['No, count the chairs.', 'Count the chairs.', { before: 'Should I tell Docs to wait?' }], ['No, tell Docs to wash the van.', 'Wash the van.', {}], ['No problem. Tell Docs to count the votes.', 'Count the votes.', {}],
+      ['No rush, but tell Docs to count the votes.', 'Count the votes.', {}], ['Not bad. Tell Docs to count the votes.', 'Count the votes.', {}], ["No, that's fine. Tell Docs to count the votes.", 'Count the votes.', {}], ['No thanks. Tell Docs to count the votes.', 'Count the votes.', {}],
+      ['No, tell Docs to count the chairs after that.', 'Count the chairs after that.', {}], ['Không sao, bảo Docs đếm mấy cái ghế.', 'Đếm mấy cái ghế.', {}], ['Không có gì, bảo Docs đếm mấy cái ghế.', 'Đếm mấy cái ghế.', {}],
+    ])('"%s" puts nothing right, or nobody can tell', async (heard, message, more) => {
+      await tell(heard, message, behind('Count the lamps.', more))
+      expect(devices.sends.map(({ text }) => text).join()).not.toContain(LINE)
+    })
+  })
+  describe('of two things that went in one breath, and of a change of a change', () => {
+    const docs = (): string => reader.agents().find(({ name }) => name === 'Docs')!.id, sent = (...of: string[]) => of.map((one) => ({ agent: docs(), ok: true, went: one }))
+    const lines = (): string => devices.sends.map(({ text }) => text).join()
+    it('the one that it is of is named', async () => {
+      await tell('No, the blue van.', 'Wash the blue van.', { talk: [{ t: new Date().toISOString(), heard: 'Tell Docs to wash the red van, and to count the lamps.', said: 'Told Docs.', sent: sent('Wash the red van.', 'Count the lamps.') }], before: 'Told Docs.' })
+      expect(lines()).toContain('just before: "Wash the red van."')
+    })
+    it('behind a change no line says that the change is over', async () => {
+      await tell('No, the small chairs.', 'Count the small chairs.', { talk: [{ t: new Date().toISOString(), heard: 'No, the chairs.', said: 'Told Docs.', sent: sent('Count the chairs.') }], before: 'Told Docs.' })
+      expect(lines()).not.toContain('just before')
+    })
+  })
   it('"No, the price page." after "Sent to Shop!" goes to the price page', async () => {
     for (const name of ['Shop', 'Price page']) reader.add(name)
     const talk = [{ heard: 'Tell the price page to use the blue picture.', said: 'Sent to Shop!' }]
