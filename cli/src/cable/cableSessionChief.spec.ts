@@ -713,6 +713,16 @@ describe('the words a note is likely to hold', () => {
     expect(logged.filter((one) => line.test(one))).toHaveLength(2)
   })
 
+  // "spoken" counts what is loud alone: a real soft voice has as little of it as words that the second try made up (2027-01-02).
+  it('are in the log with how long a low voice may have spoken too, where hardly any of it was loud', async () => {
+    const { greet, logged, note, notes } = await plugged({ transcribe: async () => says('Not yet.') } as Partial<CableHost>)
+    await greet()
+    note(spoken('a sentence with pauses', { rms: 250, room: 30 }))
+    await vi.waitFor(() => expect(notes()).toHaveLength(1))
+    expect(logged.find((one) => one.startsWith('cable: voice turn'))).toMatch(/ spoken=\d{1,2} may=1\d{3} /)
+    expect(logged.join('\n')).not.toContain('Not yet')
+  })
+
   it('are told as loud as they were said, however long it was quiet before them', async () => {
     const { greet, lines, logged, note, notes } = await plugged({ transcribe: async () => says('Yes.') } as Partial<CableHost>)
     await greet()
