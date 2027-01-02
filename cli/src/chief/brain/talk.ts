@@ -61,6 +61,7 @@ import { callsSomebody, forWhom, isCall, doubtedBeside, isChiefs, recognizerDoub
 import { SessionFailed } from './session.js'
 import { limitsIt as limitsOrder, saysWhatStays, goesOf, keyOf, takesIt } from './second.js'
 import { limitNow } from './limitNow.js'
+import { lastPart } from './frontWords.js'
 import { ownOf } from './stoodWhole.js'
 import { asksThemAgain, noThinkingSaid, aloud, asksHalf, calledOffSaid, notYetSaid, sendingSaid, asksWhole, leaveSaid, questionsIn, restSaid, SAID, whatSaid, sentences, bareOption, crowdSaid, notToldSaid, sendsSaid, tellNowSaid, tellSaid } from './speech.js'
 import { untraced } from './steps.js'
@@ -1727,6 +1728,30 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     }
     return undefined
   }
+  /** Somebody else's words, or a radio's, stand in front of theirs in one recording, and all of it was for the room: an order to an agent of theirs, whole at its end, had silence (2027-01-02).
+   *  In a talk that they opened with a touch, from as near as they are, that part is heard by itself. What it would send is asked first, whoever said it; a question is answered where it names an
+   *  agent of theirs, or is for Chief to the judge by itself. */
+  const behindFront = async (turn: Answering): Promise<Answering | undefined> => {
+    const { talking, tongue } = talk, all = turn.whole ?? turn.heard
+    if (!talking?.isOpened || turn.isChiefs || turn.signal.aborted || talk.isQuiet() || room.hasChief() || nearer(turn.loud, louds(turn.loud)) <= FAR) return undefined
+    const part = lastPart(all, talk.reader.agents())
+    if (!part || (part.isAsked && turn.isCall)) return undefined
+    if (part.isAsked) {
+      const its = turnOf(turn.id, part.own, { ms: talk.now() - turn.from, loud: turn.loud, isGuess: true })
+      talk.current = turn
+      talk.tongue = tongue
+      if (!namesTheirs(its)) {
+        const odds = await talk.oddsOf(its)
+        if (turn.signal.aborted || odds === undefined || odds < 0) return undefined
+      }
+    }
+    passed = undefined
+    const one = await together(turn, [{ id: turn.id, heard: part.own, from: turn.from, verdict: true, isWhose: true, unsure: part.own.split(/\s+/), ...(turn.loud !== undefined && { loud: turn.loud }) }])
+    if (!one || one === turn) return undefined
+    turn.early?.drop()
+    one.code.push(`the judge has all of it for the room, and it ends in ${part.isAsked ? 'a question to Chief' : 'an order to an agent of theirs'}: that part is heard by itself, and what it would send is asked first`)
+    return Object.assign(one, { ended: turn.ended })
+  }
   const run = async (said: Answering): Promise<void> => {
     const one = said.ahead?.length || said.off ? await together(said, said.ahead ?? []).catch((fault: unknown) => brokeDown(said, fault)) : said
     if (!one) { for (const release of said.release) release(); return }
@@ -1744,7 +1769,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       // Their yes may come as one with the question before it: that was the first.
       if (talk.before && between?.before !== talk.before && !turn.isCall && mayAskSomething(turn.whole ?? heard)) between = { before: talk.before, by: turn, isSure: asksSomething(turn.whole ?? heard) }
       turn.verdict ??= await isForUs(turn)
-      const alone = turn.verdict && turn.forRoom === undefined && !turn.isNamedHere ? undefined : await standsAlone(turn)
+      const alone = turn.verdict && turn.forRoom === undefined && !turn.isNamedHere ? undefined : await standsAlone(turn) ?? (turn.verdict ? undefined : await behindFront(turn))
       if (alone) {
         turn = alone
         heard = turn.heard
@@ -2739,7 +2764,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         else if (line.touch === 'talk') {
           talkBegins('person', 'they tapped the light', [], true)
           // Also where Chief was still in the talk before.
-          talk.talking!.isFresh = true
+          talk.talking!.isFresh = talk.talking!.isOpened = true
           talk.trace({ kind: 'touch', title: 'Tapped the light: they lead', code: [`${talk.decisions.open().length} wait`] })
         } else {
           if (talk.talking) talk.talking.isStopped = true
