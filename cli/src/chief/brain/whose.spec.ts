@@ -70,6 +70,21 @@ describe('"Is it ready?" with nobody named', () => {
     await say(words)
     expect([meant(), devices.sends]).toEqual([whom, []])
   })
+  // On a computer where each had closed ones of its name, "No, Shop." was nobody (2027-01-02).
+  it.each([['No, Shop.', 'Shop'], ['Shop.', 'Shop'], ['Docs.', 'Docs']])('with closed ones of the same names too: "%s" is %s', async (words, whom) => {
+    for (const name of ['Shop', 'Docs', 'Site']) for (const n of [1, 2, 3]) reader.add(name, { id: `zz${n}-${name}`, state: 'stopped' })
+    await writes(site)
+    await writes(docs)
+    await taps()
+    await say('Is it ready?')
+    await say(words)
+    expect([meant(), devices.sends]).toEqual([whom, []])
+  })
+  it('and the closed one is meant where they say so', async () => {
+    reader.add('Shop', { id: 'zz-shop', state: 'stopped' })
+    await writes(site); await writes(docs); await taps(); await say('Is it ready?'); await say('No, the old Shop.')
+    expect([meant(), devices.sends]).toEqual(['the old Shop', []])
+  })
   it('and who lets it be, or asks something else, is not held to it', async () => {
     await writes(site)
     await writes(docs)

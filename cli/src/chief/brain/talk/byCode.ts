@@ -3296,7 +3296,9 @@ export function openByCode(talk: Talking): ByCode {
       if (turn.asking) return await asks()
     } else if (crowd && (isNo(heard) || NONE.test(plain(heard)))) return did('they do not want it sent to all of them', () => aside(SAID.okay[talk.tongue]))
     // Whose work they meant. A name says only that, and is no order, whatever they had been asked back about before.
-    const { whose } = turn.stands, meant = whose && !asksOwn(talk.reader.agents(), turn.whole ?? heard, true) && (whichOf(talk.reader.agents(), whose.agents, heard) ?? whichOf(talk.reader.agents(), talk.reader.agents().map(({ id }) => id), heard.replace(AFTER_NO, '')))
+    // One that runs is meant before a closed one of its name.
+    const allOf = (all = talk.reader.agents()): string[][] => [all.filter(({ state }) => state !== 'gone' && state !== 'stopped'), all].map((some) => some.map(({ id }) => id))
+    const { whose } = turn.stands, meant = whose && !asksOwn(talk.reader.agents(), turn.whole ?? heard, true) && (whichOf(talk.reader.agents(), whose.agents, heard) ?? allOf().map((some) => whichOf(talk.reader.agents(), some, heard.replace(AFTER_NO, ''))).find(Boolean))
     if (whose && meant) {
       Object.assign(turn, { heard: whose.words, whole: heard, before: '', stands: onlyCameFor(turn.stands), earlier: undefined, acting: false, maybe: false, means: meant === 'each' ? whose.agents : [meant] })
       turn.code.push('they say whose work they had asked about: that is answered')
