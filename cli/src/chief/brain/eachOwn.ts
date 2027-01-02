@@ -382,9 +382,11 @@ export function owedOf(agents: ChiefAgent[], heard: string, nameOf: (id: string)
   const out = [...done, ...notFor(agents, heard), ...noneFor(agents, heard)]
   return (eachAsked(agents, heard, nameOf)?.each ?? []).flatMap((one) => { const left = one.agents.filter((id) => !out.includes(id)); return left.length ? [{ ...one, agents: left, words: withWait(agents, heard, left[0]!, one.words) }] : [] })
 }
-/** The same, of a breath that cannot be read back as one: "Tell Garden the map is wrong, and Bakery to …". Each part in the words for that one. Of one order for all of them, "and Bakery too", it is the whole. */
-export function partsLeft(agents: ChiefAgent[], heard: string, done: ReadonlyArray<string>): Array<{ agents: string[]; words: string }> {
-  const same = sameFor(agents, heard), not = same ? [...done, ...notFor(agents, heard)] : []
+/** What of [sent] stands for an order that somebody has: without what Chief writes below it. */
+export const hasNow = (sent: ReadonlyArray<{ agent: string; text?: string }>): Array<{ agents: string[]; words: string }> => sent.flatMap(({ agent, text }) => (text ? [{ agents: [agent], words: text.split('\n\n')[0]! }] : []))
+/** The same, of a breath that cannot be read back as one: "Tell Garden the map is wrong, and Bakery to …". Each part in the words for that one. Of one order for all of them, "and Bakery too", it is the whole. [went]: what was sent, or is asked about. */
+export function partsLeft(agents: ChiefAgent[], heard: string, done: ReadonlyArray<string>, went: ReadonlyArray<{ agents: readonly string[]; words: string }> = []): Array<{ agents: string[]; words: string }> {
+  const same = sameFor(agents, heard, went), not = same ? [...done, ...notFor(agents, heard)] : []
   if (same) return same.agents.every((id) => not.includes(id)) ? [] : [{ agents: same.agents.filter((id) => !not.includes(id)), words: same.words }]
   const is = eachIn(agents, heard), out = [...done, ...notFor(agents, heard), ...noneFor(agents, heard)]
   return is === undefined || is === 'unsure' || is.lead || is.all ? [] : is.each.flatMap((one) => { const left = one.agents.filter((id) => !out.includes(id)); return left.length ? [{ agents: left, words: withWait(agents, heard, left[0]!, order(one.words)) }] : [] })
@@ -609,7 +611,7 @@ function sameTold(agents: ChiefAgent[], words: string, names: readonly string[])
   const name = String.raw`(?:the\s+)?(?:${names.map(nameIn).join('|')})(?![\p{L}\p{M}\p{N}])`, and = String.raw`(?:\s*[,.;]\s*(?:(?:and|then|also|và|rồi|còn|cả)\s+)*|\s+(?:(?:and|then|also|và|rồi|còn|cả)\s+)+)`, tells = `(?:(?:${TELLING}|have|let|get)\\s+)`
   const its = words.trim().replace(/,?\s+(?:please|thanks|nhé|nha)(?=[\s.!]*$)/iu, '').replace(/[\s.!]+$/u, ''), all = `(?:${names.map(nameIn).join('|')})`
   // "To Shop and Lamp, and Bakery too": a name right behind another, with no comma, is of the same list.
-  const ends = new RegExp(String.raw`(?:(?<!(?<![\p{L}\p{M}\p{N}])${all})|(?=\s*[,.;]))(?:${and}(?:${tells}(?:the\s+)?)?${all})+$`, 'iu')
+  const ends = new RegExp(String.raw`(?:(?<!(?<![\p{L}\p{M}\p{N}])${all})|(?=\s*[,.;]))(?:${and}(?:${tells}(?:the\s+)?)?${all}(?:\s+(?:too|also|as\s+well))?)+$`, 'iu')
   const isFor = new RegExp(String.raw`^(.*\S)${and}(?:(?:the\s+)?same(?:\s+goes)?\s+(?:for|to|with)|so\s+(?:should|must|can|does)|(?:y|như)\s+vậy\s+(?:cho|với))\s+${name}(?:${and}${name})*(?:\s+(?:too|also|as\s+well))?$`, 'iu').exec(its), is = isFor ?? new RegExp(String.raw`^(.*\S)${and}${tells}?${name}(.*)$`, 'iu').exec(its)
   if (!is) return undefined
   const same = plain(is[2] ?? ''), bare = (one: string): string => one.replace(/[\s,.;:]+$/u, ''), own = bare(bare(is[1]!).replace(ends, '').replace(/(?:[\s,]+(?:and|then|và|rồi|còn))+$/iu, ''))
@@ -638,14 +640,20 @@ export function allOfOne(agents: ChiefAgent[], heard: string): AllOfOne | undefi
   return { agent: id, words: order(words), isMore: !isTold || thingsIn(words, tongueOf(heard)).length > 1, more: more.join(' '), rest: rest.join(' ') }
 }
 /** "Tell Garden to print the map, and Bakery too.": who is to do it, all of them, and what. Where the model told Garden alone, or nobody, Bakery had got nothing, and they heard nothing of that (2027-01-02). */
-export function sameFor(agents: ChiefAgent[], heard: string): { agents: string[]; words: string } | undefined {
+export function sameFor(agents: ChiefAgent[], heard: string, went: ReadonlyArray<{ agents: readonly string[]; words: string }> = []): { agents: string[]; words: string } | undefined {
   const is = calledIn(agents, heard)
   if (is?.same === undefined) return undefined
   // Who is told stands behind the order. "Open the shop page, and Bakery too.": what is named in it is its thing.
-  const behind = is.words.trim().slice(is.same.length), told = namedIn(agents, behind).map(({ id }) => id)
-  // "Print the map and the docs too.": one more thing. Only where the model tells that one is it somebody.
-  if (/^[\s,.;]*(?:(?:and|then|also)\s+)*the\s+(?:(?!(?:to|same)(?!\p{L}))[\p{L}\p{M}\p{N}\-]+\s+){1,3}(?:too|as well|also)[\s.!]*$/iu.test(behind.replace(/,?\s+(?:please|thanks)(?=[\s.!]*$)/iu, ''))) return { agents: [is.id], words: order(is.words) }
-  return told.length ? { agents: [...new Set([is.id, ...told])], words: order(is.same) } : undefined
+  const own = is.same, behind = is.words.trim().slice(own.length), told = namedIn(agents, behind).map(({ id }) => id), whole = { agents: [is.id], words: order(is.words) }
+  if (!told.length) return undefined
+  // "Send the map to Shop and Bakery too.": with no comma, it is one more that the map goes to.
+  // "Check what to print and Bakery too." has nobody there.
+  const isTo = /(?<!(?<!\p{L})(?:what|how|when|where|which|whom?|start|try|remember)\s+)(?<!\p{L})to\s+[\p{L}\p{M}\p{N}\-]+$/iu.test(own)
+  if (/^\s+(?:and|và)\s/iu.test(behind) && !new RegExp(String.raw`(?:${TELLING}|have|let|get)\s`, 'iu').test(behind) && (isTo || namedIn(agents, own).some((one) => new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])(?<!(?<!\p{L})the\s+)${nameIn(one.heard)}$`, 'iu').test(own)))) return whole
+  // "Print the map and the docs too.": one more thing, or somebody. What the model told the first says which: without the docs in it, nobody has that part yet.
+  const isThe = /^[\s,.;]*(?:(?:and|then|also)\s+)*the\s+(?:(?!(?:to|same)(?!\p{L}))[\p{L}\p{M}\p{N}\-]+\s+){1,3}(?:too|as well|also)[\s.!]*$/iu.test(behind.replace(/,?\s+(?:please|thanks)(?=[\s.!]*$)/iu, ''))
+  if (isThe && !went.some((one) => one.agents.some((id) => told.includes(id)) || (one.agents.includes(is.id) && !namedIn(agents, one.words).some(({ id }) => told.includes(id))))) return whole
+  return { agents: [...new Set([is.id, ...told])], words: order(own) }
 }
 /** The one that [heard] calls, and what stands behind its name, where that names others. [same]: what those are to do as well. Undefined: each has its own, or it is taken back, or nobody can tell. */
 function calledIn(agents: ChiefAgent[], heard: string): { id: string; words: string; others: Array<{ id: string; heard: string }>; same: string | undefined; more: string[]; rest: string[] } | undefined {

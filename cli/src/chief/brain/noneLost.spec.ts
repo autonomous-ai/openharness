@@ -719,7 +719,7 @@ describe('"the same" is told to the other as well', () => {
   const ASKS = ['Tell garden to DO', 'Garden, DO'], TWO = ['garden', 'bakery'], THREE = [...TWO, 'harbor']
   const TOO: Array<[behind: string, whom: string[]]> = [
     [', and bakery too.', TWO], [' and bakery too.', TWO], [', bakery too.', TWO], [', and bakery as well.', TWO], [', and bakery also.', TWO], [', and bakery too, please.', TWO], [', and the bakery too.', TWO], [', and bakery the same.', TWO], [', and bakery to do the same.', TWO],
-    [', and bakery should do the same.', TWO], [', and bakery should too.', TWO], [', bakery likewise.', TWO], [', and the same for bakery.', TWO], [', and the same for bakery too.', TWO], [', same for bakery.', TWO], [', and the same goes for bakery.', TWO], [', and so should bakery.', TWO], [', and bakery and harbor too.', THREE], [', and bakery, and harbor as well.', THREE],
+    [', and bakery should do the same.', TWO], [', and bakery should too.', TWO], [', bakery likewise.', TWO], [', and the same for bakery.', TWO], [', and the same for bakery too.', TWO], [', same for bakery.', TWO], [', and the same goes for bakery.', TWO], [', and so should bakery.', TWO], [', and bakery and harbor too.', THREE], [', bakery too, and harbor too.', THREE], [', and bakery too, and harbor as well.', THREE], [', and bakery as well and harbor too.', THREE], [', and bakery, and harbor as well.', THREE],
     [', and tell bakery to do the same.', TWO], [', and tell bakery the same.', TWO], [', and tell bakery too.', TWO], [' and tell bakery to do it too.', TWO], [', and ask bakery as well.', TWO], [', and have bakery do the same.', TWO], [', and tell bakery and harbor to do the same.', THREE], [', and ask bakery and harbor too.', THREE],
   ]
   const ROWS = ASKS.flatMap((ask) => ['print the map', 'delete the old lists'].flatMap((does) => TOO.map(([behind, whom]) => [`${ask.replace('DO', does)}${behind}`, `${does.charAt(0).toUpperCase()}${does.slice(1)}.`, whom] as const)))
@@ -732,13 +732,14 @@ describe('"the same" is told to the other as well', () => {
     tells = whom.map((one): Tell => [one, does])
     expect(await told(heard)).toEqual(whom.map((one) => `${one}: ${does}`).sort())
   })
-  it.each(ROWS.filter(([heard]) => !heard.includes('the bakery')).flatMap(([heard, does, whom]) => [['garden'], ['bakery'], []].map((some) => [heard, some.join() || 'nobody', does, whom] as const)))('whom the model left out is asked about, or is told, once: "%s", told %s', async (heard, some, does, whom) => {
+  it.each(ROWS.flatMap(([heard, does, whom]) => [['garden'], ['bakery'], []].map((some) => [heard, some.join() || 'nobody', does, whom] as const)))('whom the model left out is asked about, or is told, once: "%s", told %s', async (heard, some, does, whom) => {
     tells = some === 'nobody' ? [] : [[some, does]]
-    expect(await told(heard)).toEqual(whom.map((one) => `${one}: ${does}`).sort())
+    // Where nobody was told, "the bakery" may be one more thing: they hear all of it, for the one that is called.
+    expect(await told(heard)).toEqual(some === 'nobody' && heard.includes('the bakery') ? [`garden: ${does.slice(0, -1)}, and the bakery too.`] : whom.map((one) => `${one}: ${does}`).sort())
   })
   // "Should I ask docs to send the docs to Dana?": who is only named in the thing was asked as well (2027-01-02).
   const THINGS: Array<[does: string, behind: string, whom: string[]]> = [
-    ...['send the docs to Dana', 'open the harbor page', 'print the harbor map and the docs', 'send the map to harbor', 'print the map for harbor', 'check the map that harbor made', 'delete the list that harbor wrote', 'send the map to harbor and docs'].flatMap((does) => [', and bakery too.', ' and bakery as well.', ', and the same for bakery.', ', and tell bakery to do the same.'].map((behind): [string, string, string[]] => [does, behind, TWO])),
+    ...['send the docs to Dana', 'open the harbor page', 'print the harbor map and the docs', 'send the map to harbor', 'print the map for harbor', 'check the map that harbor made', 'delete the list that harbor wrote', 'send the map to harbor and docs'].flatMap((does) => [', and bakery too.', ' and bakery as well.', ', and the same for bakery.', ', and tell bakery to do the same.'].filter((behind) => behind.startsWith(',') || !/(?:to|for) (?:Dana|harbor(?: and docs)?)$/u.test(does)).map((behind): [string, string, string[]] => [does, behind, TWO])),
     ['send the map to harbor', ', and bakery and docs too.', ['garden', 'bakery', 'docs']],
     ['open the harbor page', ', and harbor too.', ['garden', 'harbor']], ['open the harbor page', ', and bakery and harbor too.', THREE],
     ...[', and then bakery too.', ' and then bakery too.', ', and then tell bakery to do the same.', ', and then bakery and harbor too.'].map((behind, n): [string, string, string[]] => ['water the plants', behind, n === 3 ? THREE : TWO]),
@@ -750,6 +751,16 @@ describe('"the same" is told to the other as well', () => {
   it.each([['Garden, print the map and the docs too.', 'Print the map and the docs too.'], ['Tell garden to print the map, and the docs as well.', 'Print the map, and the docs as well.'], ['Garden, print the map and the docs too.', 'Print the map and the docs.']])('one more thing is no one to be told: "%s", told "%s"', async (heard, does) => {
     tells = [['garden', does]]
     expect([await say(heard), went()]).toEqual([expect.not.stringMatching(/\?$/u), [`garden: ${does}`]])
+  })
+  // "Should I ask bakery to send the map to harbor?": with no comma, behind "to harbor and", it is one more that the map goes to (2027-01-02).
+  it.each(ASKS.flatMap((ask) => ['send the map to harbor and bakery too', 'send the map to harbor and bakery as well', 'send the map to Dana and bakery too', 'print the map for harbor and bakery too', 'send the map to harbor and docs and bakery too'].flatMap((does) => ['garden', 'nobody'].map((some) => [`${ask.replace('DO', does)}.`, some, `${does.charAt(0).toUpperCase()}${does.slice(1)}.`] as const))))('whom it goes to as well is not asked to do it: "%s", told %s', async (heard, some, does) => {
+    tells = some === 'nobody' ? [] : [['garden', does]]
+    expect(await told(heard)).toEqual([`garden: ${does}`])
+  })
+  it.each(['Garden, check the plan and bakery too.', 'Garden, check what to print and bakery too.'])('but behind anything else it is told too, with no comma: "%s"', async (heard) => {
+    const its = heard.replace(/^Garden, (.*) and bakery too\.$/u, (_, one: string) => `${one.charAt(0).toUpperCase()}${one.slice(1)}.`)
+    tells = [['garden', its]]
+    expect(await told(heard)).toEqual([`bakery: ${its}`, `garden: ${its}`])
   })
   it('one more thing, and nobody told: all of it is asked for the one that is called', async () => {
     tells = []
