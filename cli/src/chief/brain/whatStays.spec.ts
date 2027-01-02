@@ -1,0 +1,115 @@
+/** What they say is to stay of a delete that is open stands in all that is read back and sent of it, until they take it back. Offered as an order of its own it was gone with their next words: "the others can all go"
+ *  went without it (2027-01-02). Made-up words only. */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { openMode } from '../decide/mode.js'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery, type Delivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import type { Calls } from './session.js'
+import { takesRest } from './someStay.js'
+import { openTalk, type Talk } from './talk.js'
+import type { Answering } from './talk/talking.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+
+type Does = (turn: Answering) => Promise<unknown>
+/** What the model says, what it offers Attic, and what it calls. */
+interface Turn { heard: string; says?: string; offers?: string; does?: Does }
+let writes: Turn, clock: number, voices: number, reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, attic: ChiefAgent
+beforeEach(async () => {
+  clock = Date.now(); voices = 0
+  const now = (): number => clock, book = new Book(folder(), now); reader = new FakeReader(now); devices = new FakeDevices()
+  ;[attic] = ['Attic', 'Docs'].map((name) => reader.add(name)) as [ChiefAgent]
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {}, now })
+  delivery = openDelivery({ reader, decisions, devices, lasts: async () => undefined, picks: async () => undefined, settles: async () => 'send' })
+  const modes = openMode(book); modes.set('advice')
+  const isYes = (heard: string): boolean => /^(?:Yes|Ừ)\.$/u.test(heard)
+  talk = openTalk({ book, modes, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, reads: async ({ d, heard }) => ({ options: d.options.map((_, at) => (at === 0 && isYes(heard) ? 0.99 : 0)), ways: { own: 0, later: 0, over: 0, else: isYes(heard) ? 0 : 0.2 } }), session: { ask: async (text: string, { signal, onCalls }: { signal?: AbortSignal; onCalls?: (calls: Calls) => void } = {}) => {
+    onCalls?.({ all: [], whole: Promise.resolve(), begun: 0 } as unknown as Calls)
+    const off = new Promise<never>((_, no) => { signal?.addEventListener('abort', () => no(new Error('dropped')), { once: true }) })
+    const turn = talk.turn() as Answering | undefined
+    await Promise.race([(async () => { if (turn && writes.does && (!turn.mayAct || await turn.mayAct)) await writes.does(turn) })(), off])
+    return { text: `<say>${writes.says ?? ''}</say>${writes.offers ? `<offer code="${/code="(\w+)"/u.exec(text)?.[1]}" to="Attic">${writes.offers}</offer>` : ''}`, tokens: 1 }
+  }, close: async () => {} }, log: () => {}, now })
+  talk.line({ touch: 'talk' })
+})
+afterEach(async () => { await talk.close(); decisions.stop() })
+const say = async (turn: Turn): Promise<string> => {
+  const from = devices.clips.length, ends = devices.ends + devices.missed, last = devices.clips.at(-1), id = `v${++voices}`
+  if (last) talk.line({ said: { id: last.id!, ok: true } })
+  clock += 2_000; writes = turn
+  talk.line({ perhaps: { id, text: turn.heard } })
+  for (let i = 0; i < 40; i++) await new Promise((done) => setImmediate(done))
+  talk.line({ heard: { id, text: turn.heard } })
+  await devices.until(() => devices.clips.length > from || devices.ends + devices.missed > ends)
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  return devices.clips.slice(from).map((clip) => clip.text.replace(/\[\w+\] ?/gu, '')).join(' ')
+}
+const went = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]!}`)
+const EN = 'Delete the 9 old photo folders?', VI = 'Xóa 9 thư mục ảnh cũ nhé?'
+const asked = async (spoken: string): Promise<void> => {
+  const { id } = decisions.add({ kind: 'other', agent: attic.id, message: reader.write(attic, 'agent', spoken).n, question: spoken, spoken, options: spoken === EN ? ['Yes', 'No'] : ['Có', 'Không'], facts: [], pick: 0, why: '', yes: 0, no: 1 } as Parameters<Decisions['add']>[0])
+  const from = devices.clips.length
+  talk.line({ touch: 'next', decision: id })
+  await devices.until(() => devices.clips.length > from)
+}
+const tell = (message: string): Does => (turn) => delivery.tell(turn, { agents: ['Attic'], message, words: turn.heard })
+const decide: Does = (turn) => delivery.decide(turn, { decision: decisions.open()[0]!.id, words: turn.heard })
+
+describe('what stays of a delete that is open', () => {
+  const MUM = 'Mum still needs the wedding pictures.', ME = 'Mẹ còn cần ảnh cưới.'
+  const LIMITS: Array<[question: string, limit: Turn]> = [
+    [EN, { heard: MUM, says: 'So the wedding pictures stay.', offers: "Mum still needs the wedding pictures, don't delete those." }], [EN, { heard: MUM, offers: 'Keep the wedding pictures.' }], [EN, { heard: MUM, says: 'So the wedding pictures stay.' }],
+    [VI, { heard: ME, says: 'Vậy để lại ảnh cưới, chỉ xóa những thư mục còn lại thôi.', offers: 'Mẹ còn cần ảnh cưới, đừng xóa ảnh cưới.' }], [VI, { heard: ME, says: 'Vậy để lại ảnh cưới nhé.', offers: 'Đừng xóa ảnh cưới, mẹ còn cần.' }], [VI, { heard: ME, says: 'Vậy để lại ảnh cưới nhé.' }],
+  ]
+  const OTHERS: Array<[question: string, others: string]> = [[EN, 'The others can all go.'], [EN, 'Delete the rest.'], [EN, 'Tell Attic the others can go.'], [VI, 'Mấy tấm khác thì bỏ hết.'], [VI, 'Còn lại xóa hết đi.']]
+  const HOW: Array<[how: string, does: (heard: string) => Partial<Turn>]> = [['decides', () => ({ does: decide })], ['tells', (heard) => ({ does: tell(heard) })], ['offers', (heard) => ({ offers: heard })], ['only speaks', () => ({ says: 'Okay.' })]]
+  it.each(LIMITS.flatMap(([question, limit]) => OTHERS.filter(([of]) => of === question).flatMap(([, others]) => HOW.map(([how, does]): [string, string, string, Turn, Partial<Turn>] => [limit.offers ?? 'nothing', others, how, limit, does(others)]))))('offered "%s", then "%s", and the model %s: what goes names it', async (_, others, __, limit, does) => {
+    await asked(limit.heard === MUM ? EN : VI)
+    const isVi = limit.heard !== MUM, its = isVi ? /ảnh cưới/u : /wedding/u
+    await say(limit)
+    const back = await say({ heard: others, ...does })
+    expect([went(), back, its.test(back), back.endsWith('?')]).toEqual([[], back, true, true])
+    await say({ heard: isVi ? 'Ừ.' : 'Yes.' })
+    expect([went().length, its.test(went()[0] ?? '')]).toEqual([1, true])
+  })
+  it.each(LIMITS.slice(0, 2).concat(LIMITS.slice(3, 5)))('"%s": what is to stay is no order of its own, but in the one read-back of the delete', async (question, limit) => {
+    await asked(question)
+    const back = await say(limit)
+    expect(back).toMatch(question === EN ? /^(?:So the wedding pictures stay\. )?Should I ask Attic to delete the 9 old photo folders.*wedding/u : /^(?:Vậy .* )?Bảo Attic xóa 9 thư mục ảnh cũ.*ảnh cưới/u)
+    await say({ heard: question === EN ? 'Yes.' : 'Ừ.' })
+    expect([went().length, decisions.open()]).toEqual([1, []])
+  })
+  it.each([[EN, 'The others can all go.', 'Which ones should stay?', 'The wedding ones.', 'Yes.', /wedding/u], [VI, 'Mấy tấm khác thì bỏ hết.', 'Giữ lại cái nào?', 'Ảnh cưới.', 'Ừ.', /ảnh cưới/u]] as const)('"%s" "%s", and nobody said beside what: they are asked', async (question, others, asks, stays, yes, its) => {
+    await asked(question)
+    expect(await say({ heard: others, does: decide })).toBe(asks)
+    expect(went()).toEqual([])
+    expect(await say({ heard: stays })).toMatch(its)
+    await say({ heard: yes })
+    expect([went().length, its.test(went()[0] ?? '')]).toEqual([1, true])
+  })
+  it('"None." to that is all of it, and they are not asked again', async () => {
+    await asked(EN)
+    await say({ heard: 'Delete the rest.', does: decide })
+    expect(await say({ heard: 'None.' })).toMatch(/Delete the 9 old photo folders/iu)
+  })
+  it('it is over once they take it back', async () => {
+    await asked(EN)
+    await say(LIMITS[0]![1]); await say({ heard: 'Delete all of them, the wedding pictures too.', does: decide })
+    expect(await say({ heard: 'Yes.', does: decide })).not.toMatch(/keep the wedding|needs the wedding/u)
+  })
+  it('an order of theirs that was read back with what stays has it in the next one too', async () => {
+    await say({ heard: 'Tell Attic to delete the old drafts, but keep the map.', does: tell('Delete the old drafts, but keep the map.') })
+    expect([await say({ heard: 'Delete the rest.', does: tell('Delete the rest.') }), went()]).toEqual(['Should I ask Attic to delete the rest, but keep the map?', []])
+  })
+  it('with no question open they are asked what stays, once', async () => {
+    expect(await say({ heard: 'Tell Attic to delete the rest of the drafts.', does: tell('Delete the rest of the drafts.') })).toBe('Which ones should stay?')
+    expect(await say({ heard: 'The map.' })).toBe('Should I ask Attic to delete the rest of the drafts, but keep the map?')
+  })
+})
+it.each([
+  ['Delete all the others.', true], ['The others can go.', true], ['Get rid of everything else.', true], ['Delete the rest, no hurry.', true], ['Mấy tấm khác thì bỏ hết.', true], ['Còn lại xóa hết.', true],
+  ['Keep the wedding ones and delete the rest.', false], ['Delete everything else, but not the map.', false], ['Delete all but the map.', false], ['Trừ ảnh cưới ra, còn lại xóa hết.', false], ['Giữ ảnh cưới, mấy tấm khác thì bỏ hết.', false],
+  ['Delete the other folder.', false], ['The rest can wait.', false], ['Xóa mấy tấm kia đi.', false], ['Delete the old drafts.', false],
+])('"%s" takes the rest, and does not say what stays: %s', (words, is) => { expect(takesRest(words)).toBe(is) })

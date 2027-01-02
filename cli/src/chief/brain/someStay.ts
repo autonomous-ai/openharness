@@ -59,4 +59,14 @@ export function keptOf(heard: string, of: string, tongue: Tongue): string | unde
   const its = lowered(said).replace(isVi ? /^\p{Lu}(?=\p{Ll}* \p{Ll})/u : /^(?:Those|These|This|That|All)(?= )/u, (one) => one.toLowerCase())
   return `${isVi ? 'nhưng' : 'but'} ${REMOVES.test(plain(of)) ? (isVi ? 'giữ' : 'keep') : isVi ? 'không có' : 'without'} ${its}`
 }
+/** "Delete the others.", "mấy tấm khác thì bỏ hết": which those are says only what stays. "The other folder" is one, and "mấy tấm kia" may be just those. */
+const REST = /(?:^| )(?:the rest|(?:the |all |these |those )+(?:others|other (?:ones|\d+|two|three|four|five|six|seven|eight|nine|ten|\p{L}+s)|remaining(?: \p{L}+)?)|(?:everything|anything|all) else|(?:mấy|những|các|phần|đống|mọi) (?:\p{L}+ ){0,3}khác|còn lại)(?= |$)/u
+const GOES = /(?:^| )(?:get rid of|(?:can|may|could|should|must|to)(?: all| now| too)? go|goes|go away|be gone|vứt|cho đi)(?= |$)/u
+/** Words in which something is said to stay: "but keep the map", "không xóa ảnh cưới". */
+const SPARES = /(?:^| )(?:but|except|excluding|keep|keeps|keeping|leave|leaving|spare|save|without|not|don t|doesn t|never|stay|stays|need|needs|wants|apart from|aside from|other than|than|nhưng|trừ|giữ|chừa|để lại|đừng|không|còn cần|cần|ngoài)(?= |$)/u
+const clauses = (words: string): string[] => words.split(/[,.;:!?…]+|\s+(?=(?:but|and|then|except|apart|aside|other than|nhưng|và|còn|rồi|trừ|ngoài)\s)/iu).map((one) => one.trim()).filter(Boolean)
+/** "Don't delete the wedding pictures, mum needs them.": a thing is named there, and is to stay. */
+export const saysStays = (words: string): boolean => clauses(words).some((one) => { const own = plain(one).replace(REST, ' '); return SPARES.test(own) && namesPart(own.replace(SPARES, ' '), '') })
+/** [words] take away what is left beside something, and name nothing that stays: a yes to that would have the agent choose, or take all (2027-01-02). */
+export const takesRest = (words: string): boolean => clauses(words).some((one) => REST.test(plain(one)) && (REMOVES.test(plain(one)) || GOES.test(plain(one)))) && !saysStays(words)
 export const whatStays = (of: string, tongue: Tongue): string => whatStaysSaid(REMOVES.test(plain(of)), tongue)

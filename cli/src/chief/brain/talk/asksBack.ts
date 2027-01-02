@@ -33,7 +33,7 @@ import { goesToo, lostLimit } from '../lostLimit.js'
 import { justOf, saysIt, saysThem, talkOfWhom } from '../saidWhom.js'
 import { knowsIt } from '../lacksIt.js'
 import { isUnnamed, offersBare, pointsAt, whichThingSaid } from '../thatOne.js'
-import { keepsNone, keptOf, namedOnly, whatStays } from '../someStay.js'
+import { keepsNone, keptOf, namedOnly, saysStays, takesRest, whatStays } from '../someStay.js'
 import { behindOrder, lowered, REMOVES, staysOf, withLimit, saysWhatStays, behindAnswer, blindSaid, goesOf, goesSaid, hasAll, isHalfLimit, isHeardWhole, isMore as saysMore, keyOf, limitsIt, limitToIdea, namesSaid, sureSaid, wholeSaid, yesInItsWords, type Second, isOfDay, takesIt } from '../second.js'
 import { SessionFailed } from '../session.js'
 import { toDo, whatToDoSaid, noThinkingSaid, asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, partOf, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, remindedOf, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid, saidBackTo, toWhomSaid } from '../speech.js'
@@ -88,6 +88,8 @@ export interface AsksBack {
   /** [d] read back whole, with [words] of theirs as it is to be: "Yes, but only the ones from June". */
   asLimited(turn: Answering, d: Decision, words: string): Promise<void>
   /** With a bare yes the model would have the agent of what waits told [mark], and that has not all that they had said of it: then it is read back whole. "Can you keep the last one?" was gone from it (2027-01-01). */
+  /** What is asked of them, or offered, for a delete that is open: with what stays in it, whoever wrote it. Undefined: it has that, or is of nothing that is deleted. */
+  withStays(turn: Answering, goes: { agents: readonly string[]; words: string }, decision: string | undefined): (() => Promise<void>) | undefined
   lostIn(turn: Answering, mark: { to: string; words: string }): (() => Promise<void>) | undefined
   /** What it is read back as, and what a yes to that is to. */
   secondOf(turn: Answering, second: Second): { text: string; stands: Stands }
@@ -496,6 +498,30 @@ export function openAsksBack(talk: Talking): AsksBack {
       return asLimited(turn, d, now)
     }
   }
+  /** What is to stay of [d], as it was said since it was put to them, and in the words of now. */
+  const staysFor = (turn: Answering, d: Decision): string | undefined => {
+    const now: Exchange = { t: new Date(talk.now()).toISOString(), heard: turn.whole ?? turn.heard, said: '' }
+    return saidWith(d, [...heardSince(Math.max(fromOf(d), 0), d), now].filter((one) => !takesRest(one.heard)), true)
+  }
+  const withStays: AsksBack['withStays'] = (turn, { agents, words }, decision) => {
+    const d = agents.length === 1 ? talk.decisions.open().find((one) => !isIdea(one) && one.agent === agents[0] && (decision === undefined || one.id === decision) && isFinal(one) && REMOVES.test(plain(matterOf_(one)))) : undefined, isRest = takesRest(words) && !(d && takesRest(d.question))
+    const has = d && (isRest || (decision === undefined && !mentioned(talk.reader.agents(), turn.whole ?? turn.heard).some(({ agent }) => agent.id === agents[0]) && (staysOf(words, matterOf_(d)) === 'part' || saysStays(words)))) ? staysFor(turn, d) : undefined
+    if (d && has !== undefined) return () => {
+      turn.code.push('something of what is deleted is to stay: that is read back with the delete itself, and is no order of its own')
+      return asLimited(turn, d, withLimit(d.options[d.yes!]!, lowered(isRest ? `${words.replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase()).replace(/[\s.!…]+$/u, '')}, ${lowered(has)}` : has)))
+    }
+    // "Clean up the rest of the page" takes nothing away.
+    if (!isRest || asksWhatStays(turn.before) || (!d && !/(?:^| )(?:delete|remove|erase|wipe|trash|throw|get rid|xóa|xoá|gỡ|bỏ)(?= |$)/u.test(plain(words)))) return undefined
+    const was = turn.stands.offer?.words ?? turn.stands.crowd?.message, left = was === undefined || takesRest(was) ? undefined : /^.+?, (.+)$/u.exec(was.replace(/[\s.!…]+$/u, ''))?.[1]
+    if (left !== undefined && !takesRest(`${words.replace(/[\s.!…]+$/u, '')}, ${left}`)) return () => {
+      const all = withLimit(words, left), { text, stands } = secondOf(turn, { key: keyOf([...agents], all, decision), agents: [...agents], words: all, ...(decision !== undefined && { decision }) })
+      return talk.finish(turn, text, { ...stands, heardBySession: true })
+    }
+    return () => {
+      turn.code.push('the others are to be deleted, and nobody has said beside what: they are asked what stays')
+      return talk.finish(turn, whatStays(`delete ${words}`, talk.tongue), { ...(d ? { asks: d.id } : agents.length === 1 ? { offer: { agent: agents[0]!, words } } : { crowd: { agents: [...agents], message: words, words } }), heardBySession: true })
+    }
+  }
   /** Their yes to it cannot be taken back. */
   const isFinal = (d: Decision): boolean => d.yes !== undefined && lastingIn(d, d.yes) !== undefined
   /** "Louder", "Lamp, use only the first two." and "The rest tomorrow." are of something else, and half a limit is none. So is "sorry, white", put to them for the one who got the last answer. */
@@ -560,12 +586,13 @@ export function openAsksBack(talk: Talking): AsksBack {
   }
   const allOf = async (turn: Answering, d: Decision): Promise<string | undefined> => {
     await sortsOut(turn, d)
-    return saidWith(d, sinceWhole(d), true)
+    // "The others can go." "Which ones should stay?" "The wedding ones.": with that the first is said.
+    return saidWith(d, asksWhatStays(turn.before) ? sinceWhole(d).filter((one) => !takesRest(one.heard)) : sinceWhole(d), true)
   }
   /** And beside words of their own that say how it is to be: all of them, or what they say where they were asked for it whole, is all there is. */
   const besideThis = async (turn: Answering, d: Decision, said: string): Promise<string | undefined> => {
     const last = talk.past.at(-1)
-    return wantsAll(said) || (last && asksWhole(last, d)) ? undefined : await allOf(turn, d)
+    return wantsAll(said) || (asksWhatStays(turn.before) && keepsNone(said)) || (last && asksWhole(last, d)) ? undefined : await allOf(turn, d)
   }
   /** What goes is what they heard: with so much in it that it is not read back whole, they are asked for it shorter. */
   const isTooLong = (d: Decision, words: string): boolean => !isHeardWhole(wholeSaid(talk.nameOf(d.agent), { d, heard: words }, talk.tongue))
@@ -852,5 +879,5 @@ export function openAsksBack(talk: Talking): AsksBack {
 
   const isTwice = ({ stands: { offer: now }, refused: offer = now }: Answering, agent: string, words: string): boolean => offer?.agent === agent && (plain(offer.words) === plain(words) || !(isOrder(words) || ordersIt(words, [talk.nameOf(agent)]) || ordersIt(words, [])))
 
-  return { stoodFor, sortsOut, isTwice, askWhich, askOwn, askUnread, putIn, isItsQuestion, offerOf, unseen, sayBack, backOf, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, heldOf, asBefore, asLimited, lostIn, secondOf, askNeeded, askWhether, inOwnWords, notSent, isBareMark }
+  return { stoodFor, sortsOut, isTwice, askWhich, askOwn, askUnread, putIn, isItsQuestion, offerOf, unseen, sayBack, backOf, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, heldOf, asBefore, asLimited, withStays, lostIn, secondOf, askNeeded, askWhether, inOwnWords, notSent, isBareMark }
 }

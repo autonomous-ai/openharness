@@ -2,7 +2,7 @@
  * What needs no model: a choice, their own words for it, an order, whether it was done, why, and what they decided. In the time speech
  * takes.
  */
-import { joined, limitEach, partOfEach, someOf, splitFor } from '../eachOwn.js'
+import { joined, limitEach, onlyOf, partOfEach, someOf, splitFor } from '../eachOwn.js'
 import { orderAskedWhy, theirReasonSaid, type TheirOrder } from '../whyTheirs.js'
 import { takesOne, answerAskedWhy } from '../thatOne.js'
 import { asksOfOne, isAllNamed, otherWay, asksWhatOther, askedForSaid, otherSaid, isAllTold, isOfLast, meantOf, pickedSaid, picksOf, pointedAt, pointsAt, whichOneSaid, twoIn } from '../thatOne.js'
@@ -53,7 +53,7 @@ import { givenWith, quietBehind } from '../handedWith.js'
 import { givesPlainly, isGraveVerb, CHANGE_MS, namesOther, othersNamed, yesOrNoIn, ordersOther, whomTold, takesYesBack, isLimit, isMoreOfIt, isOfTheYes, isToOther, limitNaming, yesAnd, onlyOther, yesForOther, answeredLately, whoSaid } from '../other.js'
 import { hangsOn, limitsByOther, limitThen, lookAt, looksFirst, matterOf, noAhead, orderToOne, othersThan, saysKept, withoutOrders } from '../orderToOne.js'
 import { givesNothing } from '../reads.js'
-import { keepsAll, keepsNone, keptOf, namedOnly } from '../someStay.js'
+import { keepsAll, keepsNone, keptOf, namedOnly, takesRest } from '../someStay.js'
 import { asksWhatWaits, inWords, leftSaid, moreWaits, offSaid, stillOpenSaid, stuckSaid, topicIn, wantsTopic } from '../picking.js'
 import { asksOfWork, asksWhether, openAskedFor, standsSaid } from '../askedFor.js'
 import { asksOwn, asksReady, sinceSaid, whetherDone } from '../plain.js'
@@ -1871,6 +1871,10 @@ export function openByCode(talk: Talking): ByCode {
       // "What should I ask Magnet?" "All but Dana's.": that is all of it, and is read back.
       const toWhole = asked && !isIdea(asked) && !turn.question && !turn.second && !turn.put && plain(turn.before.replace(/\[\w+\] ?/gu, '')) === plain(askWhatSaid(talk.nameOf(asked.agent), talk.tongue).replace(/\[\w+\] ?/gu, '')) && lastingIn(asked, asked.yes ?? 0, talk.namesIn(heard)) !== undefined ? limitNow(talk.tongue === 'vi' ? 'Có' : 'Yes', withJoin(turn), `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`) : undefined
       if (toWhole !== undefined) return did('asked for the whole of it they say how it is to be: that is read back', () => talk.asLimited(turn, asked!, toWhole))
+      // "The others can all go.", behind what is to stay: that stands in the same read-back, or they are asked what it is.
+      const rest_ = asked && !isIdea(asked) && !turn.question && !turn.forRoom && !isQuestion(turn.whole ?? heard) && !namedIn(talk.reader.agents(), turn.whole ?? heard).some(({ id }) => id !== asked.agent) ? onlyOf(talk.reader.agents(), turn.whole ?? heard, asked.agent) ?? turn.whole ?? heard : undefined
+      const isRest = rest_ !== undefined && takesRest(rest_) ? talk.withStays(turn, { agents: [asked!.agent], words: rest_ }, asked!.id) : undefined
+      if (isRest) return did('the others are to go, beside what stays: both are read back as one', isRest)
       // "Keep the last one.", to "delete the forty?", had gone as "Keep them.".
       // "No, June.", with something small in between: May was read back, and June by itself had gone.
       const held_ = asked && !isIdea(asked) && !turn.question && (turn.second || !turn.put) ? talk.heldOf(asked)?.stands : undefined, whole_ = turn.second && held_?.put?.of === asked?.id && held_?.put?.option !== undefined ? asked!.options[held_.put.option]?.replace(/[.!…]+$/u, '') : undefined
