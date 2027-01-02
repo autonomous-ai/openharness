@@ -81,6 +81,7 @@ cable/hosts/scannedApp.spec.ts
 cable/hosts/vscodeTerminals.spec.ts
 cable/hosts/zellij.spec.ts
 cable/paneDelivery.spec.ts
+chief/brain/itsWords.spec.ts
 chief/brain/net.en.spec.ts
 chief/brain/net.vi.spec.ts
 chief/brain/session.spec.ts
