@@ -390,6 +390,37 @@ describe('others were heard here, and Chief begins: what they say to its own que
   })
 })
 
+// Far below their voice, in a talk that Chief began: "Sure." (2027-01-02).
+describe('a yes from far off, in a talk that Chief began', () => {
+  const hears = async (text: string, loud: number): Promise<string> => {
+    const from = devices.clips.length
+    talk.line({ heard: { id: `v${++voices}`, text, loud } })
+    await pass(50)
+    return devices.clips.length > from ? devices.clips.at(-1)!.text : ''
+  }
+  const comes = async (topic: string, more: Partial<Decision> = {}): Promise<void> => {
+    await there('Beta')
+    talk.line({ touch: 'talk' }); await pass(50)
+    for (const words of ['Chief, how is it going?', 'Chief, what is next?', 'Chief, how is it going?']) await hears(words, -25)
+    talk.line({ over: 'silence' })
+    waits(topic, more); talk.changed()
+    for (let n = 0; n < 40 && !last().includes(topic); n++) await pass(30_000)
+    expect(last()).toContain(topic)
+  }
+  it('goes to what is of every day, and that is said', async () => {
+    await comes('Poster 10')
+    // The first yes has it put.
+    await hears('Sure.', -36)
+    expect(await hears('Sure.', -36)).toMatch(/sent|told/i)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it.each([[-36, 4], [-25, 3]])('and what cannot be taken back is read back once more to who is not plainly them: %i dB, the yes that sends it is number %i', async (loud, yes) => {
+    await comes('the old photos', { question: 'Delete the old photos?', options: ['Yes, delete them', 'No, keep them'], spoken: 'These are the old photos. Delete them?' })
+    const sent: number[] = []
+    for (let n = 0; n < yes; n++) { const said = await hears('Sure.', loud); sent.push(devices.sends.length); if (n < yes - 1) expect(said).toMatch(/delete.*\?/i) }
+    expect(sent).toEqual([...Array(yes - 1).fill(0), 1])
+  })
+})
 it('words that come before any talk is on are heard as any', async () => {
   await start()
   talk.line({ heard: { id: `v${++voices}`, text: 'Chief, how is it going?', loud: -25 } }); await pass(50)
