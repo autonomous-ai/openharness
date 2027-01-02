@@ -3,6 +3,7 @@
 import type { ChiefAgent } from '../types.js'
 import { namedIn, onlyOf, TELLING, wasTold } from './eachOwn.js'
 import { content, isYesOrNo, plain, tongueOf } from './heard.js'
+import { literalName } from './literal.js'
 import { limitOf, REMOVES, saysWhatStays } from './second.js'
 import { sentences, startsDoing } from './speech.js'
 
@@ -38,7 +39,7 @@ export function newOrderIn(agents: ChiefAgent[], heard: string, open: string, wa
   if (words === undefined || isYesOrNo(words)) return undefined
   // "Garden, print twenty menus.": its name, and then the doing. "Garden, the menus are ready." may be said of anything.
   const [named = '', start = ''] = /^([^,]+),\s*(\S+) \S/u.exec(asks)?.slice(1) ?? [], isCalled = namedIn(agents, named).some(({ heard }) => heard === plain(named)) && content(start).length > 0
-  const name = namedIn(agents, asks)[0]!.heard, at = asks.toLowerCase().search(new RegExp(String.raw`(?<![\p{L}\p{N}])${name.split(' ').join(String.raw`[\s\-]+`)}(?![\p{L}\p{N}])`, 'iu'))
+  const name = namedIn(agents, asks)[0]!.heard, at = asks.toLowerCase().search(new RegExp(String.raw`(?<![\p{L}\p{N}])${literalName(name)}(?![\p{L}\p{N}])`, 'iu'))
   if (!isCalled && (at < 0 || !BEGINS.test(asks.slice(0, at)))) return undefined
   const names = new Set(agents.flatMap(({ name }) => content(name))), does = plain(words).replace(/^(?:that|rằng|là) (?!s |is |are |was |were )/u, '')
   if (REMOVES.test(plain(open)) && (SPARES.test(does) || LIMITS.test(does) || saysWhatStays(words, open) || limitOf(words) !== undefined)) return to.length === 1 && was.length === 1 && was[0] === first ? { to, words, isInstead: false, isLimit: true } : undefined

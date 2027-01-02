@@ -12,6 +12,7 @@ import { isOpen } from './check.js'
 import { isSign, openPresence } from '../listen/presence.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
+import { literal } from './literal.js'
 import { opensIt } from './opening.js'
 import { isUrgent, rowsOf } from './list.js'
 import { openNotes, type Notes } from './notes.js'
@@ -1088,7 +1089,7 @@ describe('what they asked for aloud they take back aloud', () => {
   /** As the devices do once that was said: it is over at every computer. */
   const ends = (): void => { talk.line({ pro: true, quiet: false }) }
   const say_ = (text: string) => async (): Promise<string> => `<say>[calm] ${text}</say>`
-  it.each([['You can talk again.', 'Speaking up again.'], ['Okay, my call is over.', 'Good, back with you.'], ['Nói lại được rồi.', 'Nói lại đây.']])('“%s” ends the quiet with its answer, and what waited is brought up', async (words, answer) => {
+  it.each([['We can go on now.', 'Speaking up again.'], ['Okay, my call is over.', 'Good, back with you.'], ['Khách vừa đi khỏi.', 'Nói lại đây.']])('“%s” ends the quiet with its answer, and what waited is brought up', async (words, answer) => {
     const d = await quiet()
     isOver = async () => true; mind = say_(answer)
     talk.line({ touch: 'talk' })
@@ -1105,7 +1106,7 @@ describe('what they asked for aloud they take back aloud', () => {
   it('and that it is back is so, whatever the judge makes of it', async () => {
     await quiet(); claimed = (one) => one.startsWith('Back on')
     isOver = async () => true; mind = say_('Back on, and listening.')
-    talk.line({ touch: 'talk' }); expect(await say('You can talk again.')).toContain('Back on, and listening.'); expect(asked).toHaveLength(1)
+    talk.line({ touch: 'talk' }); expect(await say('Okay, my call is over.')).toContain('Back on, and listening.'); expect(asked).toHaveLength(1)
   })
   // "She has gone, we can go on." got silence, as the judge took it for somebody else's (2026-12-31).
   it('words that end it are for Chief, whatever the judge makes of them, and it is not asked', async () => {
@@ -1426,7 +1427,7 @@ describe('they begin', () => {
   it('with a greeting: what waits comes after one of Chief\'s own, or a warm word', async () => {
     const [phone] = await there('Phone prices', 'Button edges', 'Shop colours')
     talk.line({ touch: 'talk' })
-    expect(await say('hi')).toMatch(new RegExp(`^(?:Hi|Hey|Hello)! Three things wait, (?:the )?phone prices first\\. ${phone.spoken.replace(/[.?]/g, '\\$&')}$`))
+    expect(await say('hi')).toMatch(new RegExp(`^(?:Hi|Hey|Hello)! Three things wait, (?:the )?phone prices first\\. ${literal(phone.spoken)}$`))
     expect(await say('yes')).toMatch(WENT)
     // In the middle of a talk it is for whoever came in.
     mind = () => '<say></say>'
@@ -1525,7 +1526,7 @@ describe('Chief begins', () => {
     expect(last()).toBe("Two things need your attention. First up, Site's question about phone prices.")
     expect(devices.clips.at(-1)).not.toHaveProperty('answers')
     expect(await say('yeah, both')).toBe(phone.spoken)
-    expect(await say('yes')).toMatch(new RegExp(`${WENT.source} Docs asks: ${button.spoken.replace(/[.?]/g, '\\$&')}$`))
+    expect(await say('yes')).toMatch(new RegExp(`${WENT.source} Docs asks: ${literal(button.spoken)}$`))
     expect(await say('no')).toMatch(WENT)
     expect(devices.sends).toHaveLength(2)
     expect(asked).toEqual([])

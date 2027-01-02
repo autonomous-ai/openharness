@@ -1391,4 +1391,180 @@ describe('a turn in which Chief itself breaks', () => {
     expect(await say('Tell Harbor to paint the gate green.')).not.toContain('Once more')
     expect(devices.sends).toHaveLength(1)
   })
+  // "Chief, be quiet until Monday at eight." had silence three times, and no quiet: the turn that held the wish broke, and nothing was said of either (2027-01-02).
+  const HOUR = 3_600_000
+  it.each([['What time does the fair open?', "Quiet for an hour."], ['Hội chợ mở cửa lúc mấy giờ?', 'Im lặng trong một tiếng.']])('with a wish for quiet in it, it is quiet all the same, and they hear so: "%s"', async (words, said) => {
+    talk.line({ touch: 'talk' })
+    does = async () => { talk.turn()!.hush = Date.now() + HOUR; throw new TypeError('x') }
+    expect(await say(words)).toBe(said)
+    expect(devices.clips.at(-1)).toMatchObject({ quiet: new Date(2026, 11, 31, 15, 0).toISOString(), ends: true })
+  })
+  it('and what they asked beside the quiet is not passed over', async () => {
+    talk.line({ touch: 'talk' }); breaks()
+    expect(await say('What time does the fair open? And be quiet for an hour.')).toBe("That isn't done yet. Quiet for an hour.")
+  })
+  it('says so behind "Just a second." too', async () => {
+    talk.line({ touch: 'talk' })
+    does = async () => { await new Promise((done) => setTimeout(done, 5_000)); throw new TypeError('x') }
+    const from = devices.clips.length
+    await say('What time does the fair open?'); await pass(6_000)
+    expect(clips(from)).toMatch(/^.+ I couldn't make that out\. Once more\?$/)
+  })
+  it('and to who taps and asks while it is quiet', async () => {
+    talk.line({ touch: 'talk' })
+    expect(await say('Be quiet for an hour.')).toBe('Quiet for an hour.')
+    await heardAll(); await over(); await pass(60_000)
+    talk.line({ touch: 'talk' }); breaks()
+    expect(await say('What time does the fair open?')).toBe("I couldn't make that out. Once more?")
+  })
+  it('where their words were put together with those before them as well', async () => {
+    talk.line({ touch: 'talk' })
+    does = () => new Promise((done) => setTimeout(done, 3_000))
+    talk.line({ heard: { id: `o${++voices}`, text: 'What time does the fair open' } }); await pass(200)
+    const agents = reader.agents.bind(reader)
+    let left = Infinity
+    vi.spyOn(reader, 'agents').mockImplementation(() => { if (--left === 0) throw new TypeError('x'); return agents() })
+    talk.line({ heard: { id: `o${++voices}`, text: 'on Sunday?' } }); left = 1
+    const from = devices.clips.length
+    await pass(2_000)
+    expect(logged.filter((one) => /failed/.test(one))).toHaveLength(1)
+    expect(clips(from)).toBe("I couldn't make that out. Once more?")
+  })
+  describe('as it sends', () => {
+    const order = () => delivery.tell(talk.turn(), { agents: ['Harbor'], message: 'Paint the gate green.', words: talk.turn()!.heard })
+    it('says that it cannot tell where that is not known, and not that it is on its way', async () => {
+      talk.line({ touch: 'talk' })
+      vi.spyOn(devices, 'send').mockImplementation(() => { throw new TypeError('x') }); does = order
+      expect(await say('Tell Harbor to paint the gate green.')).toBe("I can't tell whether that got there.")
+    })
+    it('asks for their words once more where nothing of it went', async () => {
+      talk.line({ touch: 'talk' })
+      does = async () => { await delivery.tell(talk.turn(), { agents: ['Nobody'], message: 'Paint the gate green.', words: talk.turn()!.heard }); throw new TypeError('x') }
+      expect(await say('Tell Harbor to paint the gate green.')).toBe("I couldn't make that out. Once more?")
+    })
+    it('and says what came of it where it was still going', async () => {
+      talk.line({ touch: 'talk' })
+      const send = devices.send.bind(devices)
+      vi.spyOn(devices, 'send').mockImplementation(async (...all) => { await new Promise((done) => setTimeout(done, 300)); return send(...all) })
+      does = async () => { void order().catch(() => {}); await new Promise((done) => setTimeout(done, 100)); throw new TypeError('x') }
+      expect(await say('Tell Harbor to paint the gate green.')).toMatch(/Harbor/)
+      expect(devices.sends).toHaveLength(1)
+    })
+  })
+  describe('before a turn of it begins', () => {
+    /** The next that asks who is there breaks, once. */
+    const breaksOnce = (): void => {
+      const agents = reader.agents.bind(reader)
+      let isBroken = false
+      vi.spyOn(reader, 'agents').mockImplementation(() => { if (isBroken) return agents(); isBroken = true; throw new TypeError('the barn is red') })
+    }
+    it.each([['How much is a ticket for a child?', "I couldn't make that out. Once more?"], ['Vé cho trẻ em bao nhiêu tiền?', 'Chưa nghe ra câu đó. Nói lại giúp nhé?'], ['Tell Harbor to paint the gate green.', "I couldn't make that out. Once more?"]])('asks for their words once more too, and nothing goes: "%s"', async (words, said) => {
+      talk.line({ touch: 'talk' }); breaksOnce()
+      expect(await say(words)).toBe(said)
+      expect(devices.sends).toEqual([])
+      expect(logged.filter((one) => /failed|could not be taken/u.test(one))).toEqual(['talk: what came in could not be taken: TypeError'])
+      expect(`${logged.join(' ')} ${JSON.stringify(steps.filter(({ kind }) => kind === 'fault'))}`).not.toMatch(/barn|ticket|trẻ em|gate/)
+      await heardAll(); says = 'Nine euros.'
+      expect(await say('How much is a ticket for a child?')).toBe('Nine euros.')
+    })
+    it('and lets nothing go that is still thought about, as the words may have called it off', async () => {
+      talk.line({ touch: 'talk' })
+      does = async () => { await new Promise((done) => setTimeout(done, 3_000)); await delivery.tell(talk.turn(), { agents: ['Harbor'], message: 'Paint the gate green.', words: talk.turn()?.heard ?? '' }) }
+      talk.line({ heard: { id: `o${++voices}`, text: 'Could Harbor maybe paint the gate green?' } }); await pass(200)
+      breaksOnce()
+      expect(await say("No, don't.")).toBe("I couldn't make that out. Once more?")
+      await pass(5_000)
+      expect(devices.sends).toEqual([])
+    })
+    it('but says nothing where nobody was in a talk, or nothing was made out', async () => {
+      breaksOnce()
+      talk.line({ touch: 'talk' })
+      expect(await say('')).toBe('')
+      await over(); await pass(60_000)
+      const from = devices.clips.length
+      breaksOnce()
+      expect(() => { talk.line({ heard: { id: `o${++voices}`, text: 'How much is a ticket?' } }) }).not.toThrow()
+      await pass(1_000)
+      expect(clips(from)).toBe('')
+    })
+  })
+})
+
+describe('a wish for quiet that they never heard the answer of', () => {
+  it.each([
+    ['Chief, be quiet until Monday at eight.', 'Quiet until Monday at 8.'], ['Chief, be quiet for two hours.', 'Quiet for 2 hours.'], ['Be quiet until Monday at eight.', 'Quiet until Monday at 8.'], ['Chief, be quiet until Monday at eight. The red tulips.', 'Quiet until Monday at 8.'],
+    ['Chief, im lặng hai tiếng nhé.', 'Im lặng trong 2 tiếng.'],
+  ])('leaves the next one to code, with its own time: "%s"', async (words, said) => {
+    talk.line({ touch: 'talk' })
+    // The model took it for quiet, and they went on before they heard so.
+    does = async () => { talk.turn()!.hush = Date.now() + 3_600_000; await new Promise((done) => setTimeout(done, 3_000)) }
+    talk.line({ heard: { id: `o${++voices}`, text: 'Hold all calls.' } }); await pass(500)
+    expect(given).toHaveLength(1)
+    expect(await say(words)).toBe(said)
+    // What is said beside it is still read by the model, and nobody hears more of it.
+    if (!words.includes('tulips')) expect(given).toHaveLength(1)
+    expect(devices.clips.at(-1)).toMatchObject({ ends: true })
+  })
+  it('and so behind a question that they went on from', async () => {
+    talk.line({ touch: 'talk' })
+    does = () => new Promise((done) => setTimeout(done, 3_000))
+    talk.line({ heard: { id: `o${++voices}`, text: 'What time does the fair open? And be quiet for an hour.' } }); await pass(500)
+    says = 'It opens at nine.'
+    expect(await say('Chief, be quiet until Monday at eight.')).toMatch(/Quiet until Monday at 8\.$/)
+  })
+  it('and holds where the next words have none', async () => {
+    talk.line({ touch: 'talk' })
+    does = () => new Promise((done) => setTimeout(done, 3_000))
+    talk.line({ heard: { id: `o${++voices}`, text: 'What time does the fair open? And be quiet for an hour.' } }); await pass(500)
+    expect(await say('Tell Harbor to paint the gate green.')).toMatch(/Quiet for an hour\.$/)
+  })
+})
+
+describe('quiet for a time that everybody says', () => {
+  it.each([['Chief, be quiet until midnight.', 'Quiet until midnight.'], ['Be quiet for a day.', 'Quiet until tomorrow at 2.'], ['Be quiet until next week.', 'Quiet until Monday at 9.'], ['Be quiet until after lunch.', 'Quiet until tomorrow at 1:30.'], ['Be quiet until I say so.', 'Quiet until midnight.'], ['Im lặng đến tuần sau nhé.', 'Im lặng tới 9 giờ sáng thứ hai.']])('is set by code, and they hear it: "%s"', async (words, said) => {
+    talk.line({ touch: 'talk' }); says = 'Noted.'
+    expect(await say(words)).toBe(said)
+    expect(given).toHaveLength(0)
+    expect(devices.clips.at(-1)).toMatchObject({ ends: true })
+  })
+  it.each([['No news until three.', 'Quiet for an hour.'], ['No updates for twelve hours.', 'Quiet until tomorrow at 2 am.'], ['No updates until midnight.', 'Quiet until midnight.'], ['Đừng báo tin gì đến nửa đêm.', 'Im lặng tới nửa đêm.']])('and so is no news, which is no rule, and ends as any quiet: "%s"', async (words, said) => {
+    await talk.close(); await open(new Book(folder()), async () => 9)
+    talk.line({ touch: 'talk' })
+    expect(await say(words)).toBe(said); expect(given).toHaveLength(0)
+    await heardAll(); await over(); await pass(60_000)
+    talk.line({ touch: 'talk' })
+    expect(await say('You can talk again.')).toMatch(/Speaking up again|Nói lại đây/)
+  })
+  it.each(['Docs and Falcon, no updates until Monday.', 'Tell Falcon and Harbor, no updates until Monday.', 'Tell Falcon to print it, and no updates until Monday.'])('but not with an order or an agent beside it: "%s"', async (words) => {
+    await talk.close(); await open(new Book(folder()), async () => 9)
+    talk.line({ touch: 'talk' })
+    expect(await say(words)).not.toMatch(/Quiet (?:until|for)/)
+  })
+  it('and no news is left with the room where it is somebody else who is meant', async () => {
+    await talk.close(); await open(new Book(folder()), async () => -9)
+    talk.line({ touch: 'talk' }); await say('What is Falcon doing?')
+    expect(await say('No updates until Monday.')).not.toMatch(/Quiet/)
+  })
+  it('and one that no rule can place has the time that the model sets, or an hour', async () => {
+    talk.line({ touch: 'talk' }); says = 'Noted.'
+    expect(await say('Be quiet until the ferry lands.')).toBe('Quiet for an hour.')
+    expect(given).toHaveLength(1)
+    await heardAll(); await over(); await pass(60_000)
+    talk.line({ touch: 'talk' })
+    does = async () => { talk.turn()!.hush = Date.now() + 20 * 60_000 }
+    expect(await say('Be quiet until the cake is done.')).toBe('Quiet for 20 minutes.')
+  })
+  it.each([['You can talk again.', 'Speaking up again.'], ["I'm back.", 'Speaking up again.'], ['You may speak.', 'Speaking up again.'], ['Nói lại được rồi.', 'Nói lại đây.'], ['Anh về rồi.', 'Nói lại đây.']])('is over by "%s", with no model asked whether it is', async (words, said) => {
+    talk.line({ touch: 'talk' })
+    await say('Be quiet until midnight.'); await heardAll(); await over(); await pass(60_000)
+    talk.line({ touch: 'talk' }); says = 'Noted.'
+    expect(await say(words)).toBe(said)
+    expect(Date.parse(devices.clips.at(-1)!.quiet!)).toBeLessThanOrEqual(Date.now())
+  })
+})
+it.each([['No deploys until after lunch.', 'Got it. No deploys until 1:30 pm.'], ['No deploys until after dinner.', 'Got it. No deploys until 8 pm.'], ['Đừng deploy đến sau bữa trưa.', 'Đã rõ. Không deploy đến 1 giờ 30 trưa.']])('a rule is not asked about how long where that stands in it: "%s"', async (words, said) => {
+  vi.setSystemTime(new Date(2026, 11, 31, 9, 0))
+  await talk.close(); await open(new Book(folder()), async () => 9)
+  talk.line({ touch: 'talk' })
+  expect(await say(words)).toBe(said)
 })

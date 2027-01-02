@@ -169,7 +169,7 @@ export interface Stands {
     /** The judge took their order for undecided, and they were asked for just that (deliver.ts). */ isLeft?: true;
     /** One of these words may have been heard wrong, or some are missing (`all`), and whether they were said back since. */ isDoubted?: true | 'all'; isSaid?: true;
     /** The model thought of it: what cannot be taken back is read back once more after their yes. */ isChiefs?: true;
-    /** What they asked Chief beside the order: it is answered once that went. */ besides?: string; /** Who had it by mistake, and is told to stop as this one gets it. */ notFor?: { agent: string; id?: string }
+    /** What they asked Chief beside the order: it is answered once that went. */ besides?: string; /** Who had it by mistake, and is told to stop as this one gets it. */ notFor?: { agent: string; id?: string }; /** They ordered it a moment ago, and said only that it is for this one. */ isMoved?: true
     /** The last of that agent's messages that had an answer, as it was asked: one that got another word since has gone on. */ answered?: number }
   /** It told what an agent asked, and that is before them: a yes is the answer to that agent, read back first (ownOffer.ts). */
   quote?: Quote

@@ -80,6 +80,12 @@ describe('a time that is not of today is said with its day', () => {
   it('where a rule ends', () => {
     const until = (words: string): unknown => { const end = ruleEnd(words, NOW); return typeof end === 'object' && 'said' in end && end.said }
     expect([until('No deploys until tomorrow at 9 am'), until('No deploys until 5 pm')]).toEqual([{ en: '9 am tomorrow', vi: '9 giờ sáng mai' }, { en: '5 pm', vi: '5 giờ chiều' }])
+    // The time stands in it, and they were asked how long (2027-01-02).
+    expect(['Please, no news until after lunch.', 'No news until after dinner.', 'Đừng báo tin gì đến sau bữa trưa.', 'No news until after the meeting.'].map(until)).toEqual([{ en: '1:30 pm', vi: '1 giờ 30 trưa' }, { en: '8 pm', vi: '8 giờ tối' }, { en: '1:30 pm', vi: '1 giờ 30 trưa' }, false])
+    // There the rule begins with it: it had ended as it should begin, or they were asked how long (2027-01-02).
+    expect(['No deploys after lunch today.', 'No emails after dinner tonight.', 'Đừng deploy sau bữa trưa hôm nay.', 'No deploys after 6 pm today.', 'No deploys today after 18:30.', 'No deploys after noon today.', 'Đừng deploy sau 6 giờ tối nay.'].map(until)).toEqual(Array(7).fill({ en: 'midnight', vi: 'nửa đêm' }))
+    expect(['No deploys tomorrow after lunch.', 'No deploys tomorrow after 6 pm.'].map(until)).toEqual(Array(2).fill({ en: 'tomorrow ends', vi: 'hết ngày mai' }))
+    expect(['Never deploy after lunch.', 'From now on, no deploys after dinner.', 'Always run the tests after lunch.', 'Không deploy sau bữa trưa.', 'Never deploy after 6 pm.'].map((words) => ruleEnd(words, NOW))).toEqual(Array(5).fill(undefined))
   })
   it('when an agent finished, and since when none was read', () => {
     const glance = (at: number, tongue: 'en' | 'vi'): string => glanceSaid({ name: 'Shop', state: 'idle', at: iso(at), words: '' }, tongue, NOW), behind = (at: number, tongue: 'en' | 'vi'): string => behindSaid({ agents: 1, starting: false, since: iso(at) }, tongue, NOW)

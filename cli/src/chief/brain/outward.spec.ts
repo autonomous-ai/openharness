@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { literal } from './literal.js'
 import { asksIn, CODE_LEFT_OUT, CUT_END, CUT_MIDDLE, CUT_START, OTHERS_LETTERS, outward } from './outward.js'
 
 // What goes to a model of others' (Talk, Ideas): no code, no key, and a message at most so long, cut where a sentence ends (part 14, 9).
@@ -34,7 +35,7 @@ describe('what goes to a model of others', () => {
     const long = `The beta is ready. ${'I moved the cart, the menus and the footer to the new layout. '.repeat(12)}Should I open it tonight? Or wait?`
     const said = outward(long, { asks: true })
     expect(said.length).toBeLessThanOrEqual(OTHERS_LETTERS)
-    expect(said).toMatch(new RegExp(`^The beta is ready\\. I moved .+ ${CUT_MIDDLE.replace(/[[\]]/g, '\\$&')} Should I open it tonight\\? Or wait\\?$`))
+    expect(said).toMatch(new RegExp(`^The beta is ready\\. I moved .+ ${literal(CUT_MIDDLE)} Should I open it tonight\\? Or wait\\?$`))
     // Only where its question fills the room is its start cut.
     const asked = outward(`The beta is ready. ${'Should I open it to everyone tonight, with the cart, the menus and the footer, '.repeat(2)}or not?`, { most: 120, asks: true })
     expect(asked.startsWith(`${CUT_START} `)).toBe(true)
@@ -65,7 +66,7 @@ describe('what goes to a model of others', () => {
   it('leaves a short one as it is, and cuts at a word where no sentence ends', () => {
     expect(outward('Done.')).toBe('Done.')
     const said = outward('word '.repeat(200).trim(), { most: 60 })
-    expect(said).toMatch(new RegExp(`^(?:word )+${CUT_END.replace(/[[\]]/g, '\\$&')}$`))
+    expect(said).toMatch(new RegExp(`^(?:word )+${literal(CUT_END)}$`))
     expect(said.length).toBeLessThanOrEqual(60)
   })
 })

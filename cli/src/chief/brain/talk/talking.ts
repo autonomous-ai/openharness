@@ -50,6 +50,7 @@ import type { OnQuiet } from '../quietOver.js'
 import type { MaybeOrder } from '../orders.js'
 import type { TwoInOne } from '../oneOrder.js'
 import type { MaybeTells } from '../tellsIt.js'
+import type { OtherPart } from '../otherPart.js'
 import type { MaybeTouches } from '../touchesIt.js'
 import type { Ideas } from '../initiative.js'
 import type { HeardThere } from '../line/whose.js'
@@ -136,6 +137,8 @@ export interface Answering extends Turn {
   isOnQuiet?: true
   /** The end of their words: its clock runs from there. */
   from: number
+  /** When they said it, or began to, where this is the rest of it: a microphone waits twelve seconds behind a half, and `from` is behind those. */
+  spokenAt?: number
   /** Told as they were at the pause: whether the last of them are the same. Until that is known no tool does anything. */
   lastWords?: { same: Promise<boolean>; tell(are: boolean): void }
   /** For the log alone: when its words were known to be theirs, when its first sentence stood there whole, and how long the first check of one took. */
@@ -266,6 +269,8 @@ export interface Answering extends Turn {
   isAnswered?: true
   /** It is for Chief by where it was said, whoever the judge takes it for (silence.ts `isToChief`). */
   isToChief?: true
+  /** It came from as near as they are, and nobody else was heard: another thing named right behind their order is for Chief. 'surely': no softer than they mostly are. */
+  isByThem?: 'surely' | 'perhaps'
   /** From much farther away than they are: what they hear of it, and nothing else comes of it. */
   asksCloser?: string
   /** To their answer from there to that question: what they hear, and [drops] that the order is gone. What was asked stands on otherwise. */
@@ -300,6 +305,8 @@ export interface Answering extends Turn {
   isHalf?: true
   /** They asked something beside a wish for quiet: that is answered, and then it is quiet until this. */
   quietAfter?: number
+  /** They want quiet until something that code cannot place, and it is until this where the model sets no time. */
+  quietElse?: number
   /** They want quiet until then, behind this: what has to be asked first is asked, and the quiet begins with what they say to it. */
   quietFirst?: number
   /** They have had enough after this: what they answer goes, and nothing comes after it. */
@@ -393,6 +400,8 @@ export interface TalkOptions {
   touches?: (asked: MaybeTouches, signal: AbortSignal) => Promise<boolean | undefined>
   /** Whether what Chief knows is the very thing that they want an agent asked for (tellsIt.ts). Left out, or with no answer in time, it is not. */
   tells?: (asked: MaybeTells, signal: AbortSignal) => Promise<boolean | undefined>
+  /** Which part of an order that just went the thing behind their no takes the place of (otherPart.ts), and null for none. Left out, nobody could say. */
+  otherPart?: (asked: OtherPart, signal: AbortSignal) => Promise<string | null | undefined>
   /** Whether an order for an agent is in what they said, where nothing in the words shows it (orders.ts). Left out, nobody could say. */
   orders?: (asked: MaybeOrder, signal: AbortSignal) => Promise<boolean | undefined>
   /** Whether what stands where a name does is an agent's, misheard, or a word of its own (nearName.ts). Left out, nobody could say. */
@@ -453,7 +462,7 @@ export interface Given extends Required<Omit<TalkOptions, 'trace'>> {
 /** What changes as a talk goes on. */
 export interface State {
   /** The talk that is on, a block of all that happens in it for whoever watches. */
-  talking?: { step: string; at: number; /** They were asked whether what was heard behind their tap was for Chief: once is enough. */ hasAskedWhose?: true; /** They were asked back with this, and nobody had made out what they wanted (silence.ts). */ askedBack?: string; /** What was said last to somebody else in the room, as far as the model could tell. */ passedAt?: number; /** What an offer of the model's has in this talk alone (offerMark.ts). */ offerCode: string; isLater?: true; /** An idea of Chief's own came in it: one in a talk. */ hadIdea?: true; /** They heard in it what Chief took for them. */ hasTook?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean; /** They stopped it with a touch, mostly to speak themselves. */ isStopped?: boolean; /** They sent what they were saying with a tap, so that is all of it. Until the microphone is open again. */ isSent?: true; /** Its last answer was no more than which, or what, they meant. */ hasAsked?: true; /** What came of orders they took back, not said yet. */ canceled?: string; /** Words that sound like an agent's name, and were asked about (nearName.ts). */ maybeNames?: string[] }
+  talking?: { step: string; at: number; /** They were asked whether what was heard behind their tap was for Chief: once is enough. */ hasAskedWhose?: true; /** They were asked back with this, and nobody had made out what they wanted (silence.ts). */ askedBack?: string; /** What was said last to somebody else in the room, as far as the model could tell. */ passedAt?: number; /** What an offer of the model's has in this talk alone (offerMark.ts). */ offerCode: string; isLater?: true; /** An idea of Chief's own came in it: one in a talk. */ hadIdea?: true; /** They heard in it what Chief took for them. */ hasTook?: true; /** They tapped, and have said nothing yet: their first words are for Chief. */ isFresh: boolean; /** They touched it to talk. */ isOpened?: true; /** They stopped it with a touch, mostly to speak themselves. */ isStopped?: boolean; /** They sent what they were saying with a tap, so that is all of it. Until the microphone is open again. */ isSent?: true; /** Its last answer was no more than which, or what, they meant. */ hasAsked?: true; /** What came of orders they took back, not said yet. */ canceled?: string; /** Words that sound like an agent's name, and were asked about (nearName.ts). */ maybeNames?: string[] }
   /** What thinks gives way while they talk, a minute past the last word at most: a talk whose end was never told holds nothing. */
   holding?: { release: () => void; idle: NodeJS.Timeout }
   endedAt: number
@@ -543,7 +552,7 @@ export interface State {
   /** Their orders and answers of the last day that reached an agent, the newest last. */
   ordered(): Order[]
   /** What they had begun to say when a pause cut it. */
-  short?: { text: string; said: string; at: number; /** The talk, and Chief's last line in it: behind another question, in another talk or once Chief has answered it, it is over. */ to: string; unsure?: string[]; loud?: number; /** They thought aloud: an answer that comes then stands by itself. */ isAloud?: true }
+  short?: { text: string; said: string; at: number; /** When they said it: `at` is behind the silence the devices waited through. */ spokenAt: number; /** The talk, and Chief's last line in it: behind another question, in another talk or once Chief has answered it, it is over. */ to: string; unsure?: string[]; loud?: number; /** They thought aloud: an answer that comes then stands by itself. */ isAloud?: true }
   /** What was finished while they were away, until they were told. */
   finished: Array<NewSince['finished'][number] & { isDone?: boolean; /** They heard what its agent said of it. */ isTold?: true }>
   /** And what stopped on an error meanwhile. */
@@ -635,6 +644,12 @@ export interface Turns {
   /** [message], that went to another in these seconds, is for [agent] by what they say now: that other is told to stop. */
   /** They do not want [order] after all. */
   isOff(words: string, order: string): boolean
+  /** "No. The telescope.", right behind an order, is all of it: nobody stops in the middle there. 'open': "No, the top of". */
+  standsAnew(words: string, /** When they said it. */ at: number): 'whole' | 'open' | undefined
+  /** "No. The telescope.", right behind an order: that order with the telescope in it. Undefined where they say no such thing. [goes], once the model did nothing with it and would say [says]: false where that is said. */
+  putsOther(turn: Answering): { /** It reads as a thing, whatever it takes the place of. */ isThing: boolean; isSure: () => Promise<boolean>; goes: (says: string) => Promise<boolean> } | undefined
+  /** The order of these seconds, where they say that it is for another than the one that has it ([agent]). */
+  liesOpen(turn: Answering): { agent: string; order: string; id?: string } | undefined
   movesTo(turn: Answering, agent: string, message: string): ReturnType<NonNullable<Answering['moves']>>
   /** They are asked whether it is for those. */
   askBehind(turn: Answering, agents: string[]): Promise<void>

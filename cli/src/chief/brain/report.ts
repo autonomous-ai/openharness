@@ -12,6 +12,7 @@ import type { Exchange } from './brief.js'
 import { factHolds, invented, unsayable, unspeakable } from './check.js'
 import { quoted, withoutOrders } from './describe.js'
 import { content, isBare, plain, shares, tongueOf, wrongTongue, type Tongue } from './heard.js'
+import { literal } from './literal.js'
 import { handles } from './names.js'
 import { givesKey, isJustDone, isOdd, mayHold, ordersKey, wantsKey, wordsAsked } from './notAloud.js'
 import type { Opens } from './opens.js'
@@ -154,7 +155,7 @@ const EITHER = /(?<![\p{L}\p{N}])(?:or|nor|hoặc)(?![\p{L}\p{N}])|(?:^|\s)hay\s
 function wholeWords(words: string, its: string, isRow = false): { said: string; rest: string } | undefined {
   const bare = (text: string): string => text.replaceAll(/[‘’]/gu, "'").replaceAll('|', ' ').replace(SILENT, '').replace(/["“”]+/gu, ''), said = aloud(words)
   const all = bare(its), one = bare(words).trim().replace(/(?:\.|…)+$/u, ''), isEnded = /[!?]$/u.test(one)
-  const found = one && new RegExp(`(?<![\\p{L}\\p{N}])${one.split(/\s+/u).map((word) => word.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')).join('\\s+')}${isEnded ? '' : "(?![\\p{L}\\p{N}]|-\\p{L}|'\\p{L}|[^\\S\\n]+\\p{Lu})"}`, 'u').exec(all)
+  const found = one && new RegExp(`(?<![\\p{L}\\p{N}])${one.split(/\s+/u).map(literal).join('\\s+')}${isEnded ? '' : "(?![\\p{L}\\p{N}]|-\\p{L}|'\\p{L}|[^\\S\\n]+\\p{Lu})"}`, 'u').exec(all)
   if (!found || said.length > ASKED_LETTERS || sayable(said, Infinity) !== said || withoutHoles(said) !== said || unsayable(said) || FILE.test(said)) return undefined
   const end = found.index + found[0].length, ahead = all.slice(0, found.index), before = ahead.slice(Math.max(...[...'.!?…:\n'].map((mark) => ahead.lastIndexOf(mark))) + 1), behind = isEnded ? '' : /^[^.!?…:\n]*[?]?/u.exec(all.slice(end))![0], rest = `${ahead} ${all.slice(end)}`, rows = [...its.matchAll(ROW)].map(({ index, 0: mark }) => bare(its.slice(index + mark.length)).trimStart())
   const around = `${before}¦${behind}`

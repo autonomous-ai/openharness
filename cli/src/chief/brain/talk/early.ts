@@ -63,7 +63,7 @@ export interface Early {
   askEarly(turn: Answering, comes?: (isSaid?: boolean) => void): AskedEarly | undefined
   /** They paused, and [heard] may be all they say. [whole]: as they said it, where something only led up to it or ended it (lead.ts). [isLate]: only these words
    *  hold the talk open: whether they are the room's is told. */
-  guessAt(id: string, heard: string, more?: { whole?: string; loud?: number; isLate?: boolean }): void
+  guessAt(id: string, heard: string, more?: { whole?: string; loud?: number; isLate?: boolean; spokenAt?: number }): void
   /** What was guessed at pause [id] only tells something, and nothing more came for a while: as the first behind a tap it is thought about too. */
   toldAt(id: string): void
   /** Whether [heard] is what they had said at their pause. */
@@ -160,12 +160,12 @@ export function openEarly(talk: Talking): Early {
     const is = asked && !isIdea(asked) ? understood(asked, heard, last.put, last.text, last.isBack) : undefined
     return asked !== undefined && (optionOf(asked.options, heard) !== undefined || (typeof is === 'object' && is.sure))
   }
-  const guessAt: Early['guessAt'] = (id, heard, { whole, loud, isLate } = {}) => {
+  const guessAt: Early['guessAt'] = (id, heard, { whole, loud, isLate, spokenAt } = {}) => {
     const asked = talk.onTable(), looks = talk.looksLike(heard, asked, isQuestion(heard) ? undefined : talk.unfinished()), isPlain = isPlainAnswer(heard, asked)
     if (isLate && looks.isChiefs) void talk.devices.room(id)
     // Code has the answer, or nobody will need one.
     if (!heard || talk.current || talk.isOut() || looks.isChiefs || isHum(heard) || isNoise(heard)) return void talk.devices.ready(id, isPlain || undefined)
-    const { tongue } = talk, turn = talk.turnOf(id, heard, { whole, loud, isGuess: true })
+    const { tongue } = talk, turn = Object.assign(talk.turnOf(id, heard, { whole, loud, isGuess: true }), spokenAt !== undefined && { spokenAt })
     talk.guess = { turn, tongue }
     /** A question, with no order and no yes in it. */
     const isAsking = isQuestion(heard) && !isPlain && !isOrder(heard) && !wantsOf(heard, talk.reader.agents()) && yesOrNoIn(heard) === undefined

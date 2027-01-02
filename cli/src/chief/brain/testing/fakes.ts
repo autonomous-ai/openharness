@@ -9,6 +9,7 @@ import type { About, ChiefAccount, ChiefAgent, ChiefChange, ChiefClip, ChiefMess
 import type { Claimed } from '../claims.js'
 import type { Delivery } from '../deliver.js'
 import { plain } from '../heard.js'
+import { literal } from '../literal.js'
 import type { Hands } from '../moment.js'
 import { sectionsOf } from '../page.js'
 import type { Session } from '../session.js'
@@ -29,7 +30,7 @@ export function told(heard: string, agents: ReadonlyArray<Pick<ChiefAgent, 'name
   const first = /^(?:ok|okay|sure|go ahead|al(?:l )?right|fine|exactly|so|well|and|please|hey|chief|được|rồi)$/iu.test(before) ? '' : before || (/,? and (yes|no)[.!]?$/iu.exec(all)?.[1] ?? '')
   const words = all.split(/(?<=[.!?]) |,? and (?=(?:tell|ask|is|are|did|what|how|yes|no)(?: |[.!]?$))/u)[0]!, rest = words.replace(/^\S+ (?:the )?/iu, '')
   const called = agents.flatMap(({ name }) => name.split(' ').map((_, i, parts) => ({ name, who: parts.slice(i).join(' ') })).filter(({ who }) => who === name || who.includes(' ')))
-  const at = (text: string): (typeof called)[number] | undefined => called.filter(({ who }) => new RegExp(`^${who}[ ,:]`, 'iu').test(text)).sort((a, b) => b.who.length - a.who.length)[0]
+  const at = (text: string): (typeof called)[number] | undefined => called.filter(({ who }) => new RegExp(`^${literal(who)}[ ,:]`, 'iu').test(text)).sort((a, b) => b.who.length - a.who.length)[0]
   const whom: typeof called = []
   let left = rest
   // "Site, Docs and Shop".

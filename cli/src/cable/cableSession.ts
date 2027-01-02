@@ -3232,6 +3232,7 @@ export class CableSession {
       isNearAnew: (fromMs) => this.voiceSegments?.isNearAnew?.(fromMs) ?? true,
       mayHaveSpoken: (fromMs, toMs) => this.voiceSegments?.mayHaveSpoken(fromMs, toMs) ?? Infinity,
       isOneBreath: (fromMs, toMs) => this.voiceSegments?.isOneBreath?.(fromMs, toMs) ?? false,
+      runsIn: (toMs) => this.voiceSegments?.runsIn?.(toMs) ?? false,
       behindNear: (fromMs, toMs) => this.voiceSegments?.behindNear?.(fromMs, toMs) ?? { share: 0, isPause: false },
       loud: () => this.voiceSegments && loudnessOf(this.voiceSegments.level().loud),
       hasSpeech: () => this.voiceSegments?.level().speech ?? true,

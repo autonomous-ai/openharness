@@ -4,6 +4,7 @@
  */
 import type { ChiefAgent } from '../types.js'
 import { content, isQuestion, plain, shares, saysWhen, tongueOf, type Tongue } from './heard.js'
+import { literalName } from './literal.js'
 import { mentioned, NAMED } from './names.js'
 import { withoutClock } from './ownClock.js'
 import { modeIn } from './ofChief.js'
@@ -52,9 +53,18 @@ const RIGHTS = /(?:^| )(?:no|not|sorry|wait|i mean|i meant|actually|rather|or|à
 /** Which of them gets which stands in no name. */
 const IN_ORDER = /(?:^| )(?:respectively|in that order|lần lượt|theo thứ tự)(?= |$)/u
 
+/** One named: the words that are its name there, and whether they are words of it, or only sound so. */
+type Named = { id: string; heard: string; isOfIt: boolean }
 /** Those named in [text], and the words of it that are their names: "all three, Garden" was heard as "three garden". One that runs no more is named all the same. */
-export const namedIn = (agents: ChiefAgent[], text: string): Array<{ id: string; heard: string }> => mentioned(agents, text, () => true).filter(({ score }) => score >= NAMED).map(({ agent, heard }) => ({ id: agent.id, heard: ` ${heard} `.includes(` ${plain(agent.name)} `) ? plain(agent.name) : heard }))
+export const namedIn = (agents: ChiefAgent[], text: string): Named[] => mentioned(agents, text, () => true).filter(({ score }) => score >= NAMED).map(({ agent, heard }) => {
+  // As it stands there, whole: of "ink/well" the "well" alone is what it is called by, and of "Paint & Co" the "and" that is said is no word of the name. What was misheard for it stays as heard.
+  const parts = agent.name.split(/[&+]|\s(?:and|plus|và)\s/iu).map(plain).filter(Boolean), isIn = (some: string, all: string): boolean => ` ${all} `.includes(` ${some} `)
+  const isOfIt = [plain(agent.name), parts.join(' ')].some((name) => isIn(heard, name) || isIn(name, heard))
+  return { id: agent.id, isOfIt, heard: (isOfIt && new RegExp(`(?<= )${parts.join(' (?:(?:and|plus|và) )?')}(?= )`, 'u').exec(` ${plain(text)} `)?.[0]) || heard }
+})
 
+/** For a pattern: one of those named, and not where it is but a part of another that is named too. What only sounds like another is no longer name: the "Kite in" of "tell Kite in the morning" sounds like Garden. */
+export const within = (named: readonly Named[], one: string): string => literalName(one, named.filter(({ isOfIt }) => isOfIt).map(({ heard }) => heard))
 /** Nobody is told anything by it: "don't ask Docs yet", "nothing for Docs", "Docs thì khỏi". */
 const NOT_TOLD = String.raw`(?:please\s+)?(?:don['’]?t|do not|no need to|đừng|khoan(?:\s+hãy)?|chưa cần|không cần|khỏi(?:\s+cần)?)\s+(?:ask|tell|bother|hỏi|bảo|nhắn|nhờ|kêu|nói với|nói)`
 const NOTHING_TO = String.raw`(?:nothing|none|not yet|không có gì|chưa có gì)\s+(?:for|to|cho)`
@@ -72,7 +82,7 @@ const SAYS_OF = /(?:^|\s)(?:is|are|was|là)\s+(?:(?:for|from|by|with|của|cho|t
 export function leftAlone(agents: ChiefAgent[], heard: string): { ids: string[]; rest: string } {
   const named = namedIn(agents, heard)
   if (!named.length) return { ids: [], rest: heard }
-  const name = `(?:(?:the|con|bên|cái)\\s+)?(?:${named.map(({ heard: one }) => one.split(' ').join(String.raw`\s+`)).sort((a, b) => b.length - a.length).join('|')})`, names = String.raw`${name}(?:(?:\s*,\s*|\s+)(?:(?:and|or|và|với|hay|hoặc|lẫn)\s+)?${name})*`
+  const name = `(?:(?:the|con|bên|cái)\\s+)?(?:${named.map(({ heard: one }) => within(named, one)).sort((a, b) => b.length - a.length).join('|')})`, names = String.raw`${name}(?:(?:\s*,\s*|\s+)(?:(?:and|or|và|với|hay|hoặc|lẫn)\s+)?${name})*`
   const none = new RegExp(String.raw`(?:^\s*|[\s,;]*(?<=[,.;:!?…]\s*)|\s+(?=${AND}\s))(?:${AND}\s+)*${OH}(?:${NOT_TOLD}\s+${names}(?![\p{L}\p{N}])(?:(?!\s${AND}\s)[^,.;:!?…])*(?=\s${AND}\s|[,.;:!…]|$)|(?:${NOTHING_TO}\s+${names}|(?:leave|keep)\s+${names}\s+out(?:\s+of\s+(?:it|this|that))?|${names}\s+${HAS_NONE})${YET}(?=\s*(?:[,.;:!…]|$)))`, 'giu')
   const cut = [...heard.matchAll(none)].map(({ 0: part, index }) => ({ part, to: index + part.length }))
   if (!cut.length) return { ids: [], rest: heard }
@@ -86,7 +96,7 @@ export function notFor(agents: ChiefAgent[], heard: string): string[] {
   const { ids } = leftAlone(agents, heard), named = namedIn(agents, heard), isAll = /(?:^| )(?:all(?: of)?|every(?:one|body)|both|cả|tất cả|mọi)(?= |$)/u.test(plain(heard))
   const out = named.filter(({ id, heard: name }) => {
     if (ids.includes(id) || (!isAll && named.length < 2)) return false
-    const its = name.split(' ').join(String.raw`\s+`), last = [...heard.matchAll(new RegExp(String.raw`(?<![\p{L}\p{N}])${its}(?![\p{L}\p{N}])`, 'giu'))].at(-1)
+    const its = within(named, name), last = [...heard.matchAll(new RegExp(String.raw`(?<![\p{L}\p{N}])${its}(?![\p{L}\p{N}])`, 'giu'))].at(-1)
     if (last === undefined) return false
     const before = heard.slice(0, last.index).replace(new RegExp(String.raw`(?:^|\s)${BUT_NOT}\s+(?:(?:the|con|bên)\s+)?$`, 'iu'), ''), apart = eachIn(agents, before)
     // Behind that order it takes them out again: in a short sentence of its own that names nobody else, "No, not Ribbon.", put right with a "no", or right behind what they were to do themselves.
@@ -126,11 +136,13 @@ export function eachIn(agents: ChiefAgent[], said_: string): Each | 'unsure' | u
   const found = new Map<number, { many: number; id: string }>()
   const taken = new Set<number>()
   for (const { id, heard: name } of named) {
-    const its = name.split(' ')
-    for (let at = 0; at + its.length <= words.length; at++) {
-      if (!its.every((one, n) => words[at + n]!.is === one && !taken.has(at + n))) continue
-      its.forEach((_, n) => taken.add(at + n))
-      found.set(at, { many: its.length, id })
+    for (let at = 0; at < words.length; at++) {
+      // "Dove's" and "north-side" are one word here, and two of the name (2027-01-02).
+      let many = 0, its = ''
+      while (at + many < words.length && !taken.has(at + many) && its.length < name.length) its = `${its} ${words[at + many++]!.is}`.trim()
+      if (its !== name) continue
+      for (let n = 0; n < many; n++) taken.add(at + n)
+      found.set(at, { many, id })
     }
   }
   /** "Except that", right before [at]. */
@@ -317,7 +329,7 @@ const GOES_ON = /(?:^|,|(?<![\p{L}\p{M}])(?:and|but|so|also|và|còn))\s*(?:(?:a
 /** Whether what [heard] has for the one of [id] is an order to it, and may go as it is. 'plain': "tell Garden to … and (tell) Bakery to …", and no time or condition in it. 'open': it may be one, and only they can
  *  tell, so that they are asked. Undefined: it tells how things are, or who does it. Where the model had rightly told Garden alone, "and Bakery will fold it" sent Bakery "Will fold it." (2027-01-01). */
 export function orderedOf(agents: ChiefAgent[], heard: string, id: string): 'plain' | 'open' | undefined {
-  const named = namedIn(agents, heard), pattern = (names: string[]): string => names.map((one) => one.split(' ').map((word) => word.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`)).sort((a, b) => b.length - a.length).join('|')
+  const named = namedIn(agents, heard), pattern = (names: string[]): string => names.map((one) => within(named, one)).sort((a, b) => b.length - a.length).join('|')
   const own = named.filter((one) => one.id === id).map((one) => one.heard)
   if (!own.length) return 'open'
   const its = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])(?:${pattern(own)})(?![\p{L}\p{M}\p{N}])`, 'giu'), more = new RegExp(String.raw`^(?:\s*(?:,|and|và|với)?\s*(?:${pattern(named.map((one) => one.heard))})(?![\p{L}\p{M}\p{N}]))+`, 'iu')
@@ -340,9 +352,9 @@ export function orderedOf(agents: ChiefAgent[], heard: string, id: string): 'pla
 }
 /** The time or the condition that stands before it, for the one of [id]: "when that is done", of "and when that is done tell Bakery to fold it". With a yes to the order alone it went at once. */
 function waitOf(agents: ChiefAgent[], heard: string, id: string): string {
-  const named = namedIn(agents, heard).find((one) => one.id === id)?.heard
+  const all = namedIn(agents, heard), named = all.find((one) => one.id === id)?.heard
   for (const sentence of named === undefined ? [] : heard.split(/(?<=[.!?;])\s+/u)) {
-    const at = sentence.toLowerCase().search(new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])${named!.split(' ').map((one) => one.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`)}(?![\p{L}\p{M}\p{N}])`, 'iu')), told = at < 0 ? null : TOLD.exec(sentence.slice(0, at))
+    const at = sentence.toLowerCase().search(new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])${within(all, named!)}(?![\p{L}\p{M}\p{N}])`, 'iu')), told = at < 0 ? null : TOLD.exec(sentence.slice(0, at))
     if (!told) continue
     const its = sentence.slice(0, told.index).replace(/[\s,]+$/u, '').split(/\s*,\s*|\s+(?:and|but|và|còn)\s+/u).at(-1)!.replace(/^(?:(?:and|but|so|then|also|please|và|còn|rồi)\s+)+/iu, '').replace(/(?:\s+(?:thì|then|please))+$/iu, '')
     if (!/^(?:then|next|maybe|perhaps|possibly|rồi|xong|xong rồi|có lẽ|chắc)?$/iu.test(its) && (MAY_WAIT.test(its) || saysWhen(its)) && !startsDoing(its, tongueOf(its))) return ` ${its.replace(/^\p{Lu}(?=\p{Ll})(?!(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday))/u, (first) => first.toLowerCase())}`
@@ -353,8 +365,8 @@ function waitOf(agents: ChiefAgent[], heard: string, id: string): string {
 export const withWait = (agents: ChiefAgent[], heard: string, id: string, words: string): string => { const wait = waitOf(agents, heard, id); return wait && !plain(words).includes(plain(wait)) ? words.replace(/\s*([.!…]*)$/u, `${wait}$1`) : words }
 /** What the one of [id], the only one that [heard] names, is to do: "print it", of "can you ask Garden to print it?" and "Garden should print it". Undefined: nothing stands behind its name. */
 export function onlyOf(agents: ChiefAgent[], heard: string, id: string): string | undefined {
-  const named = namedIn(agents, heard).find((one) => one.id === id)?.heard
-  const at = named === undefined ? null : new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])${named.split(' ').map((one) => one.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`)}(?![\p{L}\p{M}\p{N}])\s*[,:]?\s*(?:(?:please|to|should|must|can|could|(?:has|have|needs?|ought) to|có thể|phải|nên|cần|hãy|thì)\s+)*`, 'iu').exec(heard)
+  const all = namedIn(agents, heard), named = all.find((one) => one.id === id)?.heard
+  const at = named === undefined ? null : new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])${within(all, named)}(?![\p{L}\p{M}\p{N}])\s*[,:]?\s*(?:(?:please|to|should|must|can|could|(?:has|have|needs?|ought) to|có thể|phải|nên|cần|hãy|thì)\s+)*`, 'iu').exec(heard)
   const words = at ? heard.slice(at.index + at[0].length).replace(/[\s,.;:!?…]+$/u, '') : ''
   return words === '' ? undefined : order(bareVerb(words))
 }
@@ -362,17 +374,17 @@ export function onlyOf(agents: ChiefAgent[], heard: string, id: string): string 
 const WISHES = /^\s*(?:(?:i|we)(?:\s+(?:want|need)|(?:\s+would|['’]d)\s+like)|(?:anh|em|chị|tôi|mình)\s+(?:muốn|cần)|cho)\s+$/iu
 /** By its form something is for the one of [id] to do: "tomorrow tell Garden to …", or its name first and then the doing, "Garden, print the map". "I like what Garden did" and "Garden painted it" are nothing of that. */
 export function looksTold(agents: ChiefAgent[], heard: string, id: string): boolean {
-  const does = onlyOf(agents, heard, id), named = namedIn(agents, heard).find((one) => one.id === id)?.heard.split(' ')
+  const does = onlyOf(agents, heard, id), all = namedIn(agents, heard), named = all.find((one) => one.id === id)?.heard
   if (does === undefined || !named) return false
   // "Garden keeps deleting things" and "Garden paints it today" tell what it does; "Garden, paint it" does not.
-  const its = new RegExp(String.raw`^.*?${named.map((one) => one.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`)}\s+(\p{L}+)`, 'iu').exec(heard)?.[1]
+  const its = new RegExp(String.raw`^.*?${within(all, named)}\s+(\p{L}+)`, 'iu').exec(heard)?.[1]
   const isTale = its !== undefined && tongueOf(heard) === 'en' && plain(its) === `${plain(does).split(' ')[0]}s`
-  const at = heard.toLowerCase().search(new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])${named.map((one) => one.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`)}(?![\p{L}\p{M}\p{N}])`, 'iu'))
+  const at = heard.toLowerCase().search(new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])${within(all, named)}(?![\p{L}\p{M}\p{N}])`, 'iu'))
   return at >= 0 && (TOLD.test(heard.slice(0, at)) || WISHES.test(heard.slice(0, at)) || (!isTale && !/[\p{L}\p{N}]/u.test(heard.slice(0, at)) && startsDoing(does, tongueOf(heard)) && !STANDS.test(plain(does)) && !/(?:^| )rồi$/u.test(plain(does))))
 }
 /** They tell that the one of [id] was told, and order nothing: "I told Otter to paint it", and with the "rồi" at its end "anh bảo Otter sơn cổng rồi". */
 export function wasTold(agents: ChiefAgent[], heard: string, id: string): boolean {
-  const names = namedIn(agents, heard).filter((one) => one.id === id).map((one) => one.heard.split(' ').map((word) => word.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`))
+  const named = namedIn(agents, heard), names = named.filter((one) => one.id === id).map((one) => within(named, one.heard))
   const all = names.length ? [...heard.matchAll(new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])(?:${names.join('|')})(?![\p{L}\p{M}\p{N}])`, 'giu'))] : []
   return all.length > 0 && all.every(({ 0: name, index }) => { const before = heard.slice(0, index); return WAS_TOLD.test(before) || (/(?<![\p{L}\p{M}])(?:bảo|nhờ|nhắn|kêu|hỏi|nói với)(?:\s+(?:con|bên|cả))?\s+$/iu.test(before) && /^[^,.;:!?…]*\srồi(?:\s+(?:mà|đó|á))?\s*(?:[,.;:!?…]|$)/iu.test(heard.slice(index + name.length))) })
 }
@@ -463,7 +475,7 @@ function givenTo(agents: ChiefAgent[], heard: string, to: readonly string[]): { 
   if (its) return its.length === 1 && !its[0]!.isBut ? inSentences(its[0]!.words.replace(/^to (?=\S)/iu, ''), tongueOf(heard)) : undefined
   const named = namedIn(agents, heard)
   if (!to.length || named.some(({ id }) => !to.includes(id)) || to.some((id) => !named.some((one) => one.id === id)) || to.some((id) => wasTold(agents, heard, id))) return undefined
-  const name = named.map((one) => one.heard.split(' ').map((word) => word.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`)).sort((a, b) => b.length - a.length).join('|'), names = [...heard.matchAll(new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])(?:${name})(?![\p{L}\p{M}\p{N}])`, 'giu'))]
+  const name = named.map((one) => within(named, one.heard)).sort((a, b) => b.length - a.length).join('|'), names = [...heard.matchAll(new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])(?:${name})(?![\p{L}\p{M}\p{N}])`, 'giu'))]
   const [first] = names, last = names.at(-1)
   if (!first || !last || names.length !== named.length) return undefined
   const before = heard.slice(0, first.index).split(/(?<=[.!?;])\s+/u).at(-1)!, behind = heard.slice(last.index + last[0].length), told = TOLD.exec(before)
@@ -566,10 +578,10 @@ export const callsAnother = (agents: ChiefAgent[], text: string, to: readonly st
 function callsOther(agents: ChiefAgent[], text: string, to: string): boolean {
   const named = namedIn(agents, text), others = named.filter(({ id }) => id !== to)
   if (!others.length) return false
-  const pattern = (some: typeof named): string => some.map(({ heard }) => heard.split(' ').map((word) => word.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`)).sort((a, b) => b.length - a.length).join('|')
+  const pattern = (some: typeof named): string => some.map(({ heard }) => within(named, heard)).sort((a, b) => b.length - a.length).join('|')
   const isToo = named.length > others.length, name = new RegExp(String.raw`^(?:${pattern(named)})(?![\p{L}\p{M}\p{N}])`, 'iu'), isBehindOne = new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])(?:${pattern(named)})$`, 'iu')
-  // What is quoted calls nobody.
-  const said = text.replace(/"[^"]*"|“[^”]*”/gu, (one) => '_'.repeat(one.length))
+  // What is quoted calls nobody, but a name that is written so.
+  const said = text.replace(/"[^"]*"|“[^”]*”/gu, (one) => (named.some(({ heard }) => plain(one) === heard) ? one : '_'.repeat(one.length)))
   const heads = new RegExp(String.raw`(^|[.!?;…]\s+|,\s+)(?:(?:and|then|but|so|now|also|please|hey|hi|okay|ok|you|và|còn|rồi|này|ê)[\s,]+)*(?:${pattern(others)})(?![\p{L}\p{M}\p{N}])(\s*[,:])?\s+(?=(\S.*))`, 'giu')
   // "Tell Garden to delete the map and ask Bakery how long it takes.": Bakery is told something itself, and so is Garden. "Bakery, ask Garden for the list." and "Ask Garden for the bakery list." are all for Bakery.
   const tells = String.raw`(?:${TELLING}|have|let|get)\s+(?:(?:the|con|bên)\s+)?`, mine = pattern(named.filter(({ id }) => id === to)), end = String.raw`(?![\p{L}\p{M}\p{N}])`, lead = String.raw`(?:(?:and|then|but|so|now|also|please|hey|okay|ok|và|còn|rồi)[\s,]+)*`
@@ -603,20 +615,19 @@ export function ownWordsFor(agents: ChiefAgent[], said: string, to: readonly str
 }
 /** "Tomorrow tell Bakery to …", "first ask Bakery …": what is to be done comes behind that. */
 const FIRST = /^(?:(?:please|first|then|now|next|later|today|tonight|tomorrow|(?:on |this |next )?(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:at|by) \S+)[\s,]+)+/iu
-const nameIn = (name: string): string => name.split(' ').map((one) => one.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`)
 /** "…, no, stop": they go back on it in the same sentence. */
 const BACK_IN = /[,;]\s*(?:no|wait|sorry|actually|stop|cancel|never ?mind|forget)(?![\p{L}\p{M}])/iu
 /** Behind what the first is to do, others are told the same: "and tell Bakery too", "Bakery as well", "and the same for Bakery". [names]: theirs. What the first is to do with one of them is its own: "send it to Bakery too", "ask Bakery for the list, and Harbor too". What all of them are to do; undefined: it is not so. */
 function sameTold(agents: ChiefAgent[], words: string, names: readonly string[]): string | undefined {
-  const name = String.raw`(?:the\s+)?(?:${names.map(nameIn).join('|')})(?![\p{L}\p{M}\p{N}])`, and = String.raw`(?:\s*[,.;]\s*(?:(?:and|then|also|và|rồi|còn|cả)\s+)*|\s+(?:(?:and|then|also|và|rồi|còn|cả)\s+)+)`, tells = `(?:(?:${TELLING}|have|let|get)\\s+)`
-  const its = words.trim().replace(/,?\s+(?:please|thanks|nhé|nha)(?=[\s.!]*$)/iu, '').replace(/[\s.!]+$/u, ''), all = `(?:${names.map(nameIn).join('|')})`
+  const name = String.raw`(?:the\s+)?(?:${names.map((one) => literalName(one)).join('|')})(?![\p{L}\p{M}\p{N}])`, and = String.raw`(?:\s*[,.;]\s*(?:(?:and|then|also|và|rồi|còn|cả)\s+)*|\s+(?:(?:and|then|also|và|rồi|còn|cả)\s+)+)`, tells = `(?:(?:${TELLING}|have|let|get)\\s+)`
+  const its = words.trim().replace(/,?\s+(?:please|thanks|nhé|nha)(?=[\s.!]*$)/iu, '').replace(/[\s.!]+$/u, ''), all = `(?:${names.map((one) => literalName(one)).join('|')})`
   // "To Shop and Lamp, and Bakery too": a name right behind another, with no comma, is of the same list.
   const ends = new RegExp(String.raw`(?:(?<!(?<![\p{L}\p{M}\p{N}])${all})|(?=\s*[,.;]))(?:${and}(?:${tells}(?:the\s+)?)?${all}(?:\s+(?:too|also|as\s+well))?)+$`, 'iu')
   const isFor = new RegExp(String.raw`^(.*\S)${and}(?:(?:the\s+)?same(?:\s+goes)?\s+(?:for|to|with)|so\s+(?:should|must|can|does)|(?:y|như)\s+vậy\s+(?:cho|với))\s+${name}(?:${and}${name})*(?:\s+(?:too|also|as\s+well))?$`, 'iu').exec(its), is = isFor ?? new RegExp(String.raw`^(.*\S)${and}${tells}?${name}(.*)$`, 'iu').exec(its)
   if (!is) return undefined
   const same = plain(is[2] ?? ''), bare = (one: string): string => one.replace(/[\s,.;:]+$/u, ''), own = bare(bare(is[1]!).replace(ends, '').replace(/(?:[\s,]+(?:and|then|và|rồi|còn))+$/iu, ''))
   if (!isFor && (!SAME.test(same) && !/^(?:should|must|can) too$/u.test(same) || /^(?:to )?(?:do )?(?:it|that|so)$/u.test(same))) return undefined
-  return does_(own) && !namedIn(agents, own).some(({ heard }) => new RegExp(String.raw`${tells}(?:the\s+)?${nameIn(heard)}(?![\p{L}\p{M}\p{N}])`, 'iu').test(own)) ? own : undefined
+  return does_(own) && !namedIn(agents, own).some(({ heard }) => new RegExp(String.raw`${tells}(?:the\s+)?${literalName(heard)}(?![\p{L}\p{M}\p{N}])`, 'iu').test(own)) ? own : undefined
 }
 export interface AllOfOne {
   agent: string
@@ -636,7 +647,7 @@ export function allOfOne(agents: ChiefAgent[], heard: string): AllOfOne | undefi
   if (!is || is.same !== undefined) return undefined
   const { id, words, others, more, rest } = is
   if (!does_(words.replace(FIRST, '')) || callsAnother(agents, words, [id])) return undefined
-  const isTold = others.some((one) => new RegExp(String.raw`(?:${TELLING}|have|let|get)\s+(?:the\s+)?${nameIn(one.heard)}(?![\p{L}\p{M}\p{N}])`, 'iu').test(words))
+  const isTold = others.some((one) => new RegExp(String.raw`(?:${TELLING}|have|let|get)\s+(?:the\s+)?${literalName(one.heard)}(?![\p{L}\p{M}\p{N}])`, 'iu').test(words))
   return { agent: id, words: order(words), isMore: !isTold || thingsIn(words, tongueOf(heard)).length > 1, more: more.join(' '), rest: rest.join(' ') }
 }
 /** "Tell Garden to print the map, and Bakery too.": who is to do it, all of them, and what. Where the model told Garden alone, or nobody, Bakery had got nothing, and they heard nothing of that (2027-01-02). */
@@ -649,7 +660,7 @@ export function sameFor(agents: ChiefAgent[], heard: string, went: ReadonlyArray
   // "Send the map to Shop and Bakery too.": with no comma, it is one more that the map goes to.
   // "Check what to print and Bakery too." has nobody there.
   const isTo = /(?<!(?<!\p{L})(?:what|how|when|where|which|whom?|start|try|remember)\s+)(?<!\p{L})to\s+[\p{L}\p{M}\p{N}\-]+$/iu.test(own)
-  if (/^\s+(?:and|và)\s/iu.test(behind) && !new RegExp(String.raw`(?:${TELLING}|have|let|get)\s`, 'iu').test(behind) && (isTo || namedIn(agents, own).some((one) => new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])(?<!(?<!\p{L})the\s+)${nameIn(one.heard)}$`, 'iu').test(own)))) return whole
+  if (/^\s+(?:and|và)\s/iu.test(behind) && !new RegExp(String.raw`(?:${TELLING}|have|let|get)\s`, 'iu').test(behind) && (isTo || namedIn(agents, own).some((one) => new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}])(?<!(?<!\p{L})the\s+)${literalName(one.heard)}$`, 'iu').test(own)))) return whole
   // "Print the map and the docs too.": one more thing, or somebody. What the model told the first says which: without the docs in it, nobody has that part yet.
   const isThe = /^[\s,.;]*(?:(?:and|then|also)\s+)*the\s+(?:(?!(?:to|same)(?!\p{L}))[\p{L}\p{M}\p{N}\-]+\s+){1,3}(?:too|as well|also)[\s.!]*$/iu.test(behind.replace(/,?\s+(?:please|thanks)(?=[\s.!]*$)/iu, ''))
   if (isThe && !went.some((one) => one.agents.some((id) => told.includes(id)) || (one.agents.includes(is.id) && !namedIn(agents, one.words).some(({ id }) => told.includes(id))))) return whole
@@ -660,7 +671,7 @@ function calledIn(agents: ChiefAgent[], heard: string): { id: string; words: str
   const named = namedIn(agents, heard)
   if (new Set(named.map(({ id }) => id)).size < 2 || eachIn(agents, heard) !== undefined) return undefined
   for (const { id, heard: name } of named) {
-    const [, asks, all] = new RegExp(String.raw`^\s*(?:(?:hey|hi|hello|ok|okay|alright|so|and|now|please|này|ê)[\s,]+)*(?:((?:can|could|would) you )?(?:please )?(?:tell|ask) (?:the )?)?${nameIn(name)}(?:\s*[,:]\s*|\s+to\s+)(\S.*)$`, 'isu').exec(heard) ?? []
+    const [, asks, all] = new RegExp(String.raw`^\s*(?:(?:hey|hi|hello|ok|okay|alright|so|and|now|please|này|ê)[\s,]+)*(?:((?:can|could|would) you )?(?:please )?(?:tell|ask) (?:the )?)?${literalName(name)}(?:\s*[,:]\s*|\s+to\s+)(\S.*)$`, 'isu').exec(heard) ?? []
     if (all === undefined) continue
     const { own, more, rest } = inSentences(all, tongueOf(heard), (one) => !namedIn(agents, one).length), words = own.replace(/\?$/u, (mark) => (asks ? '' : mark)), others = namedIn(agents, words).filter((one) => one.id !== id)
     // Taken back, or put right, or the other is named only behind it: nobody can tell here.
@@ -786,7 +797,7 @@ export const eachSaid = (all: string, tongue: Tongue): string => { const what = 
 export function toThem(agents: ChiefAgent[], message: string, to: readonly string[]): string {
   const words = message.trim(), named = namedIn(agents, words)
   if (to.length < 2 || !to.every((id) => named.some((one) => one.id === id))) return message
-  const names = [...new Set(named.filter(({ id }) => to.includes(id)).map(({ heard }) => heard))].sort((a, b) => b.length - a.length).map((name) => name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&').replace(/ /gu, '\\s+')).join('|')
+  const names = [...new Set(named.filter(({ id }) => to.includes(id)).map(({ heard }) => heard))].sort((a, b) => b.length - a.length).map((one) => within(named, one)).join('|')
   const own = new RegExp(`^(?:please )?(?:(?:tell|ask|have|get|let|bảo|nhờ|kêu|nhắn|dặn|nói với) )?(?:(?:both|all \\w+|cả(?: hai| ba)?),? )?(?:(?:the |con |bên )?(?:${names})(?:,? (?:and|và|với|cùng) |, ?|,? )){2,}(?:(?:each|both|all|mỗi (?:bên|đứa|con)|đều) )?(?:(?:to|should|must|phải|nên|hãy) )?(?:(?:each|both|all) )?(?!(?:to|for|about|whether|if|what|when|who|how|why|where|which|that|là|rằng|,|:) )(?=\\p{L})`, 'iu')
   const lead = own.exec(words)?.[0], rest = lead === undefined ? '' : words.slice(lead.length).replace(/[.!…]+$/u, '')
   // "Tell Garden and Bakery we are closing." is no order, and stays as they said it.

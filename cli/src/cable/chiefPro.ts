@@ -163,6 +163,8 @@ export interface ChiefPort {
   isNearAnew(fromMs: number): boolean
   /** What was made out from [fromMs] to [toMs] follows their near voice in one breath, though it is softer. */
   isOneBreath(fromMs: number, toMs: number): boolean
+  /** What was made out until [toMs], before their near voice, goes on into it in one breath. */
+  runsIn(toMs: number): boolean
   /** How much of what sounds from [fromMs] to [toMs] is behind their last near voice there, from 0 to 1. [isPause]: and after a pause. */
   behindNear(fromMs: number, toMs: number): { share: number; isPause: boolean }
   /** For how many ms somebody may have spoken in it from [fromMs] to [toMs], or to its end, be it ever so low. */
@@ -625,7 +627,7 @@ function lastOf(words: string[], share: number): { count: number; isNew: boolean
   return { count: near ?? n, isNew: near !== undefined }
 }
 
-interface Aside { n: number; /** It may limit what they had said before the pause (LIMITS), or only goes on with it (MORE). */ limits?: 'surely' | 'perhaps'; from: number; to: number; at: number; /** When the first of it was begun, at the latest. */ begunAt?: number; listenedMs: number; askedAt?: number; timer?: NodeJS.Timeout; isTheirs?: boolean; /** Chief told. */ isTold?: true; /** Theirs, behind what had stood whole without it. */ isLoose?: boolean; /** It is no word. */ isHum?: boolean; /** It follows theirs in one breath: it is theirs but where another voice shows. */ isNext?: boolean; /** Told at once with the end of theirs: it stays until Chief hears another in it, and nothing waits for that. */ isIn?: true; /** It came before they had begun, and is theirs where nobody tells. */ isBefore?: true }
+interface Aside { n: number; /** It may limit what they had said before the pause (LIMITS), or only goes on with it (MORE). */ limits?: 'surely' | 'perhaps'; from: number; to: number; at: number; /** When the first of it was begun, at the latest. */ begunAt?: number; listenedMs: number; askedAt?: number; timer?: NodeJS.Timeout; isTheirs?: boolean; /** Chief told. */ isTold?: true; /** Theirs, behind what had stood whole without it. */ isLoose?: boolean; /** It is no word. */ isHum?: boolean; /** It follows theirs in one breath: it is theirs but where another voice shows. */ isNext?: boolean; /** Told at once with the end of theirs: it stays until Chief hears another in it, and nothing waits for that. */ isIn?: true; /** It came before they had begun, and is theirs where nobody tells. */ isBefore?: true; /** And theirs follows it in one breath: it never goes in silence. */ isRunIn?: true; /** A sentence ends there. */ isEnded?: boolean }
 
 /** A note for an agent, from their press on its key. [letters]: so many are made out of it, [lookedMs]: so far into it. */
 interface Note { to: string; at: number; letters: number; lookedMs: number; /** As [ChiefPro.newMs]. */ newMs: number; /** Its words up to the last of theirs, as they were followed. */ theirs?: string; isByTime?: boolean; /** It broke off. */ isCut?: true; /** Its agent has it: whatever is made out of it later goes nowhere. */ isSaid?: true }
@@ -1112,12 +1114,15 @@ export class ChiefPro {
       const { share, isPause } = this.port.behindNear(since, all.listenedMs), behind = lastOf(wordsOf(all.text).slice(this.counted), share)
       // In one breath, and no new sentence: their own voice that drops.
       const upTo = count - (isPause || (behind.isNew && behind.count > FEW) ? behind.count : 0)
-      this.begins(upTo, all.listenedMs)
+      this.begins(upTo, all)
       if (upTo < count) {
         this.counted = Math.max(this.counted, upTo)
         this.farther(count, all, !isPause, !isPause)
       }
     }
+    // The recognizer closes a sentence when it likes: the mark may come behind their own words.
+    const front = this.asides.find(({ isRunIn }) => isRunIn)
+    if (front) front.isEnded ||= wordsOf(all.text).slice(0, -1).slice(Math.max(0, front.to - 1), front.to + FEW).some((word) => WHOLE.test(word))
     this.counted = Math.max(this.counted, count)
     this.lookedMs = all.listenedMs
     if (isNew) this.newMs = all.listenedMs
@@ -1162,12 +1167,14 @@ export class ChiefPro {
   }
 
   /** The words up to [to] have a near voice in them. How near theirs is shows only once they speak: what was made out before that was a colleague's, or they began softly. */
-  private begins(to: number, listenedMs: number): void {
+  private begins(to: number, { text, listenedMs }: { text: string; listenedMs: number }): void {
     if (this.asides.some(({ isBefore }) => isBefore)) return
     const isFar = (look: { listenedMs: number }) => !this.port.isNear(0, look.listenedMs + RISES_MS)
     const before = this.looks[0] && isFar(this.looks[0]) ? this.looks.findLast(isFar) : undefined
-    if (before) this.asides.unshift({ n: ownId(), from: 0, to: before.to, at: performance.now(), listenedMs: before.listenedMs, isBefore: true })
-    else this.looks.push({ to, listenedMs })
+    if (!before) return void this.looks.push({ to, listenedMs })
+    // "You can talk" had been left out, and Chief heard "again." (2027-01-02): what runs into their near voice in one breath is theirs until Chief hears another in it, and nothing waits for that.
+    const isRunIn = this.port.runsIn(before.listenedMs), { to: upTo } = before
+    this.asides.unshift({ n: ownId(), from: 0, to: upTo, at: performance.now(), listenedMs: before.listenedMs, isBefore: true, ...(isRunIn && { isRunIn }), ...(isRunIn && !this.hearsOthers && { isIn: true as const }), isHum: HUMS.test(wordsOf(text).slice(0, upTo).join(' ').normalize('NFC')) })
   }
 
   /** The words up to [to] came while only farther voices were heard. */
@@ -1210,7 +1217,7 @@ export class ChiefPro {
   }
 
   /** Somebody else was known to speak in this room as they began: what is not theirs is no surprise. */
-  private get hearsOthers(): boolean { return this.wasLoud || this.asides.some(({ isTold, isTheirs, isNext, isHum }) => isTold && !isTheirs && !isNext && !isHum) }
+  private get hearsOthers(): boolean { return this.wasLoud || this.asides.some(({ isTold, isTheirs, isNext, isRunIn, isHum }) => isTold && !isTheirs && !isNext && !isRunIn && !isHum) }
 
   /** All that is taken for theirs by now reads as all of it, or goes on near the Pro. */
   private stands(at: number | undefined): void {
@@ -1237,8 +1244,8 @@ export class ChiefPro {
     return !isTold && (limits === 'surely' || (limits === 'perhaps' && this.isInMiddle) || (before !== undefined && this.mayLimit(before)))
   }
 
-  /** Nobody could tell whether what followed theirs was theirs too, or it was left out right behind them; or it stood whole without that, and has not been read as whole with it. */
-  private get isDoubt(): boolean { return this.asides.some((aside) => aside.isLoose || this.mayLimit(aside)) || !this.hearsOthers && this.asides.some(({ isBefore, isHum, isIn, isTold, isTheirs }) => !isBefore && !isHum && !(isTold ? isTheirs : isIn)) }
+  /** Nobody could tell whether what followed theirs, or a whole sentence that ran into it, was theirs too, or it was left out right behind them; or it stood whole without that, and has not been read as whole with it. */
+  private get isDoubt(): boolean { return this.asides.some((aside) => aside.isLoose || this.mayLimit(aside)) || !this.hearsOthers && this.asides.some(({ isBefore, isRunIn, isHum, isIn, isTold, isTheirs, isEnded, to }) => (!isBefore || isRunIn) && !isHum && !(isTold ? isTheirs : isIn && !(isEnded && to > FEW))) }
 
   /** Each word is doubted then: what would be sent is read back first. */
   doubted(): (text: string, isOther?: boolean) => string[] | undefined {
@@ -1257,6 +1264,8 @@ export class ChiefPro {
     }
     const isIn = (aside: Aside): boolean => {
       if (isOver && this.isLeftOver(aside)) return false
+      // Chief took it for another's, and no sentence ends there: it may as well be theirs. It stays, and every word is doubted.
+      if (aside.isRunIn && !aside.isHum && aside.isTold && !this.hearsOthers && (aside.to <= FEW || !aside.isEnded)) return true
       if (aside.isTold ? aside.isTheirs : aside.isIn) return true
       if (!isOver || aside.isBefore) return aside.isTheirs ?? (isOver && aside.isBefore === true)
       if (this.mayLimit(aside)) return true

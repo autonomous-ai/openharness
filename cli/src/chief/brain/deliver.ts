@@ -23,6 +23,7 @@ import type { Going, Lasts } from './effect.js'
 import { isFree, isNotAdded, isResting, lastingIn, lastingOf, lastingOfIdea, toAgents } from './lasting.js'
 import { isSameOrder } from './sameOrder.js'
 import { isCondition, forgets, hasAll, holdsLimit, isHeardWhole, isNoToIt, namesSaid, wholeSaid, isYesAlone, leavesOut, otherAct, repeatsLimit, stands, keyOf, type ReadBack, type Second, limitOf, saysWhatStays, limitsIt, withLimit } from './second.js'
+import { lastPart } from './frontWords.js'
 import { isBareHum, withoutYes, afterYes, against, agrees, ordersToAsk, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, asSpoken, beforeDoubt, beginsNo, chooses, clauses, content, handsOver, leavesIt, doubts, endsAsking, isAbout, isAllDoubted, isBare, isHalf, isLimitAlone, isNo, isOrder, isQuestion, isRetry, isShaky, anyBut, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, plain, type PutOf, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysNot, saysThere, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen, saysTheOther } from './heard.js'
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
@@ -315,8 +316,10 @@ export interface Turn {
   matter?: () => string[] | undefined
   /** Whose order of these seconds they put right, naming nobody. */
   rights?: () => string | undefined
-  /** Whether [message] is the order that went to another in these seconds, and they say that it is for [agent]: tells that other to stop, and whether it is to go to [agent] still. */
-  moves?: (agent: string, message: string) => Promise<((turn: Turn) => Promise<boolean>) | undefined>
+  /** Whether [message] is the order that went to another in these seconds, and they say that it is for [agent]: tells that other to stop, and whether it is to go to [agent] still. 'asks': it may be for somebody else. */
+  moves?: (agent: string, message: string) => Promise<((turn: Turn) => Promise<boolean>) | 'asks' | 'stays' | undefined>
+  /** They are asked whether [agent] is to have [message]; [first]: who had it, and has to stop then. */
+  onMove?: (agent: string, message: string, first?: true) => void
   /** The short question that Chief had last put for one of theirs. */
   askedShort?: { of: string; said: string }
   /** What they said a bare no to, and Chief has not asked again since. */
@@ -397,7 +400,7 @@ export interface Delivery {
   /** The same of [option] of [d], which is what they seem to choose: whether it can be taken back. */
   aheadOf(turn: Turn, d: Decision, option: number): Promise<void>
   /** An order of theirs, to whom the model of the talk says: it holds the whole talk, and code has no opinion on whom they mean. */
-  tell(turn: Turn | undefined, input: { agents: string[]; /** [agents] are ids, as code kept them: a name may be another's by now. */ isById?: true; message: string; words: string; /** Their own words for whom it is for. */ who?: string; /** Their own words that they want to hear it before it goes. */ readBack?: string; /** Those are of a rule of theirs: they said them another time. */ isRule?: true; /** The plan they just asked the agent to wait on. */ warning?: string; /** They said yes to how many get it. */ isSure?: true }): Promise<Delivered>
+  tell(turn: Turn | undefined, input: { agents: string[]; /** [agents] are ids, as code kept them: a name may be another's by now. */ isById?: true; message: string; words: string; /** Their own words for whom it is for. */ who?: string; /** Their own words that they want to hear it before it goes. */ readBack?: string; /** Those are of a rule of theirs: they said them another time. */ isRule?: true; /** The plan they just asked the agent to wait on. */ warning?: string; /** They said yes to how many get it. */ isSure?: true; /** They ordered it a moment ago, and say only that it is for another: no judge finds an order in that. */ isMoved?: true }): Promise<Delivered>
   /** The same words once more, to those they did not reach: they said yes to that. */
   again(turn: Turn, all: Again[]): Promise<Delivered>
   /** They take back what [agents] have already, or put it right (Turn.corrects): that is their order, and these are told so in [words]. */
@@ -418,6 +421,10 @@ export interface Again { agent: string; text: string; decision?: string; /** It 
 export interface ToGo { agents: string[]; words: string; message?: string }
 
 const no = (why: string): Delivered => ({ ok: false, why })
+/** "No, the designer can do it tomorrow.", "No, maybe the designer." A wait of its own before whom they mean, or of the first alone ("I don't mean Kite, …"), is none. */
+const isNotNow = (heard: string): boolean => /(?:^| )(?:maybe|perhaps|might|may|never|already did|has already|think|guess|wait|hold on|hang on|don t|do not|(?<!who )can t|(?<!who )cannot|not sure|tomorrow|tonight|later|có lẽ|chắc|đợi|khoan|đừng|mai)(?= |$)/u.test(plain(heard.replace(/^((?:no|oh|ah|sorry)?[\s,.!]*)(?:wait|hold on|hang on|đợi|khoan)(?:\s*[,.!…]+\s*|$)/iu, '$1').replace(/(?:^|[\s,.!]+)(?:i )?don['’]t (?:mean|let) (?!(?:the|a|an|my|our|that|this) )[^,.!]*[,.!]/giu, ' ')))
+const STAYS = 'That is another thing for the order that just went, and no other agent. Code sends it to the one that has it: call nothing, and write <say></say>.'
+const ASKS_WHOM = 'That is for another than the one that got it, and may be said to somebody else. Nothing was sent: they are asked. Call no tool, and say nothing.'
 const CALLED_OFF = 'They called that off, or it went already. Nothing was sent, and they know so: say nothing about it.'
 /** What puts something to them where it would have gone. */
 const WHICH_ONE = (now: string): string => `"${now}" does not say which agent they mean, and nothing before it does. Nothing was sent: they are asked which one.`
@@ -1527,7 +1534,19 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       if (rights !== undefined) return delivery.tell(said.turn, { ...input, agents: [rights] })
       // "No, the one who does the radio show.": the model made out whom they mean, and that order was taken for a bare no (2027-01-02). Who had it first is told to stop.
       const stopsFirst = one_ !== undefined && !isBare(words) ? await said.turn.moves?.(one_, input.message) : undefined
-      if (stopsFirst) return await uncut(said.turn, async (whole) => { if (!await stopsFirst(whole)) return no(CALLED_OFF); return await delivery.tell(whole, { ...input, agents: [one_!], isById: true }) })
+      // "No, the chairs.": a thing of that order, and nobody who would have it.
+      if (stopsFirst === 'stays') return no(STAYS)
+      // "No, the designer can do it tomorrow.", "No, maybe the designer.": that is not now, or not sure.
+      const isLater = typeof stopsFirst === 'function' && isNotNow(heard)
+      if (stopsFirst === 'asks' || isLater) { said.turn.onMove?.(one_!, input.message, true); return no(ASKS_WHOM) }
+      if (stopsFirst) return await uncut(said.turn, async (whole) => {
+        // Who stops to judge it may be spoken over: "Thanks." is no reason to let go of it.
+        if (['hold', 'later'].includes(await settledIn(whole, [one_!], { message: orderIn(input.message) }))) { delete said.turn.goes; said.turn.onMove?.(one_!, input.message, true); return no(ASKS_WHOM) }
+        if (!await stopsFirst(whole)) return no(CALLED_OFF)
+        const given = await delivery.tell(whole, { ...input, agents: [one_!], isById: true, isMoved: true })
+        if (!given.ok) said.turn.onMove?.(one_!, input.message)
+        return given
+      })
       // Whom they leave out gets nothing, whoever the model wrote it for: "Ask everybody except Garden" had gone to Garden too (2027-01-01).
       const none = input.isById || input.isSure ? [] : notFor(reader.agents(), aloudOf(earlier, heard))
       if ([...to, ...resting].some(({ id }) => none.includes(id))) {
@@ -1765,7 +1784,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         const of = its.find(({ id }) => id === said.turn.table)
         if (of && isInstead(of, null, heard)) return delivery.decide(said.turn, { decision: of.id, words })
         // What cannot be taken back is theirs to hear, also where the message says nothing of it.
-        const theirs_ = partFor(reader.agents(), heard, to), isFinal = (one: string): boolean => {
+        // "We should delete the old photos. Tell Kite to print the menu.", and it may be a colleague who said the first: of that they are asked nothing, as it names no agent.
+        const own = isAllDoubted(heard, said.turn.unsure) ? lastPart(heard, reader.agents())?.own : undefined, front = own === undefined ? '' : heard.slice(0, heard.lastIndexOf(own)), isOwn = own !== undefined && !mentioned(reader.agents(), front).length && !sentences(front).some((one) => isOrder(one) || startsDoing(one, tongueOf(one)))
+        const theirs_ = partFor(reader.agents(), isOwn ? own : heard, to), isFinal = (one: string): boolean => {
           const its = withoutAll(isAll ? one.replace(/^\s*(?:have|let|get|cho|để)\s/iu, '') : one)
           return lastingOf(its, ours()) !== undefined || endsUnasked(its, undefined, named)
         }
@@ -1807,7 +1828,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
         if (said.turn.signal.aborted) return no('They went on speaking, so nothing was sent.')
         if (why) return why
       }
-      if (!isOffered && !input.isSure) {
+      if (!isOffered && !input.isSure && !input.isMoved) {
         // Asked beside the others, so nobody waits for one after the other.
         const wants = isAlone(said.turn) ? 'send' : settledIn(said.turn, ids, { message: orderIn(message) })
         // It counts for the very same question alone.
@@ -1854,7 +1875,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       }
       // Said to many, or to what Chief had offered: those are asked again by code before this (byCode.ts).
       if ((input.isSure || isOffered) && isAllDoubted(heard, said.turn.unsure)) return no(GARBLED(heard))
-      if (!isAsked(said.turn, { agents: ids, words: message })) return no(NOT_ASKED)
+      if (!input.isMoved && !isAsked(said.turn, { agents: ids, words: message })) return no(NOT_ASKED)
       const second: Second = { key: keyOf(ids, message), agents: ids, words: message }, isByWords = lastingOf(message, ours()) !== undefined
       const going = orderGoes(message, partFor(reader.agents(), words, to), partFor(reader.agents(), aloud, to), to, turn?.currentFact !== undefined || Boolean(input.warning))
       // It counts for the very same question alone, also where what a word of it names has changed since.

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChiefAgent } from '../types.js'
+import { FakeReader } from './testing/fakes.js'
 import { findAgent, handles, mentioned, NAMED, named, namesOf, shorten, SURE, tellable, yourComputer } from './names.js'
 
 let count = 0
@@ -97,6 +98,14 @@ describe('a computer of theirs, said aloud', () => {
 })
 
 describe('an agent is found', () => {
+  // One name inside the other: the inner one is named too where it is told something itself, and is a word like any other elsewhere (2027-01-02).
+  it.each([
+    ['Tell PM-Ribbon to print the map. Tell Ribbon to rest.', ['PM-Ribbon', 'Ribbon']], ['PM-Ribbon, print the map, and Ribbon, rest.', ['PM-Ribbon', 'Ribbon']], ['Tell Site to rest and Site planner to go on.', ['Site planner', 'Site']],
+    ['Tell PM-Ribbon to cut the ribbon.', ['PM-Ribbon']], ['Tell Site planner to print the site map.', ['Site planner']], ['What is Site planner doing with the site?', ['Site planner']], ['Ask Site planner, is the site up?', ['Site planner']],
+  ])('%s names %j', (heard, names) => {
+    const reader = new FakeReader(); for (const name of ['Site', 'PM-Ribbon', 'Ribbon', 'Site planner']) reader.add(name)
+    expect(mentioned(reader.agents(), heard).map(({ agent }) => agent.name).sort()).toEqual([...names].sort())
+  })
   const agents = [agent('chief-cable'), agent('chief-brain'), agent('atlasOS'), agent('someone@their-mac:~/harnesses/shop-planner-2026-08-14-09-32'), agent('High mountain bakery business model'), agent('Docs'), agent('Site'), agent('Grid 2')]
   const found = (text: string): string | undefined => { const one = findAgent(agents, text); return one.ok ? one.agent.name : undefined }
 

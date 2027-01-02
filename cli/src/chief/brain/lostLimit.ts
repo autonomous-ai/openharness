@@ -4,6 +4,7 @@
  * stand beside an order as well, and would go with it. In doubt the order stays as the model wrote it, and is read back so.
  */
 import { content, plain, shares, tongueOf } from './heard.js'
+import { literal } from './literal.js'
 import { lowered, REMOVES } from './second.js'
 
 const SOME = String.raw`(?:the|those|these|my|our|his|her|their|its)\s+\S+(?:\s+\S+){0,11}|(?:two|three|four|five|\d+)(?:\s+\S+){0,6}|mine|ours|(?:that|this)\s+one|(?!(?:it|that|he|she|what|there|let|who)['’])\p{L}+['’]s(?:\s+\S+){0,4}`
@@ -60,7 +61,7 @@ export function lostLimit(goes: string, heard: string, names: readonly string[],
   if (LIMITED.test(` ${order}`) || (isOwn && content(goes).some((word) => !known.has(word)))) return undefined
   const sentences = heard.trim().split(/(?<=[.!?…])\s+/u), at = sentences.findIndex((one) => shares(one, goes))
   if (at < 0) return undefined
-  const who = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('|') || '(?!)'
+  const who = names.map(literal).join('|') || '(?!)'
   const hangs = shape(String.raw`(?:${HANGS.replaceAll('@', String.raw`(?:the|those|these|our|nobody|no one|không ai|cái|bản|tấm|mấy|${who})\s`)}).+`), needs = shape(String.raw`but\s+(?:${who})\s+(?:still\s+)?needs\s+(?:the|its|his|her|their)\s+.+`)
   const isLimit = (part: string, before: string, isNext: boolean): boolean => {
     const bare = part.replace(LEADS, '')

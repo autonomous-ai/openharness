@@ -3,6 +3,7 @@
  * could do is asked back, as what it would be told: "I'm sure the Bakery one could chat to Mia" was met with nothing (2026-12-29).
  */
 import { doubts, isQuestion, plain } from './heard.js'
+import { literal } from './literal.js'
 import { mentioned, NAMED } from './names.js'
 import type { ChiefAgent } from '../types.js'
 
@@ -34,7 +35,7 @@ export function wantsOf(heard: string, agents: ChiefAgent[]): { agent: string; w
   const isAsked = CAN.test(said), behind = said.slice(lead.length).replace(/[\s.!?…]+$/u, ''), all = mentioned(agents, behind).filter(({ score }) => score >= NAMED), [one] = all
   if (!one || new Set(all.map(({ agent }) => agent.id)).size > 1 || (isAsked && !said.endsWith('?'))) return undefined
   // Whom they mean stands first in it: "Can you and Garden ...", "I'd rather have the fence that Garden painted" are something else.
-  const whom = new RegExp(`^(?:the\\s+)?${one.heard.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&').replace(/\s+/gu, '\\s+')}(?:\\s+(?:one|agent))?\\s+`, 'iu').exec(behind)?.[0]
+  const whom = new RegExp(`^(?:the\\s+)?${literal(one.heard).replace(/\s+/gu, '\\s+')}(?:\\s+(?:one|agent))?\\s+`, 'iu').exec(behind)?.[0]
   const does = whom && behind.slice(whom.length).replace(KINDLY, '')
   // Something stands behind it: that may be for Chief, "but let me hear it first", and only the model can tell.
   if (!does || /[,;]|\s(?:and|but)\s/iu.test(does) || does.split(/\s+/u).length < 2 || IS_NO_DOING.test(does) || /^(?:than|and|or|to be)(?= )/iu.test(does)) return undefined

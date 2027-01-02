@@ -177,6 +177,13 @@ export function openAsksBack(talk: Talking): AsksBack {
   }
   const offerOf: AsksBack['offerOf'] = async (turn, text, mark, mayAsk) => {
     const agents = talk.reader.agents().filter(({ state }) => state !== 'gone' && state !== 'stopped'), names = agents.map(({ id }) => talk.nameOf(id)), { asked } = turn
+    // "Shall I send the welcome page to Docs instead?", behind "No, the one who does the radio show.": their yes was asked for again, and the first went on with it (2027-01-02). Which order it is code knows.
+    const lies = talk.liesOpen(turn), open = turn.sent.length || mark === 'broken' ? undefined : lies, putLast = mark === undefined ? sentences(text).at(-1) ?? '' : ''
+    const isFor = !open || mark === 'broken' ? [] : mark === undefined ? (putLast.endsWith('?') && (shares(putLast, open.order) || /^(?:d(?:o|id) )?you mean |^(?:(?:shall|should|can|could|may) )?(?:i )?(?:(?:send|give|pass|move|hand) (?:it|that|this)(?: on| over)? to [\p{L}\d ]+|(?!i )[\p{L}\d ]+ (?:take|do|have|get) (?:it|that|this|over))(?: instead| then| now)*$/u.test(plain(putLast))) ? namedIn(agents, putLast).filter(({ id }) => id !== open.agent) : []) : agents.filter(({ id, name }) => id !== open.agent && plain(mark.words) === plain(open.order) && [talk.nameOf(id), name].some((one) => plain(one) === plain(mark.to)))
+    if (open && mayAsk && isFor.length === 1) {
+      const asks = offerSaid(talk.nameOf(isFor[0]!.id), open.order, talk.tongue, false)
+      return { text: asks, asks, offer: { agent: isFor[0]!.id, words: open.order, isMoved: true, notFor: { agent: open.agent, ...(open.id && { id: open.id }) } } }
+    }
     // "Garden or Shop?" of the model's own, to "Tell it to stop.": "Yes." had sent it to both, or had answered what was open before.
     const whichOf = mark === undefined && !turn.sent.length ? sentences(text).at(-1) : undefined
     if (whichOf !== undefined && (saysIt(turn.heard) || saysThem(turn.heard)) && asksWhichOf(whichOf, names)) return { text, which: true }
@@ -199,7 +206,7 @@ export function openAsksBack(talk: Talking): AsksBack {
       // Of what it says before that only that nobody knows stays: "Wren called it the round one, right?" and "In that case, …" say nothing true by themselves.
       const before = (one: string): string => { const [, says = '', asks = ''] = /^(.*)(?:[,;]|\s[—–-])\s(.*)$/u.exec(one) ?? []; return namedIn(agents, asks).length && says.split(/\s+/).length > 2 && !namedIn(agents, says).length && KNOWS_NOT.test(plain(says)) && !LEANS.test(plain(says)) ? `${says}.` : '' }
       const all = sentences(text), kept = all.map((one) => (one.endsWith('?') && isOffer(one) ? before(one) : one)).filter(Boolean).join(' ')
-      return { text: kept || (mine.length || (all.length && !turn.words && turn.left && isQuestion(turn.left)) ? SAID.noAnswer[talk.tongue] : '') }
+      return { text: kept || ((mine.length && !lies) || (all.length && !turn.words && turn.left && isQuestion(turn.left)) ? SAID.noAnswer[talk.tongue] : '') }
     }
     if (!mayAsk) return { text: left || (mine.length ? SAID.noAnswer[talk.tongue] : '') }
     const putTo = (agent: ChiefAgent, words: string, more: Partial<NonNullable<Stands['offer']>> = {}): Awaited<ReturnType<AsksBack['offerOf']>> => {

@@ -9,6 +9,7 @@ import { AWAY, SHORT } from '../standby.js'
 import { usedUpTexts } from '../usedUp.js'
 import { isNo, isYes, isGladYes, afterYes, NO_LIMIT, buildersWords, content, isYesOrNo, plain, tongueOf, onlyWhen, wrongTongue, type Tongue, isQuestion, shares } from './heard.js'
 import { MASK, redact } from '../listen/redact.js'
+import { literal } from './literal.js'
 import { DOES_VI } from './words.js'
 import { thenSaid, wasSaid } from './when.js'
 import { withoutOffers } from './offerMark.js'
@@ -433,7 +434,7 @@ const CANNOT_TELL = /(?:I can't tell whether [^.]* got (?:it|your message)|Khôn
 export const saysUnknown = (said: string): boolean => /(?:I can't tell whether [^.]* got (?:it|your (?:message|answer))|Không rõ [^.]* đã nhận (?:được|lời nhắn|câu trả lời) chưa)\.$/u.test(said.trim())
 const WAITS = /(?:[^\s.!?][^.!?]* (?:has a question open|each have a question open|đang có câu hỏi mở)\. )?(?:I'll pass (?:your message|it) |Sẽ chuyển (?:lời )?cho |Khi câu hỏi đóng lại sẽ |Câu nào đóng lại thì chuyển ).*?\.(?= |$) ?/u
 /** [who] is one of those that [said] tells of, and not a part of a longer name: "Site" is not "Site map". */
-const tellsOf = (said: string, who: string): boolean => new RegExp(`(?<=^|(?:to|and|cho|và|,) )${who.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=,| (?:and|và|has|each|đang|đều|when|once|as|khi) )`, 'u').test(said)
+const tellsOf = (said: string, who: string): boolean => new RegExp(`(?<=^|(?:to|and|cho|và|,) )${literal(who)}(?=,| (?:and|và|has|each|đang|đều|when|once|as|khi) )`, 'u').test(said)
 /** [said] without what tells of orders that wait. */
 export const butWaits = (said: string): string => said.replace(WAITS, '')
 /** [said] tells that an order for the agent [who] waits. */
@@ -665,7 +666,7 @@ const END = '(?![\\p{L}\\p{N}])', THEM = 'them|it|họ|nó|bên đó'
 /** What [text] says with no word that an agent named so is asked: "Nobody has said, I'll ask Shop.", "Chưa ai nói, để hỏi Shop xem." [name]: that agent, or
  *  undefined for "them". Undefined where it says no such thing. Only what was really asked may be said so (talk/says.ts, 2026-12-31). */
 export function promisedAsk(text: string, names: readonly string[]): { rest: string; name?: string } | undefined {
-  const who = [...names].sort((a, b) => b.length - a.length).map((one) => one.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).concat(THEM).join('|')
+  const who = [...names].sort((a, b) => b.length - a.length).map(literal).concat(THEM).join('|')
   const asks = new RegExp(`^\\s*(?:(?:so|and|but|then|nên|vậy|rồi|thì|còn) )*(?:(?:i(?:['’]ll| will|['’]m| am)|let me) (?:(?:just|now|go|and) )*(?:ask|asking|check with|checking with)|(?:(?:để|sẽ|đang|em|mình|tôi|chief) )+(?:thử )?hỏi(?: lại| thử)?) (${who})${END}`, 'iu')
   let name: string | undefined, has = false
   const rest = sentences(text).flatMap((one) => {
@@ -741,7 +742,7 @@ const A_FACT = '(?:whether|if|what|when|who|whose|which|how|why|where|about)', T
 /** "Ask Kite for the bill": what Kite reads, "Give me the bill.", for "Ask for the bill." has it go and ask (2026-12-31). [said]: all that they said, which tells whether [names] are
  *  asked, or are told to ask somebody. [isAlone]: only the message is known, and "ask her about it" may be of anybody. Undefined: it is another order. */
 export function askedOf(message: string, said: string, names: readonly string[], isAlone = false): string | undefined {
-  const all = said.trim(), one = message.trim().replace(/^(?:(?:and|then|also|now|just|okay|ok|so|please|(?:can|could|will|would) you|remember to|don't forget to|rồi|và|nhớ|đừng quên|giúp|em)(?: |, ))+/iu, ''), named = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('|')
+  const all = said.trim(), one = message.trim().replace(/^(?:(?:and|then|also|now|just|okay|ok|so|please|(?:can|could|will|would) you|remember to|don't forget to|rồi|và|nhớ|đừng quên|giúp|em)(?: |, ))+/iu, ''), named = names.map(literal).join('|')
   const many = (who: string): string => `(?:(?:the|my|our|con|bạn|đứa) )?(?:${who})(?:(?:,| and|, and| or| với| và) (?:${who}))*(?: (?:each|both|all|mỗi đứa|mỗi người))?`
   const at = (who: string): RegExpExecArray | null => new RegExp(`${ASKS_AT}(?:ask|hỏi|xin) ${who}(?![\\p{L}\\p{N}])(?! to )`, 'iu').exec(all)
   // Behind "tell Kite to" it is Kite that asks: "them" are others then. By its name it is Kite that is asked.
@@ -766,22 +767,22 @@ const notTo = (words: string, name: string): string => words.replace(new RegExp(
 /** What [who] is to do, of all they said: "Shall I tell Kite: tell Kite to print it., Go ahead?" said whom it is for twice (2026-12-30). */
 export function partOf(whole: string, who: string): string {
   const words = askedOf(whole, whole, [who], true) ?? whole
-  const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = notTo(words.trim(), name).replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name}(?: to |: ?)|(?:nhờ |bảo |nhắn |nói (?:với )?)${name}(?:: ?| )|${name}(?: ơi)?[,:] )(?=\\S)`, 'iu'), '')
+  const name = literal(who), own = notTo(words.trim(), name).replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name}(?: to |: ?)|(?:nhờ |bảo |nhắn |nói (?:với )?)${name}(?:: ?| )|${name}(?: ơi)?[,:] )(?=\\S)`, 'iu'), '')
   return own.replace(/[.!…]+,\s+(\p{L})/gu, (_, first: string) => `, ${first.toLowerCase()}`)
 }
 /** "Tell Kite to print it.", to Kite: "Print it." They said it of Kite, to Chief, and Kite had got it as it was (2027-01-01). "Kite, tell them to wait" and "nói với Kite là mình đóng cửa" stay as they are. */
 export function orderTo(words: string, who: string): string {
-  const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), own = notTo(words, name).replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name} to |(?:nhờ|bảo|kêu|nhắn|nói với) ${name} (?!(?:là|rằng) ))(?=\\S)`, 'iu'), '')
+  const name = literal(who), own = notTo(words, name).replace(new RegExp(`^(?:please )?(?:(?:tell|ask|have|get) ${name} to |(?:nhờ|bảo|kêu|nhắn|nói với) ${name} (?!(?:là|rằng) ))(?=\\S)`, 'iu'), '')
   return own === words ? words : own.replace(/^\p{Ll}/u, (one) => one.toUpperCase())
 }
 /** What [who] is to do by an order to it, however it is put: "Have Kite print it." too, which has no "to". [words] as they are where they order it nothing. */
 export function orderedOf(words: string, who: string): string {
-  const own = partOf(words, who), has = own === words && !/\?\s*$/u.test(words) ? words.replace(new RegExp(`^(?:please )?have ${who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')} (?=\\p{L})`, 'iu'), '') : own
+  const own = partOf(words, who), has = own === words && !/\?\s*$/u.test(words) ? words.replace(new RegExp(`^(?:please )?have ${literal(who)} (?=\\p{L})`, 'iu'), '') : own
   return has === words ? words : has.replace(/^\p{Ll}/u, (one) => one.toUpperCase())
 }
 /** "Remember to ask Kite for the bill": what Kite is asked or told, and nothing of the asking, for it is not to ask itself. Undefined: they said it another way. */
 export function remindedOf(words: string, who: string): string | undefined {
-  const name = who.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), one = words.trim().replace(/[.!…]+$/u, '').replace(/\s+(?:nha|nhé|nhe|please)$/iu, '')
+  const name = literal(who), one = words.trim().replace(/[.!…]+$/u, '').replace(/\s+(?:nha|nhé|nhe|please)$/iu, '')
   const [, isAsked, rest] = new RegExp(`^(?:please )?(?:(?:remember|(?:don['’]?t|do not|never) forget) to|nhớ|đừng quên) (?:(ask ${name}(?! to )(?: for| about)?|hỏi ${name})|(?:tell|ask) ${name}(?: to)?|(?:nhờ|bảo|kêu|nhắn|nhắc|nói(?: với)?) ${name})(?::|,)? (\\S.*)$`, 'iu').exec(one) ?? []
   return rest === undefined ? undefined : `${rest.replace(/^\p{Ll}/u, (first) => first.toUpperCase()).replace(/\?+$/u, '')}${isAsked || rest.endsWith('?') ? '?' : '.'}`
 }
@@ -819,7 +820,7 @@ const AGAIN = /(?<=(?:^|[^\p{L}])(?:send|tell|ask|pass|try)(?: (?!to )[^\s?"“]
 export const withoutAgain = (asks: string): string => asks.replace(AGAIN, '')
 /** [says] without that one of [names], or any agent, cannot do it: nobody knows that before it is asked. */
 export function withoutTheirs(says: string, names: readonly string[]): string {
-  const who = ['your agents', ...names.map((one) => one.replace(/[^\p{L}\p{M}\p{N}\s]/gu, '\\$&'))].join('|'), none = '(?:none|neither|any) of (?:your|the|them)(?: agents)?|no agent'
+  const who = ['your agents', ...names.map(literal)].join('|'), none = '(?:none|neither|any) of (?:your|the|them)(?: agents)?|no agent'
   const its = new RegExp(String.raw`(?:^|[\s,;]+(?:(?:and|but|so|và|mà)[\s,]+)?)(?:(?:neither|nor) can (?:${who}|${none})|(?:${none}) can|(?:${who}) (?:can(?:no|['’])t|is(?:n['’]t| not) able|are(?:n['’]t| not) able|(?:cũng )?(?:không|chưa|chẳng)))(?![\p{L}])[^.!?;,]*`, 'giu')
   return sentences(says).map((one) => one.replace(its, '')).filter((one) => /[\p{L}]/u.test(one.replace(/\[\w+\]/gu, ''))).map((one) => (/[.!?…]$/u.test(one) ? one : `${one}.`)).join(' ')
 }
@@ -1074,6 +1075,10 @@ export const SAID = {
   /** To "Take your time.", while it reads the agents of somebody new. */
   reads: { en: "[cheerful] I'm on it.", vi: '[cheerful] Đang đọc đây.' },
   speaksUp: { en: 'I speak up when something does.', vi: 'Có là báo ngay.' },
+  /** The quiet that they wanted is over. */
+  talksAgain: { en: '[cheerful] Speaking up again.', vi: '[cheerful] Nói lại đây.' },
+  /** Chief broke as it sent, and nothing shows what came of that. */
+  maybeWent: { en: "[concerned] I can't tell whether that got there.", vi: '[concerned] Không rõ câu đó đã tới nơi chưa.' },
   /** There is no clock but for a question that waits. */
   noReminders: { en: "[sorry] I can't set reminders yet.", vi: '[sorry] Hiện chưa đặt được lời nhắc.' },
   cannot: { en: '[sorry] I cannot do that yet.', vi: '[sorry] Việc đó chưa làm được.' },

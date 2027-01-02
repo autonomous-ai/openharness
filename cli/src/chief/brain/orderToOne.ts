@@ -2,6 +2,7 @@
  * An order to one agent, however it is put: "Let Lamp print the map", "I want Lamp to …", "Lamp should …", "Lamp, …", "Để Lamp in bản đồ". Beside a question of another agent's that is open it is no answer to that:
  * "Lamp, draw all of them but the last one.", to "Delete the 9 old photo folders?" of Otter's, had deleted all nine, and Lamp heard nothing (2027-01-01).
  */
+import { literalName } from './literal.js'
 import { namesNoPart, namesPart } from './someStay.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { afterYes, content, isQuestion, isYesOrNo, passesOn, plain, shares, tongueOf, type Tongue } from './heard.js'
@@ -35,7 +36,7 @@ export function orderToOne(words: string, agents: ChiefAgent[], matter: string):
   if (isQuestion(all)) return undefined
   for (const { agent, heard, score } of mentioned(agents, all)) {
     if (score < NAMED) continue
-    const name = heard.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&').replace(/ /gu, '[\\s-]+')
+    const name = literalName(heard)
     const take = (way: string): string | undefined => new RegExp(`^${LEADS}${way}(\\S[^]*)$`, 'iu').exec(all)?.[1]?.trim()
     // Chief is to tell it: whatever it is to do, it is that one's.
     const passed = take(`(?:(?:tell|ask|remind|message) ${name}(?: to |: ?)|(?:nói|kêu|bảo|nhờ|nhắn|dặn)(?: với)? ${name}(?::| thì| rằng)? |let ${name} know (?:that )?)`)

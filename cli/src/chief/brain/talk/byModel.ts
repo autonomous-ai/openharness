@@ -668,6 +668,7 @@ export function openByModel(talk: Talking): ByModel {
     const begins = (written: Written): void => {
       if (onlyOffers) return
       const { soFar, besideTool } = written
+      if (anew) return
       // Beside a tool, or with a decision before them, also one they have not heard yet, it may say what its tool then refuses: those are heard whole first.
       // While it is quiet it is read to its end first: what it offers behind it is left out.
       if (turn.hush !== undefined || talk.isQuiet() || (!isQuestion(heard) && (turn.second || turn.put || putsOwn(turn.stands))) || (!turn.isPlain && !isQuestion(heard) && mayNotBeAlone(heard)) || pastQuestion || namesPast(heard) || talk.brief.journal().length || turn.spoken || turn.words || besideTool || (((asked && !turn.isPlain) || acting || maybe || turn.isRefused) && !did()) || (turn.sent.length > 0 && !turn.left)) return
@@ -714,6 +715,8 @@ export function openByModel(talk: Talking): ByModel {
       turn.words = first
       talk.begin(turn, first, { put: itsView(first) })
     }
+    /** What it says to "No. The telescope." nobody hears before it is known that it does nothing with it. */
+    const anew = asked ? undefined : talk.putsOther(turn)
     /** They may hear what it writes, and what there is of it before that. */
     let isTheirs = !early, written_: Written | undefined
     /** That nobody has said it, and code's own offer to ask who would know: kept as it is made. */
@@ -1047,6 +1050,8 @@ export function openByModel(talk: Talking): ByModel {
       await talk.finish(turn, said, { ...(agents.length === 1 ? { offer: { agent: agents[0]!, words: message, isLeft: true as const } } : { crowd: { agents, message, words: heard } }), heardBySession: true })
       return true
     }
+    // "The telescope — what about it?", and nothing went to the one that puts the compass away (2027-01-02).
+    if (anew && !did() && !turn.spoken && !turn.mayBeCall && await anew.goes(reply.text)) return
     if (await asksOwed() || await asksLeft()) return
     // Nobody could judge in time whether that is an order, and by its form it is one: the answer to their question was all they heard (2027-01-01).
     if (toldBeside(false).length && verdict === undefined && !acting && !maybe && !turn.isRefused && await asksOrder()) return

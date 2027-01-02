@@ -252,7 +252,9 @@ export function ruleEnd(text: string, now: number): End | Day | 'unclear' | unde
   const today = says(said, 'today|tonight|hôm nay|tối nay|đêm nay|midnight|nửa đêm')
   const tomorrow = says(said, 'tomorrow|ngày mai|mai')
   const weekday = DAYS.findIndex((day, i) => says(said, `${day}|${DAYS_VI[i]}`))
-  const clock = says(said, '\\d{1,2} ?(?:am|pm|giờ|h)|noon|midday|\\d{1,2} giờ \\d{2}') || /\d{1,2}[:h]\d{2}\b/.test(text)
+  // "No deploys after 6 pm today" begins there, and ends with the day.
+  const begins = !limited && says(said, '(?:after|from|sau|từ) (?:about |around |khoảng |lúc )?(?:\\d{1,2}|noon|midday)')
+  const clock = !begins && (says(said, '\\d{1,2} ?(?:am|pm|giờ|h)|noon|midday|\\d{1,2} giờ \\d{2}') || /\d{1,2}[:h]\d{2}\b/.test(text) || says(said, '(?:until|till|through) after (?:lunch|dinner|supper)|(?:đến|tới) sau (?:bữa|khi ăn|ăn) (?:trưa|tối)'))
   if (clock && (limited || today || tomorrow)) {
     const until = timeIn(text, now)
     if (until === undefined || until <= now) return 'unclear'
