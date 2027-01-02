@@ -110,7 +110,7 @@ that is whole: until then the door gives on none of it, and tells the talk only 
    yes stays one ([Heard right](#heard-right)).
    Words that leave an option out are never that option: "Anything but navy." to "Navy or dark green?" is asked about where no reader of answers has it (`anyBut` in `brain/heard.ts`). "Nothing but navy." is navy.
    With every word of an answer doubted it is asked back, and with all that they said: "Yes, but only thirty." to a payment of forty is read back with the thirty, and their yes sends that (`askTheirs` in `brain/talk/asksBack.ts`). Only what says no more than the option is asked by that option.
-13. What is for Chief never ends in silence. Where code is sure whose the words are, or the model that is asked says that they are A first word and a comma may call somebody ("Peter, dinner is ready."), but to a question what only goes on with that word may be the answer: "White, with a thin border." (`GOES_ON` in `brain/room.ts`).
+13. What is for Chief never ends in silence. Where code is sure whose the words are, or the model that is asked says that they are A first word and a comma may be a name ("Peter, dinner is ready.") or an answer ("White, with a thin border."): no list has every one, so the judge tells, and without its word in time it is for the room.
    for Chief (`brain/toWhom.ts`), the talk's model is asked once more when it gave nothing to be heard, and with no tool to choose
    (`brain/door.ts`) when it only thought. With nothing again they hear what code knows of the agent they ask about, that Chief has
    not seen anything about it, or that it has no answer. They are asked to say it once more only where they asked nothing and a

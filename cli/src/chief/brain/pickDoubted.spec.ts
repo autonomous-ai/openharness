@@ -44,6 +44,8 @@ const nameOf = ([asks, heard, unsure, option]: Row): [string, Row] => [`"${heard
 
 /** What the talk's model says. */
 let writes = ''
+/** What the judge says of whom they speak to; undefined: nothing in time. */
+let whom: number | undefined
 /** What the reader of answers takes it for: the option, or words of their own. Undefined: there is none, and the talk's model has it. */
 let takes: { option: number | undefined } | undefined
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, shop: ChiefAgent, tries: () => Promise<void>, voices = 0
@@ -53,9 +55,9 @@ const begin = async (withReader: boolean): Promise<void> => {
   ;[shop] = ['Shop', 'Docs'].map((name) => reader.add(name))
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices, fits: async () => 'so' })
-  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { await tries(); return { text: `<say>${writes}</say>`, tokens: 1 } }), close: async () => {} }, log: () => {}, ...(withReader && { reads: async ({ d }) => ({ options: d.options.map((_, at) => (at === takes?.option ? 0.97 : 0.005)), ways: { own: takes?.option === undefined ? 0.97 : 0.005, later: 0.005, over: 0.005, else: 0.005 } }) }) })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { await tries(); return { text: `<say>${writes}</say>`, tokens: 1 } }), close: async () => {} }, log: () => {}, ...(whom !== undefined && { whom: async () => whom }), ...(withReader && { reads: async ({ d }) => ({ options: d.options.map((_, at) => (at === takes?.option ? 0.97 : 0.005)), ways: { own: takes?.option === undefined ? 0.97 : 0.005, later: 0.005, over: 0.005, else: 0.005 } }) }) })
 }
-beforeEach(async () => { await begin(false) })
+beforeEach(async () => { whom = undefined; await begin(false) })
 afterEach(async () => { await talk.close(); decisions.stop() })
 const put = async ({ question, options, yes, no }: Asks): Promise<Decision> => {
   const d = decisions.add({ kind: 'design', agent: shop.id, message: reader.write(shop, 'agent', question).n, question, options, facts: [], spoken: question, pick: 0, why: '', yes, no }), from = devices.clips.length
@@ -132,20 +134,19 @@ describe('words that leave one option out are never that one', () => {
     expect(devices.sends).toMatchObject([{ text: expect.stringMatching(new RegExp(`^${COLOUR.options[option]}`, 'iu')) }])
   })
 })
-describe('an answer of their own that begins with one word and a comma', () => {
-  const COMMA: Array<[Asks, string]> = [[COLOUR, 'White, with a thin border.'], [COLOUR, 'Yellow, if you have it.'], [COLOUR, 'Purple, like the door.'], [COLOUR, 'Silver, and keep it small.'], [SHELF, 'Maple, if it is dry.'], [SHELF, 'Walnut, but not too dark.']]
-  it.each(COMMA)('%o: "%s" goes where a reader of answers has it', async (asks, heard) => {
-    await talk.close(); decisions.stop(); await begin(true)
+describe('a first word and a comma', () => {
+  const COMMA: Array<[Asks, string]> = [[COLOUR, 'White, with a thin border.'], [COLOUR, 'Yellow, if you have it.'], [SHELF, 'Maple, but not too dark.']]
+  it.each(COMMA)('%o: "%s" is an answer where the judge has it for Chief', async (asks, heard) => {
+    await talk.close(); decisions.stop(); whom = 4; await begin(true)
     const line = await said([asks, heard, [], undefined])
     expect([devices.sends.map(({ text }) => text.split('\n')[0]), line.includes('?')]).toEqual([[heard], false])
   })
-  it.each(COMMA)('%o: "%s" is heard by the talk\'s model without one', async (asks, heard) => {
-    await put(asks); writes = 'Shall I tell Shop just that?'
-    expect([await say(heard), devices.sends]).toEqual([writes, []])
-  })
-  it.each(['Peter, dinner is ready.', 'Peter, wait for me.'])('"%s" to the same question is for somebody in the room', async (heard) => {
-    await put(COLOUR); writes = 'What is that about?'
-    expect([await say(heard), devices.sends]).toEqual(['', []])
+  // No list has every name, so without the judge nobody can tell it from "White".
+  it.each(['Dana, and bring the keys.', 'Peter, but not today.', 'Tom, if you see her, say hi.', 'Anna, like I told you.', 'Peter, dinner is ready.'])('"%s" is for somebody in the room where no judge has told, whatever a reader of answers says', async (heard) => {
+    for (const withReader of [true, false]) {
+      await talk.close(); decisions.stop(); await begin(withReader); writes = 'What is that about?'
+      expect([await said([COLOUR, heard, [], undefined]), devices.sends]).toEqual(['', []])
+    }
   })
 })
 
