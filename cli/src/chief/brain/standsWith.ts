@@ -85,7 +85,7 @@ export function keptBy(said: string, d: Asked, tongue: Tongue): string | undefin
   const each = sentences(said.normalize('NFC')), isAsked = (one: string): boolean => each.some((whole) => whole.trim().endsWith('?') && whole.includes(one))
   const all = each.flatMap((one) => one.split(/\s+[–—-]\s+/u)).filter((one) => !/ (?:or|hay|hoặc) /u.test(plain(one))).map((one) => one.trim().replace(/[\s.!?…]+$/u, '').replace(/(?:\s+(?:then|nhé|nha|hả|đúng không|phải không))+$/iu, ''))
   const isMoreOf = (one: string | undefined): one is string => one !== undefined && !REMOVES.test(plain(one)) && !ITS_OTHERS.test(plain(one)) && !/^(?:then|with|without|for|as|in|on|at|until|since|because)(?: |$)/iu.test(one) && !KEEPS_WHAT.some((way) => way.test(one)) && !isQuestion(one) && !isOrder(one) && !isYesOrNo(one)
-  const pieces = (one: string): string[] => one.split(/\s*[,;]\s*(?:(?:and|but|và|nhưng|rồi)\s+)?|\s+(?:and|but|và|nhưng|rồi)\s+/iu).map((piece) => piece.replace(/^(?:(?:so|then|ok|okay|and|but|vậy|thì|thế|nhưng|và)\s+)+/iu, ''))
+  const pieces = (one: string): string[] => one.split(/\s*[,;]\s*(?:(?:and|but|và|nhưng|rồi)\s+)?|\s+(?:and|but|và|nhưng|rồi)\s+/iu).map((piece) => piece.replace(/^(?:(?:so|then|ok|okay|and|but|vậy|thì|thế|nhưng|và)\s+)+/iu, '')).filter(Boolean)
   // "Keep the cake ones and the soup, delete the rest?": what does nothing of its own is one more of what stays.
   const listed = (first: string, more: string[]): string => { const its = [first]; for (const one of more) { if (!isMoreOf(one)) break; its.push(one) } return its.join(tongue === 'vi' ? ' và ' : ' and ') }
   const things = all.flatMap((one) => {

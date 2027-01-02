@@ -154,6 +154,11 @@ describe('a yes to what Chief said last', () => {
     judge = () => false; await asked(EN, OWN); await say({ heard: beside, says: 'I see. Delete the 9 old photo folders?' })
     expect(await say({ heard: 'Yes.' })).not.toMatch(/knee|noodles|soup/u); await say({ heard: 'Yes.' }); expect(went()).toEqual(['Attic: Delete them'])
   })
+  it.each([[EN, 'Mum still needs the wedding one.', 'So keep the wedding one, then — shall I tell Attic that?', 'The other ones can all go.', 'Yes.'], [EN, 'Our dog is in the snow folder.', 'So keep the snow folder, then — delete the other eight?', 'Yes.', 'Yes.'], [VI, 'Con chó ở trong thư mục tuyết.', 'Vậy giữ thư mục tuyết, nhé — xóa tám cái kia?', 'Ừ.', 'Ừ.']])('"%s" "%s" "%s": no loose "and" stands behind what is kept', async (question, beside, says, then, yes) => {
+    await asked(question); await say({ heard: beside, says })
+    const back = await say({ heard: then, does: decide }); await say({ heard: yes })
+    for (const one of [back, went()[0] ?? 'nothing went']) expect(one).toMatch(/(?:wedding one|snow folder|thư mục tuyết)(?:, đúng không)?\??$/u)
+  })
 })
 it.each([
   ['Delete all the others.', true], ['The others can go.', true], ['Get rid of everything else.', true], ['Delete the rest, no hurry.', true], ['Mấy tấm khác thì bỏ hết.', true], ['Còn lại xóa hết.', true],
