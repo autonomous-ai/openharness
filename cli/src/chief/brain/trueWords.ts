@@ -182,27 +182,43 @@ const OF_TIME = String.raw`(?:at|by|before|until|till|from|around|lúc|trước)
 const ASKED_FOR: ReadonlyArray<[asks: RegExp, has: (order: string) => boolean]> = [
   [/(?:^| )(?:how (?:many|much|long)|bao nhiêu|mấy)(?= |$)(?! giờ)/u, (order) => order.replace(new RegExp(`(?:^| )(?:${OF_TIME})(?= |$)`, 'gu'), ' ').split(' ').some((word) => NUMBER.test(word) && !/^(?:first|second|third|fourth|fifth)$/u.test(word))],
   [/(?:^| )(?:when|what (?:time|day)|mấy giờ|khi nào|lúc nào|hôm nào)(?= |$)/u, (order) => new RegExp(`(?:^| )(?:${OF_TIME})(?= |$)`, 'u').test(order)],
-  [/(?:^| )(?:where|ở đâu)(?= |$)/u, (order) => /(?:^| )(?:in|on|under|behind|beside|near|into|inside) (?:the|a|my|our) /u.test(order)],
+  [/(?:^| )(?:where|ở đâu)(?= |$)/u, (order) => /(?:^| )(?:put|set|leave|move|hang|keep|store|place|bring|hide|plant) /u.test(order) && /(?:^| )(?:in|on|at|under|behind|beside|near|into|inside|with|to|by) (?:the|a|my|our) /u.test(order)],
+  [/^(?:(?:so|and|but|ok|okay|well) )*(?:who|whom) .+ (?:with|to)$/u, (order) => /(?:^| )(?:with|to) (?!it|that|this|them)\p{L}/u.test(order)],
   [/^(?:(?:so|and|but|ok|okay|well) )*(?:who|whom) .+ for$|^(?:(?:so|and) )*for whom |cho ai(?= |$)/u, (order) => /(?:^| )(?:for (?!it|that|this|now|them)|cho )\p{L}/u.test(order)],
 ]
 /** How it stands by now is its agent's to tell, whatever was ordered. */
-const BY_NOW = /(?:^| )(?:left|remain\w*|so far|already|still|yet|now|done|ready|finished|more|have|has|got|còn|rồi|xong)(?= |$)/u
-const GIVING = new Set(content('put did done make take give ask told order want wanted set pick choose chose say said')), IT = /(?:^| )(?:it|that|them|those|these|nó|đó)(?= |$)/u, JUST_MS = 10 * 60_000
+const BY_NOW = /(?:^| )(?:left|remain\w*|so far|already|still|yet|(?<!just )now|done|ready|finished|more|(?:do|does|did|will|would) .+ have|have(?! (?:we|i|you) )|has|got|when (?:was|were)|(?:was|were) (?!set |put )\w+ed|còn|rồi|xong)(?= |$)/u
+const GIVING = new Set(content('put did done make take give ask told order want wanted set pick choose chose say said where time mấy just again earlier keep save reserve')), OVER = /^(?:(?:no|ok|okay|and|please|actually|wait|sorry) )*(?:forget|don t(?! forget)|do not(?! forget)|never ?mind|cancel|none|undo|skip|leave it|put .+ back|bỏ|thôi|đừng|khỏi)(?= |$)/u, JUST_MS = 10 * 60_000
 /** They ask for a number, a time, a place or whom something is for, and not how that stands by now. */
 export const asksWhatGiven = (question: string): boolean => { const asks = plain(question); return !BY_NOW.test(asks) && ASKED_FOR.some(([kind]) => kind.test(asks)) }
 /** The order of theirs in which what they ask for stands: they gave it themselves, and no agent is asked for it (2027-01-02). The newest that tells it, and none where a newer one did not get there. */
-export function standsInOrder(question: string, went: readonly Went[], names: readonly string[]): Went | undefined {
+export function standsInOrder(question: string, went: readonly Went[], names: readonly string[], /** What they have said since. */ heardSince: (at: number) => readonly string[] = () => []): Went | undefined {
   const asks = plain(question), has = ASKED_FOR.find(([kind]) => kind.test(asks))?.[1], who = names.filter((name) => named(question, name))
-  if (!has || !asksWhatGiven(question) || who.length > 1) return undefined
+  // "How many did Kite print?" asks what came of it.
+  if (!has || !asksWhatGiven(question) || who.length > 1 || /(?:^| )did (?:it|they)(?= |$)/u.test(asks) || who.some((name) => new RegExp(`(?:^| )(?:did|has|does|is|was|will) ${plain(name)}(?= |$)`, 'u').test(asks))) return undefined
   const own = new Set(who.flatMap((name) => content(name))), of = content(question).filter((word) => !GIVING.has(word) && !own.has(word))
   let found: Went | undefined, last: Went | undefined
   for (const order of went) {
     const text = plain(order.went.split('\n\n')[0]!), its = new Set(content(text)), isNext = last?.who === order.who
     if ((who.length && order.who !== who[0]) || order.went.split('\n\n')[0]!.trim().endsWith('?')) continue
-    const isOfIt = of.length ? of.every((word) => its.has(word)) : order.ago < JUST_MS
-    if (isOfIt || (isNext && IT.test(text))) { last = order; if (has(text)) found = order.isThere ? order : undefined }
+    const isOfIt = of.length ? of.every((word) => its.has(word)) : order.ago < JUST_MS && heardSince(order.at).every((one) => !content(one).length || content(one).some((word) => its.has(word)))
+    // "Where is the gate?" is not in "put the sign on the gate".
+    const of_ = /(?:^| )where(?= |$)/u.test(asks) ? new Set(content(text.split(/ (?:in|on|at|under|behind|beside|near|into|inside|with|to|by) (?:the|a|my|our) /u)[0]!)) : undefined
+    // "Use twenty." and "Make it twenty." are of the order before; "Tell Dana that the cake comes at three." is not.
+    const rest = content(text.split(' ').filter((word) => !NUMBER.test(word) && !/^(?:use|only|instead|noon|midnight)$/u.test(word)).join(' ')).filter((word) => !GIVING.has(word)), before = new Set(content(last?.went ?? '')), isOver = OVER.test(text) && (rest.some((word) => before.has(word)) || !rest.length || / (?:it|them|none)(?= |$)/u.test(text))
+    if (!isOfIt && !(isNext && (isOver || rest.every((word) => before.has(word))))) continue
+    if (isOver) { last = order; found = undefined; continue }
+    last = order
+    if (has(text) && of.every((word) => of_?.has(word) ?? true)) found = order.isThere ? order : undefined
   }
   return found
+}
+/** [one] gives of that order what they did not say themselves as they asked: the number, where they ask for one. */
+export function givesIt(one: string, question: string, { went }: Went): boolean {
+  const all = plain(went).split(' '), known = new Set(content(question)), its = new Set(content(went))
+  const asks = plain(question), kind = ASKED_FOR.findIndex(([of]) => of.test(asks))
+  if (kind === 0) return plain(one).split(' ').some((word) => NUMBER.test(word) && all.includes(word))
+  return kind === 1 ? ASKED_FOR[1]![1](plain(one)) : content(one).some((word) => its.has(word) && !known.has(word))
 }
 /** All of [one] stands in one of [known]: what Chief has just said, or an agent wrote. */
 export const standsIn = (one: string, known: readonly string[]): boolean => { const its = content(one); return its.length > 0 && known.some((text) => { const has = new Set(content(text)); return its.every((word) => has.has(word)) }) }

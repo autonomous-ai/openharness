@@ -28,7 +28,7 @@ import { isOfTheYes, isToOther, takesYesBack, toldTo, whomTold } from '../other.
 import { narrows } from '../narrows.js'
 import { behindAnswer, insteadSaid, inside, keyOf, isMore, limitsIt as limitsYes } from '../second.js'
 import { asksChief, hushSaid, unsentSaid } from '../quiet.js'
-import { standsInOrder, tellsWhatWent, wentTo } from '../trueWords.js'
+import { givesIt, standsInOrder, tellsWhatWent, wentTo } from '../trueWords.js'
 import { ownWordsFor } from '../eachOwn.js'
 import { isOfLast, isUnnamed, wentAlong, whichThingSaid, withoutWhatBefore, withoutWhatOf } from '../thatOne.js'
 import { asksWhatWaits, leftSaid, thoseSaid } from '../picking.js'
@@ -567,7 +567,7 @@ export function openSays(talk: Talking): Says {
     return d && (offers !== undefined || OF_THAT.test(plain(heard)) || shares(heard, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`)) ? agents.find(({ id }) => id === d.agent) : undefined
   }
   /** The order of theirs that tells what they ask. */
-  const ownOrder = (turn: Answering): ReturnType<typeof standsInOrder> => (ordersNothing(turn) && !turn.sent.length ? standsInOrder(turn.heard, wentTo(talk.past, talk.nameOf, talk.now()), [...handles(talk.reader.agents()).values()]) : undefined)
+  const ownOrder = (turn: Answering): ReturnType<typeof standsInOrder> => (ordersNothing(turn) && !turn.sent.length ? standsInOrder(turn.heard, wentTo(talk.past, talk.nameOf, talk.now()), [...handles(talk.reader.agents()).values()], (at) => talk.past.flatMap(({ t, heard }) => (Date.parse(t) > at ? [heard] : []))) : undefined)
   /** What Chief would offer to ask is what they have just asked themselves: it goes at once, to three at most, and they hear so. Undefined: it stays an offer. */
   /** [offers]: the sentence of the model's that offers it. Else code took one for who may know: "Where do swallows go in winter?" is none for the winter catalogue. */
   const asksIt = async (turn: Answering, said: string, { offer, crowd }: Stands, { offers, knows }: { offers?: string; knows?: true }): Promise<string | undefined> => {
@@ -854,7 +854,18 @@ export function openSays(talk: Talking): Says {
     // Of what code offers only that nobody has said it counts: its "Should I ask Falcon?" may be for one word that Falcon wrote, and what they asked of another matter waits for their yes.
     const knowsIt = (isOwn || isByCode) && mayAsk && !kept.quote && !stands.crowd && mark === undefined ? whoKnows(turn, `${withoutQuestions(ahead)} ${isByCode ? sentences(said_).filter((one) => !one.endsWith('?')).join(' ') : said_}`.trim()) : undefined
     // "How many did we put aside?", right behind "set aside eighteen whistles": they gave that themselves, and it had gone to Shop as a question (2027-01-02).
-    const ordered = isOwn || isByCode ? ownOrder(turn) : undefined, tellsOwn = ordered && (knowsIt || sentences(said_).some((one) => !one.endsWith('?') && leavesUntold(one, agents_.map(({ id }) => talk.nameOf(id))))) ? orderedSaid(ordered.went, ordered.who, talk.tongue) : undefined
+    const ordered = isOwn || isByCode ? ownOrder(turn) : undefined, isOpen_ = (one: string): boolean => leavesUntold(one, agents_.map(({ id }) => talk.nameOf(id)))
+    const isOpenNow = ordered !== undefined && (knowsIt !== undefined || sentences(said_).some((one) => !one.endsWith('?') && isOpen_(one)))
+    let tellsOwn: string | undefined
+    if (ordered && isOpenNow) {
+      // "The porter. Shop hasn't said it's done yet." has told it: it is not said a second time.
+      if (sentences(`${ahead} ${said_}`).some((one) => !one.endsWith('?') && !isOpen_(one) && givesIt(one, turn.heard, ordered))) tellsOwn = sentences(said_).filter((one) => !one.endsWith('?')).join(' ')
+      else {
+        const to = agents_.find(({ id }) => talk.nameOf(id) === ordered.who), wrote = to ? await talk.reader.read(to.id, { limit: 4 }) : []
+        if (turn.signal.aborted) return
+        tellsOwn = orderedSaid(ordered.went, ordered.who, talk.tongue, !wrote.some(({ from, at }) => from === 'agent' && Date.parse(at) > ordered.at))
+      }
+    }
     if (tellsOwn) {
       turn.code.push('nobody has said what they ask, and it stands in an order of theirs: that is told, and no agent is asked')
       if (isByCode) { const { offer: _, ...rest } = stands; stands = rest }

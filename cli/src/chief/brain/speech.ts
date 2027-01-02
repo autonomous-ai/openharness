@@ -259,10 +259,11 @@ export function wentSaid(went: string, to: string[], tongue: Tongue, isHeld = fa
   return `${led}${isAll ? '' : isVi ? ' hết rồi, mở đầu là' : ' all of it, and it begins'}: ${what}.`
 }
 /** What they ask, out of the order in which they gave it themselves. Undefined where that is too long to be said whole. */
-export function orderedSaid(went: string, who: string, tongue: Tongue): string | undefined {
+export function orderedSaid(went: string, who: string, tongue: Tongue, /** Its agent has written nothing since. */ isQuiet: boolean): string | undefined {
   const said = wentSaid(went.split('\n\n')[0]!, [who], tongue)
   if (!said || / all of it, and it begins: | hết rồi, mở đầu là: /u.test(said)) return undefined
-  return tongue === 'vi' ? `${said} ${who} chưa xác nhận.` : `You told${said.replace(/^Told/u, '')} ${who} hasn't confirmed it yet.`
+  const told = tongue === 'vi' ? said : `You told${said.replace(/^Told/u, '')}`
+  return !isQuiet ? told : `${told} ${tongue === 'vi' ? `${who} chưa xác nhận.` : `${who} hasn't confirmed it yet.`}`
 }
 /** So many words of what stood beside a yes are said, and of more only that they went. */
 const BESIDE_WORDS: Record<Tongue, number> = { en: 12, vi: 20 }
