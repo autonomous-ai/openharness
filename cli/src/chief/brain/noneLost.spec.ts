@@ -569,10 +569,39 @@ describe('what stands behind an order, and names nobody', () => {
 })
 
 describe('"the same" is told to the other as well', () => {
-  it.each(['Tell garden to print the map, and tell bakery to do the same.', 'Tell garden to print the map, and tell bakery the same.', 'Tell garden to print the map, and tell bakery too.', 'Garden, print the map, and tell bakery to do the same.', 'Tell garden to print the map and tell bakery to do it too.'])('"%s"', async (heard) => {
-    tells = [['garden', 'Print the map.'], ['bakery', 'Print the map.']]
-    await say(heard)
-    expect(went()).toEqual(['bakery: Print the map.', 'garden: Print the map.'])
+  const ASKS = ['Tell garden to DO', 'Garden, DO'], TWO = ['garden', 'bakery'], THREE = [...TWO, 'harbor']
+  const TOO: Array<[behind: string, whom: string[]]> = [
+    [', and bakery too.', TWO], [' and bakery too.', TWO], [', bakery too.', TWO], [', and bakery as well.', TWO], [', and bakery also.', TWO], [', and bakery too, please.', TWO], [', and the bakery too.', TWO], [', and bakery the same.', TWO], [', and bakery to do the same.', TWO],
+    [', and bakery should do the same.', TWO], [', and bakery should too.', TWO], [', bakery likewise.', TWO], [', and the same for bakery.', TWO], [', and the same goes for bakery.', TWO], [', and so should bakery.', TWO], [', and bakery and harbor too.', THREE], [', and bakery, and harbor as well.', THREE],
+    [', and tell bakery to do the same.', TWO], [', and tell bakery the same.', TWO], [', and tell bakery too.', TWO], [' and tell bakery to do it too.', TWO], [', and ask bakery as well.', TWO], [', and have bakery do the same.', TWO], [', and tell bakery and harbor to do the same.', THREE], [', and ask bakery and harbor too.', THREE],
+  ]
+  const ROWS = ASKS.flatMap((ask) => ['print the map', 'delete the old lists'].flatMap((does) => TOO.map(([behind, whom]) => [`${ask.replace('DO', does)}${behind}`, `${does.charAt(0).toUpperCase()}${does.slice(1)}.`, whom] as const)))
+  const told = async (heard: string, does: string): Promise<string[]> => { await say(heard); for (let n = 0; does.startsWith('Delete') && n < 3 && devices.clips.at(-1)!.text.endsWith('?'); n++) await say('Yes.'); return went() }
+  it.each(ROWS)('one call for all of them: "%s"', async (heard, does, whom) => {
+    tells = [[whom.join(','), does]]
+    expect(await told(heard, does)).toEqual(whom.map((one) => `${one}: ${does}`).sort())
+  })
+  it.each(ROWS)('a call for each: "%s"', async (heard, does, whom) => {
+    tells = whom.map((one): Tell => [one, does])
+    expect(await told(heard, does)).toEqual(whom.map((one) => `${one}: ${does}`).sort())
+  })
+  it.each(ROWS)('the first alone is told its own, and nothing of the other: "%s"', async (heard, does) => {
+    tells = [['garden', does]]
+    await told(heard, does)
+    expect(went().filter((one) => one.startsWith('garden'))).toEqual([`garden: ${does}`])
+  })
+  it.each(['Garden, send the map to bakery too.', 'Tell garden to send the map to Dana, and to bakery too.', 'Garden, print the map, and do the same for bakery.', 'Garden, start when bakery does too.'])('but what the one that is called is to do with the other is its own: "%s"', async (heard) => {
+    const its = heard.replace(/^(?:Tell garden to|Garden,) (.)/u, (_, one: string) => one.toUpperCase())
+    for (const to of ['bakery', 'garden']) {
+      tells = [[to, to === 'garden' ? its : 'Send the map.']]; devices.sends.length = 0; clock += 3_600_000
+      await say(heard)
+      expect(went()).toEqual([`garden: ${its}`])
+    }
+  })
+  it('nor is it told to the third, where the one that is called asks the other', async () => {
+    tells = [['garden', 'Ask bakery for the list, and harbor too.']]
+    await say('Tell garden to ask bakery for the list, and harbor too.')
+    expect(went()).toEqual(['garden: Ask bakery for the list, and harbor too.'])
   })
   it('but not where it is for the one that is called to tell it, later', async () => {
     tells = [['garden', 'When you are done, tell bakery to do the same.']]

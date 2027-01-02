@@ -598,10 +598,15 @@ const FIRST = /^(?:(?:please|first|then|now|next|later|today|tonight|tomorrow|(?
 const nameIn = (name: string): string => name.split(' ').map((one) => one.replace(/[^\p{L}\p{M}\p{N}]/gu, '\\$&')).join(String.raw`[\s\-]+`)
 /** "…, no, stop": they go back on it in the same sentence. */
 const BACK_IN = /[,;]\s*(?:no|wait|sorry|actually|stop|cancel|never ?mind|forget)(?![\p{L}\p{M}])/iu
-/** Behind what the first is to do, [name] is told the same: "and tell Bakery too". */
-function isSameTold(words: string, name: string): boolean {
-  const is = new RegExp(String.raw`^(.*\S)[\s,.;]+(?:(?:and|then|also|và|rồi)\s+)*(?:${TELLING}|have|let|get)\s+(?:the\s+)?${nameIn(name)}(?![\p{L}\p{M}\p{N}])(.*)$`, 'iu').exec(words), same = plain(is?.[2] ?? '')
-  return is !== null && SAME.test(same) && !/^(?:to )?(?:do )?(?:it|that|so)$/u.test(same) && does_(is[1]!)
+/** Behind what the first is to do, others are told the same: "and tell Bakery too", "Bakery as well", "and the same for Bakery". [names]: theirs. What the first is to do with one of them is its own: "send it to Bakery too", "ask Bakery for the list, and Harbor too". */
+function isSameTold(agents: ChiefAgent[], words: string, names: readonly string[]): boolean {
+  const name = String.raw`(?:the\s+)?(?:${names.map(nameIn).join('|')})(?![\p{L}\p{M}\p{N}])`, and = String.raw`(?:\s*[,.;]\s*(?:(?:and|then|also|và|rồi|còn|cả)\s+)*|\s+(?:(?:and|then|also|và|rồi|còn|cả)\s+)+)`, tells = `(?:(?:${TELLING}|have|let|get)\\s+)`
+  const its = words.trim().replace(/,?\s+(?:please|thanks|nhé|nha)(?=[\s.!]*$)/iu, '').replace(/[\s.!]+$/u, ''), ends = new RegExp(String.raw`(?:${and}${tells}?${name})+$`, 'iu')
+  const isFor = new RegExp(String.raw`^(.*\S)${and}(?:the\s+same(?:\s+goes)?\s+(?:for|to|with)|so\s+(?:should|must|can|does)|(?:y|như)\s+vậy\s+(?:cho|với))\s+${name}(?:${and}${name})*$`, 'iu').exec(its), is = isFor ?? new RegExp(String.raw`^(.*\S)${and}${tells}?${name}(.*)$`, 'iu').exec(its)
+  if (!is) return false
+  const same = plain(is[2] ?? ''), own = is[1]!.replace(ends, '')
+  if (!isFor && (!SAME.test(same) && !/^(?:should|must|can) too$/u.test(same) || /^(?:to )?(?:do )?(?:it|that|so)$/u.test(same))) return false
+  return does_(own) && !namedIn(agents, own).some(({ heard }) => new RegExp(String.raw`${tells}(?:the\s+)?${nameIn(heard)}(?![\p{L}\p{M}\p{N}])`, 'iu').test(own))
 }
 export interface AllOfOne {
   agent: string
@@ -627,7 +632,7 @@ export function allOfOne(agents: ChiefAgent[], heard: string): AllOfOne | undefi
     if (!others.length || BACK_IN.test(words) || rest.some((one) => OF_THE_ORDER.test(plain(one)) || PUTS_RIGHT.test(one) || (!one.endsWith('?') && namedIn(agents, one).some((its) => its.id === id)))) return undefined
     if (words.includes('?') || !does_(words.replace(FIRST, '')) || callsAnother(agents, words, [id])) return undefined
     // "…, and tell Bakery to do the same": that one is told by Chief, as Garden is. "When you are done, tell Bakery to do the same." is for Garden to do.
-    if (others.some((one) => isSameTold(words, one.heard))) return undefined
+    if (isSameTold(agents, words, others.map((one) => one.heard))) return undefined
     const isTold = others.some((one) => new RegExp(String.raw`(?:${TELLING}|have|let|get)\s+(?:the\s+)?${nameIn(one.heard)}(?![\p{L}\p{M}\p{N}])`, 'iu').test(words))
     return { agent: id, words: order(words), isMore: !isTold || thingsIn(words, tongue).length > 1, more: more.join(' '), rest: rest.join(' ') }
   }
