@@ -98,6 +98,28 @@ describe('a computer of theirs, said aloud', () => {
 })
 
 describe('an agent is found', () => {
+  // On a computer that is used there are more closed ones than running ones, most of them of the same names: "the old Kite", "the third old Kite" (2027-01-02).
+  it.each(['Kite, print the old one.', 'Kite, print the third one.', 'The old one.', 'Navy, like the old one.', 'The third one, with moss on it.', 'The fourth one.', 'The other one.', 'Tell Site to rest.', 'Tell side to rest.', 'Tell the Garden agent to rest.', 'Is Otter done?', 'Tell Kite in the morning to rest.'])('%s names the same with forty closed ones of their names', (heard) => {
+    const names = ['Kite', 'Shop', 'north-side', 'Otter', 'Garden'], reader = new FakeReader(); for (const name of names) reader.add(name)
+    const met = (): unknown[] => mentioned(reader.agents(), heard, () => true).map(({ agent, heard: words, score }) => [agent.id, words, score]), was = met()
+    for (let n = 0; n < 40; n++) reader.add(names[n % 5]!, { id: `closed-${n}`, state: 'gone' })
+    expect(met().filter((one) => (one as [string, string, number])[2] >= NAMED)).toEqual(was.filter((one) => (one as [string, string, number])[2] >= NAMED))
+  })
+  // "Tell Kite to polish the telescope." "No, a red one." had stopped Kite and given Big red barn its order, unasked (2027-01-02).
+  it.each([
+    ['No, a red one.', 0.5], ['Kite, print a red one.', 0.5], ['Tell Kite to print the big one.', 0.5], ['No, the red one.', 0.7], ['The big one.', 0.7], ['Tell the red one to rest.', 0.95], ['Ask the red agent.', 0.95], ['The barn one.', 0.95],
+  ])('"%s" names a Big red barn by %d', (heard, score) => {
+    const reader = new FakeReader(); for (const name of ['Kite', 'Big red barn', 'Blue ledger']) reader.add(name)
+    expect(mentioned(reader.agents(), heard).find(({ agent }) => agent.name === 'Big red barn')?.score).toBe(score)
+  })
+  // Of what is said of one by its very name, nothing is another's, whatever it sounds like with the next word (2027-01-02).
+  it.each([
+    ['Ask Docs in the morning about the list and tell Hill to close the door.', ['Docs', 'Hill']], ['Bảo Cargo in bản đồ và bảo Hill rửa xe.', ['Cargo', 'Hill']], ['Tell Cargo in the morning to rest.', ['Cargo']], ['Docs in the morning, please.', ['Docs']],
+    ['Ask Docs in the morning, and tell the attic fan to rest.', ['Attic fan', 'Docs']], ['Tell Docs fan to rest.', ['Attic fan', 'Docs']], ['Tell garten to rest.', ['Garden']],
+  ])('%s names %j and no other', (heard, names) => {
+    const reader = new FakeReader(); for (const name of ['Docs', 'Attic fan', 'Cargo', 'Garden', 'Hill']) reader.add(name)
+    expect(mentioned(reader.agents(), heard).filter(({ score }) => score >= NAMED).map(({ agent }) => agent.name).sort()).toEqual([...names].sort())
+  })
   // The very name of one that runs is never a closed one, which is named by a word of its own alone (2027-01-02).
   it.each([
     ['Garden, print the map.', 'Garden 2', ['Garden']], ['Garden should print it.', 'Garden two', ['Garden']], ['Tell Garden to print it.', 'Garden two', ['Garden']], ['I told Garden to print it.', 'old Garden', ['Garden']], ['Bảo Garden in bản đồ.', 'Gordon', ['Garden']], ['Garden, print the map.', 'Garden', ['Garden']],

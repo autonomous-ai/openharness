@@ -269,8 +269,10 @@ function fits(said: string, name: Name, weigh: (word: string) => number): number
   }
   return Math.max(whole, found / sum)
 }
-const weigher = (names: ReadonlyMap<string, Name>): ((word: string) => number) => {
-  const all = [...names.values()].map((name) => [...new Set([...telling(name.say), ...telling(name.full)])])
+const weigher = (names: ReadonlyMap<string, Name>, agents: ChiefAgent[]): ((word: string) => number) => {
+  // A closed one of a name that is there already makes none of its words less its own: with "side" in forty closed north-sides "tell Site …" named nobody (2027-01-02).
+  const had = new Set(agents.filter(runs).map(({ id }) => joined(names.get(id)!.full))), isNew = (name: string): boolean => !had.has(name) && !!had.add(name)
+  const all = agents.filter((agent) => runs(agent) || isNew(joined(names.get(agent.id)!.full))).map(({ id }) => names.get(id)!).map((name) => [...new Set([...telling(name.say), ...telling(name.full)])])
   return (word) => { const many = all.filter((one) => one.some((other) => sameWord(word, other))).length; return many ? 1 / many : 0 }
 }
 const UNKNOWN = 0.4
@@ -295,7 +297,7 @@ export function findAgent(agents: ChiefAgent[], said: unknown): { ok: true; agen
   const running = titled.filter(runs)
   const byTitle = among(running.length ? running : titled) ?? (/^[0-9a-f-]{4,}$/i.test(want) ? among(agents.filter((agent) => agent.id.toLowerCase().startsWith(want.toLowerCase()))) : undefined)
   if (byTitle) return byTitle
-  const weigh = weigher(names)
+  const weigh = weigher(names, agents)
   return among(nearest(some.filter(runs), names, weigh, listed)) ?? none
 }
 
@@ -327,6 +329,10 @@ const SURELY = 0.85
 /** "How is doc", of one called Docs. "Time" is no Timer, and "point" no Paint. */
 const isWritten = (said: string, name: string): boolean => said === `${name}s` || name === `${said}s` || like(said, name) > 0.8
 const AN_AGENT = new Set('agent agents one session harness guy bot thread'.split(' '))
+/** How a thing is: a colour, a size, its age. */
+const TELLS_HOW = new Set('red green blue yellow orange purple pink brown black white gray grey gold silver dark light big small large little tiny huge long short tall high low wide thin thick old new young last next first second third fourth fifth đỏ xanh vàng cam tím hồng nâu đen trắng xám lớn to nhỏ bé dài ngắn cao thấp cũ mới'.split(' '))
+/** What [namesOf] puts before a name to tell it from others of it. */
+const TELLS_APART = new Set('the old other third fourth fifth number of'.split(' '))
 const AN_AGENT_IS = new Set('agent con thằng đứa bên'.split(' '))
 /** What only somebody does, and no thing: what stands before it is a name. */
 const DOES_AS_ONE = new Set('doing working pass passed waiting asking saying thinking stuck get got hear heard answer answered reply replied say said tell told know knows need needs want wants understand understood listen listening'.split(' '))
@@ -360,7 +366,7 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   const words = tokens(text)
   const alive = agents.filter(of)
   const names = namesOf(agents)
-  const weigh = weigher(names)
+  const weigh = weigher(names, agents)
   const best = new Map<string, Mention>()
   /** Who is called by their very name, at the head of a clause: "Bakery, …", "Hey Bakery, …". In "open the bakery" it is a place. */
   const itself = new Map<string, string>(), heads = new Set<number>()
@@ -407,13 +413,23 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
     }
   }
 
+  /** One word that only tells how it is, of a name with more, before "one": "a red one" is a thing, and no Big red barn, which got the order of another unasked (2027-01-02). Where somebody is told it is that agent, "tell the red one to rest";
+   *  "the red one" that is all they say may be, as the answer to which, and is a guess. */
+  const isMere = (agent: ChiefAgent, phrase: string[], at: number): boolean => {
+    if (!/^ones?$/u.test(words[at]!)) return false
+    const its = telling(names.get(agent.id)!.full), own = phrase.filter((word) => its.some((one) => sameWord(word, one)))
+    return its.length > 1 && own.every((word) => TELLS_HOW.has(word) || /^\d+$/u.test(counted(word))) && !stands(at - phrase.length)
+  }
+  const isWholeClause = (at: number, length: number): boolean => DETERMINERS.has(words[at - length - 1]!) && heads.has(at - length - 1) && (at + 1 === words.length || heads.has(at + 1))
   // "The desk agent", "that bakery business one", "agent docs", "con docs": said to be an agent, whatever it is called.
   for (const [at, word] of words.entries()) {
     const phrase: string[] = []
     if (AN_AGENT.has(word)) for (let i = at - 1; i >= 0 && phrase.length < 4 && !DETERMINERS.has(words[i]) && !BEFORE_A_NAME.has(words[i]); i--) phrase.unshift(words[i])
     if (!phrase.length && AN_AGENT_IS.has(word) && words[at + 1]) phrase.push(words[at + 1])
     if (!telling(phrase.join(' ')).length) continue
-    for (const agent of nearest(called, names, weigh, phrase.join(' '))) take(agent, phrase.join(' '), 0.95)
+    // "The old one" and "the third one" are things too, and no closed agent that is called "the third old Garden" to tell it from others.
+    const some = phrase.every((one) => TELLS_APART.has(one)) ? called.filter((agent) => runs(agent) || tokens(names.get(agent.id)!.full).some((one) => phrase.includes(one))) : called
+    for (const agent of nearest(some, names, weigh, phrase.join(' '))) take(agent, phrase.join(' '), isMere(agent, phrase, at) ? (isWholeClause(at, phrase.length) ? NAMED : 0.5) : 0.95)
   }
   /** So many words from a place on, as they are compared: the same for every name. */
   type Window = { said: string; heard: string; isNobody: boolean }
@@ -422,6 +438,20 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   const windowAt = (from: number, length: number): Window => windows[from][length] ??= windowOf(words.slice(from, from + length))
   /** So many letters are said one by one from there: "A S D F", as nobody can say asdf. */
   const spelt = words.map((_, at) => { const end = words.findIndex((word, i) => i >= at && counted(word).length > 1); return (end < 0 ? words.length : end) - at })
+  /** Where the very name of one that runs stands, and whether it is surely a name there. */
+  const taken = words.map(() => [] as Array<{ id: string; isSure: boolean }>)
+  for (const agent of called.filter(runs)) for (const form of new Set([names.get(agent.id)!.say, names.get(agent.id)!.full])) {
+    const whole = joined(form), size = tokens(form).length
+    for (const from of words.keys()) for (let length = 1; length <= Math.min(size, words.length - from); length++) if (windowAt(from, length).said === whole)
+      for (let at = from; at < from + length; at++) taken[at]!.push({ id: agent.id, isSure: size > 1 || stands(from) || isCalled(from, length) })
+  }
+  /** What is said at [places] is another's very name, with nothing beside it that is of this one's: the "Docs in" of "ask Docs in the morning" sounds like Attic fan, which was asked to do a part of it, and "Garden, print …" was of a closed Garden 2,
+   *  and went to nobody (2027-01-02). Of two that run, "Garden to" may still be Garden 2. */
+  const isAnothers = (agent: ChiefAgent, places: number[]): boolean => {
+    const { say, full } = names.get(agent.id)!, its = new Set([...tokens(say), ...tokens(full), ...(runs(agent) ? [] : ['old', 'closed', 'cũ'])].map(counted)), isIts = (at: number): boolean => its.has(counted(words[at]!))
+    const theirs = places.filter((at) => taken[at]!.some(({ id, isSure }) => id !== agent.id && (isSure || !runs(agent))))
+    return theirs.length > 0 && !(runs(agent) && theirs.some(isIts)) && !places.some((at) => !theirs.includes(at) && !FUNCTION.has(words[at]!) && isIts(at))
+  }
   for (const agent of called) {
     const name = names.get(agent.id)!
     // "Tell old Garden", "bảo Garden cũ": where a name stands, that is "the old Garden" too.
@@ -442,7 +472,7 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
         const { said, heard, isNobody } = windowAt(from, length)
         // A name of one word may be a word like any other: "do not touch it".
         if (said === whole) { if (isCalled(from, length)) { itself.set(agent.id, heard); first = Math.min(first, from) } take(agent, heard, size > 1 || stands(from) || words[from + length] === 's' ? 1 : 0.7) }
-        else if (isOld && form !== name.full) continue
+        else if ((isOld && form !== name.full) || isAnothers(agent, Array.from({ length }, (_, i) => from + i))) continue
         else if (isNobody || (length > 1 && words.slice(from, from + length).some(takesIn) && like(said, whole) < SURELY)) continue
         else if (whole.length >= 6 && Math.abs(said.length - whole.length) <= whole.length * 0.35) {
           // By its sound alone it is the name only where somebody is told or asked something: elsewhere it has to be written nearly so. "I like the cattle" was of one
@@ -455,6 +485,7 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
       const own = telling(form)
       if (own.length < 2 || (isOld && form !== name.full)) continue
       const there = words.flatMap((word, at) => { const is = own.find((one) => one === word || (!NOBODY.has(word) && sameWord(word, one))); return is === undefined ? [] : [{ word, at, is }] })
+      if (there.length && isAnothers(agent, there.map(({ at }) => at))) continue
       // Two of them, and not one twice: "đúng, đúng, thằng" all sound like the "think" of a name (2026-12-29).
       const rare = there.filter(({ word }) => weigh(word) === 1), several = new Set(there.map(({ is }) => is)).size
       if (rare.length && several >= 2 && several / Math.min(own.length, 3) >= 0.6) take(agent, there.map(({ word }) => word).join(' '), SURE)
@@ -468,13 +499,7 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   for (const [id, heard] of itself) { const one = best.get(id)!; if (!` ${one.heard} `.includes(` ${heard} `) && !isToldFirst(one.heard)) best.set(id, { ...one, heard }) }
   // One that is closed is meant only where they say that it is the old one. "Ask Garden to …, and Bakery to …" was of two that were closed, as they had the same names, and the order for the running Bakery
   // was lost without a word (2027-01-01). A closed Gordon stays beside a running Garden: that is another name.
-  // Nor is the very name of one that runs, with or without a word beside it that only sounds like the rest: "Garden, print …" and "Garden to print" were of a closed Garden 2, and went to nobody (2027-01-02).
-  const isVery = ({ agent, heard }: Mention): boolean => { const { say, full } = names.get(agent.id)!; return [say, full].some((name) => joined(name) === joined(heard)) }
-  const isButIts = (one: Mention, other: Mention): boolean => {
-    const { say, full } = names.get(one.agent.id)!, its = new Set([...tokens(say), ...tokens(full), 'closed', 'cũ'].map(counted)), [before, ...behind] = ` ${one.heard} `.split(` ${other.heard} `)
-    return behind.length > 0 && !tokens([before, ...behind].join(' ')).some((word) => its.has(counted(word)))
-  }
-  const all = [...best.values()], isBehind = (one: Mention): boolean => !runs(one.agent) && all.some((other) => runs(other.agent) && ((other.heard === one.heard && other.score >= one.score) || (isVery(other) && isButIts(one, other))))
+  const all = [...best.values()], isBehind = (one: Mention): boolean => !runs(one.agent) && all.some((other) => other.heard === one.heard && runs(other.agent) && other.score >= one.score)
   // "Ask Garden to draw what the old Garden had.": the one that runs is named too, by itself.
   const alone = (one: Mention, other: Mention): boolean => runs(one.agent) && (runs(other.agent) ? isToldToo(one, other) : ` ${words.join(' ')} `.replaceAll(` ${other.heard} `, ' | ').includes(` ${one.heard} `))
   /** "Tell PM-Ribbon to print the map. Tell Ribbon to pay the baker.": one inside the other, and each is told something by its own name. All of it had gone to the first (2027-01-02). */
