@@ -268,8 +268,8 @@ export interface Answering extends Turn {
   isToChief?: true
   /** From much farther away than they are: what they hear of it, and nothing else comes of it. */
   asksCloser?: string
-  /** From there, and it may send something: what it would send they are asked first, and told that it was from far away. Where others were heard nothing is said of it. */
-  fromAfar?: 'asks' | 'silent'
+  /** From there it was asked or said while a question of Chief's stood before them: that stands on behind it. */
+  keepsOpen?: Before
   /** From there, and nothing came of it: none of it is theirs, and nothing of it stands with their next words. */
   isNoneOfTheirs?: true
   /** From there it says stop, while something of theirs goes on: they are asked whether that is to stop. */
@@ -622,6 +622,10 @@ export interface Turns {
   callsStop(words: string): boolean
   /** Whom [words] would stop, of those who got something of theirs in [here]: who works on it still, or was to do what cannot be taken back. */
   wouldStop(words: string, here: readonly Exchange[]): string[]
+  /** Something went in [here] that cannot be taken back. */
+  hasLasting(here: readonly Exchange[]): boolean
+  /** When they last heard that they sound far away. */
+  closerAt?: number
   /** "Stop Site?" */
   askToStop(agents: string[]): { said: string; stands: Stands }
   /** They are asked whether it is for those. */

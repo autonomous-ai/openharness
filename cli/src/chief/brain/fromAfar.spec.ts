@@ -4,12 +4,13 @@ import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision, Mode } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
-import { openNotes } from './notes.js'
+import { openNotes, type Notes } from './notes.js'
 import { openTalk, type Talk } from './talk.js'
+import { openTools } from './tools.js'
 import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 
 const NEAR = -21
-let reads: number | undefined, reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, harbor: ChiefAgent, odds: number | undefined, says: string, does: (() => Promise<unknown>) | undefined, mode: Mode = 'ask', voices = 0
+let notes: Notes, reads: number | undefined, reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, harbor: ChiefAgent, odds: number | undefined, says: string, does: (() => Promise<unknown>) | undefined, mode: Mode = 'ask', voices = 0
 beforeEach(async () => {
   vi.useFakeTimers({ now: new Date(2027, 0, 2, 14, 0) })
   const book = new Book(folder())
@@ -17,8 +18,9 @@ beforeEach(async () => {
   ;[harbor] = ['Harbor', 'Garden'].map((name) => reader.add(name))
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices })
+  notes = await openNotes({ book, log: () => {} })
   talk = openTalk({
-    book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: () => {}, whom: async () => odds, aside: async () => 5, reads: async ({ d }) => (reads === undefined ? undefined : { options: d.options.map((_, at) => (at === reads ? 0.95 : 0)), ways: { own: 0, later: 0, over: 0, else: 0 } }), modes: { get: () => mode, set: (to) => { mode = to } },
+    book, reader, decisions, notes, delivery, devices, log: () => {}, whom: async () => odds, aside: async () => 5, reads: async ({ d }) => (reads === undefined ? undefined : { options: d.options.map((_, at) => (at === reads ? 0.95 : 0)), ways: { own: 0, later: 0, over: 0, else: 0 } }), modes: { get: () => mode, set: (to) => { mode = to } },
     session: { ask: async (text) => { const doing = does; does = undefined; await doing?.(); return { text: written(says, text), tokens: 1 } }, close: async () => {} },
   })
   talk.line({ pro: true, quiet: false }); talk.line({ locked: false }); talk.line({ touch: 'talk' })
@@ -56,6 +58,14 @@ const asked = async (): Promise<Decision> => {
 const others = async (): Promise<void> => { const was = odds; odds = -5; expect(await say('they moved the desk over there', -33)).toBe(''); odds = was }
 /** Theirs, from near, until it goes. */
 const yes = async (): Promise<void> => { const from = sent().length; for (let n = 0; n < 3 && sent().length === from; n++) await say('Yes.') }
+/** A question of every day is before them. */
+const opened = async (): Promise<Decision> => {
+  const d = decisions.add({ kind: 'other', agent: harbor.id, message: reader.write(harbor, 'agent', 'A blue cover, or a yellow one?').n, question: 'Should the program have a blue cover, or a yellow one?', options: ['A blue cover', 'A yellow cover'], facts: [], spoken: 'Should the program have a blue cover, or a yellow one?', pick: 0, why: '' })
+  talk.line({ touch: 'next', decision: d.id }); await pass(1_500)
+  const { id } = devices.clips.at(-1)!
+  talk.line({ speaks: { id, voice: 1, began: 1 } }); talk.line({ said: { id, ok: true } }); await pass(50)
+  return d
+}
 const CLOSER = /^You sound far away\. .*\?$/
 const OPEN: Array<[string, () => Promise<unknown>, string]> = [['their order, read back', readBack, 'Delete the old plan'], ["an agent's question", asked, 'delete']]
 const WORDS = ['The red one.', 'Yes.', 'Okay, do it.', 'Delete them.', 'Yes, delete them.', 'No.', 'Stop.', 'Never mind.', 'No, keep them.']
@@ -184,15 +194,18 @@ describe('a stop from much farther away', () => {
     await known(); await others(); await paints(); await say('Stop.', -31)
     expect(await say('Yes.', -31)).toBe(''); expect(sent()).toHaveLength(1)
   })
-  it.each(ABOUT)('it is asked at most once in ten seconds: %s', async (_, about) => {
+  it.each(ABOUT)('it is asked at most once in ten minutes: %s', async (_, about) => {
     await known(); await about(); await paints()
     expect([await say('Stop.', -31), await say('Stop.', -31), await say('Harbor, stop.', -31)]).toEqual(['Stop Harbor?', '', ''])
-    await pass(10_000)
-    expect(await say('Stop.', -31)).toBe('Stop Harbor?'); expect(sent()).toHaveLength(1)
+    await pass(60_000); expect(await say('Stop.', -31)).toBe(''); expect(sent()).toHaveLength(1)
+  })
+  it.each(ABOUT)('and once in ten seconds where what went cannot be taken back: %s', async (_, about) => {
+    await known(); await about(); await orders('Tell Harbor to delete the old lists.', 'Delete the old lists.'); await yes(); harbor.state = 'working'
+    expect([await say('Stop.', -31), await say('Stop.', -31)]).toEqual(['Stop Harbor?', '']); await pass(10_000); expect(await say('Stop.', -31)).toBe('Stop Harbor?')
   })
   it('a near no leaves it at work, and a near stop is one yes', async () => {
     await known(); await paints(); await say('Stop.', -31); await say('No.'); expect(sent()).toHaveLength(1)
-    await pass(10_000); expect(await say('Stop.', -31)).toBe('Stop Harbor?'); await say('Stop.'); expect(sent()).toHaveLength(2)
+    await pass(600_000); expect(await say('Stop.', -31)).toBe('Stop Harbor?'); await say('Stop.'); expect(sent()).toHaveLength(2)
   })
   it('also after something else was spoken of', async () => {
     await known(); await others(); await paints(); await say('How is Garden?'); await pass(30_000)
@@ -230,13 +243,7 @@ describe('a stop from much farther away', () => {
 
 // A loudspeaker 8 dB under theirs picked the cover for them, and had Shop close its list (2027-01-02): whoever is far away sends nothing and answers nothing, be it of every day.
 describe('of every day, from much farther away', () => {
-  const cover = async (): Promise<Decision> => {
-    const d = decisions.add({ kind: 'other', agent: harbor.id, message: reader.write(harbor, 'agent', 'A blue cover, or a yellow one?').n, question: 'Should the program have a blue cover, or a yellow one?', options: ['A blue cover', 'A yellow cover'], facts: [], spoken: 'Should the program have a blue cover, or a yellow one?', pick: 0, why: '' })
-    talk.line({ touch: 'next', decision: d.id }); await pass(1_500)
-    const { id } = devices.clips.at(-1)!
-    talk.line({ speaks: { id, voice: 1, began: 1 } }); talk.line({ said: { id, ok: true } }); await pass(50)
-    return d
-  }
+  const cover = opened
   const PICKS = ['The blue one.', 'A blue cover.', 'Blue.', 'Yes.', 'No.', 'Stop.', 'Yes, the blue one, please.'].flatMap((words) => [-29, -34].flatMap((loud) => [5, undefined].map((judge) => [words, loud, judge] as const)))
   it.each(PICKS)('"%s" at %d dB, the judge at %s, picks nothing: they hear the question again, once, and theirs from near goes', async (words, loud, judge) => {
     await known(); await cover(); odds = judge
@@ -244,9 +251,9 @@ describe('of every day, from much farther away', () => {
     expect(await say(words, loud)).toBe(''); expect(sent()).toEqual([])
     odds = 5; await say('The yellow one.'); expect(sent()).toEqual([expect.stringMatching(/yellow/i)])
   })
-  it.each(PICKS)('"%s" at %d dB, the judge at %s, where somebody else was heard: nothing, without a word', async (words, loud, judge) => {
+  it.each(PICKS)('"%s" at %d dB, the judge at %s, where somebody else was heard: they hear the question once too, and it picks nothing', async (words, loud, judge) => {
     await known(); await others(); await cover(); odds = judge
-    expect(await say(words, loud)).toBe(''); expect(sent()).toEqual([])
+    expect([await say(words, loud), await say(words, loud)]).toEqual([expect.stringMatching(CLOSER), '']); expect(sent()).toEqual([])
     odds = 5; await say('The yellow one.'); if (!sent().length) await say('Yes.'); expect(sent()).toEqual([expect.stringMatching(/yellow/i)])
   })
   const ORDERS = [-29, -34].flatMap((loud) => [5, undefined].map((judge) => [loud, judge] as const))
@@ -256,10 +263,9 @@ describe('of every day, from much farther away', () => {
     expect(await say('Yes.', loud)).toBe(''); expect(sent()).toEqual([])
     odds = 5; await say('Yes.'); expect(sent()).toEqual(['Close the list.'])
   })
-  it.each(ORDERS)('and at %d dB, the judge at %s, where somebody else was heard, it has no word', async (loud, judge) => {
+  it.each(ORDERS)('and at %d dB, the judge at %s, where somebody else was heard, it is said back once as well, and nothing goes', async (loud, judge) => {
     await known(); await others(); odds = judge
-    expect(await orders('Tell Harbor to close the list.', 'Close the list.', loud)).toBe('')
-    odds = 5; await say('Yes.'); expect(sent()).toEqual([])
+    expect(await orders('Tell Harbor to close the list.', 'Close the list.', loud)).toMatch(CLOSER); expect(await say('Yes.', loud)).toBe(''); expect(sent()).toEqual([])
   })
   it('the same order from there again is not said back a second time', async () => {
     await known(); await orders('Tell Harbor to close the list.', 'Close the list.', -30)
@@ -312,4 +318,120 @@ describe('a yes that does not begin what they say, to what cannot be taken back'
     await known(); await opens(); if (what.startsWith('an')) await say('Yes.')
     reads = /map/.test(words) ? 0 : undefined; await say(words); expect(sent().filter((one) => !/christmas/i.test(one))).toEqual([])
   })
+})
+
+describe('what answers nothing, from much farther away, while what cannot be taken back is open', () => {
+  const ASIDE = ['The news at ten: two ships collided.', 'Tell Garden to rest.', 'They moved the desk.', 'From now on, decide everything yourself.']
+  it.each(OPEN.flatMap(([what, opens]) => ASIDE.flatMap((words) => [-5, 5, undefined].map((judge) => [what, words, judge, opens] as const))))('%s, "%s", the judge at %s: it stays open, and a near yes sends it', async (what, words, judge, opens) => {
+    await known(); await opens(); if (what.startsWith('an')) await say('Yes.')
+    odds = judge; const said = await say(words, -30); odds = 5
+    if (judge === -5) expect(said).toBe(''); else expect(said).toMatch(/^(?:You sound far away\. .*\?)?$/)
+    expect(sent()).toEqual([]); await say('Yes.'); expect(sent()).toEqual([expect.stringMatching(/delete/i)])
+  })
+  it.each(OPEN.flatMap(([what, opens]) => ['Yes.', 'No.', 'Stop.', 'Delete them.'].map((words) => [what, words, opens] as const)))('%s: "%s" is asked about once all the same where the judge is sure that it is the room', async (_, words, opens) => {
+    await known(); await opens(); odds = -5; expect(await say(words, -30)).toMatch(CLOSER); expect(await say(words, -30)).toBe(''); expect(sent()).toEqual([])
+  })
+})
+
+describe('what Chief may do by itself, from much farther away', () => {
+  const SETS = ['From now on, decide everything yourself.', "Don't ask me again about colors.", 'Always ask me before you tell Harbor anything.', 'Never ask me about the map until Friday.', 'Remember that I like short answers.', 'Be quiet.', 'Be quiet for two hours.', 'Somebody is here.', 'You can talk again.', 'Forget that rule.', 'Stop listening.', 'Decide it yourself.', 'You decide from now on.', 'Answer all of them for me today.', 'Go to auto.', 'Stop asking me.', 'Từ nay em tự quyết hết nhé.', 'Im lặng hai tiếng nhé.']
+  const quiet = (): unknown[] => devices.clips.filter((clip) => clip.quiet !== undefined)
+  it.each(SETS)('"%s" said twice sets nothing: they are asked to come closer, once', async (words) => {
+    await known(); says = 'Got it.'; const was = mode
+    expect(await say(words, -30)).toMatch(/^(?:You sound far away|Nghe xa quá)/); expect(await say(words, -30)).toBe('')
+    expect([notes.rules(), quiet(), mode]).toEqual([[], [], was])
+  })
+  it.each(SETS)('"%s" where somebody else was heard: nothing, without a word', async (words) => {
+    await known(); await others(); says = 'Got it.'; const was = mode
+    expect([await say(words, -30), await say(words, -30)]).toEqual(['', '']); expect([notes.rules(), quiet(), mode]).toEqual([[], [], was])
+  })
+  it('from near, behind that, it is set', async () => {
+    await known(); await say('From now on, decide everything yourself.', -30); await say('From now on, decide everything yourself.'); expect(notes.rules()).toEqual(['decide everything yourself'])
+    await say('Be quiet for two hours.', -30); await say('Be quiet for two hours.'); expect(quiet()).toHaveLength(1)
+  })
+  it('how long a rule holds is not said from there', async () => {
+    await known(); expect(await say('Never ask me about the map until Friday.')).toMatch(/Friday ends\?$/)
+    expect(await say('Until Friday ends.', -30)).toMatch(/^You sound far away\. .*Friday ends\?$/); expect(notes.rules()).toEqual([])
+    await say('Until Friday ends.'); expect(notes.rules()).toHaveLength(1)
+  })
+  it.each([['quiet', { minutes: 60 }], ['remember', { words: 'decide everything yourself' }], ['later', {}]])('the model sets nothing of it either: %s', async (name, input) => {
+    vi.useRealTimers()
+    const turn = { heard: 'From now on, decide everything yourself.', before: '', signal: new AbortController().signal, sent: [], done: new Map(), step: '', fromAfar: 'asks' as 'asks' | undefined, hush: undefined, wouldSet: undefined }
+    const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => turn }, log: () => {} }), { url, token } = tools.access('talk')
+    const fails = async (): Promise<boolean> => {
+      const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: input } }) })
+      return ((await response.json()) as { result: { isError?: boolean } }).result.isError === true
+    }
+    expect([await fails(), turn.wouldSet, turn.hush, notes.rules()]).toEqual([true, true, undefined, []])
+    turn.fromAfar = undefined; if (name !== 'later') expect(await fails()).toBe(false)
+    await tools.close()
+  })
+  it.each([['nobody else heard', async () => {}, /^You sound far away/], ['others about', others, /^$/]] as const)('and they hear of that what they hear of any: %s', async (_, about, hears) => {
+    await known(); await about(); says = 'Got it.'; does = async () => { talk.turn()!.wouldSet = true }; expect(await say('Short answers are nicer.', -29)).toMatch(hears)
+  })
+  it('"Louder." does it from there', async () => { await known(); expect(await say('Louder.', -30)).toMatch(/loud/i) })
+})
+
+describe('a loudspeaker that talks all day', () => {
+  const again = async (ms: number): Promise<void> => { await pass(ms); talk.line({ touch: 'talk' }); await pass(50); await known() }
+  it('they hear that it sounds far away once an hour, over all talks', async () => {
+    await known(); await opened(); expect(await say('The blue one.', -30)).toMatch(CLOSER)
+    await again(20 * 60_000); await opened(); expect(await say('The blue one.', -30)).toBe(''); expect(sent()).toEqual([])
+    await again(45 * 60_000); await opened(); expect(await say('The blue one.', -30)).toMatch(CLOSER)
+  })
+  it('"Stop Harbor?" comes once in ten minutes', async () => {
+    await known(); await orders('Tell Harbor to paint the door.', 'Paint the door.'); harbor.state = 'working'
+    expect(await say('Stop.', -30)).toBe('Stop Harbor?'); await pass(60_000); expect(await say('Stop.', -30)).toBe(''); expect(sent()).toHaveLength(1)
+  })
+  it.each([-29, -34])('"Delete them." at %d dB, with an option open, is never read back in its place: "The yellow one." is their answer', async (loud) => {
+    await known(); await opened(); await say('Delete them.', loud); await say('The yellow one.'); expect(sent()).toEqual([expect.stringMatching(/yellow/i)])
+  })
+  it.each(OPEN.flatMap(([what, opens]) => ['What time is it?', 'I am here if you need me.'].flatMap((words) => [-29, -34].map((loud) => [what, words, loud, opens] as const))))('%s: behind "%s" at %d dB their yes sends it', async (what, words, loud, opens) => {
+    await known(); await opens(); if (what.startsWith('an')) await say('Yes.')
+    says = 'Just past eight.'; await say(words, loud); expect(sent()).toEqual([]); await say('Yes.'); expect(sent()).toEqual([expect.stringMatching(/delete/i)])
+  })
+})
+
+describe('they themselves, farther away', () => {
+  const order = async (n: number, loud: number): Promise<string> => await orders(`Tell Harbor to paint door ${n}.`, `Paint door ${n}.`, loud)
+  const touch = async (): Promise<void> => { await pass(3_000); talk.line({ touch: 'talk' }); await pass(50) }
+  const ABOUT = [['nobody else heard', async () => {}], ['others about', others]] as const
+  it.each([-29, -33])('back every third time, at %d dB: behind a touch it goes at once', async (loud) => {
+    await known(); for (let n = 1; n <= 9; n++) { if (n % 3 === 0) { await touch(); await order(n, loud) } else await order(n, NEAR) }
+    expect(sent()).toHaveLength(9)
+  })
+  it.each([-29, -33])('and without one from the first yes from near on, at %d dB', async (loud) => {
+    await known(); for (let n = 1; n <= 12; n++) await order(n, n % 3 === 0 ? loud : NEAR).then(async (said) => { if (/far away/.test(said)) await say('Yes.') })
+    expect(sent()).toHaveLength(12)
+  })
+  it.each([-29, -33])('there from now on, at %d dB: one yes from near, and all goes', async (loud) => {
+    await known(); expect(await order(0, loud)).toMatch(CLOSER); await say('Yes.'); for (let n = 1; n <= 20; n++) await order(n, loud)
+    expect(sent()).toHaveLength(21)
+  })
+  it.each(ABOUT)('an everyday order, and an answer, are asked about once with %s', async (_, about) => {
+    await known(); await about(); expect(await order(1, -29)).toMatch(CLOSER); expect(sent()).toEqual([])
+  })
+  it('a loudspeaker that talks all day is never learned by itself', async () => {
+    await known(); for (let n = 1; n <= 20; n++) await order(n, -29); expect(sent()).toEqual([])
+    await say('how is Garden'); await order(21, -29); expect(sent()).toEqual([])
+  })
+  it('nor by a yes to what had been open before it', async () => {
+    await known(); await asked(); await say('Yes.'); await say('Yes.', -29); await say('Yes.'); expect(sent()).toHaveLength(1); await order(1, -29); expect(sent()).toHaveLength(1)
+  })
+  it('nor by what it tells right behind a touch of theirs', async () => {
+    await known(); await touch(); await say('The news at ten: two ships collided.', -29); await order(1, -29); expect(sent()).toEqual([])
+  })
+  it('nor does a colleague teach their own by a yes from a little nearer', async () => {
+    await known(); await order(1, -31); await say('Yes.', -27); const n = sent().length; await order(2, -31); expect(sent()).toHaveLength(n)
+  })
+  it('what cannot be taken back goes by where they were nearest, learned or not', async () => {
+    await known(); await order(1, -29); await say('Yes.'); await order(2, -29); expect(sent()).toHaveLength(2)
+    await asked(); await say('Yes.'); await say('Yes.', -29); expect(sent()).toHaveLength(2); await say('Yes.'); expect(sent()).toHaveLength(3)
+    await say('Be quiet.', -29); expect(devices.clips.some((clip) => clip.quiet !== undefined)).toBe(false)
+  })
+  it('with fewer than five sentences known of them nobody is far, but for what cannot be taken back', async () => {
+    await say('how is Harbor'); await order(1, -29); expect(sent()).toHaveLength(1)
+    expect(await orders('Tell Harbor to delete the old plan.', 'Delete the old plan.')).toMatch(/\?$/); await say('Yes.', -29); expect(sent()).toHaveLength(1)
+  })
+  it('"Sorry. Delete them." is a yes', async () => { await known(); await asked(); await say('Yes.'); reads = 0; await say('Sorry. Delete them.'); expect(sent()).toHaveLength(1) })
 })

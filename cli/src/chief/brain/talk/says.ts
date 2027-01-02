@@ -246,6 +246,7 @@ export function openSays(talk: Talking): Says {
       talk.hushed = isOver && !talk.pro?.quiet ? undefined : { until, isTold: true, ...(isOver && { isOver }) }
     }
     if (laid && hush !== undefined) laid = talk.table = undefined
+    if (turn?.keepsOpen && words.answers === turn.id && !words.keeps && !words.ends && ![words.offer, words.crowd, words.second, words.put].some((one) => one !== undefined) && !words.text.includes('?')) words = { ...words, keeps: turn.keepsOpen }
     const { clip, taken } = talk.voice.say({ ...words, ...(turn?.front && words.answers === turn.id && { front: turn.front }) }, on), was = heardBefore(clip.step)
     if (laid) {
       for (const [step, one] of asking) if (one.clip.isOver) asking.delete(step)
@@ -710,12 +711,13 @@ export function openSays(talk: Talking): Says {
   }
   const finish = async (turn: Answering, said_: string, { heardBySession = false, isModels = false, mark, view, goesOn, told: gone = [], counted, isWhole, isTold = false, ends, busy, notNow, quiet, knows, ...stands }: { /** Whom it offers to ask had been asked for that very thing. */ knows?: true; heardBySession?: boolean; isModels?: boolean; mark?: Marked; view?: boolean; goesOn?: true; told?: string[]; counted?: string[]; isWhole?: true; isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; /** They want none now, and named no time. */ notNow?: true; quiet?: number } & Stands = {}): Promise<void> => {
     if (turn.spoken || turn.signal.aborted) return
-    if (turn.fromAfar && (stands.offer || stands.crowd || stands.second || stands.put)) {
+    if (turn.fromAfar && (turn.wouldSet || stands.offer || stands.crowd || stands.second || stands.put)) {
       if (turn.fromAfar === 'silent') {
         Object.assign(turn, { isRooms: true, isNoneOfTheirs: true, isToChief: undefined })
         return await talk.leave(turn, { as: 'room', why: 'it came from much farther away than they are, and others are about: nothing of it is asked' })
       }
-      said_ = SAID.closer[talk.tongue].replace('{question}', () => said_.replace(/^\[\w+\] ?/u, ''))
+      talk.closerAt = talk.now()
+      said_ = SAID.closer[talk.tongue].replace('{question}', () => (turn.wouldSet ? SAID.sayCloser[talk.tongue] : said_.replace(/^\[\w+\] ?/u, '')))
     }
     // Nor is an order read back that says no more than "them" of what another agent had: they are asked what.
     const { offer: one, crowd: many } = stands, back_ = one ? { agents: [one.agent], words: one.words } : many && { agents: many.agents, words: many.message }

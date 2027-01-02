@@ -256,9 +256,9 @@ describe('a judge that is wrong as it can be', () => {
     await say('yes', -30); expect(whose()).toEqual([])
     await say('yes', -30); expect(whose()).toEqual(['Site: Yes, open it'])
   })
-  it('N5 where one other voice was heard a yes from much farther away has no word', async () => {
+  it('N5 where one other voice was heard a yes from much farther away is asked about once, and does nothing', async () => {
     await known(false); odds = -6; expect(await say('they sat there for an hour', -33)).toBe(''); odds = 6
-    await puts(); expect(await say('yes', -34)).toBe(''); expect(whose()).toEqual([])
+    await puts(); expect([await say('yes', -34), await say('yes', -34)]).toEqual([expect.stringMatching(/^You sound far away\. .*\?$/), '']); expect(whose()).toEqual([])
     expect(await say('yes', -22)).toMatch(/[Ss]ent/); expect(whose()).toHaveLength(1)
   })
   // Another Chief asks its person something, two desks from here: code alone took any question for theirs, as at home.
@@ -397,11 +397,12 @@ describe('a judge that is wrong as it can be', () => {
     expect(await say('it should be blue all over', -22)).toBe('I see.')
   })
   // "Shall I tell Shelf to wait?", and the other Chief said "Yes?" three metres away: Shelf was told to wait (e2e/chiefBeside.e2e.ts, 2026-12-30).
-  it('N12 a yes from much farther away to what Chief offered has no word, whatever it says, and no order from there has', async () => {
+  it('N12 a yes from much farther away to what Chief offered is asked about once, and does nothing, whatever it says, nor does an order from there', async () => {
     await known(false); odds = -6; expect(await say('they sat there for an hour', -33)).toBe(''); odds = 6
     talk.line({ heard: { id: 'half', text: 'tell Shelf to use the short title', unsure: 'tell Shelf to use the short title'.split(' '), loud: -20 } })
     await devices.until(() => devices.clips.some(({ text }) => /^Shall I tell Shelf/.test(text)))
-    for (const words of ['Yes.', 'Yes, the short title.', 'tell Site to wait', 'tell Site to wait']) expect(await say(words, -34)).toBe('')
+    expect(await say('Yes.', -34)).toMatch(/^You sound far away\. .*\?$/)
+    for (const words of ['Yes, the short title.', 'tell Site to wait', 'tell Site to wait']) expect(await say(words, -34)).toBe('')
     expect(whose()).toEqual([])
     await say('Yes.', -20); expect(whose()).toEqual([expect.stringMatching(/^Shelf: .*short title/i)])
   })
@@ -474,7 +475,7 @@ describe('a judge that is wrong as it can be', () => {
   it('N16 a doubt is about what Chief then asked, and not about what is said next', async () => {
     await known(false); odds = -6; expect(await say('they sat there for an hour', -33)).toBe(''); odds = 6
     await puts(); await say('What waits?', -34)
-    expect(await say('No, wait.', -34)).toBe(''); expect(whose()).toEqual([])
+    expect(await say('No, wait.', -34)).toMatch(/^You sound far away\. .*\?$/); expect(whose()).toEqual([])
     expect(await say('Yes.', -20)).toMatch(/[Ss]ent|Told|Done|have your/)
   })
   // Nobody else had been heard there yet. "Cancel that." three metres away, right after "Sent!", was asked back as any change of mind is, and the "Yes." from
@@ -498,7 +499,7 @@ describe('a judge that is wrong as it can be', () => {
   it('N22 nor does the next one from there, be it behind what was said back of the first, or behind an order of theirs', async () => {
     await heardThem()
     await say('Tell Site to start the build.', -33)
-    expect(await say('And tell Shelf to print the menu too.', -33)).toMatch(/\?$/)
+    expect(await say('And tell Shelf to print the menu too.', -33)).toBe('')
     expect(firsts()).toEqual([])
   })
   it('N23 what cannot be taken back is ordered by nobody from there', async () => {
@@ -510,7 +511,7 @@ describe('a judge that is wrong as it can be', () => {
   it('N23b also right behind an order for the same agent', async () => {
     await heardThem()
     await say('Tell Site to start the build.', -33)
-    expect(await say('Tell Site to delete the logs.', -33)).toMatch(/^You sound far away\. .*\?$/)
+    expect(await say('Tell Site to delete the logs.', -33)).toBe('')
     for (const _ of [1, 2]) await say('Yes.', -33)
     expect(firsts().join()).not.toMatch(/delete/i)
   })

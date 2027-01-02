@@ -111,6 +111,10 @@ export interface Turn {
   currentFact?: () => boolean
   /** They were asked about these very words, and said them again. */
   saidTwice?: true
+  /** From much farther away than they are, and it may send something: what it would send they are asked first, and told that it was from far away. Where others were heard nothing is said of it. */
+  fromAfar?: 'asks' | 'silent'
+  /** From there, and it would change what Chief does by itself (tools.ts): nothing is changed. */
+  wouldSet?: true
   /** These words are theirs to stop an agent: whoever gets them now is stopped at what it is at (`Devices.send`). Only code sets it, and no longer than while they go. */
   stopsBy?: string
   /** It is answered from what stands before the model, with no tool (door.ts): nothing can be sent. */

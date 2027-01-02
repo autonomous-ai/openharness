@@ -401,7 +401,7 @@ describe('a yes from far off, in a talk that Chief began', () => {
   const comes = async (topic: string, more: Partial<Decision> = {}): Promise<void> => {
     await there('Beta')
     talk.line({ touch: 'talk' }); await pass(50)
-    for (const words of ['Chief, how is it going?', 'Chief, what is next?', 'Chief, how is it going?']) await hears(words, -25)
+    for (let n = 0; n < 5; n++) await hears('Chief, how is it going?', -25)
     talk.line({ over: 'silence' })
     waits(topic, more); talk.changed()
     for (let n = 0; n < 40 && !last().includes(topic); n++) await pass(30_000)

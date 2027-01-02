@@ -171,7 +171,7 @@ const MOSTLY = 0.7
 const PER_DB = 0.3
 /** Their voice is known by so many sentences. By fewer it says less: the first may have been a loud "Hello?". Nothing at all until then let
  *  a yes from the next table through in the first talk of whoever is new. */
-const KNOWN = 5
+export const KNOWN = 5
 /** Of 56 recordings in an office those said to Chief lay within 2.4 dB of each other, and the room's in which nobody speaks by the sound 9 and more below them. A soft "Yes."
  *  has no speech in it either, by the sound, but is 6 below, or 8 (2026-12-31). */
 const FAR_BELOW = 9
