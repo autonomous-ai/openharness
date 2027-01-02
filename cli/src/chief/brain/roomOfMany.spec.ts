@@ -268,13 +268,37 @@ describe('people beside the Pro', () => {
     expect(readFileSync(join(at, 'talk.jsonl'), 'utf8')).not.toMatch(/desk|Thursday/)
   })
   // A long weekend away: four days were too few, and the first colleague's "Yes." of the fifth sent (2026-12-31).
+  let lastSaid = ''
   /** "Stop." right behind their own order is done at once where nobody else was heard lately, and asked about where somebody was. */
-  const stops = async (): Promise<boolean> => {
+  const stops = async (words = 'Stop.'): Promise<boolean> => {
     acts = async () => await delivery.tell(talk.turn(), { agents: ['Site'], message: 'Use the blue font.', words: 'Tell Site to use the blue font.' }); await say('Tell Site to use the blue font.'); acts = undefined
     expect(devices.sends).toHaveLength(1)
-    await say('Stop.')
+    lastSaid = await say(words)
     return devices.sends.length > 1
   }
+  it.each(["Don't do that.", "No, don't.", 'Actually no.', 'No.'])('"%s" is as "Stop." is: at once where nobody else is heard, and asked where others work', async (words) => {
+    expect(await stops(words)).toBe(true)
+    devices.sends.length = 0; await others(...CHAT); odds = 1
+    expect(await stops(words)).toBe(false)
+    expect(lastSaid).toBe('Stop Site?')
+  })
+  it.each(['I can look for another one, if you like.', 'Say so if you want another one.', 'Let me know if you want it darker.', 'Site could try green as well.', 'It could be green as well, if you like.', 'Site can do green as well.', 'It would look good in green too.'].flatMap((offer) => ['No.', 'No, thanks.'].map((words) => [words, offer] as const)))('"%s" to an offer behind that order is of the offer: "%s"', async (words, offer) => {
+    acts = async () => await delivery.tell(talk.turn(), { agents: ['Site'], message: 'Use the blue font.', words: 'Tell Site to use the blue font.' })
+    said = `[calm] White goes well with that. ${offer}`
+    expect(await say('Tell Site to use the blue font. And which color would you put behind it?')).toContain(offer)
+    acts = undefined; said = '[calm] I see.'
+    await say(words)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it.each(['No.', "No, don't.", 'No, thanks.'])('"%s" to what Chief asks behind that order is the answer to it', async (words) => {
+    acts = async () => await delivery.tell(talk.turn(), { agents: ['Site'], message: 'Use the blue font.', words: 'Tell Site to use the blue font.' })
+    said = '[curious] Do you have a favourite page?'
+    expect(await say('Tell Site to use the blue font. And which page would you put first?')).toContain('Do you have a favourite page?')
+    acts = undefined; said = '[calm] I see.'
+    expect(devices.sends).toHaveLength(1)
+    await say(words)
+    expect(devices.sends).toHaveLength(1)
+  })
   it('on the fifth day it still is one', async () => {
     await others(...CHAT); later(1_000); await again(5 * DAY)
     expect(await stops()).toBe(false)

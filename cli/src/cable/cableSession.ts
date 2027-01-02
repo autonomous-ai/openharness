@@ -4078,7 +4078,7 @@ export class CableSession {
     const logTurn = (level: RecordingLevel, transcript: string) => this.log(`cable: voice turn agent=${turn.line ?? (turn.chief ? CHIEF : turn.agentId ?? 'none')} ` +
       `cmd=${turn.cmd || 'none'} lang=${turn.lang} sr=${turn.rate} peak=${level.peak} rms=${level.rms} ` +
       `clip=${level.clip} heard=${level.heard ? 1 : 0} speech=${level.speech ? 1 : 0} ` +
-      `voice=${level.voice} floor=${level.floor} ${turn.chief ? `loud=${level.loud} spoken=${level.spoken} after=${segments.spokenAfter?.() ?? 0} ended=${turn.pause?.by ?? 'else'} cut=${isCutOff() ? 1 : 0} ` : ''}gain=${level.gain} ` +
+      `voice=${level.voice} floor=${level.floor} ${turn.chief ? `loud=${level.loud} spoken=${level.spoken} may=${segments.mayHaveSpoken()} after=${segments.spokenAfter?.() ?? 0} ended=${turn.pause?.by ?? 'else'} cut=${isCutOff() ? 1 : 0} ` : ''}gain=${level.gain} ` +
       `sent=${segments.counts().segments > 0 ? 1 : 0} transcript=${transcript}`)
     let transcript: string
     try {

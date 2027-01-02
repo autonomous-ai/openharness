@@ -9,7 +9,7 @@
  */
 import { redact } from '../listen/redact.js'
 import type { ChiefAgent } from '../types.js'
-import { content } from './heard.js'
+import { content, plain } from './heard.js'
 import type { MaybeOrder } from './orders.js'
 import type { LookAccess } from './reason.js'
 import { oddsOf, twice } from './reason.js'
@@ -185,3 +185,9 @@ export function nearer(loud: number | undefined, theirs: readonly number[]): num
   const usual = usualOf(theirs), n = Math.min(KNOWN, theirs.length)
   return Math.max(-3, Math.min(3, n / (n + 1) * (KNOWN + 1) / KNOWN * PER_DB * (loud - usual + FURTHER)))
 }
+
+const WAS = '(?:yes|yeah|yep|yup|sure|of course|right|(?:it|that|this) (?:was|is)|(?:it|that) s|(?:it|that) was (?:for|to) (?:you|chief)|for (?:you|chief)|to you|có|ừ+|ừa|vâng|dạ|đúng|phải|(?:(?:nói|hỏi) )?(?:cho|với) (?:em|chief|bạn|cậu))', BESIDE = '(?:chief|please|rồi|đó|đấy|mà|nhé|nha|ạ)'
+const WAS_FOR = new RegExp(`^${WAS}(?: (?:${WAS}|${BESIDE}))*$`, 'u')
+const NOT_FOR = /^(?:(?:no|nope|nah|sorry|không|dạ) )*(?:(?:(?:it|that|this) (?:wasn t|was not|isn t|is not)|not)(?: really)?(?: (?:for|to) \S+(?: \S+)?)?|(?:it|that) was (?:for|to) \S+(?: \S+)?|không phải(?: (?:đâu|rồi|cho \S+|với \S+))*|(?:nói|hỏi) (?:cho|với) \S+(?: \S+)?)$/u
+/** What they say to "Was that for me?", in more words than a yes or a no: "Yes, it was.", "No, that was for Daniel.". Undefined: something else. */
+export const wasForMe = (words: string): boolean | undefined => { const said = plain(words); return WAS_FOR.test(said) ? true : NOT_FOR.test(said) ? false : undefined }

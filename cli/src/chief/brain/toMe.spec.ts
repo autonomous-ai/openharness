@@ -275,7 +275,8 @@ describe('a question that nobody has put to them', () => {
       mind = async () => { await delivery.decide(talk.turn(), { decision: d.id, option, words: talk.turn()!.heard, clear: true }); return '<say></say>' }
       await say(words)
     }
-    expect(devices.sends).toEqual([])
+    // A flat "No." stops what Shelf has just been told (`stopsFlat`), and is no word to the one that asked.
+    expect(devices.sends.filter(({ agentId, text }) => agentId === van.id || !text.startsWith('Please stop that'))).toEqual([])
     expect(decisions.get(d.id)!.how).toBeUndefined()
   })
   it.each(['the old signs, leave them', 'the signs can go, remove them', 'no, the signs by the gate stay, leave them'])('but where they name it: "%s"', async (words) => {

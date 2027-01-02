@@ -129,7 +129,7 @@ const LED = /^(?:(?:no|nope|nah|wait|oh|hey|sorry|hmm?|well|ok|okay|actually|rat
 const NOT = /^(?:not|không phải|đừng) (?:the )?/u
 const OTHER = /^(?:(?:the|cái) )?(?:other|kia)(?: (?:one|cái|cơ))?$/u
 /** They want back what was sent, whatever is before them. */
-const BACK = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'no', 'stops'], 'hold on|hold it|hang on')}(?:(?:cancel|undo|scratch|revert) (?:that|it|this)|cancel|(?:i )?(?:have |ve )?changed my mind|take (?:it|that) back|don t send (?:it|that)|huỷ (?:nó|đi|cái đó)|hủy (?:nó|đi|cái đó)|rút lại|đổi ý(?: rồi)?|(?:thôi )?đừng gửi(?: nữa)?)(?: (?:please|now|again|nhé|đi))*$`, 'u')
+const BACK = new RegExp(`^${led(['sounds', 'joins', 'calls', 'kind', 'no', 'stops'], 'hold on|hold it|hang on')}(?:(?:cancel|undo|scratch|revert) (?:that|it|this)|cancel|call (?:that|it|this) off|(?:i )?(?:have |ve )?changed my mind|take (?:it|that) back|don t send (?:it|that)|huỷ (?:nó|đi|cái đó)|hủy (?:nó|đi|cái đó)|rút lại|đổi ý(?: rồi)?|(?:thôi )?đừng gửi(?: nữa)?)(?: (?:please|now|again|nhé|đi))*$`, 'u')
 /** One of these at least is in what halts it: "Sorry" alone halts nothing. */
 const HALTS = /(?:^| )(?:no|nope|nah|wait|not yet|không|khoan|nhầm)(?= |$)/u
 /** And these only where nothing else was asked since, or that in the same breath: "no" alone is its answer. */
@@ -220,6 +220,27 @@ const LITTLE = /(?:^| )(?:matter|important|nothing|fine|quan trọng|không có 
 export const mayLeave = (heard: string): boolean => { const words = plain(heard); return !/\?\s*$/.test(heard) && !UNDOES_NOT.test(heard.normalize('NFC')) && !needless(heard) && !wantsNone(heard) && !neverMinds(heard) && !goesOn(heard) && drops(words) && !LITTLE.test(words) }
 /** A no or a wait, and not in so many words that they want it back: nothing goes by it. */
 export const onlyNo = (heard: string): boolean => wantsNone(heard) && !takesBack(heard)
+const FLAT_NO = /^(?:(?:no way|no|nope|nah|not that|absolutely not|i said no|i (?:don t|do not) want (?:it|that|this)|(?:don t|do not|dont)(?: (?:do|send|tell)(?: (?:it|that|this|them|him|her))?)?|không|đừng(?: (?:làm|gửi|nhắn|báo))?(?: (?:nó|nữa|thế|vậy|việc đó))?|oh|actually|please|ok|okay|sorry|wait|chief|well|thanks|thank you|after all|thôi|à|ơ|dạ|cảm ơn|em|nhé|nha|ạ)(?: |$))+$/u
+/** "Don't do that.", "No, don't.", "Actually no.": a no and nothing else. Right behind an order, with nothing asked since, it stops that one. "Later." and "Oh no." may be of anything. */
+export const flatNo = (heard: string): boolean => { const words = plain(heard); return !/\?\s*$/.test(heard) && FLAT_NO.test(words) && /(?:^| )(?:no|nope|nah|not|don t|do not|dont|không|đừng)(?= |$)/u.test(words) && !saysWait(heard) && !isDismay(heard) }
+const DONT = /^(?:(?:no|nope|nah|oh|please|actually|sorry|ok|okay|wait|không|thôi) )*(?:(?:don t|do not|dont|đừng) (?!(?:just|only|forget|chỉ|quên)(?= ))(.+)|no (.+) after all)$/u
+/** It goes, and not as it was said, or not now. */
+const NOT_SO = / (?:there|here|yet|now|today|like (?:that|this)|again|twice)$/u
+/** "Don't tell Docs.", "Don't ask it yet.", of one of [names], who has just been told. */
+export const dontTell = (heard: string, names: readonly string[]): boolean => {
+  const who = /^(?:tell|ask|message|bother|send (?:it|that|this) to|nhắn|bảo|hỏi|nói với|gửi cho) (.+)$/u.exec(DONT.exec(plain(heard))?.[1]?.replace(NOT_SO, '') ?? '')?.[1]
+  return who !== undefined && !/\?\s*$/.test(heard) && names.includes(who)
+}
+/** "Don't add the logo." behind "Add the logo.": all of what went, or a part of it. Undefined: of something else. */
+export const dontOf = (heard: string, went: string): 'all' | 'part' | undefined => {
+  const found = /\?\s*$/.test(heard) ? undefined : DONT.exec(plain(heard)), its = content((found?.[1] ?? found?.[2] ?? '').replace(NOT_SO, '')), has = content(went)
+  return !its.length || !its.every((word) => has.includes(word)) ? undefined : has.every((word) => its.includes(word)) && !NOT_SO.test(plain(heard)) ? 'all' : 'part'
+}
+const FEW = '(?:^(?:(?:please|just|và|hãy) )*)'
+/** An order that is itself a no: a flat no behind it is that once more. */
+export const isOfNo = (went: string): boolean => new RegExp(`${FEW}(?:no|not|don t|do not|never|không|đừng)(?= |$)`, 'u').test(plain(went))
+/** One that ends something, or keeps it as it is: what a flat no behind it means they are asked, as "stop that" may undo what they want. */
+export const holdsStill = (went: string): boolean => new RegExp(`${FEW}(?:wait|hold|stop|halt|pause|leave|keep|cancel|khoan|dừng|ngừng|ngưng|tạm dừng|hủy|huỷ|giữ|để yên)(?= |$)`, 'u').test(plain(went))
 /** [words] without what is in them twice in a row: "to to", "Yes. Yes.". A figure may be: "1 1". */
 const once = (words: string[]): string[] => {
   for (let n = 1; n <= words.length / 2; n++) for (let at = 0; at + 2 * n <= words.length; at++) {

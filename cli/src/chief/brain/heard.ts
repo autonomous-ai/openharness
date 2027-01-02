@@ -129,6 +129,15 @@ const stem = (word: string): string => word.replace(/(?<=[a-z]{3})(?:ing|ed|es|s
 /** The words that carry a meaning of their own, by what they begin with, so "opens" and "opening" meet; numbers whole. */
 export const content = (text: string): string[] => meant(text).filter((word) => word.length > 1 && !COMMON.has(word) && !BARE.has(word)).map((word) => (/\d/.test(word) ? word : stem(word)))
 export const shares = (a: string, b: string): boolean => { const known = new Set(content(b)); return content(a).some((word) => known.has(word)) }
+/** What any question has, whatever it is about: "What time is your train?" takes up nothing of "The train of thought took some time". */
+const EVERYDAY = new Set(content('come coming going put long short big small time times day days week month year hour minute today tonight tomorrow yesterday morning afternoon evening night back again where done ready finished open opens closed free late early '
+  + 'start stop find found make made take took give gave look looking tell told ask asked call called bring brought work works working place room home house people everybody nobody somebody new old good great nice better best left right next last other another name kind way '
+  + 'chúng ta mấy giờ phút ngày hôm nay qua mai sáng trưa chiều tối tuần tháng năm đâu về đi đến tới chưa trên dưới trong ngoài trước sau báo hỏi nói bảo bao nhiêu người ai vừa mới lúc ăn làm đặt xong nhà phòng chỗ tên'))
+/** [words] take up something of its own that is in [said]: "Where did we put the brass cloth?", of a brass clock. No everyday word is that, nor what is written as a name is ("Dana", and [names], the agents'). */
+export function takesUp(words: string, said: string, names: readonly string[]): boolean {
+  const called = new Set(names.flatMap(content)), known = new Set(content(said)), named = new Set((words.match(/(?<=[\p{L}\p{N},;] )\p{Lu}[\p{L}\p{N}]*/gu) ?? []).flatMap(content))
+  return content(words).some((word) => known.has(word) && !EVERYDAY.has(word) && !called.has(word) && !named.has(word))
+}
 const numbers = (text: string): string[] => text.match(/\d+(?:[.,:]\d+)*/g) ?? []
 /** [text] says nothing that is not in [source]: no word that means something, and no number. */
 export function within(text: string, source: string): boolean {

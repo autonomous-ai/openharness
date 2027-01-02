@@ -5,7 +5,7 @@
  */
 import { LATELY_MS, type Exchange } from './brief.js'
 import { isStopping } from './change.js'
-import { COMMON, content, isOrder, isQuestion, plain, tongueOf } from './heard.js'
+import { COMMON, content, isOrder, isQuestion, plain, shares, tongueOf } from './heard.js'
 import type { Decision } from '../types.js'
 
 /** What is remembered of the talk at once. The file keeps a month of it (shared/share.ts). */
@@ -189,43 +189,65 @@ const ASKED_FOR: ReadonlyArray<[asks: RegExp, has: (order: string) => boolean]> 
 ]
 /** How it stands by now is its agent's to tell, whatever was ordered. */
 const BY_NOW = /(?:^| )(?:left|remain\w*|so far|already|still|yet|(?<!just )now|done|ready|finished|more|(?:do|does|did|will|would) .+ have|have(?! (?:we|i|you) )|has|got|when (?:was|were)|(?:was|were) (?!set |put )\w+ed|còn|rồi|xong)(?= |$)/u
-const GIVING = new Set(content('put did done make take give ask told order want wanted set pick choose chose say said where time mấy just again earlier keep save reserve')), OVER = /^(?:(?:no|oh|well|so|ok|okay|and|please|actually|wait|sorry|we|i) )*(?:forget|drop|scrap|stop(?= (?:that|it|them)(?: |$))|don t (?:need|bother with)|don t(?! forget)|do not(?! forget)|never ?mind(?! (?:keep|leave))|cancel|none|undo|skip|leave it|put(?= .+ back(?: |$))|(?:bỏ|thôi|đừng|khỏi)(?: (?:bỏ|đừng|khỏi))*)(?= |$)/u, JUST_MS = 10 * 60_000
+const GIVING = new Set(content('put did done make take give ask told order want wanted set pick choose chose say said where time mấy just again earlier keep save reserve add')), OVER = /^(?:(?:no|oh|well|so|ok|okay|and|please|actually|wait|sorry|we|i) )*(?:forget|drop(?! .+ (?:under|in|into|on|at|by|behind|beside|with) )|scrap|scratch|call off|call(?= .+ off(?: |$))|(?:that|it) (?:s|is) off|no need for|not any ?more|(?:have |ve )?changed my mind|huỷ|hủy|stop(?= (?:that|it|them)(?: |$))|don t (?:need|bother with)|(?:don t|do not)(?! forget)(?!.* any ?more \p{L})|never ?mind(?! (?:keep|leave))|cancel|none|undo|skip|leave it(?! (?:there|here|as|like|in|on|at|under|by|with|to))|put(?= .+ back(?: |$))|(?:bỏ|thôi|đừng|khỏi)(?: (?:bỏ|đừng|khỏi))*(?! (?:cứ|để)(?= |$)))(?= |$)/u, JUST_MS = 10 * 60_000
 const firstOf = (went: string): string => went.split('\n\n')[0]!.trim()
 /** "About "eighteen whistles": forget them.": what "them" is goes with such an order (second.ts). */
 const ABOUT = /^About (.+): (?=\S)/su
+const NO_THING = /^(?:(?:oh|actually|ok|okay|sorry|well|please)[, ]+)*no (?!need )([^,.!?]+)/iu
 /** "Forget the whistles." takes back "set aside eighteen whistles"; "Forget it." names nothing, and is of the order right before it. "Don't put the whistles outside." takes nothing back. */
 function takesBack(by: string, of: string): 'named' | 'last' | undefined {
   if (isStopping(firstOf(by))) return 'last'
   const about = ABOUT.exec(firstOf(by)), text = plain(firstOf(by).replace(ABOUT, '')), found = OVER.exec(text)
+  // "No whistles after all." has no comma; "No, eighteen whistles." puts it right.
+  const none = NO_THING.exec(firstOf(by))?.[1], its_ = none === undefined ? [] : content(none.replace(/ after all| any ?more/giu, ''))
+  if (its_.length && !plain(none!).split(' ').some((word) => NUMBER.test(word)) && its_.every((word) => content(firstOf(of)).includes(word))) return 'named'
   if (!found) return undefined
-  const rest = content(text.slice(found[0].length).replace(/(?:^| )(?:none|all of|after all|any ?more|altogether|please|now|back)(?= |$)/gu, ' ')).filter((word) => !GIVING.has(word)), its = new Set(content(firstOf(of))), isIn = (word: string): boolean => its.has(word)
+  const rest = content(text.slice(found[0].length).replace(/(?:^| )(?:none|all of|after all|any ?more|altogether|please|now|back|off|đi)(?= |$)/gu, ' ')).filter((word) => !GIVING.has(word)), its = new Set(content(firstOf(of))), isIn = (word: string): boolean => its.has(word)
   if (!rest.length && about) return content(about[1]!).some(isIn) ? 'named' : undefined
   return !rest.length ? 'last' : rest.every(isIn) ? 'named' : undefined
 }
-/** "Move it to the shelf.", "Add five more.": of the order right before it, in a way that no code tells. */
-const CHANGES = /(?:^| )(?:make|do) (?:it|that|them)(?= |$)|(?:^| )(?:it|them|that|those|these|this|nó|đó)(?= (?:to|at|on|in|by|from|with|instead|after|for|because|first|all|again|down|back|up|sang|lúc|ở)(?: |$)|$)|(?:^| )(?:more|fewer|less|double|half|nữa|bớt|thêm)(?= |$)/u
-const changes = (went: string): boolean => {
-  const text = plain(firstOf(went).replace(ABOUT, '')), all = text.split(' '), counts = (word: string): boolean => NUMBER.test(word)
-  // "Use twenty." names nothing of its own either.
-  return CHANGES.test(text) || (all.some(counts) && content(all.filter((word) => !counts(word) && !/^(?:use|only|instead)$/u.test(word)).join(' ')).every((word) => GIVING.has(word)))
+const SAME = /(?:^| )(?:it|them|they|those|these|nó|đó|(?:that|this)(?! (?!(?:to|at|by|for|on|is) )\p{L}))(?= |$)|(?:^| )(?:make|do) that(?= |$)|(?:^| )(?:more|fewer|less|later|earlier|sooner|away|meant|rather|instead|nữa)(?= |$)/u, OWN_THING = /(?:^| )(?:the|my|our|your|a|an) (?!(?:hour|minute|day|week|month|bit|few|couple|little)(?: |$))\p{L}+/u
+/** "On the shelf instead.", "No, twenty.", "One is better." */
+const COUNTS = String.raw`(?:${NUMBER.source.replace(/^\^|\$$/gu, '').replace('\\d.*', '\\d\\S*')}|${OF_TIME})`, TO = '(?:for|on|in|at|under|by|until|before|after|behind|beside)', THING = String.raw`(?:(?:the|my|our) \S+(?: \S+)?|\S+)`
+const PUTS_RIGHT = new RegExp([
+  `^(?:no|not|actually|sorry) ${TO} ${THING}(?: ${TO} ${THING})?$`, `^${TO} ${THING} (?:instead|not ${TO} ${THING})$`, '^(?:(?:the|my|our) )?\\S+ instead$', '^(?:(?:the|my|our) \\S+|(?:half|quarter) (?:past|to) \\S+|\\S+) (?:is|s|would be) better$', `^${COUNTS} (?:is|s|would be) enough$`, '^wait until \\S+$', `^(?:no|actually|sorry) ${COUNTS}(?: \\S+)?$`,
+].join('|'), 'u'), COUNTS_ONE = new RegExp(`^(?:no|actually|sorry) ${COUNTS} \\S+$`, 'u')
+/** "Move it to the shelf.", "Add five more.", "Use twenty.": of the order right before it, as it names no thing of its own ahead of "it". */
+function changes(went: string, of: string): boolean {
+  const text = plain(firstOf(went).replace(ABOUT, '')), found = PUTS_RIGHT.test(text) ? undefined : SAME.exec(text), all = text.split(' ')
+  // "Set aside eighteen whistles, and do not wrap them." has its own, and so has one with an article.
+  const ahead = found ? text.slice(0, found.index).trim() : '', isCounted = ahead.split(' ').some((word, i, its) => NUMBER.test(word) && /^(?!(?:of|and|to|at|in|on|by|or|make|use|is|would|not)$)\p{L}{3,}$/u.test(its[i + 1] ?? '') && !NUMBER.test(its[i + 1]!))
+  if (found && !isCounted && !OWN_THING.test(ahead)) return !/(?:^| )(?:more|fewer|less|later|earlier|sooner)$/u.test(found[0]) || !content(text.slice(found.index + found[0].length)).length || shares(went, firstOf(of))
+  return PUTS_RIGHT.test(text) || all.some((word) => NUMBER.test(word)) && content(all.filter((word) => !NUMBER.test(word) && !/^(?:use|only|instead)$/u.test(word)).join(' ')).every((word) => GIVING.has(word))
 }
 export interface Ordered { order: Went; /** What changed it since, in turn. */ then: Went[]; back?: Went }
-/** What they ordered lately of what they ask now, with what changed it, and each with the order that took it back. No question of theirs is an order, and what never got there is none. */
-export function ordersFor(question: string, went: readonly Went[], names: readonly string[]): Ordered[] {
-  const all: Ordered[] = [], bare = (one: Went): Went => ({ ...one, went: firstOf(one.went) })
+/** All that they ordered lately, each with what changed it and with the order that took it back. No question of theirs is an order, nor is what never got there. */
+function chains(went: readonly Went[]): Ordered[] {
+  const all: Ordered[] = [], before = new Map<string, Ordered>()
   for (const order of went) {
     if (order.isLost || !order.went || firstOf(order.went).endsWith('?')) continue
-    const same = all.filter((one) => one.order.who === order.who && !one.back), last = same.at(-1), how = same.map((one) => takesBack(order.went, one.order.went))
-    if (how.some(Boolean)) same.forEach((one, i) => { if (how[i] === 'named' || (how[i] === 'last' && one === last)) one.back = order })
+    const same = all.filter((one) => one.order.who === order.who && !one.back), its = PUTS_RIGHT.test(plain(firstOf(order.went))) ? content(firstOf(order.went)).filter((word) => !NUMBER.test(word)) : []
+    // "No, twenty whistles.", behind the gate: of the order with the whistles.
+    const named = same.findLast((one) => its.some((word) => content(firstOf(one.order.went)).includes(word))), newest = before.get(order.who)
+    // "No, three maps.", where no map was ordered: that is none of them.
+    const next = named ?? (its.length && COUNTS_ONE.test(plain(firstOf(order.went))) ? undefined : newest), how = same.map((one) => [one.order, ...one.then].map(({ went: of }) => takesBack(order.went, of)))
+    const over = same.filter((one, i) => how[i]!.includes('named') || (how[i]!.includes('last') && one === (newest ?? same.at(-1))))
+    before.delete(order.who)
     // What they took back is so for them from then on, and not once it is read.
-    else if (!order.isThere) continue
-    else if (last && changes(order.went)) last.then.push(order)
-    else all.push({ order, then: [] })
+    if (over.length) for (const one of over) one.back = order
+    else if (next && changes(order.went, next.order.went)) { next.then.push(order); before.set(order.who, next) }
+    else { const one = { order, then: [] }; all.push(one); before.set(order.who, one) }
   }
-  const own = new Set(names.filter((name) => named(question, name)).flatMap((name) => content(name))), of = content(question).filter((word) => !GIVING.has(word) && !own.has(word))
+  return all
+}
+const ownWords = (question: string, names: readonly string[]): string[] => { const own = new Set(names.filter((name) => named(question, name)).flatMap((name) => content(name))); return content(question).filter((word) => !GIVING.has(word) && !own.has(word)) }
+/** Those of them that are of what they ask now. */
+export function ordersFor(question: string, went: readonly Went[], names: readonly string[]): Ordered[] {
+  const of = ownWords(question, names), has = ASKED_FOR.find(([kind]) => kind.test(plain(question)))?.[1], bare = (one: Went): Went => ({ ...one, went: firstOf(one.went) })
   // Those that have a time, where they ask for one, stand last: of many the first are left out.
-  const has = ASKED_FOR.find(([kind]) => kind.test(plain(question)))?.[1], tells = ({ order, then }: Ordered): number => Number([order, ...then].some((one) => has?.(plain(firstOf(one.went)))))
-  return all.sort((a, b) => tells(a) - tells(b)).filter(({ order }) => { const its = new Set(content(firstOf(order.went))); return of.length ? of.some((word) => its.has(word)) : order.ago < JUST_MS }).map(({ order, then, back }) => ({ order: bare(order), then: then.map(bare), ...(back && { back: bare(back) }) }))
+  const tells = ({ order, then }: Ordered): number => Number([order, ...then].some((one) => has?.(plain(firstOf(one.went)))))
+  return chains(went).filter(({ order }) => { const its = new Set(content(firstOf(order.went))); return order.isThere && (of.length ? of.some((word) => its.has(word)) : order.ago < JUST_MS) }).sort((a, b) => tells(a) - tells(b))
+    .map(({ order, then, back }) => ({ order: bare(order), then: then.filter(({ isThere }) => isThere).map(bare), ...(back && { back: bare(back) }) }))
 }
 /** They ask for a number, a time, a place or whom something is for, and not how that stands by now. */
 export const asksWhatGiven = (question: string): boolean => { const asks = plain(question); return !BY_NOW.test(asks) && ASKED_FOR.some(([kind]) => kind.test(asks)) }
@@ -234,29 +256,23 @@ export function standsInOrder(question: string, went: readonly Went[], names: re
   const asks = plain(question), has = ASKED_FOR.find(([kind]) => kind.test(asks))?.[1], who = names.filter((name) => named(question, name))
   // "How many did Kite print?" asks what came of it.
   if (!has || !asksWhatGiven(question) || who.length > 1 || /(?:^| )did (?:it|they)(?= |$)/u.test(asks) || who.some((name) => new RegExp(`(?:^| )(?:did|has|does|is|was|will) ${plain(name)}(?= |$)`, 'u').test(asks))) return undefined
-  const own = new Set(who.flatMap((name) => content(name))), of = content(question).filter((word) => !GIVING.has(word) && !own.has(word))
-  let found: Went | undefined, last: Went | undefined
-  for (const order of went) {
-    const text = plain(order.went.split('\n\n')[0]!), its = new Set(content(text)), isNext = last?.who === order.who
-    if ((who.length && order.who !== who[0]) || order.went.split('\n\n')[0]!.trim().endsWith('?')) continue
-    const isOfIt = of.length ? of.every((word) => its.has(word)) : order.ago < JUST_MS && heardSince(order.at).every((one) => !content(one).length || content(one).some((word) => its.has(word)))
+  const of = ownWords(question, names)
+  const isOfIt = ({ order }: Ordered): boolean => {
+    const text = plain(firstOf(order.went)), its = new Set(content(text))
     // "Where is the gate?" is not in "put the sign on the gate".
-    const of_ = /(?:^| )where(?= |$)/u.test(asks) ? new Set(content(text.split(/ (?:in|on|at|under|behind|beside|near|into|inside|with|to|by) (?:the|a|my|our) /u)[0]!)) : undefined
-    // "Use twenty." and "Make it twenty." are of the order before; "Tell Dana that the cake comes at three." is not.
-    const rest = content(text.split(' ').filter((word) => !NUMBER.test(word) && !/^(?:use|only|instead|noon|midnight)$/u.test(word)).join(' ')).filter((word) => !GIVING.has(word)), before = new Set(content(last?.went ?? '')), isOver = last !== undefined && takesBack(order.went, last.went) !== undefined
-    if (!isOfIt && !(isNext && (isOver || rest.every((word) => before.has(word))))) {
-      if (isNext && changes(order.went)) found = undefined
-      continue
-    }
-    if (isOver) { last = order; found = undefined; continue }
-    last = order
-    if (has(text) && of.every((word) => of_?.has(word) ?? true)) found = order.isThere ? order : undefined
+    const of_ = /(?:^| )where(?= |$)/u.test(asks) ? new Set(content(text.split(/ (?:in|on|at|under|behind|beside|near|into|inside|with|to|by) (?:the|a|my|our) /u)[0]!)) : its
+    return of.length ? of.every((word) => of_.has(word)) : order.ago < JUST_MS && heardSince(order.at).every((one) => !content(one).length || content(one).some((word) => its.has(word)))
   }
-  return found
+  const all = chains(went).filter(({ order }) => !who.length || order.who === who[0]), at = all.findLastIndex(isOfIt), one = all[at]
+  // Ordered of the same thing since, in other words: no code tells what comes of both.
+  if (!one || one.back || all.slice(at + 1).some(({ order }) => order.who === one.order.who && shares(order.went, firstOf(one.order.went)))) return undefined
+  // "Make it twenty." is the whole of it, and "Add five more." is a part.
+  const last = one.then.at(-1) ?? one.order, isWhole = last === one.order || (/^(?:(?:no|and|ok|okay|please|actually) )*(?:make (?:it|that|them)|use|only) /u.test(plain(last.went)) && !/(?:^| )(?:more|fewer|less|later|earlier|half|double)(?= |$)/u.test(plain(last.went)))
+  return isWhole && last.isThere && has(plain(firstOf(last.went))) ? last : undefined
 }
 /** What they ask for stood in an order that they took back: no agent is asked for it. */
 export function tookItBack(question: string, went: readonly Went[], names: readonly string[]): boolean {
-  const own = new Set(names.filter((name) => named(question, name)).flatMap((name) => content(name))), of = content(question).filter((word) => !GIVING.has(word) && !own.has(word)), last = asksWhatGiven(question) ? ordersFor(question, went, names).at(-1) : undefined
+  const of = ownWords(question, names), last = asksWhatGiven(question) ? ordersFor(question, went, names).at(-1) : undefined
   return last?.back !== undefined && of.every((word) => content(last.order.went).includes(word))
 }
 /** [one] gives of that order what they did not say themselves as they asked: the number, where they ask for one. */

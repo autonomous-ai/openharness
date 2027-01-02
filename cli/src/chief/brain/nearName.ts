@@ -5,13 +5,15 @@
  * Chief asks "Docs?" and keeps what they had said: with a yes it is as if they had said it with that name. Nothing goes by the sound alone. What they only ask is answered at once, as of that one, with its name in the answer.
  */
 import { redact } from '../listen/redact.js'
-import type { ChiefAgent } from '../types.js'
-import { afterYes, asksToHear, asksTold, content, isLedByAnswer, isNo, isOrder, isQuestion, isYes, isYesOrNo, plain, shares } from './heard.js'
+import type { ChiefAgent, Decision } from '../types.js'
+import { isIdea } from './check.js'
+import { afterYes, asksToHear, asksTold, content, isAllDoubted, isLedByAnswer, isNo, isOrder, isQuestion, isShaky, isYes, isYesOrNo, plain, shares } from './heard.js'
 import { whenIn } from './opening.js'
 import { holdsLimit } from './second.js'
 import { isItsName, mentioned, NAMED, namesOf, soundsLike, SURE } from './names.js'
 import { prompt } from './prompts.js'
 import { chancesOf, type LookAccess } from './reason.js'
+import { withDigits } from './sound.js'
 import { isEveryday } from './words.js'
 
 /** [heard]: what they had said, with [word] where the name stood: one word to three. [agents]: who sounds like it. [isWritten]: it is written as a name is. [parts]: so many parts of it sound like the name's, each like its own; 1 where it has more or fewer. [isEnglish]: it stands in a sentence of English. [isTold]: somebody is told something by it, and code took it for that name: no model is asked whether it is. */
@@ -89,6 +91,24 @@ export function doubtsWhom(agents: ChiefAgent[], to: readonly ChiefAgent[], { he
     if (!its) return doubted.some((one) => content(one).length > 0 && !shares(message, one))
     return plain(its.heard).split(' ').some((one) => doubted.includes(one)) && (plain(its.heard) !== plain(names.get(agent.id)?.say ?? agent.name) || hasNear(agents, agent, to))
   })
+}
+
+/** Whether [heard] names two of the options, or more, each in a word or a number that no other of them has. */
+function namesTwo({ options }: Decision, heard: string): boolean {
+  const tokens = (text: string): Set<string> => { const all = withDigits(text); return new Set([...content(all), ...all.match(/\d+/gu) ?? []]) }
+  const said = tokens(heard), ways = options.map(tokens)
+  return ways.filter((way) => [...way].some((one) => said.has(one) && ways.every((other) => other === way || !other.has(one)))).length > 1
+}
+/** Whether an answer to [d] is asked back for a word that the recognizer doubts. As with an order, what can be taken back goes: "Navy, sent to Shop." and "Told Shop: make it purple." say what
+ *  went, so that they can put it right. It is asked where every word is doubted, where the doubt is about whom it is for, "Chop, navy.", and where nobody took it for one option ([picked]) and it
+ *  names two. To an idea of Chief's own every doubt counts, as their yes is the order. */
+export function doubtsAnswer(agents: ChiefAgent[], d: Decision, heard: string, unsure: string[] | undefined, picked?: number | 'own' | null): boolean {
+  if (!isShaky(heard, unsure)) return false
+  if (isIdea(d) || isAllDoubted(heard, unsure) || doubtsWhom(agents, agents.filter(({ id }) => id === d.agent), { heard, message: heard, unsure })) return true
+  if (typeof picked !== 'number' && namesTwo(d, heard)) return true
+  const called = /^\s*([\p{L}\p{M}\p{N}'’-]+),/u.exec(heard)?.[1]
+  // Who is called first, by a word that is of no option and only sounds like a name.
+  return called !== undefined && isShaky(called, unsure) && !isYesOrNo(called) && !d.options.some((one) => shares(one, called)) && agents.some((agent) => !isItsName(agents, { agent, heard: called }) && heardAs(called, namesOf(agents).get(agent.id)?.say ?? agent.name) >= ALIKE)
 }
 
 /** Whom or what one speaks of, and no agent by any sound: people of a Vietnamese house, and what English points with. */

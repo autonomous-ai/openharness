@@ -3310,6 +3310,9 @@ describe('Chief reports back', () => {
     reader.goes({ there: true, since: at, lastWord: at, wentAt: new Date(Date.now() - 25 * 60_000).toISOString() })
     await pass(10_000)
     expect(devices.clips.slice(before).map((clip) => clip.text)).toEqual(['Welcome back. Docs says: The title reads Winter glaze now. And one more.'])
+    // That one is said as they ask, in the talk that Chief began with it too.
+    const { id } = devices.clips.at(-1)!; talk.line({ speaks: { id, voice: 1, began: 1 } }); talk.line({ said: { id, ok: true } }); await pass(1_000)
+    expect(await say('What else?')).toBe('Site says: The launch photo is on the first page now.')
   })
 
   it.each([['before it was told, once', false, 1], ['since it was told to an empty room, no more', true, 0]] as const)('of an agent that was closed %s', async (_, isTold, times) => {
@@ -5515,9 +5518,10 @@ describe('what only holds back, right after "Sent!" and the next question in one
     expect(await say(words)).toMatch(/\?$/)
     expect([devices.sends.length, decisions.get(d!.id)!.how]).toEqual([1, undefined])
   })
-  it('and with nothing asked since, "not yet" sends nothing, and they hear where that stands', async () => {
+  it('and with nothing asked since, "not yet" sends nothing, and they are asked by its name', async () => {
     await there('Doors'); talk.line({ touch: 'next', decision: decisions.open()[0]!.id }); await pass(50); await say('Yes.')
-    expect(await say('Not yet.')).toBe('Site has it.')
+    expect(await say('Not yet.')).toBe('Stop Site?')
+    expect(devices.sends).toHaveLength(1)
   })
 })
 

@@ -8,7 +8,7 @@ import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { LIMITS, openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, obeys, readsSent } from './testing/fakes.js'
-import { nearer, openRoom, toWhom, type Overheard } from './toWhom.js'
+import { nearer, openRoom, toWhom, wasForMe, type Overheard } from './toWhom.js'
 
 
 describe('a judge that is wrong as it can be', () => {
@@ -119,6 +119,20 @@ describe('a judge that is wrong as it can be', () => {
   it('H0k and a yes behind such a word goes to no agent unasked', async () => {
     await known(false); await puts(); odds = -5; expect(await say('Do you want some tea?', -21)).toBe('')
     odds = 6; expect(await say('Yes.', -21)).toMatch(/\?$/); expect(devices.sends).toEqual([])
+  })
+  // "Should I ask Poster to make a small version for phones?" stood open, and the question of theirs behind it had silence, and again as they said it once more: 4 of 7 in a slow minute (2027-01-02).
+  const BACK = ['Tell Shelf to draw the map in green.', 'Tell Shelf to delete the old maps.']
+  const readsBack = async (order: string): Promise<string> => { await talked(); odds = order === BACK[0] ? -2.4 : 6; const back = await say(order, -21); expect(back).toMatch(/Shelf.*\?$/); mind = '<say>[calm] Nine euros.</say>'; return back }
+  it.each(BACK.flatMap((order) => [...QUESTIONS, 'Will it rain tomorrow?', 'Mấy giờ bảo tàng mở cửa?', 'Trời có mưa không?'].flatMap((words) => [-2.4, -5, undefined].map((of) => [order, words, of] as const))))('H0m what Chief has read back stays open beside a question of theirs, and no yes is a yes to it unasked: "%s" "%s" %s', async (order, words, of) => {
+    const back = await readsBack(order); odds = of
+    expect(await say(words, -21)).toBe(of === -5 ? '' : 'Nine euros.')
+    expect(devices.sends).toEqual([])
+    odds = 6; expect(await named('Yes.', -21)).toBe(back); expect(devices.sends).toEqual([])
+    await named('Yes.', -21); expect(devices.sends).toHaveLength(1)
+  })
+  it.each(BACK.flatMap((order) => ['Could you send it now?', 'Can you do that?', 'Will you go ahead?', 'Yes, okay?', 'That one?', 'Are you sure?', 'Gửi được không?', 'Làm luôn được không?'].map((words) => [order, words] as const)))('H0n nor does a question send it that could be a yes: "%s" "%s"', async (order, words) => {
+    await readsBack(order); odds = -2.4; await say(words, -21)
+    expect(devices.sends).toEqual([])
   })
   // Of our own model the same question had -3.9 and -3.6, and what was to somebody in the room -5.0 and -4.6; of the usual one "What time is your train?" had -3.3 (2027-01-02).
   it.each([[-3.9, true, 'Nine euros'], [-4.5, true, ''], [-3.3, false, '']] as const)('H0l each judge has its own line: %d, ours: %s', async (of, ours, answer) => {
@@ -284,6 +298,22 @@ describe('a judge that is wrong as it can be', () => {
     await taps(); await say('Daniel, what does it cost by the sea?', -21)
     odds = 6; asked.length = 0; expect(await named('Yes.', -21)).toBe('I see.')
     expect(asked.join()).toContain('what does it cost by the sea'); expect(whose()).toEqual([])
+  })
+  it.each(['Yes, it was.', 'It was.', 'Yeah, that was for you.', 'Yes, for you.', 'Of course it was.', 'That was for you, yes.', 'Đúng rồi.', 'Ừ, cho Chief đó.', 'Cho em đấy.'])('N9i also in more words than a yes: "%s"', async (yes) => {
+    await taps(); await say('Daniel, what does it cost by the sea?', -21)
+    odds = 6; asked.length = 0; await named(yes, -21)
+    expect(asked.join()).toContain('what does it cost by the sea'); expect(whose()).toEqual([])
+  })
+  it.each(["No, it wasn't.", 'It was not.', "It wasn't for you.", 'Not for you.', 'No, that was for Daniel.', 'Không, nói với Daniel.', 'Không phải đâu.'])('N9j and a no in more words: "%s"', async (no) => {
+    await taps(); await say('Daniel, what does it cost by the sea?', -21)
+    odds = 6; asked.length = 0; expect(await named(no, -21)).toMatch(/^(?:Noted|Ghi nhận rồi)\.$/)
+    expect(asked).toEqual([]); expect(whose()).toEqual([])
+  })
+  it.each([['Yes, what does it cost in June?', undefined], ["It isn't ready yet.", undefined], ['It was a long day.', undefined], ['Not today.', undefined], ['No, tell him to wait.', undefined], ['It was.', true], ['Not really.', false]] as const)('N9l and no more than those: "%s"', (words, is) => { expect(wasForMe(words)).toBe(is) })
+  it.each(['Yes.', 'Yes, it was.'])('N9k but not one from further away: "%s"', async (yes) => {
+    await taps(); await say('Daniel, what does it cost by the sea?', -21)
+    odds = -5; asked.length = 0; expect(await named(yes, -34)).toBe('')
+    expect(asked).toEqual([]); expect(whose()).toEqual([])
   })
   it('N9e what would go by those words is asked first', async () => {
     await taps(); expect(await say('Daniel, tell Shelf to use the short title', -21)).toBe('Was that for me?')

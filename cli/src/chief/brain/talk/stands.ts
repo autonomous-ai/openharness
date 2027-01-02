@@ -77,7 +77,7 @@ export function openStandsOn(talk: Talking): StandsOn {
     talk.book.news('talk', (line) => { all.push(line as unknown as Exchange & { w: string }) })
     all.sort((a, b) => (a.t < b.t ? -1 : 1))
     // What was said on LIVE was to an agent, or by it. What they heard there is told.
-    for (const one of all) if (one.to) for (const id of one.told ?? []) talk.raise(id, Date.parse(one.t)); else heed(one)
+    for (const one of all) if (one.to) for (const id of one.told ?? []) { talk.raise(id, Date.parse(one.t)); talk.counted.delete(id) } else heed(one)
     // Dropped at another computer, an order may wait at this one.
     for (const id of all.flatMap(({ unwanted }) => unwanted ?? [])) if (talk.underWay.has(id)) void talk.devices.drop(id).then((isOff) => { if (isOff) talk.forgo(id) }).catch(() => {})
     const lines = all.filter((one) => !one.landed && !one.to && !one.lost && !one.unwanted), news = lines.filter((one) => !one.over)
@@ -117,6 +117,8 @@ export function openStandsOn(talk: Talking): StandsOn {
     if (one.view && one.table) talk.decisions.heardView(one.table)
     talk.reports.line(one)
     if (one.wished) talk.ideas?.wish?.(at)
+    for (const id of one.told ?? []) talk.counted.delete(id)
+    for (const id of one.counted ?? []) talk.counted.set(id, at)
     for (const to of one.sent ?? []) if (to.id) talk.underWay.set(to.id, to)
     for (const id of one.unwanted ?? []) { const to = talk.underWay.get(id); if (to) { to.unwanted = true; to.ok = false; delete to.held; delete to.asks } }
     if (one.landed) {

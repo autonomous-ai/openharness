@@ -336,7 +336,7 @@ export function asksToKnow(words: string, tongue: Tongue): boolean {
 /** "Should I ask Docs to print it?", and "Should I ask Docs how many pages there are?": what it is asked has no "to" before it. "If it rains, close the window" is an order. */
 function asksTo(who: string, what: string, tongue: Tongue): string {
   const isAsked = asksToKnow(what, tongue)
-  return tongue === 'vi' ? `${isAsked ? 'Hỏi' : 'Bảo'} ${who} ${what}, đúng không?` : `Should I ask ${who}${isAsked ? ` ${what}` : ASKS_IT.test(what) ? `: ${what}` : ` ${toDo(what)}`}?`
+  return tongue === 'vi' ? `${isAsked ? 'Hỏi' : 'Bảo'} ${who} ${what}, đúng không?` : `Should I ask ${who}${isAsked ? ` ${what}` : ASKS_IT.test(what) || /^(?:after|before|once|until|while|unless|whenever|as soon as) /iu.test(what) ? `: ${what}` : ` ${toDo(what)}`}?`
 }
 function backSaid(who: string, { d, option, heard: all }: Whole, tongue: Tongue): string {
   const heard = partOf(all, who)

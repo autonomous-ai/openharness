@@ -3,12 +3,12 @@
 import { content, isQuestion, isYesAnew, plain, shares } from './heard.js'
 import { sentences } from './speech.js'
 
-const ASKS = /^(?:(?:and|so|but|okay|ok|well|hey|oh|chief|vậy|thế|còn) )*(?:how|what|when|where|who|which|is|are|was|were|has|have|had|did|does)(?= )/u
-const ASKS_VI = /(?: |^)(?:sao rồi|làm gì|tới đâu|đến đâu|xong chưa|mấy|bao nhiêu|khi nào|ở đâu|thế nào)(?: (?:rồi|vậy|thế|nhỉ))*$/u
+const ASKS = /^(?:(?:and|so|but|okay|ok|well|hey|oh|chief|vậy|thế|còn) )*(?:how|what|when|where|who|which|is|are|was|were|has|have|had|did|does|will)(?= )/u
+const ASKS_VI = /(?: |^)(?:sao rồi|làm gì|tới đâu|đến đâu|xong chưa|mấy|bao nhiêu|khi nào|ở đâu|thế nào|bao nhiêu (?:tiền|người|ngày|cái)|có (?!được |cần |phải )\S.*(?<!được) không)(?: (?:rồi|vậy|thế|nhỉ))*$|(?: |^)mấy giờ(?= |$)/u
 /** It speaks of what they or Chief should do, or against it: "Do you think I should?", "Can I take that back?", "Đừng xoá được không?" */
 const OF_DOING = /(?: |^)(?:i|we|you|me|us|my|your|let|should|shall|not|t|never|no|instead|rather|better|stop|cancel|keep|leave|drop|undo|back|wait|hold|need|đừng|thôi|khỏi|nên|giữ|huỷ|hủy|bỏ|dừng|khoan|chờ|đợi|anh|chị|em|mình|tôi)(?= |$)/u
 /** They ask how something stands, and nothing beside it: that leaves what waits for their yes. */
-export const leavesIt = (words: string): boolean => sentences(words).every((one) => { const its = plain(one); return isQuestion(one) && (ASKS.test(its) || ASKS_VI.test(its)) && !OF_DOING.test(its) })
+export const leavesIt = (words: string): boolean => sentences(words).every((one) => { const its = plain(one).replace(/(?<= |^)trẻ em(?= |$)/gu, 'trẻ'); return isQuestion(one) && (ASKS.test(its) || ASKS_VI.test(its)) && !OF_DOING.test(its) })
 
 const NOTES = /^(?:ok|okay|sure|right|al ?right|ừ+m+|được rồi)$/u
 /** "Okay." behind an answer: they have heard it. That is no yes, and ends nothing. "Ừ." and "Yeah." may be one: they are asked anew, and nothing goes by it. */

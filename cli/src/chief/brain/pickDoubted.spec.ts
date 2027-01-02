@@ -1,0 +1,112 @@
+/** An answer with a word in it that the recognizer doubts: it is asked back where the doubt is in what they pick, and goes where it is in something beside that. */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent, Decision } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery, type Delivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder, obeys } from './testing/fakes.js'
+
+type Asks = Pick<Decision, 'question' | 'options'> & { yes?: number; no?: number }
+const CONES: Asks = { question: 'Paper cones, or waffle cones?', options: ['Paper cones', 'Waffle cones'] }
+const SIDES: Asks = { question: 'Print the menu on both sides?', options: ['Yes, both sides', 'No, one side'], yes: 0, no: 1 }
+const COLOUR: Asks = { question: 'Navy or dark green for the sign?', options: ['Navy', 'Dark green'] }
+const MANY: Asks = { question: 'Print 20 flyers, or 50?', options: ['20 flyers', '50 flyers'] }
+const DRAFTS: Asks = { question: 'Delete the old drafts?', options: ['Yes, delete them', 'No, keep them'], yes: 0, no: 1 }
+
+/** What is asked, what they say, the words of it that are doubted, and the option that the model takes it for. */
+type Row = [Asks, string, string[], number | undefined]
+const GOES: Row[] = [
+  // Beside the pick.
+  [CONES, 'Paper cones, with the blue sleeves.', ['blue'], 0], [CONES, 'The waffle ones, and put them by the door.', ['door.'], 1], [CONES, 'Paper cones, with the blue sleeves.', ['blue'], undefined],
+  [SIDES, 'Yes, on the thick paper.', ['thick'], 0], [SIDES, "Yes, by four o'clock.", ['four'], 0], [SIDES, 'No, one side, it saves ink.', ['ink.'], 1], [SIDES, 'Yes, on the thick paper.', ['thick'], undefined],
+  [COLOUR, 'Navy, three feet wide.', ['three'], 0], [COLOUR, 'Shop, navy, with white letters.', ['Shop,'], 0], [MANY, 'Fifty flyers, on the yellow paper.', ['yellow'], 1],
+  // The pick itself: a word of an option, a yes, a no, a not, and a number.
+  [COLOUR, 'Navy, with white letters.', ['Navy,'], 0], [COLOUR, 'Navy, with white letters.', ['Navy,'], undefined], [COLOUR, 'Dark green, like the door.', ['Dark'], 1], [COLOUR, 'Dark green, not navy.', ['not'], 1],
+  [CONES, 'The waffle ones, and put them by the door.', ['waffle'], 1],
+  [SIDES, 'Yes, on the thick paper.', ['Yes,'], 0], [SIDES, 'Yes, on the thick paper.', ['Yes,'], undefined], [SIDES, 'No, one side, it saves ink.', ['No,'], 1],
+  [MANY, 'Fifty flyers, on the thick paper.', ['Fifty'], 1], [MANY, 'Fifty flyers, on the thick paper.', ['Fifty'], undefined], [MANY, '50 flyers, on the thick paper.', ['50'], 1],
+  [MANY, 'Sixty flyers, on the thick paper.', ['Sixty'], undefined],
+]
+/** Words that name no option. Only a reader of answers knows them for one: with none they are asked about, a word doubted or not. */
+const OWN: Row[] = [
+  [COLOUR, 'Make it purple.', ['purple.'], undefined], [COLOUR, 'Make it purple, with a thin border.', ['thin'], undefined], [SIDES, 'Only on the back.', ['back.'], undefined], [CONES, 'The cheap ones, with the blue sleeves.', ['cheap'], 0],
+]
+const ASKED: Row[] = [
+  // Every word of it, whom it is for, and what fits two options.
+  [COLOUR, 'Navy.', ['Navy.'], 0], [COLOUR, 'Chop, navy with white letters.', ['Chop,'], 0],
+  [COLOUR, 'Navy and dark green, in stripes.', ['green,'], undefined], [COLOUR, 'Navy and dark green, in stripes.', ['stripes.'], undefined], [COLOUR, 'Make it purple.', ['Make', 'it', 'purple.'], undefined],
+  [DRAFTS, 'Only the ones from May.', ['May.'], undefined],
+  [DRAFTS, 'Yes, delete them, the ones from May too.', ['May'], 0], [DRAFTS, 'Yes, delete them, all four.', ['four.'], 0], [DRAFTS, 'Yes, delete them, all four.', ['Yes,'], 0],
+]
+const nameOf = ([asks, heard, unsure, option]: Row): [string, Row] => [`"${heard}" to "${asks.question}", with "${unsure.join(' ')}" doubted, taken for ${option === undefined ? 'words of their own' : `"${asks.options[option]}"`}`, [asks, heard, unsure, option]]
+
+/** What the reader of answers takes it for: the option, or words of their own. Undefined: there is none, and the talk's model has it. */
+let takes: { option: number | undefined } | undefined
+let reader: FakeReader, devices: FakeDevices, decisions: Decisions, delivery: Delivery, talk: Talk, shop: ChiefAgent, tries: () => Promise<void>, voices = 0
+const begin = async (withReader: boolean): Promise<void> => {
+  const book = new Book(folder())
+  reader = new FakeReader(); devices = new FakeDevices(); tries = async () => {}
+  ;[shop] = ['Shop', 'Docs'].map((name) => reader.add(name))
+  decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
+  delivery = openDelivery({ reader, decisions, devices, fits: async () => 'so' })
+  talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session: { ask: obeys(() => talk, delivery, () => reader.agents(), async () => { await tries(); return { text: '<say></say>', tokens: 1 } }), close: async () => {} }, log: () => {}, ...(withReader && { reads: async ({ d }) => ({ options: d.options.map((_, at) => (at === takes?.option ? 0.97 : 0.005)), ways: { own: takes?.option === undefined ? 0.97 : 0.005, later: 0.005, over: 0.005, else: 0.005 } }) }) })
+}
+beforeEach(async () => { await begin(false) })
+afterEach(async () => { await talk.close(); decisions.stop() })
+const put = async ({ question, options, yes, no }: Asks): Promise<Decision> => {
+  const d = decisions.add({ kind: 'design', agent: shop.id, message: reader.write(shop, 'agent', question).n, question, options, facts: [], spoken: question, pick: 0, why: '', yes, no }), from = devices.clips.length
+  talk.line({ touch: 'next', decision: d.id })
+  await devices.until(() => devices.clips.length > from)
+  return d
+}
+const say = async (text: string, unsure: string[] = []): Promise<string> => {
+  const from = devices.clips.length, ends = devices.ends
+  talk.line({ heard: { id: `p${++voices}`, text, unsure } })
+  await devices.until(() => devices.clips.length > from || devices.ends > ends)
+  while (talk.turn()) await new Promise((done) => setImmediate(done))
+  return devices.clips.slice(from).map((clip) => clip.text).join(' ')
+}
+const said = async ([asks, heard, unsure, option]: Row): Promise<string> => {
+  takes = { option }
+  const d = await put(asks)
+  tries = async () => { await delivery.decide(talk.turn(), { decision: d.id, ...(option !== undefined && { option: asks.options[option] }), words: heard }) }
+  return await say(heard, unsure)
+}
+
+/** What they have to hear, so that they can put it right: the doubted word, or the option that it was taken for. */
+const hears = (line: string, [asks, , unsure, option]: Row): boolean => [unsure[0]!.replace(/\W+$/u, ''), ...(option === undefined ? [] : [asks.options[option]!.replace(/^(?:yes|no), /iu, '')])].some((one) => line.toLowerCase().includes(one.toLowerCase()))
+
+describe.each([['the talk\'s model alone', false], ['a reader of answers', true]])('an answer with a word that the recognizer doubts, read by %s', (_, withReader) => {
+  beforeEach(async () => { if (withReader) { await talk.close(); decisions.stop(); await begin(true) } })
+  it.each(GOES.map(nameOf))('goes at once, and they hear the pick: %s', async (_, row) => {
+    const line = await said(row)
+    expect(devices.sends).toMatchObject([{ agentId: shop.id }])
+    expect([line, hears(line, row), line.includes('?')]).toEqual([line, true, false])
+  })
+  it.each(ASKED.map(nameOf))('is asked back: %s', async (_, row) => {
+    const line = await said(row)
+    expect([devices.sends, line.includes('?')]).toEqual([[], true])
+  })
+  it.each(OWN.map(nameOf))('is what it is with no word doubted: %s', async (_, row) => {
+    const line = await said(row), went = devices.sends.map(({ text }) => text)
+    await talk.close(); decisions.stop(); await begin(withReader)
+    expect([await said([row[0], row[1], [], row[3]]), devices.sends.map(({ text }) => text)]).toEqual([line, went])
+    expect([went.length, line.includes('?'), hears(line, row)]).toEqual(withReader ? [1, false, true] : [0, true, true])
+  })
+  it('a doubted yes is heard as one, where nothing else says which way it went', async () => {
+    expect(await said([SIDES, 'Yes, on the thick paper.', ['Yes,'], undefined])).toBe('Told Shop: yes, on the thick paper.')
+    expect(devices.sends).toHaveLength(1)
+  })
+  // As behind any answer: nothing goes on a no alone, and one yes puts it right.
+  it('"No, green." right behind it is put right at the one that had it', async () => {
+    expect(await said([COLOUR, 'Navy, with white letters.', ['Navy,'], 0])).toMatch(/^Navy,.* sent to Shop/)
+    tries = async () => {}
+    expect([await say('No, green.'), devices.sends.length]).toEqual(['Shall I tell Shop: dark green instead?', 1])
+    takes = { option: 0 }
+    const line = await say('Yes.')
+    expect(devices.sends.slice(1)).toMatchObject([{ agentId: shop.id, text: expect.stringMatching(/dark green/iu) }])
+    expect(line).toMatch(/dark green/iu)
+  })
+})

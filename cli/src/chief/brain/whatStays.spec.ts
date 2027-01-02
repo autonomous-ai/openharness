@@ -125,6 +125,20 @@ describe('what stays of a delete that is open', () => {
     await say({ heard: 'Tell Attic to delete the old drafts, but keep the map.', does: tell('Delete the old drafts, but keep the map.') })
     expect([await say({ heard: 'Delete the rest.', does: tell('Delete the rest.') }), went()]).toEqual(['Should I ask Attic to delete the rest, but keep the map?', []])
   })
+  const KEPT: Turn = { heard: 'Tell Attic to delete the old drafts, but keep the map.', does: tell('Delete the old drafts, but keep the map.') }, REST: Turn = { heard: 'Delete the rest.', does: tell('Delete the rest.') }
+  it.each<[string, Turn[], number]>([
+    ['it went with their yes', [KEPT, { heard: 'Yes.' }], 1], ['something small came in between', [KEPT, { heard: 'What is Docs doing?', says: 'Docs is done.' }], 0], ['that alone had gone', [{ heard: 'Tell Attic to keep the map.', does: tell('Keep the map.') }], 1],
+    ['they had only said it', [{ heard: 'Mum still needs the map.', says: 'I see.' }], 0],
+  ])('what was just said to stay is not asked again: %s', async (_, before, sent) => {
+    for (const turn of before) await say(turn)
+    const back = await say(REST)
+    expect([went().length, back]).toEqual([sent, expect.stringMatching(/^Should I ask Attic to delete the rest, .*map\?$/u)])
+    await say({ heard: 'Yes.' }); expect(went()[sent]).toMatch(/^Attic: Delete the rest, .*map/u)
+  })
+  it('what was said to stay for another one is none of it', async () => {
+    await say({ heard: 'Tell Docs to keep the map.', does: (turn) => delivery.tell(turn, { agents: ['Docs'], message: 'Keep the map.', words: turn.heard }) })
+    expect(await say({ heard: 'Tell Attic to delete the rest.', does: tell('Delete the rest.') })).toBe('Which ones should stay?')
+  })
   it('with no question open they are asked what stays, once', async () => {
     expect(await say({ heard: 'Tell Attic to delete the rest of the drafts.', does: tell('Delete the rest of the drafts.') })).toBe('Which ones should stay?')
     expect(await say({ heard: 'The map.' })).toBe('Should I ask Attic to delete the rest of the drafts, but keep the map?')
@@ -165,6 +179,11 @@ describe('a yes to what Chief said last', () => {
     await asked(question, options); await say({ heard: beside, says })
     const back = await say({ heard: yes })
     expect([went(), decisions.open().length]).toEqual([[], 1]); expect(back).toMatch(/ (?:or|hay) .*\?$/u); expect(back).not.toMatch(/Should I ask|đúng không/u)
+  })
+  it.each([[RECIPES, ['Yes', 'No'], PIE, 'Delete them, or leave them?', 'Yes.'], [RECIPES, OWN, PIE, 'Delete them, or leave them?', 'Yes.'], [CÔNG, ['Xóa hết', 'Giữ lại'], CHÈ, 'Xóa hay để lại?', 'Ừ.']])('"%s" %j "%s" "%s", and "%s" twice: the one question comes back once, and then the whole delete is read back', async (question, options, beside, says, yes) => {
+    await asked(question, options); await say({ heard: beside, says }); const which = await say({ heard: yes }), back = await say({ heard: yes }), its = new RegExp(beside.slice(1, -1), 'u')
+    expect(which).toMatch(/ (?:or|hay) .*\?$/u); expect([went(), back]).toEqual([[], expect.stringMatching(question === CÔNG ? /^Bảo Attic xóa 12 công thức.*đúng không\?$/u : /^Should I ask Attic to delete the 12 old recipes/u)]); expect(back).toMatch(its)
+    await say({ heard: yes }); expect([went().length, its.test(went()[0] ?? '')]).toEqual([1, true])
   })
   it.each([[CÔNG, ['Xóa hết', 'Giữ lại'], CHÈ, 'Chuyện đó thì mình chịu. Xóa 12 công thức cũ nhé?', 'Ừ.'], [RECIPES, OWN, PIE, 'The pie can wait a moment — delete the 12 old recipes?', 'Yes.'], [RECIPES, OWN, 'My sister still wants the pie.', 'Delete the 12 old recipes?', 'Yes.']])('"%s" %j "%s": somebody waits for a thing, and no judge leaves that out of what is read back and sent', async (question, options, beside, says, yes) => {
     judge = () => false; await asked(question, options); await say({ heard: beside, says })

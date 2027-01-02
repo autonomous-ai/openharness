@@ -1,7 +1,7 @@
 /** Several agents in one breath: whose words are whose (eachOwn.ts). Made-up sentences. */
 import { describe, expect, it } from 'vitest'
 import type { ChiefAgent } from '../types.js'
-import { callsAnother, eachAsked, eachIn, isAnothersToo, joined, ownWordsFor, partOfEach, splitFor, toThem } from './eachOwn.js'
+import { allOfOne, callsAnother, eachAsked, eachIn, filledUp, isAnothersToo, joined, ownWordsFor, partOfEach, splitFor, toThem } from './eachOwn.js'
 import { partFor } from './saidWhom.js'
 import { FakeReader } from './testing/fakes.js'
 
@@ -166,10 +166,29 @@ describe('an order that calls another by its name', () => {
   ])('may be for Bakery: "%s"', (text) => { expect(callsAnother(agents, text, [bakery.id])).toBe(false) })
   it.each(['Garden, when you are done, tell Bakery to start.', 'Hey Garden, when you are done, tell Bakery to start.', 'Garden, please, if it rains, tell Bakery to close the window.', 'Hey Garden, if it rains, please tell Bakery to close the window.', 'Tell Garden, when it is done, to tell Bakery to start.', 'Garden, when you are done tell Bakery to start.', 'Garden, if the map is ready, tell Bakery to print it.', 'Garden, where the map is wrong, have Bakery print it.', 'Garden, khi nào xong thì bảo Bakery bắt đầu.'])('is all for the one that is called: "%s"', (heard) => { expect([eachIn(agents, heard), callsAnother(agents, heard, [garden.id])]).toEqual([undefined, false]) })
   it.each<[string, string | undefined, string | undefined]>([
-    ['Tell Garden to delete the map and ask Bakery how long it takes.', 'Delete the map.', 'How long it takes.'], ['Garden, delete the map. Bakery, is the menu ready?', 'Delete the map.', 'Is the menu ready?'], ['Tell Garden to delete the map, and have Bakery print the menu.', 'Delete the map.', 'Print the menu.'],
+    ['Tell Garden to delete the map and ask Bakery how long it takes.', 'Delete the map.', 'How long it takes to delete the map.'], ['Garden, delete the map. Bakery, is the menu ready?', 'Delete the map.', 'Is the menu ready?'], ['Tell Garden to delete the map, and have Bakery print the menu.', 'Delete the map.', 'Print the menu.'],
     ['Garden, delete the map.', 'Garden, delete the map.', undefined], ['Garden, when you are done, print the map, and Bakery, bake the muffins.', 'When you are done, print the map.', 'Bake the muffins.'],
     ...['Garden, print the list, then tell Bakery it is done.', 'Tell Garden to print the list and let Bakery know.', 'Tell Garden to print the map and ask Bakery for the list.', 'Garden, ask Bakery how long it takes and print that.'].map((all): [string, string, undefined] => [all, all, undefined]),
   ])('"%s": "%s" is for Garden, and "%s" for Bakery', (text, its, other) => { expect([ownWordsFor(agents, text, [garden.id]), ownWordsFor(agents, text, [bakery.id])]).toEqual([its, other]) })
+})
+describe('what is all for one, and where that ends', () => {
+  const FORMS: Array<[heard: string, its: string]> = [
+    ['Tell Garden to ask Bakery for the list and print it.', 'Ask Bakery for the list and print it.'], ['Garden, ask Bakery for the list and print it.', 'Ask Bakery for the list and print it.'],
+    ['Tell Garden to start when Bakery is done.', 'Start when Bakery is done.'], ['Garden, when you are done, tell Bakery to start.', 'When you are done, tell Bakery to start.'],
+  ]
+  it.each(FORMS.flatMap(([heard, its]) => ['How is Harbor doing?', 'Cancel the Harbor one.', 'What time is it?', 'Thanks.'].map((behind) => [`${heard} ${behind}`, its, behind] as const)))('"%s"', (heard, its, behind) => {
+    expect(allOfOne(agents, heard)).toMatchObject({ agent: garden.id, words: its, rest: behind })
+    expect(filledUp(agents, heard, [garden.id], its)).toBeUndefined()
+  })
+  it.each(FORMS)('a loose sentence behind it stands apart, and what is tied to it does not: "%s"', (heard, its) => {
+    expect(allOfOne(agents, `${heard} Count the chairs.`)).toMatchObject({ words: its, more: 'Count the chairs.', rest: '' })
+    expect(allOfOne(agents, `${heard} After that, count the chairs.`)).toMatchObject({ words: `${its} After that, count the chairs.`, more: '', rest: '' })
+  })
+  it.each(['how many pages there are', 'if the map is done', 'when it opens'])('"it" is something one does, and no question: "%s"', (asks) => { expect(read(`Ask Garden ${asks} and ask Bakery how long it takes.`)).toBe(`Garden: ${asks} | Bakery: how long it takes`) })
+  it.each(FORMS.flatMap(([heard]) => ['Cancel that.', 'Cancel the last one.', 'Never mind.', 'No, stop.', 'Cancel the Garden one.'].map((back) => `${heard} ${back}`)))('taken back, nobody can tell: "%s"', (heard) => { expect(allOfOne(agents, heard)).toBeUndefined() })
+  it.each(['Tell Garden to water the roses.', 'Garden, water the roses.'].flatMap((heard) => ['How is Harbor doing?', 'Cancel the Harbor one.', 'Cancel that.', 'Cancel the last one.', 'Harbor, sweep the pier.', 'Tell Harbor to sweep the pier.'].map((behind) => `${heard} ${behind}`)))('the other is named only behind it, or nobody is: "%s"', (heard) => {
+    expect([allOfOne(agents, heard), filledUp(agents, heard, [garden.id], 'Water the roses.')]).toEqual([undefined, undefined])
+  })
 })
 describe('another is only spoken of: it is one order, and goes as it is', () => {
   it.each<[string, string]>([

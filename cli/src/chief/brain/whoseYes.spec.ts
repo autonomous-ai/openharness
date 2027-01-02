@@ -43,12 +43,12 @@ const went = (): string[] => devices.sends.map((one) => `${reader.agent(one.agen
 const SHELF: Asked = { topic: 'Window shelf', spoken: 'Window shelf: a clay jug or a toy boat?', options: ['A clay jug', 'A toy boat'] }, GATE: Asked = { topic: 'Fair gate', spoken: 'Fair gate: yellow ribbons or paper stars?', options: ['Yellow ribbons', 'Paper stars'] }, CAKE: Asked = { topic: 'Cake', spoken: 'Cake: ginger or plum?', options: ['Ginger', 'Plum'] }
 const ONE: Asked = { topic: 'Cake', spoken: 'Cake: shall I bake it with ginger?', options: ['Yes, with ginger', 'No, without'] }
 const SHAKY = 'Mill, use the toy boat for the window shelf.'
-/** Oven's question is before them, and Mill, which asks two things, gets a word that may have been heard wrong: it is said back. */
+/** Oven's question is before them, and Mill, which asks two things, gets words that are all doubted: they are said back. */
 const said = async (cake: Asked = CAKE): Promise<Decision[]> => {
   const its = [add(SHELF, mill), add(GATE, mill), add(cake, oven)]
   await read(its[2]!)
   model = () => delivery.decide(talk.turn(), { decision: its[0]!.id, option: 'A toy boat', words: talk.turn()!.heard })
-  expect(await say(SHAKY, ['toy', 'boat'])).toMatch(/toy boat.*, to Mill\?$/i)
+  expect(await say(SHAKY, SHAKY.split(' '))).toMatch(/toy boat.*, to Mill\?$/i)
   expect(went()).toEqual([])
   return its
 }
@@ -58,7 +58,7 @@ describe('what is said back of one question, with another before them', () => {
     await read(its[2]!)
     expect(await say('Mill. Go with the second option.')).toBe('For the window shelf or the fair gate?')
     model = () => delivery.decide(talk.turn(), { decision: its[0]!.id, option: 'A toy boat', words: talk.turn()!.heard })
-    await say(SHAKY, ['toy', 'boat'])
+    await say(SHAKY, SHAKY.split(' '))
     takes = () => 1; await say('Yes. Mill.')
     expect(went()).toEqual(['Mill: A toy boat'])
   })
@@ -280,7 +280,7 @@ describe('a yes is to what Chief said last', () => {
     const its = [add(KE, mill), add(CONG, mill), add(BANH, oven)]; await read(its[2]!)
     expect(await say('Mill, chọn phương án thứ hai đi.')).toBe('Cho kệ cửa sổ hay cổng hội chợ?')
     model = () => delivery.decide(talk.turn(), { decision: its[0]!.id, option: 'Thuyền gỗ', words: talk.turn()!.heard })
-    await say('Mill, dùng thuyền gỗ cho kệ cửa sổ nha.', ['thuyền', 'gỗ']); expect(went()).toEqual([])
+    await say('Mill, dùng thuyền gỗ cho kệ cửa sổ nha.', 'Mill, dùng thuyền gỗ cho kệ cửa sổ nha.'.split(' ')); expect(went()).toEqual([])
     takes = () => 1; await say('Ừ. Mill.')
     expect(went()).toEqual(['Mill: Thuyền gỗ'])
   })

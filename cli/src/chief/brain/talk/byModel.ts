@@ -1,5 +1,5 @@
 /** What only the model can answer, held to what was done: nothing of it is said that code did not see happen. */
-import { askedLeft, eachAsked, eachIn, joined, looksTold, onlyOf, orderedOf, owedOf, partsLeft, wasTold, withWait } from '../eachOwn.js'
+import { allOfOne, askedLeft, eachAsked, eachIn, joined, looksTold, onlyOf, orderedOf, owedOf, partsLeft, wasTold, withWait } from '../eachOwn.js'
 import { isUntold, heardOpenSaid } from '../speech.js'
 import { callsSomebody } from '../room.js'
 import { standsWith } from '../standsWith.js'
@@ -382,6 +382,11 @@ export function openByModel(talk: Talking): ByModel {
         // Every word of it: "not", "now" and "first" are none of content's.
         return (!isQuestion(one) || ASKS_TO_TELL.test(plain(one))) && its_.length > 0 && plain(one).split(' ').every((word) => known.has(word) || ORDERS_IT.test(word))
       })
+    }
+    /** "Garden, print the map. Bakery, is the menu ready?": what is left beside the order is a question to Bakery, and Bakery got it. It had been offered once more, and a yes asked it twice (2027-01-02). */
+    const isLeftAsked = (): boolean => {
+      const asks = turn.left === undefined || turn.orderToOne ? [] : askedLeft(talk.reader.agents(), heard, []), said = sentences(turn.left ?? '')
+      return asks.length > 0 && said.every((one) => asks.some(({ agents, words }) => plain(one).includes(plain(words)) && agents.every((id) => turn.sent.some(({ agent, ok, text }) => { const went = text?.split('\n')[0] ?? ''; return ok && agent === id && (shares(went, words) || isQuestion(went)) }))))
     }
     /** It asks for a yes to their own order, and adds nothing: not one of two agents, no time and no number. */
     const asksTheirs = (text: string): boolean => {
@@ -999,14 +1004,15 @@ export function openByModel(talk: Talking): ByModel {
       if (await asksOwed(true)) return true
       // It stands before the order once.
       if (answer) turn.answer = undefined
-      if (eachIn(talk.reader.agents(), heard) || (!told_.length && !ofBeside.length && !isToAsk)) return false
+      const all = ofBeside.length || turn.orderToOne ? undefined : allOfOne(talk.reader.agents(), answer ? ordered() : heard)
+      if (eachIn(talk.reader.agents(), heard) || (!told_.length && !ofBeside.length && !isToAsk && !all)) return false
       // A question that was answered is no part of it, and neither is one that the model answers.
       if (ofBeside.length) turn.isAsking = true
       const said = answer ? ordered() : ofBeside.length ? besideAsk() : heard, from = clauses(said).find((one) => said.includes(one) && whomTold(one, talk.reader.agents()).length), whole = from === undefined ? said : said.slice(said.indexOf(from))
       // "Tell Shop to send the sign to Docs" is for Shop, though it names both.
       const whom = mentioned(talk.reader.agents(), whole).map((one) => ({ agent: one.agent.id, heard: one.heard, words: partOf(whole, one.heard) })).filter(({ words }) => words !== whole), besideTo = ofBeside.length === 1 ? onlyOf(talk.reader.agents(), besideAsk(), ofBeside[0]!) : undefined
-      const [one] = besideTo !== undefined ? [{ agent: ofBeside[0]!, heard: talk.nameOf(ofBeside[0]!), words: withWait(talk.reader.agents(), besideAsk(), ofBeside[0]!, besideTo) }] : whom.length || !byName_ ? whom : [{ ...byName_, heard: talk.nameOf(byName_.agent) }]
-      if (!one || (besideTo === undefined && whom.length > 1) || talk.isTwice(turn, one.agent, one.words)) return false
+      const [one] = all ? [{ ...all, heard: talk.nameOf(all.agent) }] : besideTo !== undefined ? [{ agent: ofBeside[0]!, heard: talk.nameOf(ofBeside[0]!), words: withWait(talk.reader.agents(), besideAsk(), ofBeside[0]!, besideTo) }] : whom.length || !byName_ ? whom : [{ ...byName_, heard: talk.nameOf(byName_.agent) }]
+      if (!one || (!all && besideTo === undefined && whom.length > 1) || talk.isTwice(turn, one.agent, one.words)) return false
       code.push('they told an agent something by its name, and nothing went: they are asked for just that')
       // What cannot be taken back is read back by the name of the thing, or they are asked what it is.
       if (isUnnamed(one.words) && lastingOf(one.words) !== undefined) { await talk.finish(turn, behind(answer.endsWith('?') ? '' : answer, whichThingSaid(one.words)), { heardBySession: true }); return true }
@@ -1067,7 +1073,16 @@ export function openByModel(talk: Talking): ByModel {
       const { says, isAll } = toldOfIt(reply.text)
       if (!await isAll && await asksOrder((await says).join(' '))) return
     }
-    if (turn.left && !isLeftSent() && did() && !turn.spoken && !turn.words && !reply.text) {
+    if (did() && !turn.spoken && reply.text && isLeftAsked()) {
+      const all = sentences(reply.text), isOffer = (one: string): boolean => offersToAsk(one) || asksTheirs(one)
+      // "I have not seen that. Shall I ask Bakery?": with the offer goes what only led up to it. "Bakery had it this morning." stays.
+      const kept = all.filter((one) => !saysUnseen(one) && !isOffer(one) && (!all.some(isOffer) || (shares(one, turn.left!) && !endsUntold(one, names_()))))
+      if (kept.length < all.length) {
+        code.push('it offered to ask what that agent was asked already: that is left out')
+        reply = { ...reply, text: kept.join(' '), mark: undefined }
+      }
+    }
+    if (turn.left && !isLeftSent() && !isLeftAsked() && did() && !turn.spoken && !turn.words && !reply.text) {
       code.push('it did what they ordered, and said nothing to what they asked with it: it is asked for that')
       reply = await askMore(`They also said: "${turn.left}" Answer that now, from what you know, in one short sentence. Answer ${inSay(talk.tongue)}`)
       if (!reply.text && isQuestion(turn.left) && !turn.spoken && !turn.words) {

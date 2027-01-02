@@ -8,7 +8,7 @@
  * What came of something they asked for (report.ts) is owed to them, and no cutting in: it begins one by itself as soon as their hands rest and nobody speaks, before all else. It
  * asks for nothing: it is told once, and once more as they come back where nobody had answered.
  */
-import { beforeNo, doubts, hadEnough, has, isHum, isNo, isQuestion, isYes, letsItBe, ordersIt, plain, saysNot, type Tongue } from './heard.js'
+import { asksElse, beforeNo, doubts, hadEnough, has, isHum, isNo, isQuestion, isYes, letsItBe, ordersIt, plain, saysNot, type Tongue } from './heard.js'
 import { COUNTS, SAID } from './speech.js'
 import { AT_DESK_MS } from '../listen/presence.js'
 import { clockSaid, timeIn } from './when.js'
@@ -716,6 +716,20 @@ export const asksWhichOnes = (words: string): boolean => WHICH_ONES.test(plain(w
 const SAID_WHAT = /^(?:(?:and|so|ok|okay|oh|thế|vậy) )*(?:what (?:did|does|has) (?:\S+ ){1,4}(?:say|said|do|done|find|found|write)|what happened(?: there)?|(?:\S+ ){1,4}(?:nói|báo|làm)(?: được)? (?:gì|những gì|sao))(?: (?:vậy|thế|đó|rồi|then|there))*$/u
 /** And what its agent said or did. */
 export const asksWhatSaid = (words: string): boolean => SAID_WHAT.test(plain(words))
+const THE_REST = new RegExp(`^(?:${[
+  '(?:(?:and|so|ok|okay|oh) )*(?:(?:what (?:are|were|is|was|about)|tell me(?: about)?|and) )?the (?:other|others|rest)(?: (?:one|ones|two|three|four|five|six|seven|eight|nine|ten|tasks?|things?|of (?:it|them)))*', '(?:(?:and|so|ok|okay|oh) )*who else',
+  '(?:(?:rồi|thế|vậy|còn) )*(?:(?:những|các|mấy|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười) )?(?:(?:việc|cái) )?(?:kia|nữa|còn lại)(?: (?:là )?(?:gì|sao|thì sao|sao rồi))?',
+].join('|')})(?: (?:then|please|vậy|thế|đó|nhé|nhỉ))*$`, 'u')
+const saidBy = (who: string): RegExp => new RegExp(`^(?:(?:and|so|ok|okay|oh|thế|vậy|rồi) )*(?:what (?:did|does|has) )?(?:${who})(?: (?:đã|vừa|mới|đang))* (?:say|said|do|done|find|found|write|nói|báo|làm)(?= |$)`, 'u')
+const BY_ALL = saidBy('they(?: all)?|(?:all|both|each|any) of them|everyone|everybody|(?:all )?(?:my|the) agents|(?:tụi|bọn|chúng) nó|chúng|họ|(?:mấy|các) (?:đứa|agent)(?: nó)?')
+const BY_REST = saidBy('the (?:other|others|rest)(?: (?:one|ones|two|three|four|five|agents?|of them))*|(?:những|các|mấy|hai|ba|bốn|năm) (?:agent |đứa |con )?(?:kia|còn lại)')
+/** To "And two more.": whether these words ask what those are. 'points': they may point at whatever was said last ("The other one.", "Who?"). Of somebody that they name, or of one alone, it is none of it. */
+export const asksForRest = (words: string): 'all' | 'points' | undefined => {
+  const said = plain(words)
+  if (BY_ALL.test(said) && asksWhatSaid(words)) return 'all'
+  if (asksElse(words)) return /(?:^| )(?:others?|rest|khác|còn lại)(?= |$)/u.test(said) ? 'points' : 'all'
+  return asksWhichOnes(words) || THE_REST.test(said) || (asksWhatSaid(words) && (BY_REST.test(said) || /^(?:\S+ )*what happened(?= |$)/u.test(said))) ? 'points' : undefined
+}
 /** So many names are said, and the rest counted. */
 const MOST_NAMES = 5
 export function whoseSaid(names: string[], tongue: Tongue): string {
