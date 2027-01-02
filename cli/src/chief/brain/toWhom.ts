@@ -186,6 +186,15 @@ export function nearer(loud: number | undefined, theirs: readonly number[]): num
   return Math.max(-3, Math.min(3, n / (n + 1) * (KNOWN + 1) / KNOWN * PER_DB * (loud - usual + FURTHER)))
 }
 
+/** From so far under [theirs] on it is not who speaks with Chief, where what they say cannot be taken back: a loudspeaker's "Yes." sent "Delete them" 24 times of 24, as no judge tells it from theirs (2027-01-02). */
+const NOT_THEIRS = 8
+/** [ordered]: how loud they were as they ordered what it is about, from where they stood then. Nothing where no loudness is known. */
+export function isNotThem(loud: number | undefined, theirs: readonly number[], ordered?: number): boolean {
+  if (loud === undefined || (!theirs.length && ordered === undefined)) return false
+  const usual = theirs.length ? usualOf(theirs) : ordered!
+  return loud <= (ordered !== undefined && ordered > usual - NOT_THEIRS ? Math.min(usual, ordered) : usual) - NOT_THEIRS
+}
+
 const WAS = '(?:yes|yeah|yep|yup|sure|of course|right|(?:it|that|this) (?:was|is)|(?:it|that) s|(?:it|that) was (?:for|to) (?:you|chief)|for (?:you|chief)|to you|có|ừ+|ừa|vâng|dạ|đúng|phải|(?:(?:nói|hỏi) )?(?:cho|với) (?:em|chief|bạn|cậu))', BESIDE = '(?:chief|please|rồi|đó|đấy|mà|nhé|nha|ạ)'
 const WAS_FOR = new RegExp(`^${WAS}(?: (?:${WAS}|${BESIDE}))*$`, 'u')
 const NOT_FOR = /^(?:(?:no|nope|nah|sorry|không|dạ) )*(?:(?:(?:it|that|this) (?:wasn t|was not|isn t|is not)|not)(?: really)?(?: (?:for|to) \S+(?: \S+)?)?|(?:it|that) was (?:for|to) \S+(?: \S+)?|không phải(?: (?:đâu|rồi|cho \S+|với \S+))*|(?:nói|hỏi) (?:cho|với) \S+(?: \S+)?)$/u

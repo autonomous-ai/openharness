@@ -266,6 +266,8 @@ export interface Answering extends Turn {
   isAnswered?: true
   /** It is for Chief by where it was said, whoever the judge takes it for (silence.ts `isToChief`). */
   isToChief?: true
+  /** From much farther away than they are, and said a second time: what they hear of it, and nothing else comes of it. */
+  asksCloser?: string
   /** What they said beside an open question is an order to another agent, and what that one is to do (orderToOne.ts). */
   orderToOne?: { agent: string; words: string }
   /** What they had said right before this and got no answer to, as this came while it was thought about: the first of it first. */

@@ -414,7 +414,18 @@ describe('a yes from far off, in a talk that Chief began', () => {
     expect(await hears('Sure.', -36)).toMatch(/sent|told/i)
     expect(devices.sends).toHaveLength(1)
   })
-  it.each([[-36, 4], [-25, 3]])('and what cannot be taken back is read back once more to who is not plainly them: %i dB, the yes that sends it is number %i', async (loud, yes) => {
+  it('and what cannot be taken back never goes to a voice from far away: each second time they are asked to come closer, and from there it goes', async () => {
+    await comes('the old photos', { question: 'Delete the old photos?', options: ['Yes, delete them', 'No, keep them'], spoken: 'These are the old photos. Delete them?' })
+    // The first has it put.
+    expect(await hears('Sure.', -36)).toMatch(/Delete them\?/)
+    const said: string[] = []
+    for (let n = 0; n < 4; n++) said.push(await hears('Sure.', -36))
+    expect(said).toEqual(['', expect.stringMatching(/far away.*\?/), '', expect.stringMatching(/far away.*\?/)])
+    expect(devices.sends).toEqual([])
+    for (let n = 0; n < 3 && !devices.sends.length; n++) await hears('Sure.', -25)
+    expect(devices.sends).toHaveLength(1)
+  })
+  it.each([[-25, 3]])('and what cannot be taken back is read back once more to who is not plainly them: %i dB, the yes that sends it is number %i', async (loud, yes) => {
     await comes('the old photos', { question: 'Delete the old photos?', options: ['Yes, delete them', 'No, keep them'], spoken: 'These are the old photos. Delete them?' })
     const sent: number[] = []
     for (let n = 0; n < yes; n++) { const said = await hears('Sure.', loud); sent.push(devices.sends.length); if (n < yes - 1) expect(said).toMatch(/delete.*\?/i) }

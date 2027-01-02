@@ -1476,6 +1476,9 @@ Chief to devices:
   was heard within those ten minutes, and in a full office so is the first of somebody whose voice is not known yet. From there the
   yes to that has to say what it is to ("Yes, open it.", "Yes, Shop."), or to come louder: two sentences in a row from the next desk were one order.
   An order to an agent of theirs by its name from 9 dB and more under theirs is said back where nobody else was heard too, once five sentences of theirs are known; after their yes from there, as soft, the next ones of that talk go at once. So is one behind a question of Chief's that names another agent than it asked about; what calls Chief by its name is for Chief.
+  From 8 dB and more under how loud theirs mostly are, or were as they ordered it, nothing is theirs that cannot be taken back, whatever the judge says (`isFromFar`, `isNotThem`): a loudspeaker's "Yes." had sent "Delete them" 24 times of 24 (2027-01-02).
+  That is an answer to such a question or read-back, a yes or a no, a new order of that kind, a stop to an agent and a mode. Nothing goes, nothing is said, and what is open stays open. Said a second time, with nobody else heard in this talk, they are asked to come
+  closer, with the question again. Where no loudness is known it is as it was. A softer voice beside their own words in one recording is never taken for theirs where it alone would send such a thing (`sendsForGood`); what holds something back is asked about as before.
   For the yes to what was read back since it cannot be taken back, "from farther away" begins nearer: 4 dB under how loud theirs mostly are (`FAR_FOR_GOOD`). Their own plain yes,
   as loud as always, goes in a full room too; one from below that has to say it out, "Yes, delete it.", and anything else from there hears the same question again.
   Where Chief takes a question of theirs up in what it says ("Can you keep the last one?" "Should I ask Shop to delete them, but keep the last one?"), a yes is to that.

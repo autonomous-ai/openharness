@@ -1030,6 +1030,8 @@ export const noYesSaid = (then: string, tongue: Tongue): string => `${tongue ===
 /** What is said when there is no answer to give. */
 export const SAID = {
   forMe: { en: '[curious] Was that for me?', vi: '[curious] Câu vừa rồi là cho Chief à?' },
+  closer: { en: '[calm] You sound far away. {question}', vi: '[calm] Nghe xa quá. {question}' },
+  sayCloser: { en: 'Could you say that again, closer to me?', vi: 'Lại gần nói lại giúp nhé?' },
   open: { en: 'Got it. Still open: {question}', vi: 'Nghe rồi. Vẫn còn câu này: {question}' },
   openStill: { en: 'Got it. That question is still open.', vi: 'Nghe rồi. Câu hỏi đó vẫn còn.' },
   notIn: { en: 'I only got part of that. Could you say the whole message again?', vi: 'Mới nghe được một phần. Nói lại cả câu giúp nhé?' },
