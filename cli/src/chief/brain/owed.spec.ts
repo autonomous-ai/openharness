@@ -9,7 +9,7 @@ import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, written } from './testing/fakes.js'
 import type { Reading } from './reads.js'
 
-let given: string[] = [], logged: string[] = [], steps: Array<{ kind?: string; began?: string }> = [], at = ''
+let given: string[] = [], logged: string[] = [], steps: Array<{ kind?: string; began?: string; code?: string[] }> = [], at = ''
 /** So long it takes to read what an agent wrote. */
 let readsMs = 0
 /** What the model makes of that, where each agent has its own. */
@@ -27,7 +27,7 @@ beforeEach(async () => {
 /** [whom]: the judge of whom they speak to. [reads]: the reader of their answers. */
 const open = async (book: Book, whom?: () => Promise<number>, reads?: () => Promise<Reading | undefined>): Promise<void> => {
   talk = openTalk({
-    ...(whom && { whom }), ...(reads && { reads }), book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: (line) => { logged.push(line) }, trace: ((step: { kind?: string; began?: string }) => { steps.push(step); return `s${steps.length}` }) as never,
+    ...(whom && { whom }), ...(reads && { reads }), book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, log: (line) => { logged.push(line) }, trace: ((step: { kind?: string; began?: string; code?: string[] }) => { steps.push(step); return `s${steps.length}` }) as never,
     session: { ask: async (text) => { given.push(text); const doing = does; does = undefined; await doing?.(); return { text: written(says, text), tokens: 1 } }, close: async () => {} },
     report: async ({ text }) => { if (readsMs) await new Promise((done) => setTimeout(done, readsMs)); return { text: reads_?.(text) ?? wrote ?? '{"done":"no","said":""}', ms: 1 } },
   })
@@ -1206,8 +1206,9 @@ describe('a turn in which Chief itself breaks', () => {
   it.each([['How much is a ticket for a child?', "I couldn't make that out. Once more?"], ['Vé cho trẻ em bao nhiêu tiền?', 'Chưa nghe ra câu đó. Nói lại giúp nhé?']])('asks for their words once more: "%s"', async (words, said) => {
     talk.line({ touch: 'talk' }); breaks()
     expect(await say(words)).toBe(said)
-    expect(logged.filter((one) => one.includes('a turn failed'))).toEqual([expect.stringMatching(/^talk: a turn failed: TypeError at [\w.-]+\.ts:\d+$/)])
-    expect(logged.join(' ')).not.toContain('barn')
+    expect(logged.filter((one) => one.includes('a turn failed'))).toEqual(['talk: a turn failed: TypeError'])
+    expect(steps.filter(({ kind }) => kind === 'fault').map(({ code }) => code![0])).toEqual([expect.stringMatching(/^TypeError at [\w.-]+\.ts:\d+$/)])
+    expect(`${logged.join(' ')} ${JSON.stringify(steps.filter(({ kind }) => kind === 'fault'))}`).not.toContain('barn')
     await heardAll(); says = 'Nine euros.'
     expect(await say(words)).toBe('Nine euros.')
   })
