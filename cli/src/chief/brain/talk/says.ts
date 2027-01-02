@@ -103,7 +103,7 @@ export interface Says {
   asPut(d: Decision, heard: string, isRead?: boolean): string
   /** Puts the first of [all] to them that still waits, in its own words; [none] when none does. */
   /** [first]: said before it. [heard]: their words that it answers, where nothing else writes them down. [began]: what of its own Chief says with it. */
-  bring(all: Decision[], none: string, more: { answers?: string; from: string; first?: string; heard?: string; began?: string[]; told?: string[]; isAsked?: true; isTapped?: true; isRead?: true; /** What Chief had come for, and they did not take up: it waits behind this. */ cameFor?: string[]; /** They said yes to these too: each comes once the one before it is through. */ after?: string[] }): Promise<void>
+  bring(all: Decision[], none: string, more: { /** Whose words have this put to them. */ turn?: Answering; answers?: string; from: string; first?: string; heard?: string; began?: string[]; told?: string[]; isAsked?: true; isTapped?: true; isRead?: true; /** What Chief had come for, and they did not take up: it waits behind this. */ cameFor?: string[]; /** They said yes to these too: each comes once the one before it is through. */ after?: string[] }): Promise<void>
   /** What waits after the one before them: first what they picked. */
   next(turn: Answering): Promise<void>
   /** What they were not told of yet. */
@@ -710,6 +710,14 @@ export function openSays(talk: Talking): Says {
     const all = sentences(said), at = all.findIndex((one) => one.endsWith('?') || /[‘:]/u.test(one)), nothing = agents.map((id) => plain(nothingWentSaid(talk.nameOf(id), talk.tongue).replace(/^\[\w+\] /u, '')))
     return all.slice(0, Math.max(at, 0)).filter((one) => !nothing.includes(plain(one.replace(/^\[\w+\] /u, ''))))
   }
+  /** What would put a question of an agent's to them again, that they have answered with more than a yes: their answer, in its place. */
+  const puts = (turn: Answering, said: string, goesOn: true | undefined, { asks, offer, crowd, second, put, place, things }: Stands): (() => Promise<void>) | undefined => {
+    if ([offer, crowd, second, put, place, things].some(Boolean)) return undefined
+    const next = goesOn && !said.includes('?') && (!turn.asked || turn.asked.id === talk.queue[0]) ? talk.queue[0] : undefined, its = questionsIn(said)
+    const open = next ?? asks, near = open !== undefined ? talk.openOf([open]).filter((d) => next !== undefined || (its && nearTo([d], its, 2).length)) : its ? nearTo(talk.decisions.open(), its, 2) : []
+    const named = near.filter((d) => hasAll(turn.heard, talk.nameOf(d.agent)))
+    return [...named, ...near].map((d) => talk.answeredAhead(turn, d)).find(Boolean)
+  }
   const finish = async (turn: Answering, said_: string, { heardBySession = false, isModels = false, mark, view, goesOn, told: gone = [], counted, isWhole, isTold = false, ends, busy, notNow, quiet, knows, ...stands }: { /** Whom it offers to ask had been asked for that very thing. */ knows?: true; heardBySession?: boolean; isModels?: boolean; mark?: Marked; view?: boolean; goesOn?: true; told?: string[]; counted?: string[]; isWhole?: true; isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; /** They want none now, and named no time. */ notNow?: true; quiet?: number } & Stands = {}): Promise<void> => {
     if (turn.spoken || turn.signal.aborted) return
     // The model named no time for the quiet that they want, whatever it says of it.
@@ -722,6 +730,9 @@ export function openSays(talk: Talking): Says {
       talk.closerAt = talk.now()
       said_ = SAID.closer[talk.tongue].replace('{question}', () => (turn.wouldSet ? SAID.sayCloser[talk.tongue] : said_.replace(/^\[\w+\] ?/u, '')))
     }
+    // "Yes, but keep the third one.", to what had not been read out: the bare question was put, and the yes to that cleared out the third one too (2027-01-02).
+    const answered = puts(turn, said_, goesOn, stands)
+    if (answered) return await answered()
     // Nor is an order read back that says no more than "them" of what another agent had: they are asked what.
     const { offer: one, crowd: many } = stands, back_ = one ? { agents: [one.agent], words: one.words } : many && { agents: many.agents, words: many.message }
     const waits = talk.decisions.open().flatMap((d) => (isIdea(d) ? [] : [d, ...d.also ?? []].map(({ agent }) => agent)))
@@ -1270,9 +1281,11 @@ export function openSays(talk: Talking): Says {
     return before === undefined ? text : ofAgent(d, text, before, heard)
   }
   /** Puts the first of [all] to them that still waits, in its own words; [none] when none does. */
-  const bring: Says['bring'] = async (all, none, { answers, from, first, heard = '', began, told, isAsked, isTapped, isRead, cameFor, after }) => {
+  const bring: Says['bring'] = async (all, none, { turn, answers, from, first, heard = '', began, told, isAsked, isTapped, isRead, cameFor, after }) => {
     let d: Decision | undefined
     for (const one of all) if (!d && await talk.still(one.id, STILL_MS)) d = one
+    const ahead = turn && d && !isRead ? talk.answeredAhead(turn, d) : undefined
+    if (ahead) { turn!.spoken = false; return await ahead() }
     // They want to hear it.
     const untold = d && isUntold(d) && talk.recent()?.opens?.includes(d.id) ? d : undefined
     if (untold) d = await inItsWords(untold)
@@ -1306,7 +1319,7 @@ export function openSays(talk: Talking): Says {
     const mine = talk.queue.flatMap((id) => open.filter((d) => d.id === id))
     // Of what Chief named as it began they take the next one, and what is left of that comes behind it as with a yes to all.
     const cameFor = turn.stands.opens ?? turn.stands.cameFor
-    await bring([...mine, ...open.slice(at + 1).filter((d) => !mine.includes(d))], at >= 0 ? [SAID.noMore[talk.tongue], behindSaid(left, talk.tongue)].filter(Boolean).join(' ') : nothingSaid(left, talk.tongue), { answers: turn.id, from: turn.step, cameFor, after: cameFor })
+    await bring([...mine, ...open.slice(at + 1).filter((d) => !mine.includes(d))], at >= 0 ? [SAID.noMore[talk.tongue], behindSaid(left, talk.tongue)].filter(Boolean).join(' ') : nothingSaid(left, talk.tongue), { turn, answers: turn.id, from: turn.step, cameFor, after: cameFor })
   }
 
   return { speak, openClip, keepsMissed, finish, asPut, bring, next, outcome, missed, hadQuestion, begin, isClosed, ordersLeft, toGo, wordsFor, gotOf, exchange, withoutOthers, hold, watch, cutOff, failed }

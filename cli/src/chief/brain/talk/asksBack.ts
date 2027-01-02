@@ -4,7 +4,7 @@
 import { isNoWithAnother, keepsIts, limitsByOther, noAhead, orderToOne, othersThan, hangsOn, hasToDo, looksFirst, saysOfOne, withoutOrders } from '../orderToOne.js'
 import { isAgainst } from '../oneOrder.js'
 import type { ChiefAgent, Decision } from '../../types.js'
-import { isIdea } from '../check.js'
+import { isIdea, isOpen } from '../check.js'
 import type { Exchange, Stands } from '../brief.js'
 import { endSaid } from '../ending.js'
 import { anyBut, saysAll, afterYes, beginsNo, breaksOff, content, doubts, forbidden, isAllDoubted, isLedByAnswer, isNo, isOrder, isQuestion, isYes, isYesOrNo, leavesAsIs, ordersIt, plain, saysNot, shares, stopsShort, tongueOf, wishesForWork, within, wrongTongue, reportsOf, type Choice, type PutOf } from '../heard.js'
@@ -32,6 +32,8 @@ import { asOne, askedLeft, ownWordsFor, eachAsked, eachIn, eachSaid, joined, onl
 import { saidTo } from '../whichOpen.js'
 import { taken } from '../choice.js'
 import { putsOff } from '../when.js'
+import { besideYes } from '../room.js'
+import { isForOther, keepsAll, limitAhead } from '../limitAhead.js'
 import { goesToo, lostLimit } from '../lostLimit.js'
 import { justOf, saysIt, saysThem, talkOfWhom } from '../saidWhom.js'
 import { knowsIt } from '../lacksIt.js'
@@ -42,7 +44,7 @@ import { SessionFailed } from '../session.js'
 import { toDo, whatToDoSaid, noThinkingSaid, asksEither, askSaid, asksSaid, backSaid, bareOption, bothSaid, crowdSaid, few, partOf, hasThemDo, heardSaid, MOST_LETTERS, MOST_WHOLE, needlessSaid, notSentSaid, offerSaid, remindedOf, offersToAsk, optionsSaid, passesOn, questionsIn, SAID, sayable, sentences, takesYes, tellAsked, tellSaid, whatSaid, saidBackTo, toWhomSaid } from '../speech.js'
 import { asksOwnMind } from '../ownMind.js'
 import { unsaidOfIdea } from '../unsaid.js'
-import { BACK_LETTERS, heardFirst, inSay, TABLE_MS, type Talking, type Answering } from './talking.js'
+import { BACK_LETTERS, heardFirst, inSay, putsOwn, TABLE_MS, type Talking, type Answering } from './talking.js'
 
 /** More than this nobody follows by ear: they are asked for fewer words. */
 
@@ -91,6 +93,8 @@ export interface AsksBack {
   /** [d] read back whole, with [words] of theirs as it is to be: "Yes, but only the ones from June". */
   asLimited(turn: Answering, d: Decision, words: string): Promise<void>
   /** With a bare yes the model would have the agent of what waits told [mark], and that has not all that they had said of it: then it is read back whole. "Can you keep the last one?" was gone from it (2027-01-01). */
+  /** [d] is about to be put to them, and they have answered it already, as they saw it on the list: what they want left out of it stands in what is read back (limitAhead.ts). Every way to put a question goes through it. */
+  answeredAhead(turn: Answering, d: Decision): (() => Promise<void>) | undefined
   /** What is asked of them, or offered, for a delete that is open: with what stays in it, whoever wrote it. Undefined: it has that, or is of nothing that is deleted. */
   withStays(turn: Answering, goes: { agents: readonly string[]; words: string }, decision: string | undefined): (() => Promise<void>) | undefined
   lostIn(turn: Answering, mark: { to: string; words: string }): (() => Promise<void>) | undefined
@@ -528,6 +532,25 @@ export function openAsksBack(talk: Talking): AsksBack {
   }
   /** What was made with what stays has "the others can all go" in it again, and was made anew without end, until the process was gone (2027-01-02). */
   const hasStays = new WeakSet<Answering>()
+  const answeredAhead: AsksBack['answeredAhead'] = (turn, d) => {
+    const heard = turn.whole ?? turn.heard, its = plain(talk.nameOf(d.agent)), others = talk.reader.agents().map(({ name }) => name).filter((name) => plain(name) !== its)
+    // Of a list, or of which one Chief had asked about, "not the button" says what they do not want to talk about.
+    const { picks, rest, which, place, whose, several } = turn.stands
+    if (!heard || turn.asked?.id === d.id || turn.sent.length || turn.second || turn.put || putsOwn(turn.stands) || [picks, rest, which, place, whose, several].some((one) => one !== undefined) || isIdea(d) || d.yes === undefined || !isOpen(d) || tongueOf(d.spoken) !== talk.tongue || isQuestion(heard) || isForOther(heard, others)) return undefined
+    const { no } = d, limit = limitAhead(heard, d, talk.nameOf(d.agent))
+    if (no !== undefined && keepsAll(heard, d)) return async () => {
+      turn.code.push('they want all of it kept, and nobody had put that to them: it is the no to it')
+      Object.assign(turn, { asked: d, table: d.id })
+      await talk.delivery.choose(turn, no)
+      await talk.finish(turn, '')
+    }
+    // "Yes, the coffee is in the kitchen." has words for somebody in the room behind it.
+    return limit === undefined || besideYes(limit, talk.reader.agents(), d.spoken) ? undefined : async () => {
+      const words = withLimit(d.options[d.yes!]!, lowered(limit))
+      turn.code.push('they answer what nobody had put to them, with a limit: it is read back with that, and nothing goes')
+      await askSecond(turn, { key: keyOf([d.agent], words, d.id), agents: [d.agent], words, decision: d.id })
+    }
+  }
   const withStays: AsksBack['withStays'] = (turn, goes, decision) => {
     const made = hasStays.has(turn) ? undefined : madeWithStays(turn, goes, decision)
     return made && (() => { hasStays.add(turn); return made() })
@@ -933,5 +956,5 @@ export function openAsksBack(talk: Talking): AsksBack {
 
   const isTwice = ({ stands: { offer: now }, refused: offer = now }: Answering, agent: string, words: string): boolean => offer?.agent === agent && (plain(offer.words) === plain(words) || !(isOrder(words) || ordersIt(words, [talk.nameOf(agent)]) || ordersIt(words, [])))
 
-  return { stoodFor, sortsOut, isTwice, askWhich, askOwn, askUnread, putIn, isItsQuestion, offerOf, unseen, sayBack, backOf, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, heldOf, asBefore, asLimited, withStays, lostIn, secondOf, askNeeded, askWhether, askTheirs, inOwnWords, notSent, isBareMark }
+  return { stoodFor, sortsOut, isTwice, askWhich, askOwn, askUnread, putIn, isItsQuestion, offerOf, unseen, sayBack, backOf, askWhole, sayNotIn, askHeld, askEnding, askOptions, askUnheard, askSecond, heldOf, asBefore, asLimited, answeredAhead, withStays, lostIn, secondOf, askNeeded, askWhether, askTheirs, inOwnWords, notSent, isBareMark }
 }

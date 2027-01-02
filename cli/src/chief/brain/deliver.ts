@@ -22,9 +22,9 @@ import { endingIn, endsUnasked } from './ending.js'
 import type { Going, Lasts } from './effect.js'
 import { isFree, isNotAdded, isResting, lastingIn, lastingOf, lastingOfIdea, toAgents } from './lasting.js'
 import { isSameOrder } from './sameOrder.js'
-import { isCondition, forgets, hasAll, holdsLimit, isHeardWhole, isNoToIt, namesSaid, wholeSaid, isYesAlone, leavesOut, otherAct, repeatsLimit, stands, keyOf, type ReadBack, type Second, limitOf, saysWhatStays, limitsIt, withLimit } from './second.js'
+import { isCondition, forgets, hasAll, holdsLimit, isHeardWhole, isNoToIt, namesSaid, wholeSaid, isYesAlone, leavesOut, otherAct, repeatsLimit, stands, keyOf, type ReadBack, type Second, limitOf, saysWhatStays, limitsIt, withLimit, yesIn } from './second.js'
 import { lastPart } from './frontWords.js'
-import { isBareHum, withoutYes, afterYes, against, agrees, ordersToAsk, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, asSpoken, beforeDoubt, beginsNo, chooses, clauses, content, handsOver, leavesIt, doubts, endsAsking, isAbout, isAllDoubted, isBare, isHalf, isLimitAlone, isNo, isOrder, isQuestion, isRetry, isShaky, anyBut, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, plain, type PutOf, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysNot, saysThere, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen, saysTheOther } from './heard.js'
+import { isLedByAnswer, isBareHum, withoutYes, afterYes, against, agrees, ordersToAsk, answersIt, asksAFact, asksMore, asksOfChief, asksWhy, asksWhyNot, asSpoken, beforeDoubt, beginsNo, chooses, clauses, content, handsOver, leavesIt, doubts, endsAsking, isAbout, isAllDoubted, isBare, isHalf, isLimitAlone, isNo, isOrder, isQuestion, isRetry, isShaky, anyBut, isTold as knowsOf, isYes, isYesOrNo, misheard, namesThing, optionOf, plain, type PutOf, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysNot, saysThere, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, theirWords, tongueOf, unasked, understood, wantsForMe, within, yesAndWhen, saysTheOther } from './heard.js'
 import { asksFirst } from './picking.js'
 import { asSaid, bareWords } from './lead.js'
 import { wantsOf } from './could.js'
@@ -37,7 +37,7 @@ import { waitsInApp } from '../blocked.js'
 import { otherMeant } from './behindIt.js'
 import { holdsOpen, isOldOne, withoutOpen, type NewOrder } from './newOrder.js'
 import { allOfOne, asOne, askedLeft, callsAnother, ownWordsFor, eachAsked, eachIn, filledUp, hasWait, isAnothersToo, partOfEach, splitFor, toThem, withThing, notFor, onlyOf } from './eachOwn.js'
-import { isToAll, justOf, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, notItsAsker, saysIt, saysMany, saysThem } from './saidWhom.js'
+import { isToAll, justOf, wordsOfNames, leftOut, whomTheyMean, type Missed, missedIn, namesIn, pickedIn, saysAllDo, themIn, withoutAll, withoutWhom, partFor, asksOnlyWhom, talkOfWhom, notItsAsker, saysIt, saysMany, saysThem } from './saidWhom.js'
 import { isGiven, isSame, mostly, readingSaid, type Reading, type Way } from './reads.js'
 import { agrees_, leaving, letsGo, saysDone, saysDoneBySelf } from './letgo.js'
 import type { Fit, Written } from './fits.js'
@@ -563,12 +563,12 @@ export const amends = (words: string, question: string): boolean => MAKES_IT.tes
 /** Their answer to what was read back in [question] is more than a yes or a no: a limit to it, another time, or another act beside it or in its place. */
 export const changesIt = (words: string, question = ''): boolean => {
   const rest = limitOf(words) ?? '', [, behind, before] = BESIDE.exec(plain(rest)) ?? [], beside = behind ?? before ?? ''
-  return limitsIt(words) || saysWhatStays(words, question) || amends(words, question) || (saysWhen(words) && !isBareYes(words) && !hasAll(question, afterYes(words))) || otherAct(words, question) || (beside !== '' && !NOT_BESIDE.test(beside) && !hasAll(question, beside))
+  return limitsIt(words) || yesIn(words, question)?.is === 'limit' || saysWhatStays(words, question) || amends(words, question) || (saysWhen(words) && !isBareYes(words) && !hasAll(question, afterYes(words))) || otherAct(words, question) || (beside !== '' && !NOT_BESIDE.test(beside) && !hasAll(question, beside))
 }
 /** "Yes?", "Right?": a yes alone that asks. It may be to anybody, and sends nothing that cannot be taken back, whoever reads it. */
 export const asksBack = (words: string): boolean => /\?\s*$/u.test(words) && (isBareYes(words) || /^(?:is )?(?:that|it)(?: s)? (?:right|correct)$|^(?:đúng|phải)(?: (?:rồi|vậy|thế))? (?:không|hả|chưa|à)$/u.test(plain(words)))
 /** Whether [words] are a yes that nobody can doubt, to what was read back to them in [question] and cannot be taken back: nothing else sends that. [chance]: how sure the reader is that they are one. "Right?" asks back, and "Mm-hm." may be anybody's: that is one only by the reader's word (2027-01-01). */
-export const isSureYes = (words: string, question = '', chance = 0): boolean => !isUnsure(words) && !changesIt(words, question) && (isBareHum(words) ? chance >= SURE_SAID : asksBack(words) ? false : isBareYes(words) || chance >= (isYes(words.split(/[\s,.!]/u)[0]!) || lastingOf(words) !== undefined ? SURE_SAID : SURE))
+export const isSureYes = (words: string, question = '', chance = 0): boolean => !isUnsure(words) && !changesIt(words, question) && !(isLedByAnswer(words) && !isQuestion(words) && yesIn(words, question) === undefined) && (isBareHum(words) ? chance >= SURE_SAID : asksBack(words) ? false : isBareYes(words) || chance >= (isYes(words.split(/[\s,.!]/u)[0]!) || lastingOf(words) !== undefined ? SURE_SAID : SURE))
 const POINTS = /(?:^| )(?:it|its|that|this|them|those|these|they|everything|all|both|rest|nó|chúng|đó|đấy|này|kia|hết|tất cả|cả|mọi)(?= |$)/u, ACTS = new Set(content('pay delete remove erase publish post send release launch share give open turn cancel buy order now please today dollar dollars euro euros pound pounds cent cents đô đồng nghìn triệu thanh toán trả xoá xóa đăng gửi mở tắt huỷ hủy mua đi luôn nhé'))
 /** An order that nobody takes back says the very thing it is about, by its name and not as "it", and a payment its sum: whoever hears it read once knows all that would go. */
 export function saysAllOfIt(words: string, agents: string[] = []): boolean {
@@ -677,7 +677,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     || !!(turn.second && turn.isOffered && turn.earlier && hasAll(turn.before ?? '', turn.earlier) && repeatsLimit(turn.whole, turn.earlier)))
   /** Their yes is to a question with a limit of theirs in it, and [goes] has it not: they are asked again, with their own words for it. */
   const forgetsLimit = (turn: Turn, goes: string, d?: Decision, to: string[] = []): boolean => {
-    if (turn.last === undefined || isRead(turn) || !isBareYes(turn.heard) || !forgets(withoutWhom(turn.last), turn.before ?? '', goes, `${d ? `${d.question} ${d.options.join(' ')}` : ''} ${[...ours(), ...handles(reader.agents()).values()].join(' ')}`)) return false
+    if (turn.last === undefined || isRead(turn) || !isBareYes(turn.heard) || !forgets(withoutWhom(turn.last), turn.before ?? '', goes, `${d ? `${d.question} ${d.options.join(' ')}` : ''} ${wordsOfNames(reader.agents(), turn.last, turn.before ?? '').join(' ')}`)) return false
     if (!d) {
       const words = [goes.trim().replace(/[.!…]+$/u, ''), limitOf(turn.last) ?? afterYes(turn.last)].join(', ')
       turn.onSecond?.({ key: keyOf(to, words), agents: to, words })
@@ -710,7 +710,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     // "No, the other one.": whom it is for, and that stands in it by its name.
     if (!d && turn.last !== undefined && goes.agents.length === 1 && reader.agents().some(({ id }) => otherMeant(turn.last!, id, reader.agents()) === goes.agents[0])) return true
     // "Oh no, sorry." says nothing that would have to stand in it.
-    if (turn.last !== undefined && !startles(turn.last) && leavesOut(turn.last, question, [...ours(), ...handles(reader.agents()).values()])) { turn.onAsked?.(undefined, d); return false }
+    if (turn.last !== undefined && !startles(turn.last) && leavesOut(turn.last, question, wordsOfNames(reader.agents(), turn.last, question))) { turn.onAsked?.(undefined, d); return false }
     if (forgetsLimit(turn, d && option !== undefined && !isIdea(d) ? option : d ? `${goes.words} ${turn.earlier ?? ''}` : goes.words, d, goes.agents)) return false
     if (d && option !== undefined) {
       // Read back whole just now, and in other words than its own where its agent cannot see what it asks.

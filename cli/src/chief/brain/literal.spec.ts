@@ -106,4 +106,20 @@ describe('a whole talk', () => {
     }
     await open([one, two])
   })
+  it.each(['No, a red one.', 'No, the red one.', 'No, the big one.'])('"%s" right behind an order for Kite gives Big red barn nothing unasked', async (more) => {
+    await open(['Kite', 'Big red barn'])
+    does = async (words) => { does = undefined; await delivery.tell(talk.turn(), { agents: ['Kite'], message: 'Polish the telescope.', words }).catch(() => {}) }
+    await say('Tell Kite to polish the telescope.')
+    does = async (words) => { does = undefined; await delivery.tell(talk.turn(), { agents: ['Big red barn'], message: 'Polish the telescope.', words }).catch(() => {}) }
+    await say(more)
+    expect(devices.sends.map(({ agentId }) => agentId)).toEqual([readers.agents()[0]!.id])
+  })
+  // With a closed one called nearly so beside them it was "What should Garden do?", and nothing went (2027-01-02).
+  it.each(['Garden 2', 'Garden two', 'Garden'])('two orders go to the two that run, beside a closed %s', async (closed) => {
+    await open(['Garden', 'Harbor']); readers.add(closed, { id: 'closed-1', state: 'gone' })
+    const [first, second] = readers.agents().map(({ id }) => id)
+    does = async (words) => { does = undefined; await delivery.tell(talk.turn(), { agents: ['Garden'], message: 'Print the map.', words }).catch(() => {}) }
+    await say('Garden, print the map, and Harbor, pay the baker.'); await say('Yes.')
+    expect(devices.sends.map(({ agentId, text }) => [agentId, /map/.test(text), /baker/.test(text)])).toEqual([[first, true, false], [second, false, true]])
+  })
 })

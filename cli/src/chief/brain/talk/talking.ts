@@ -343,7 +343,7 @@ export interface Words extends Stands { text: string; answers?: string; from: st
 /** It put something of its own to them: a yes is to that, and not to the question before it. */
 export const putsOwn = ({ offer, crowd, things, again, leaves }: Stands = {}): boolean => [offer, crowd, things, again, leaves].some((one) => one !== undefined)
 /** What of a line stands for their next words. */
-export const standsOf = ({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, means, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near, which, place, several, isPast, looks, forMe }: Stands): Stands => Object.fromEntries(Object.entries({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, means, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near, which, place, several, isPast, looks, forMe }).filter(([, one]) => one !== undefined))
+export const standsOf = ({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, means, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near, which, place, several, isPast, looks, forMe, halfOf, isAllSaid }: Stands): Stands => Object.fromEntries(Object.entries({ went, put, asks, advice, took, tookLeft, redo, second, offer, quote, isBack, means, isAgain, later, crowd, things, whose, again, leaves, left, opens, tells, did, cameFor, picks, rest, queue, replyTo, near, which, place, several, isPast, looks, forMe, halfOf, isAllSaid }).filter(([, one]) => one !== undefined))
 
 /** What Chief said that it would do of what it asked, or read back as theirs. */
 export const wouldDo = (last: Before | undefined): number | undefined => last?.put?.option ?? last?.advice?.option
@@ -647,7 +647,7 @@ export interface Turns {
   /** "No. The telescope.", right behind an order, is all of it: nobody stops in the middle there. 'open': "No, the top of". */
   standsAnew(words: string, /** When they said it. */ at: number): 'whole' | 'open' | undefined
   /** "No. The telescope.", right behind an order: that order with the telescope in it. Undefined where they say no such thing. [goes], once the model did nothing with it and would say [says]: false where that is said. */
-  putsOther(turn: Answering): { /** It reads as a thing, whatever it takes the place of. */ isThing: boolean; isSure: () => Promise<boolean>; goes: (says: string) => Promise<boolean> } | undefined
+  putsOther(turn: Answering): { /** It reads as a thing, whatever it takes the place of. */ isThing: boolean; isSure: () => Promise<boolean>; /** A part of their order, or nobody could say of what. */ isOfIt: () => Promise<boolean>; goes: (says: string) => Promise<boolean> } | undefined
   /** The order of these seconds, where they say that it is for another than the one that has it ([agent]). */
   liesOpen(turn: Answering): { agent: string; order: string; id?: string } | undefined
   movesTo(turn: Answering, agent: string, message: string): ReturnType<NonNullable<Answering['moves']>>

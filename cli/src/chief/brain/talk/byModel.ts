@@ -943,7 +943,7 @@ export function openByModel(talk: Talking): ByModel {
       // What waits for them is put again: they said something, and hear something.
       const before = !reply.text && !turn.spoken && !turn.words && isYes(heard) ? talk.asBefore(turn, asked, '') : undefined
       if (before) return await before()
-      if (!reply.text && !turn.spoken && !turn.words) return await talk.bring([asked], '', { answers: turn.id, from: turn.step, heard })
+      if (!reply.text && !turn.spoken && !turn.words) return await talk.bring([asked], '', { turn, answers: turn.id, from: turn.step, heard })
     }
     /** Whom they told something by name: that goes, whatever question stands. */
     const told_ = !isYesOrNo(heard) && isOrder(heard) && !isReported() ? whomTold(heard, talk.reader.agents()) : []
@@ -1192,13 +1192,13 @@ export function openByModel(talk: Talking): ByModel {
           if (toldOf && await talk.still(toldOf.id, STILL_MS)) {
             code.push(`what it said of "${toldOf.topic ?? toldOf.question}" was taken out: the question itself is read out`)
             turn.spoken = true
-            return await talk.bring([toldOf], SAID.settled[talk.tongue], { answers: turn.id, from: turn.step, heard })
+            return await talk.bring([toldOf], SAID.settled[talk.tongue], { turn, answers: turn.id, from: turn.step, heard })
           }
           // What they told behind "Got a minute?" is no order that did not go: what Chief came for comes.
           if (!reply.text && !isSo && !verdict && !turn.words && !did() && turn.stands.opens && isStated && !isOrder(heard) && !wishesForWork(heard) && !reply.mark) {
             code.push('they only told something, and wanted nothing sent: what Chief came for is read out')
             turn.spoken = true
-            return await talk.bring(talk.openOf(turn.stands.opens), SAID.settled[talk.tongue], { answers: turn.id, from: turn.step, heard })
+            return await talk.bring(talk.openOf(turn.stands.opens), SAID.settled[talk.tongue], { turn, answers: turn.id, from: turn.step, heard })
           }
           const wants = wantsRead(heard, talk.reader.agents(), false)
           if (!reply.text && !isSo && !turn.words && wants) {
