@@ -1341,7 +1341,7 @@ describe('what Chief says as the talk ends', () => {
     // A colleague's everyday question had an answer 756 times of 816, as soon as its noun had been in the talk (2027-01-02).
     it.each([
       ['Are you coming to lunch?', 'Book lunch for eight people.', 'Lunch for eight people is booked.'], ['What time is the meeting?', 'Move the meeting to Friday.', 'The meeting is on Friday.'],
-      ['Do you want coffee?', 'Order coffee for the team.', 'The coffee is ordered.'], ['Is that your brass clock?', ...CLOCK], ['Do we need a clock?', ...CLOCK], ['Did you take the brass clock?', ...CLOCK],
+      ['Do you want coffee?', 'Order coffee for the team.', 'The coffee is ordered.'], ['Have we got any coffee?', 'Order coffee for the team.', 'The coffee is ordered.'], ['Is that your brass clock?', ...CLOCK], ['Do we need a clock?', ...CLOCK], ['Did you take the brass clock?', ...CLOCK],
     ])('nor is "%s", though its thing was spoken of: it asks nothing of what they did', async (words, order, done) => {
       await puts(order, done); expect(await sayAt(words, -21)).toBe('')
     })

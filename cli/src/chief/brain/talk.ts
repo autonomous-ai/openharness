@@ -199,7 +199,7 @@ const SURELY_ROOMS = -3, OURS_SURELY_ROOMS = -4.3
 /** Behind what Chief said by itself the usual judge has to be surer still: the person's own question had -3.5 there, and a colleague's to the next desk -5 (2027-01-02). */
 const NEWS_SURELY_ROOMS = -4
 /** What they did themselves is asked of who was there: Chief. What "you" have, or how a thing is, may be asked of anybody at the desk. */
-const WE_DID = /(?:^| )(?:(?:did|have|had) (?:we|i)|mình|chúng ta)(?= |$)/u
+const WE_DID = /(?:^| )(?:(?:did|have|had) (?:we|i)(?! got(?= |$))|mình|chúng ta)(?= |$)/u
 /** So long what was spoken of with Chief is what they ask about, where their question takes it up. */
 const TAKES_UP_MS = 60 * 60_000
 const WENT_ON = 'they went on, so this is not answered any more'
