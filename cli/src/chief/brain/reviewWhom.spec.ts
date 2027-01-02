@@ -14,7 +14,7 @@ import { nearer, openRoom, toWhom, type Overheard } from './toWhom.js'
 describe('a judge that is wrong as it can be', () => {
   let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, site: ChiefAgent, beta: Decision
   /** What the model says of whom words were for, what it was asked of, and what the talk's own model was. */
-  let odds: number | undefined | (() => Promise<number | undefined>), overheard: Overheard[], asked: string[], voices: number, ahead: number
+  let odds: number | undefined | (() => Promise<number | undefined>), overheard: Overheard[], coded: string[], asked: string[], voices: number, ahead: number
   let mind: string, book: Book
   beforeEach(async () => {
     book = new Book(folder())
@@ -23,13 +23,14 @@ describe('a judge that is wrong as it can be', () => {
     ;[site] = ['Site', 'Shelf'].map((name) => reader.add(name))
     decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
     overheard = []
+    coded = []
     asked = []
     voices = 0
     ahead = 0
     odds = -5
     mind = '<say>[calm] I see.</say>'
     const delivery = openDelivery({ reader, decisions, devices }), session: Session = { ask: obeys(() => talk, delivery, () => reader.agents(), async (text) => { asked.push(text); return { text: mind, tokens: 1 } }), close: async () => {} }
-    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, now: () => Date.now() + ahead, whom: async (what) => { overheard.push(what); return typeof odds === 'function' ? await odds() : odds }, claims: readsSent((one, said) => one === 'I see.' && said === 'the first one') })
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery, devices, session, log: () => {}, trace: ((step: { code?: string[] }) => { coded.push(...step.code ?? []); return 'x' }) as never, now: () => Date.now() + ahead, whom: async (what) => { overheard.push(what); return typeof odds === 'function' ? await odds() : odds }, claims: readsSent((one, said) => one === 'I see.' && said === 'the first one') })
     talk.line({ touch: 'talk' })
   })
   afterEach(async () => { await talk.close(); decisions.stop() })
@@ -67,6 +68,41 @@ describe('a judge that is wrong as it can be', () => {
     expect(await say('Shall I bring the ladder over?', -21)).toBe('')
     expect(await say('They moved the desk over there.', -21)).toBe('')
     expect(await say('Would Site be able to draw a map of the garden?', -21)).toBe('')
+  })
+  // "How much is a ticket for a child?", in the seventh turn of a talk, had no answer: in a slow minute of the server another judge gave it -2.4 (2027-01-02).
+  const QUESTIONS = ['How much is a ticket for a child?', 'What time does the museum open on Sunday?', 'Is it far from the station?', 'Vé trẻ em bao nhiêu tiền?']
+  const talked = async (): Promise<void> => { for (const words of ['how is Site', 'how is Shelf', 'what is a good museum for children?', 'how is Site', 'where is that?', 'how is Shelf']) await theirs(words, -21) }
+  it.each(QUESTIONS.flatMap((words) => [-1.2, -2.4, -3].map((of) => [words, of] as const)))('H0c "%s" of the only voice in a talk is answered where the judge is not sure: %d', async (words, of) => {
+    await talked(); odds = of; mind = '<say>[calm] Nine euros.</say>'
+    expect(await say(words, -21)).toContain('Nine euros')
+  })
+  it('H0d also where what they asked just before was hardly theirs by that judge, and the one after', async () => {
+    await talked(); mind = '<say>[calm] Nine euros.</say>'
+    for (const [n, of] of [-0.8, -2.4, -1.2, -2.4].entries()) { odds = of; expect([n, await say(QUESTIONS[n % 3]!, -21)]).toEqual([n, expect.stringContaining('Nine euros')]) }
+  })
+  it('H0e and where no judge comes in time', async () => {
+    await talked(); odds = undefined; mind = '<say>[calm] Nine euros.</say>'
+    for (const words of QUESTIONS) expect(await say(words, -21)).toContain('Nine euros')
+  })
+  it.each([-3.1, -5])('H0h where the judge is sure there is silence, with its number in the step and no word of theirs: %d', async (of) => {
+    await talked(); odds = of; coded.length = 0
+    expect(await say(QUESTIONS[0]!, -21)).toBe('')
+    const told = coded.filter((one) => one.includes('left unanswered'))
+    expect(new Set(told)).toEqual(new Set([`a question in a running talk with nobody else heard is left unanswered, as the judge is sure (${of.toFixed(1)})`]))
+    expect(told.join(' ')).not.toMatch(/ticket|child/)
+  })
+  it('H0f an order that names an agent is not met with silence either, and nothing goes by it unasked', async () => {
+    await talked(); odds = -2.4
+    expect(await say('Tell Shelf to draw the map in green.', -21)).not.toBe('')
+    expect(devices.sends).toEqual([])
+  })
+  it.each<[string, string, number, string[]]>([
+    ['to somebody by name', 'Daniel, how much is a ticket for a child?', -21, []], ['to somebody by name at its end', 'How much is a ticket for a child, Daniel?', -21, []],
+    ['from farther off', 'How much is a ticket for a child?', -29, []], ['after somebody else in this talk', 'How much is a ticket for a child?', -21, ['they moved the desk over there']],
+  ])('H0g but the judge is heard where it is %s', async (_, words, loud, before) => {
+    await talked(); odds = -2.4
+    for (const one of before) expect(await say(one, -34)).toBe('')
+    expect(await say(words, loud)).toBe('')
   })
   // At home, the model wrong: what got silence is said again.
   it.each([['the small one, please'], ['it should be blue all over'], ['my sister wants to see it'], ['còn cái màu xanh thì sao'], ['I would paint the fence first']])('H1 "%s" said again is heard', async (words) => {

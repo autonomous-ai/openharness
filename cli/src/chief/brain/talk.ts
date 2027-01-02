@@ -189,6 +189,8 @@ const DOUBTS_IT = /^(?:or|if|unless|hay|hoặc|nếu)(?![\p{L}\p{N}])/iu
 const TELLS_ON_MS = 20_000, TELLS_IN = 3
 /** The judge is clearly against it: of nineteen that they said again themselves in 18 made-up days, none was to send anything. */
 const AGAINST = -2
+/** And under this it is sure enough to leave a question unanswered in a talk with nobody else heard: a real one had -1.2 to -2.4 of another judge, what two people ask each other -3.5 to -6 (2027-01-02). */
+const SURELY_ROOMS = -3
 const WENT_ON = 'they went on, so this is not answered any more'
 /** What they ordered is Chief's to see to for a day. */
 const ORDERED_MS = 24 * 60 * 60_000
@@ -737,6 +739,15 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
    *  judge, at -5, 3 times of 3 (2027-01-01). What asks or orders ("Are we going for lunch?") is left to the judge. Somebody called by name, a voice from further away and a call are somebody else all the same. */
   const isOnlyVoice = (turn: Answering): boolean => turn.isFresh === true && (isStory(turn.heard) || namesIn(turn.heard).length > 0) && nearer(turn.loud, louds()) > FAR && !room.isOfMany() && !room.hasOthers() && !room.saidSince(touchedAt)
     && !turn.isCall && !turn.mayBeCall && !callsSomebody(turn.whole ?? turn.heard, talk.reader.agents()) && namesSomebody(turn.whole ?? turn.heard, talk.reader.agents()) === undefined
+  /** They talk with Chief, and nobody else was heard in this talk: what they ask in the same voice, as near as before, is for Chief, but where a judge is sure that it is not (SURELY_ROOMS). "How much is a ticket for a child?" had silence
+   *  in the seventh turn, as in a slow minute of the server another judge gave it -2.4 (2027-01-02). What a judge was not sure of and Chief has answered was nobody else.
+   *  Where a question stands before them the judge is heard: a yes to who asked beside it had gone to an agent. */
+  const asksInTalk = (turn: Answering): boolean => {
+    const { talking } = talk, words = turn.whole ?? turn.heard, agents = talk.reader.agents()
+    return talking !== undefined && saidHere().some((one) => one.heard !== '') && turn.asked === undefined && turn.second === undefined && talk.before?.second === undefined && !putsOwn(turn.stands) && !(turn.stood ?? []).some((one) => ownOf(words, one)) && isQuestion(words) && !stopsShort(words) && nearer(turn.loud, louds()) >= 0
+      && !room.isOfMany() && !room.hasChief() && !room.saidSince(talking.at) && (talking.passedAt ?? -Infinity) < talking.at
+      && !turn.isCall && !turn.mayBeCall && !callsSomebody(words, agents) && namesSomebody(words, agents) === undefined
+  }
   /** They tell something, and ask or order nothing: "She wants to rent a house by the lake.", "I might go with them.". */
   const isStory = (heard: string): boolean => plain(heard).split(' ').length > 2 && !asksSomething(heard) && !isOrder(heard) && !isForChief(heard) && !isYesOrNo(heard) && !isHum(heard) && !saysBye(heard)
   /** "Two weeks.", to "How long will she stay?". */
@@ -963,6 +974,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // No verdict in time. With others about there is silence, but for who touched it, called Chief or says it again. Anywhere else they get an answer, as silence says that
     // Chief is gone, and what code alone knows tells.
     if (odds === undefined) {
+      // "Vé trẻ em bao nhiêu tiền?", in a talk in English: code had another language for somebody else's (2027-01-02).
+      if (turn.isDoubt && !isToAnother && !isToThem && asksInTalk(turn) && !asksAPerson(all)) {
+        turn.code.push('no judge in time, and they ask it in the middle of their talk with Chief, with nobody else heard: it is for Chief')
+        turn.forRoom = turn.isDoubt = undefined
+      }
       if (isMany && !isForIt && !wasPassed && !((turn.isFresh || turn.isAfterTouch) && !isBetween)) return isRooms()
       if (turn.forRoom !== undefined && !turn.isDoubt && !turn.isFresh) { room.heard(-Infinity); notesOther(turn); return true }
       isTheirsAgain()
@@ -990,9 +1006,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       doubtsWhose(true)
       return true
     }
-    const isOn = sure < 0 && !turn.isToChief && !isToAnother && !isToThem && goesOnTelling(turn)
-    if (isOn || (sure < 0 && !turn.isToChief && !isToAnother && !isToThem && isOnlyVoice(turn))) {
-      turn.code.push(`its words alone speak against it (${odds.toFixed(1)}), and ${isOn ? 'they go on with what they told Chief' : 'it is the first behind their touch'}, with nobody else heard: it is for Chief, and what it would send is asked first`)
+    const isOn = sure < 0 && !turn.isToChief && !isToAnother && !isToThem && goesOnTelling(turn), asksHere = sure < 0 && !turn.isToChief && !isToAnother && !isToThem && asksInTalk(turn), isInTalk = asksHere && odds >= SURELY_ROOMS && !asksAPerson(all)
+    if (isOn || isInTalk || (sure < 0 && !turn.isToChief && !isToAnother && !isToThem && isOnlyVoice(turn))) {
+      turn.code.push(`its words alone speak against it (${odds.toFixed(1)}), and ${isOn ? 'they go on with what they told Chief' : isInTalk ? 'they ask it in the middle of their talk with Chief' : 'it is the first behind their touch'}, with nobody else heard: it is for Chief, and what it would send is asked first`)
       turn.isToChief = true
       turn.vague = turn.forRoom = turn.isDoubt = undefined
       doubtsWhose(true)
@@ -1018,6 +1034,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     room.heard(odds + voice)
     const signed = (is: number): string => `${is < 0 ? '' : '+'}${is.toFixed(1)}`
     turn.code.push(`for ${sure >= 0 ? 'Chief' : 'the room'}, the model says: its words ${signed(odds)}, what code saw ${signed(seen)}, the voice ${signed(near)}${isSofter ? ' (much softer than who Chief had just talked with)' : ''}, what else was heard here ${signed(lean)}`)
+    // How often a sure judge is wrong is counted by this: a number, and no word of theirs.
+    if (asksHere && odds < SURELY_ROOMS) turn.code.push(`a question in a running talk with nobody else heard is left unanswered, as the judge is sure (${odds.toFixed(1)})`)
     if (sure < 0) return isRooms()
     // Nothing behind it goes by what code had made of the words.
     turn.forRoom = turn.isDoubt = turn.isCall = turn.mayBeCall = undefined
