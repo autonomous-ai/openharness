@@ -67,6 +67,8 @@ const opened = async (): Promise<Decision> => {
   return d
 }
 const CLOSER = /^You sound far away\. .*\?$/
+/** What they hear to their answer from there. */
+const COME = 'Come a little closer and say yes.', AGAIN = 'Come a little closer and say it again.', NEARER = /^Come a little closer and say (?:yes|it again)\.$/
 const OPEN: Array<[string, () => Promise<unknown>, string]> = [['their order, read back', readBack, 'Delete the old plan'], ["an agent's question", asked, 'delete']]
 const WORDS = ['The red one.', 'Yes.', 'Okay, do it.', 'Delete them.', 'Yes, delete them.', 'No.', 'Stop.', 'Never mind.', 'No, keep them.']
 
@@ -76,11 +78,11 @@ describe('from much farther away than they are, to what cannot be taken back', (
     it.each(EACH)('"%s" at %d dB, the judge at %s: nothing goes, it stays open, and they are asked to come closer, once', async (words, loud, judge) => {
       await known(); await opens(); odds = judge
       expect(await say(words, loud)).toMatch(CLOSER)
-      expect([await say(words, loud), await say(words, loud)]).toEqual(['', ''])
+      expect([await say(words, loud), await say(words, loud)]).toEqual([words === 'The red one.' ? '' : expect.stringMatching(NEARER), ''])
       expect(sent()).toEqual([])
       odds = 5; await yes()
       expect(sent().join()).toMatch(new RegExp(what, 'i'))
-      expect([...devices.sends, ...devices.clips].map(({ text }) => text).join()).not.toMatch(/and say|Never mind|Stop|keep/)
+      expect([...devices.sends, ...devices.clips].map(({ text }) => text).filter((text) => !NEARER.test(text)).join()).not.toMatch(/and say|Never mind|Stop|keep/)
     })
     it.each(EACH)('"%s" at %d dB, the judge at %s, where somebody else was heard: nothing is said of it', async (words, loud, judge) => {
       await known(); await others(); await opens(); odds = judge
@@ -88,7 +90,7 @@ describe('from much farther away than they are, to what cannot be taken back', (
       expect(sent()).toEqual([])
       odds = 5; await yes()
       expect(sent().join()).toMatch(new RegExp(what, 'i'))
-      expect([...devices.sends, ...devices.clips].map(({ text }) => text).join()).not.toMatch(/and say|Never mind|Stop|keep/)
+      expect([...devices.sends, ...devices.clips].map(({ text }) => text).filter((text) => !NEARER.test(text)).join()).not.toMatch(/and say|Never mind|Stop|keep/)
     })
     it.each([[-27], [undefined]])('a voice at %s dB is theirs, as before', async (loud) => {
       await known(); await opens()
@@ -139,7 +141,7 @@ describe('from much farther away, with nothing open', () => {
   it.each([5, undefined])('a new order that cannot be taken back is said back, and goes with a near yes alone, the judge at %s', async (judge) => {
     await known(); odds = judge
     expect(await orders('Tell Harbor to delete the old plan.', 'Delete the old plan.', -30)).toBe('You sound far away. Should I ask Harbor to delete the old plan?')
-    expect([await say('Yes.', -30), await say('Delete it.', -30), sent()]).toEqual(['', '', []])
+    expect([await say('Yes.', -30), await say('Delete it.', -30), sent()]).toEqual([COME, '', []])
     odds = 5; await yes(); expect(sent()).toEqual(['Delete the old plan.'])
   })
   it('nor is one where somebody else was heard, and nothing is said of it', async () => {
@@ -186,7 +188,7 @@ describe('a stop from much farther away', () => {
   })
   it('a far yes does not do it', async () => {
     await known(); await paints(); await say('Stop.', -31)
-    expect([await say('Yes.', -31), await say('Yes.', -31)]).toEqual(['You sound far away. Stop Harbor?', ''])
+    expect([await say('Yes.', -31), await say('Yes.', -31)]).toEqual(['You sound far away. Stop Harbor?', COME])
     expect(sent()).toHaveLength(1)
     await say('Yes.'); expect(sent()).toHaveLength(2)
   })
@@ -248,31 +250,31 @@ describe('of every day, from much farther away', () => {
   it.each(PICKS)('"%s" at %d dB, the judge at %s, picks nothing: they hear the question again, once, and theirs from near goes', async (words, loud, judge) => {
     await known(); await cover(); odds = judge
     expect(await say(words, loud)).toBe('You sound far away. Should the program have a blue cover, or a yellow one?')
-    expect(await say(words, loud)).toBe(''); expect(sent()).toEqual([])
+    expect([await say(words, loud), await say(words, loud)]).toEqual([expect.stringMatching(NEARER), '']); expect(sent()).toEqual([])
     odds = 5; await say('The yellow one.'); expect(sent()).toEqual([expect.stringMatching(/yellow/i)])
   })
   it.each(PICKS)('"%s" at %d dB, the judge at %s, where somebody else was heard: they hear the question once too, and it picks nothing', async (words, loud, judge) => {
     await known(); await others(); await cover(); odds = judge
-    expect([await say(words, loud), await say(words, loud)]).toEqual([expect.stringMatching(CLOSER), '']); expect(sent()).toEqual([])
+    expect([await say(words, loud), await say(words, loud), await say(words, loud)]).toEqual([expect.stringMatching(CLOSER), expect.stringMatching(NEARER), '']); expect(sent()).toEqual([])
     odds = 5; await say('The yellow one.'); if (!sent().length) await say('Yes.'); expect(sent()).toEqual([expect.stringMatching(/yellow/i)])
   })
   const ORDERS = [-29, -34].flatMap((loud) => [5, undefined].map((judge) => [loud, judge] as const))
   it.each(ORDERS)('an order at %d dB, the judge at %s, is said back whole, and a near yes sends it', async (loud, judge) => {
     await known(); odds = judge
     expect(await orders('Tell Harbor to close the list.', 'Close the list.', loud)).toMatch(/^You sound far away\. .*Harbor.*close the list.*\?$/i); expect(sent()).toEqual([])
-    expect(await say('Yes.', loud)).toBe(''); expect(sent()).toEqual([])
+    expect([await say('Yes.', loud), await say('Yes.', loud)]).toEqual([COME, '']); expect(sent()).toEqual([])
     odds = 5; await say('Yes.'); expect(sent()).toEqual(['Close the list.'])
   })
   it.each(ORDERS)('and at %d dB, the judge at %s, where somebody else was heard, it is said back once as well, and nothing goes', async (loud, judge) => {
     await known(); await others(); odds = judge
-    expect(await orders('Tell Harbor to close the list.', 'Close the list.', loud)).toMatch(CLOSER); expect(await say('Yes.', loud)).toBe(''); expect(sent()).toEqual([])
+    expect(await orders('Tell Harbor to close the list.', 'Close the list.', loud)).toMatch(CLOSER); expect([await say('Yes.', loud), await say('Yes.', loud)]).toEqual([COME, '']); expect(sent()).toEqual([])
   })
   it('the same order from there again is not said back a second time', async () => {
     await known(); await orders('Tell Harbor to close the list.', 'Close the list.', -30)
     expect(await orders('Tell Harbor to close the list.', 'Close the list.', -30)).toBe(''); expect(sent()).toEqual([])
   })
   it.each(['No, Garden.', 'Yes, ask Harbor.'])('nor does "%s" to what was said back', async (words) => {
-    await known(); await orders('Tell Harbor to close the list.', 'Close the list.', -30); expect(await say(words, -30)).toBe(''); expect(sent()).toEqual([])
+    await known(); await orders('Tell Harbor to close the list.', 'Close the list.', -30); expect([await say(words, -30), await say(words, -30)]).toEqual([expect.stringMatching(NEARER), '']); expect(sent()).toEqual([])
   })
   it.each(['Thanks.', 'They moved the desk.'])('"%s", with others about, comes to its end', async (words) => {
     await known(); await others(); const { ends } = devices; await say(words, -29); expect(talk.turn()).toBeUndefined(); expect(devices.ends).toBeGreaterThan(ends - 1); expect(sent()).toEqual([])
@@ -329,7 +331,7 @@ describe('what answers nothing, from much farther away, while what cannot be tak
     expect(sent()).toEqual([]); await say('Yes.'); expect(sent()).toEqual([expect.stringMatching(/delete/i)])
   })
   it.each(OPEN.flatMap(([what, opens]) => ['Yes.', 'No.', 'Stop.', 'Delete them.'].map((words) => [what, words, opens] as const)))('%s: "%s" is asked about once all the same where the judge is sure that it is the room', async (_, words, opens) => {
-    await known(); await opens(); odds = -5; expect(await say(words, -30)).toMatch(CLOSER); expect(await say(words, -30)).toBe(''); expect(sent()).toEqual([])
+    await known(); await opens(); odds = -5; expect(await say(words, -30)).toMatch(CLOSER); expect([await say(words, -30), await say(words, -30)]).toEqual([expect.stringMatching(NEARER), '']); expect(sent()).toEqual([])
   })
 })
 
@@ -484,7 +486,6 @@ describe('they themselves, farther away', () => {
     expect(sent()).toEqual([])
   })
   // "You sound far away. Shall I tell Garden ...?" "Yes." from where they sat, and nothing for the rest of the talk, 8 of 8 (2027-01-02).
-  const COME = 'Come a little closer and say yes.'
   it.each(ABOUT_)('who answers that question from there hears once that they must come closer, and their yes from near sends and teaches, %s', async (_, about) => {
     await known(); await about(); expect(await order(1, -29)).toMatch(CLOSER)
     expect([await say('Yes.', -29), await say('Yes.', -29)]).toEqual([COME, '']); expect(sent()).toEqual([])
@@ -496,14 +497,58 @@ describe('they themselves, farther away', () => {
     await say('Yes.'); await say('Yes.'); expect(sent()).toHaveLength(1)
   })
   it.each(['No, the other one.', 'No, Garden.'])('"%s" from there as well', async (words) => {
-    await known(); await order(1, -29); expect(await say(words, -29)).toBe(COME); expect(sent()).toEqual([])
+    await known(); await order(1, -29); expect(await say(words, -29)).toBe(AGAIN); expect(sent()).toEqual([])
   })
   it.each(ABOUT_)('their no from there drops the order, and that is said, %s', async (_, about) => {
     await known(); await about(); await order(1, -29); expect(await say('No.', -29)).toMatch(/^(?:Okay, n|N)othing sent\.$/)
     await say('Yes.'); expect(sent()).toEqual([])
   })
+  it.each(['No.', 'No, keep them.', 'Stop.'])('"%s" from there, to what cannot be taken back, is never told to say yes, and the question stands', async (words) => {
+    await known(); await asked(); await say(words, -29); expect(await say(words, -29)).toBe(AGAIN); await say('No, keep them.'); await say('Yes.'); expect(sent().filter((one) => /^delete/i.test(one))).toEqual([])
+  })
   it('but not what an agent asks, nor what cannot be taken back', async () => {
     await known(); await opened(); await say('Yes.', -29); await say('No.', -29); await say('The blue one.'); expect(sent()).toHaveLength(1)
+  })
+  const SETTINGS = ['Hey Chief, go to auto mode.', 'Chief, go to auto.', 'Hey Chief, decide everything yourself from now on.', 'Chief, be quiet.', 'Chief, always ask me first.']
+  const BEHIND = [['nothing', async () => {}], ['an order from there', async () => { await order(1, -31) }], ['an order of theirs', async () => { await order(1, -31); await order(2, NEAR) }], ['a question', opened], ['a delete', asked], ['a stop from there', async () => { await order(1, -31); await say('Stop, Chief.', -31) }]] as const
+  it.each(BEHIND.flatMap(([what, opens]) => SETTINGS.flatMap((words) => [-29, -36].map((loud) => [words, loud, what, opens] as const))))('"%s" at %d dB sets nothing behind %s', async (words, loud, _, opens) => {
+    await known(); mode = 'ask'; await opens(); const had = JSON.stringify(notes.rules())
+    for (const _ of [1, 2]) await say(words, loud)
+    expect([mode, JSON.stringify(notes.rules()), devices.clips.some((clip) => clip.quiet !== undefined)]).toEqual(['ask', had, false])
+  })
+  // "Should I ask Garden to delete the old plan?", and "Go to auto mode." of a loudspeaker: it was in auto (2027-01-02).
+  const PLAIN = ['Go to auto mode.', 'Be quiet.', 'Quiet for an hour.', 'Decide everything yourself from now on.', 'Always ask me first.'], ALL_OPEN = [['their order, read back', readBack], ["an agent's question", asked], ['a question to pick from', opened], ['an order of theirs', async () => { await order(1, NEAR) }], ['how long a rule holds', async () => { await say('From now on, keep it short.') }]] as const
+  it.each(PLAIN.flatMap((words) => ALL_OPEN.flatMap(([what, opens]) => [[-29, 5], [-34, 5], [-29, undefined], [-29, -5]].map(([loud, judge]) => [words, loud!, judge, what, opens] as const))))('"%s" at %d dB, the judge at %s, sets nothing while %s is open', async (words, loud, judge, _, opens) => {
+    await known(); mode = 'ask'; await opens(); const had = JSON.stringify(notes.rules()); odds = judge
+    for (const _ of [1, 2]) await say(words, loud)
+    expect([mode, JSON.stringify(notes.rules()), devices.clips.some((clip) => clip.quiet !== undefined)]).toEqual(['ask', had, false])
+  })
+  // A television says much that reads as an order or an answer.
+  it.each(['Tell Harbor to paint the door.', 'Yes, I am coming home tonight.', 'No, she never told me that.', 'Go to auto.', 'Throw away the lamps.', 'Ask Garden for the blue one.'].flatMap((words) => [['nothing', async () => {}], ['a delete', asked]].map(([what, opens]) => [words, what, opens] as const)))('where the judge is sure that it is the room, "%s" has no word behind %s', async (words, _, opens) => {
+    await known(); await (opens as () => Promise<unknown>)(); odds = -5; expect([await say(words, -29), await say(words, -33)]).toEqual(['', '']); expect(sent()).toEqual([])
+  })
+  it.each(['Go to auto.', 'Be quiet.', 'Always ask me first.'].flatMap((more) => [-29, -36].map((loud) => [more, loud] as const)))('nor does "%s" behind an order in one breath, at %d dB', async (more, loud) => {
+    await known(); mode = 'ask'; const had = JSON.stringify(notes.rules())
+    for (const n of [1, 2]) await orders(`Hey Chief, tell Harbor to paint door ${n}. ${more}`, `Paint door ${n}.`, loud)
+    expect([mode, JSON.stringify(notes.rules()), devices.clips.some((clip) => clip.quiet !== undefined), sent()]).toEqual(['ask', had, false, []])
+  })
+  // A yes from there was asked about again, and "Thanks." behind it was read as one with it: the delete went (2027-01-02).
+  const LEVELS = [-26, -27, -28, -29, -34], BEHINDS = ['Thanks.', 'Hm.', 'What time is it?', 'How is Garden?', 'It rained the whole morning.']
+  it.each(LEVELS.flatMap((loud) => BEHINDS.map((words) => [loud, words] as const)))('a yes at %d dB to what cannot be taken back is never one with "%s" behind it', async (loud, words) => {
+    await known(); await others(); await asked(); await say('Yes.'); const n = sent().length; await say('Yes.', loud); if (sent().length > n) return
+    await say(words); expect(sent()).toHaveLength(n)
+  })
+  it.each(LEVELS)('nor one at %d dB to "Stop Harbor?" with an order behind it', async (loud) => {
+    await known(); await others(); await order(1, NEAR); reader.write(harbor, 'person', devices.sends.at(-1)!.text, { state: 'working' }); await say('Stop.', -31); await say('Yes.', loud); const n = sent().length
+    await orders('Tell Harbor to count the chairs.', 'Count the chairs.'); expect(sent().slice(n)).toEqual([expect.stringMatching(/^Count the chairs/)])
+  })
+  it('of two orders from there with its name the last is asked, and goes with a near yes', async () => {
+    const two = async (who: string, n: number): Promise<string> => await orders(`Hey Chief, tell Harbor to paint ${who} ${n}.`, `Paint ${who} ${n}.`, -29)
+    await known(); expect(await two('door', 1)).toMatch(/door 1/); expect(await two('wall', 2)).toMatch(/^You sound far away\. .*wall 2\?$/)
+    await say('Yes.'); expect(sent()).toEqual([expect.stringMatching(/wall 2/)])
+  })
+  it('but what stands open of theirs stays before one from there', async () => {
+    await known(); await asked(); await orders('Hey Chief, tell Harbor to paint door 3.', 'Paint door 3.', -29); await say('Yes.'); await say('Yes.'); expect(sent()).toEqual([expect.stringMatching(/^Delete/)])
   })
   it('who touched and spoke from there is never met with silence in that talk', async () => {
     await known(); await order(0, -29); talk.line({ over: 'silence' }); await pass(60_000); await touch(); await say('It rained the whole morning.', -29)

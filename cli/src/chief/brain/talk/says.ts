@@ -247,7 +247,7 @@ export function openSays(talk: Talking): Says {
       talk.hushed = isOver && !talk.pro?.quiet ? undefined : { until, isTold: true, ...(isOver && { isOver }) }
     }
     if (laid && hush !== undefined) laid = talk.table = undefined
-    if (turn?.keepsOpen && words.answers === turn.id && !words.keeps && !words.ends && ![words.offer, words.crowd, words.second, words.put].some((one) => one !== undefined) && !words.text.includes('?')) words = { ...words, keeps: turn.keepsOpen }
+    if (turn?.keepsOpen && words.answers === turn.id && !words.keeps && !words.ends && ![words.offer, words.crowd, words.second, words.put].some((one) => one !== undefined) && (turn.wouldSet || !words.text.includes('?'))) words = { ...words, keeps: turn.keepsOpen }
     const { clip, taken } = talk.voice.say({ ...words, ...(turn?.front && words.answers === turn.id && { front: turn.front }) }, on), was = heardBefore(clip.step)
     if (laid) {
       for (const [step, one] of asking) if (one.clip.isOver) asking.delete(step)
@@ -712,7 +712,7 @@ export function openSays(talk: Talking): Says {
   }
   const finish = async (turn: Answering, said_: string, { heardBySession = false, isModels = false, mark, view, goesOn, told: gone = [], counted, isWhole, isTold = false, ends, busy, notNow, quiet, knows, ...stands }: { /** Whom it offers to ask had been asked for that very thing. */ knows?: true; heardBySession?: boolean; isModels?: boolean; mark?: Marked; view?: boolean; goesOn?: true; told?: string[]; counted?: string[]; isWhole?: true; isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number; /** They want none now, and named no time. */ notNow?: true; quiet?: number } & Stands = {}): Promise<void> => {
     if (turn.spoken || turn.signal.aborted) return
-    if (turn.fromAfar && (turn.wouldSet || stands.offer || stands.crowd || stands.second || stands.put)) {
+    if ((turn.isFarVoice && turn.wouldSet) || (turn.fromAfar && (turn.wouldSet || stands.offer || stands.crowd || stands.second || stands.put))) {
       if (turn.fromAfar === 'silent') {
         Object.assign(turn, { isRooms: true, isNoneOfTheirs: true, isToChief: undefined })
         return await talk.leave(turn, { as: 'room', why: 'it came from much farther away than they are, and others are about: nothing of it is asked' })
@@ -759,7 +759,7 @@ export function openSays(talk: Talking): Says {
     if (forChief.length) {
       turn.isOwnTold = true
       // As it is said alone: where others are about, only what is surely theirs changes how it answers.
-      const wanted = loudness(forChief[0]!), mode = wanted === undefined ? modeIn(forChief[0]!, talk.modes.get()) : undefined, isTheirs = mode === undefined || await talk.whoseWish(turn) === 'theirs'
+      const wanted = loudness(forChief[0]!), mode = wanted === undefined ? modeIn(forChief[0]!, talk.modes.get()) : undefined, isTheirs = mode === undefined || (!turn.isFarVoice && await talk.whoseWish(turn) === 'theirs')
       const does = wanted !== undefined ? (await setLoudness(talk.devices, wanted, talk.tongue)).said : mode === undefined ? cannotSaid(forChief[0]!, talk.tongue) : isTheirs ? MODE_SAID[mode][talk.tongue] : '', all = sentences(said_)
       if (turn.spoken || turn.signal.aborted) return
       if (mode !== undefined && isTheirs) talk.modes.set(mode)

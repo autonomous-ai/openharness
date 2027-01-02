@@ -519,7 +519,7 @@ describe('a judge that is wrong as it can be', () => {
   it.each([['No, Shelf.', /^Shall I tell Shelf: start the build\?$/], ['No, tell Shelf.', /^Shall I tell Shelf: start the build\?$/]])('N23c "%s" puts the name right from near, and not from there', async (words, says) => {
     await heardThem()
     await say('Tell Site to start the build.', -33)
-    expect(await say(words, -33)).toBe('Come a little closer and say yes.'); expect(await say(words, -20)).toMatch(says)
+    expect(await say(words, -33)).toBe('Come a little closer and say it again.'); expect(await say(words, -20)).toMatch(says)
   })
   it('N24 a soft yes of their own opens the talk to nobody else', async () => {
     await heardThem()

@@ -696,9 +696,17 @@ export function openByCode(talk: Talking): ByCode {
     const isBeside = hasMoreParts(heard) && mentioned(talk.reader.agents(), heard).some(({ score }) => score >= NAMED)
     return !asksStuck(heard) || isBeside || asking.length || failed.length ? undefined : stuckSaid(theirs.map(talk.nameOf), true, talk.tongue)
   }
+  /** No quiet by a voice from too far away to be theirs. */
+  const wishOf = (turn: Answering, ...words: Parameters<typeof quietWish>): ReturnType<typeof quietWish> => (turn.isFarVoice ? undefined : quietWish(...words))
+  /** Nor a mode or a rule: they are asked to say it from nearer. What was open stays so. */
+  const refusesFar = (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<true> => {
+    Object.assign(turn, { wouldSet: true, keepsOpen: talk.before })
+    return did('from much farther away than they are, and it would change what Chief does by itself: nothing is set', () => talk.finish(turn, '', { heardBySession: true }))
+  }
   /** They want it another way from now on, or to know how it is (decide/mode.ts). What they were asked stays before them. */
   const goTo = (turn: Answering, to: Mode | 'which', did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<true> => {
     const { asked } = turn, mode = to === 'which' ? talk.modes.get() : to
+    if (to !== 'which' && turn.isFarVoice) return refusesFar(turn, did)
     if (to !== 'which') talk.modes.set(to)
     const view = to === 'advice' && asked && !isIdea(asked) && asked.options[asked.pick] !== undefined ? viewSaid(asked, talk.tongue) : undefined, line = to === 'which' ? `they ask how it goes about what waits: ${mode}` : `from now on: ${mode}`
     if (view) return did(`${line}, and what it would do of the one before them`, () => talk.finish(turn, view, { view: true, put: { of: asked!.id, option: asked!.pick, how: 'view' }, asks: asked!.id }))
@@ -1645,7 +1653,7 @@ export function openByCode(talk: Talking): ByCode {
   const quietToo = (turn: Answering): QuietWish | undefined => {
     const { asked, second } = turn, said = turn.whole ?? turn.heard
     if (!second || turn.forRoom || turn.hush !== undefined || turn.quietAfter !== undefined || turn.isLast || (asked && optionOf(asked.options, turn.heard) !== undefined)) return undefined
-    const wish = quietWish(said, talk.now(), `${turn.before} ${asked ? `${asked.question} ${asked.options.join(' ')}` : ''}`), bare = wish ? undefined : quietBehind(said, asked ? matterOf(asked) : '')
+    const wish = wishOf(turn, said, talk.now(), `${turn.before} ${asked ? `${asked.question} ${asked.options.join(' ')}` : ''}`), bare = wish ? undefined : quietBehind(said, asked ? matterOf(asked) : '')
     if (wish && !wish.rest) return undefined
     if (wish) return isYesOrNo(wish.rest) || (isLedByAnswer(wish.rest) && !wish.isThere && !isQuestion(wish.rest)) ? wish : undefined
     return bare && isYesOrNo(bare) ? { until: talk.now() + TABLE_MS, rest: bare } : undefined
@@ -1660,7 +1668,7 @@ export function openByCode(talk: Talking): ByCode {
       Object.assign(turn, { whole: undefined, heard: talks }, talk.looksLike(talks, turn.asked, undefined), { forRoom: undefined })
     }
     // "Keep quiet for two hours.", and no more, to a read-back: that "keep" was taken for a part that is to stay.
-    const onlyQuiet = !turn.second || turn.forRoom || turn.hush !== undefined || wantsQuiet(turn.whole ?? turn.heard) ? undefined : quietWish(turn.whole ?? turn.heard, talk.now(), turn.before)
+    const onlyQuiet = !turn.second || turn.forRoom || turn.hush !== undefined || wantsQuiet(turn.whole ?? turn.heard) ? undefined : wishOf(turn, turn.whole ?? turn.heard, talk.now(), turn.before)
     if (onlyQuiet && !onlyQuiet.rest) {
       turn.code.push('they want quiet: what was read back is not done')
       Object.assign(turn, { hush: onlyQuiet.until, isOwed: true })
@@ -1956,7 +1964,7 @@ export function openByCode(talk: Talking): ByCode {
       }
       const isWho = /^(?:who should do it|ai làm việc đó) /u.test(plain(turn.before))
       // "Let Lamp do it, and keep quiet for an hour.": a reader took that for no answer, and the act was left to the model, which did it in two of four (2027-01-01). It is seen here without the quiet, which begins with it.
-      const quiet_ = asked && turn.hush === undefined && turn.quietAfter === undefined && !turn.isLast ? quietWish(turn.whole ?? heard, talk.now(), `${turn.before} ${asked.question} ${asked.options.join(' ')}`) : undefined
+      const quiet_ = asked && turn.hush === undefined && turn.quietAfter === undefined && !turn.isLast ? wishOf(turn, turn.whole ?? heard, talk.now(), `${turn.before} ${asked.question} ${asked.options.join(' ')}`) : undefined
       // "Docs, be quiet" is to Docs.
       const bare_ = quiet_ || !asked || turn.hush !== undefined || turn.quietAfter !== undefined || turn.isLast ? undefined : quietBehind(turn.whole ?? heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')}`)
       const hushes_ = quiet_?.rest && (quiet_.isThere || !/^\S+(?: \S+)?$/u.test(quiet_.rest)) ? quiet_ : bare_ === undefined ? undefined : { rest: bare_, until: talk.now() + TABLE_MS }
@@ -2093,7 +2101,7 @@ export function openByCode(talk: Talking): ByCode {
       // "Send it.", once more of what is on its way, is none.
       turn.isOwed ??= whomTold(heard, talk.reader.agents()).length > 0
     }
-    const hush = turn.hush !== undefined || turn.quietAfter !== undefined || turn.isLast || (asked && optionOf(asked.options, heard) !== undefined) ? undefined : quietWish(turn.whole ?? heard, talk.now(), `${turn.before} ${asked ? `${asked.question} ${asked.options.join(' ')}` : ''}`)
+    const hush = turn.hush !== undefined || turn.quietAfter !== undefined || turn.isLast || (asked && optionOf(asked.options, heard) !== undefined) ? undefined : wishOf(turn, turn.whole ?? heard, talk.now(), `${turn.before} ${asked ? `${asked.question} ${asked.options.join(' ')}` : ''}`)
     // A bare "be quiet" is for ten minutes, below; "Docs, be quiet" is to Docs.
     if (hush && !(!hush.rest && !hush.isThere && wantsQuiet(turn.whole ?? heard)) && !(!hush.isThere && /^\S+(?: \S+)?$/u.test(hush.rest) && talk.namesIn(hush.rest).length)) {
       const { rest, until } = hush, isAsked = asked !== undefined || questionsIn(turn.before) !== ''
@@ -2183,7 +2191,7 @@ export function openByCode(talk: Talking): ByCode {
       turn.whole = whole
       turn.heard = unsentBefore.rest
       // What is left is the wish for quiet itself: nothing of theirs is undone.
-      if (turn.hush !== undefined && piecesOf(quietWish(turn.heard, talk.now())?.rest ?? turn.heard).every((one) => saysThanks(one) || (asked === undefined && isNoWork(one)))) turn.isOwed = false
+      if (turn.hush !== undefined && piecesOf(wishOf(turn, turn.heard, talk.now())?.rest ?? turn.heard).every((one) => saysThanks(one) || (asked === undefined && isNoWork(one)))) turn.isOwed = false
       return await byCode(turn)
     }
     if (unsent.length) return did('they want no more of the order that waited behind a question: it goes nowhere, and the question waits on', async () => {
@@ -2310,6 +2318,7 @@ export function openByCode(talk: Talking): ByCode {
       if (previous && 'said' in previous && previous.said === turn.before && !isShaky(words, turn.unsure) &&
           /^(?:(?:no|không) )?(?:i was (?:just )?(?:joking|kidding)|just kidding|that was a joke|(?:anh |em |tôi |mình )?(?:chỉ )?(?:đùa|nói đùa|nói chơi)(?: thôi)?)$/u.test(plain(words))) {
         const number = talk.notes.rules().indexOf(previous.words) + 1
+        if (number && turn.isFarVoice) return refusesFar(turn, did)
         if (number && talk.notes.dropRule(number)) {
           turn.did = true
           return did('they take back the rule just said to them', () => talk.finish(turn, SAID.ruleDropped[tongue]))
@@ -2336,6 +2345,7 @@ export function openByCode(talk: Talking): ByCode {
         }
         // "Không ai được đổi tên tệp hôm nay" is for them, and was kept here with none of them told.
         if (rule && !(!reply && saysAllDo(talk.reader.agents(), words) && await isPlainOrder(turn))) {
+          if (turn.isFarVoice) return refusesFar(turn, did)
           if (!talk.notes.addRule(rule.words, rule.until)) return did('no new rule', () => talk.finish(turn, SAID.ruleSame[tongue]))
           pending = rule
           turn.did = true
@@ -2946,6 +2956,7 @@ export function openByCode(talk: Talking): ByCode {
     }
     if (bar && !ordersIt(bar.rest, mentioned(talk.reader.agents(), bar.rest).map((one) => one.heard))) return did('they want it told to nobody: nothing is sent', () => aside(saidOfNone()))
     // "Chào" is both: a hello at the beginning, and a goodbye once they have talked.
+    if (wantsQuiet(heard) && turn.isFarVoice) return refusesFar(turn, did)
     if (wantsQuiet(heard) && !(asked && optionOf(asked.options, heard) !== undefined)) return did('they tell Chief to stop: the talk is over, and it begins none for ten minutes', () => talk.finish(turn, SAID.okay[talk.tongue], { ends: true, quiet: talk.now() + TABLE_MS }))
     // Of "cảm ơn, chào nhé" the end is taken off as a courtesy, and is what makes it one.
     // "Yes, and tell Garden to stop. That's all for now.": the order goes first.

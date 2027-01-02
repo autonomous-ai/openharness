@@ -1038,6 +1038,8 @@ export const SAID = {
   closer: { en: '[calm] You sound far away. {question}', vi: '[calm] Nghe xa quá. {question}' },
   /** Who answers "You sound far away. Shall I ...?" from where they sit does not know that it has to be said from nearer. */
   comeCloser: { en: '[calm] Come a little closer and say yes.', vi: '[calm] Lại gần hơn một chút rồi nói có nhé.' },
+  /** And who said no, or picks one of two. */
+  againCloser: { en: '[calm] Come a little closer and say it again.', vi: '[calm] Lại gần hơn một chút rồi nói lại nhé.' },
   /** Their no from there, to an order that waits for their yes. */
   noneFromFar: { en: '[calm] Okay, nothing sent.', vi: '[calm] Được, chưa gửi gì cả.' },
   sayCloser: { en: 'Could you say that again, closer to me?', vi: 'Lại gần nói lại giúp nhé?' },

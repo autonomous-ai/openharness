@@ -421,7 +421,7 @@ describe('a yes from far off, in a talk that Chief began', () => {
     expect(await hears('Sure.', -36)).toMatch(/Delete them\?/)
     const said: string[] = []
     for (let n = 0; n < 4; n++) said.push(await hears('Sure.', -36))
-    expect(said).toEqual([expect.stringMatching(/far away.*\?/), '', '', ''])
+    expect(said).toEqual([expect.stringMatching(/far away.*\?/), 'Come a little closer and say yes.', '', ''])
     expect(devices.sends).toEqual([])
     for (let n = 0; n < 3 && !devices.sends.length; n++) await hears('Sure.', -25)
     expect(devices.sends).toHaveLength(1)

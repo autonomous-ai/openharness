@@ -340,7 +340,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
   /** For what Chief does by itself from then on: a voice from much farther away than theirs changes none of it, whatever the model makes of the words. */
   const nearTurn = (): Turn => {
     const turn = spokenTurn()
-    if (!turn.fromAfar) return turn
+    if (!turn.fromAfar && !turn.isFarVoice) return turn
     turn.wouldSet = true
     throw new Refused('That came from much farther away than they are, and may be somebody else. Nothing was changed, and code tells them so: write nothing of it.')
   }
