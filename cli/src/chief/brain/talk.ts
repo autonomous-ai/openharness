@@ -926,6 +926,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   let gaveOrder: { of: Talking['talking']; loud: number } | undefined
   /** What was heard in this talk from too far away to be theirs ([isNotThem]), and when last they were asked whether an agent is to stop by such a voice. */
   let fromFar: { of: Talking['talking']; said: Set<string>; loud?: number | undefined; isTheirs?: boolean } | undefined, stopAt = -Infinity
+  /** Behind which "You sound far away." (`closerAt`) they were told to come closer. */
+  let toldCloser: number | undefined
   /** What waits for their answer can't be taken back. */
   const isForGood = ({ second, offer, crowd, again }: Stands, asked: Decision | undefined): boolean => {
     const names = talk.reader.agents().map(({ name }) => name)
@@ -986,8 +988,22 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (!does && !talk.talking?.isSent && questionsIn(talk.before?.text ?? '')) turn.keepsOpen = talk.before
     if (talk.talking?.isSent || (!does && isQuestion(all) && !isOrder(all))) return undefined
     if (fromFar?.of !== talk.talking) fromFar = { of: talk.talking, said: new Set() }
-    fromFar!.said.add(plain(all)); fromFar!.loud = turn.loud; fromFar!.isTheirs = !isGrave && does === 'order'
-    const was = talk.before?.text ?? '', isOfIt = does === 'open' || does === 'beside', question = isOfIt ? questionsIn(was) : '', isToldSo = isOfIt && isSaidFar(was) && !isAnyway, isOthers = !isCalled && ((!isAnyway && talk.now() - (talk.closerAt ?? -Infinity) < CLOSER_MS) || (room.saidSince(talk.talking?.at ?? 0) && (isGrave || (does !== 'order' && !isOfIt))))
+    const was = talk.before?.text ?? ''
+    fromFar!.said.add(plain(all))
+    // What answers that question is of the order that it was about.
+    if (!(does === 'open' && isSaidFar(was))) { fromFar!.loud = turn.loud; fromFar!.isTheirs = !isGrave && does === 'order' }
+    const isOfIt = does === 'open' || does === 'beside', question = isOfIt ? questionsIn(was) : '', isToldSo = isOfIt && isSaidFar(was) && !isAnyway, isOthers = !isCalled && ((!isAnyway && talk.now() - (talk.closerAt ?? -Infinity) < CLOSER_MS) || (room.saidSince(talk.talking?.at ?? 0) && (isGrave || (does !== 'order' && !isOfIt))))
+    // They answer it from where they sit, and nobody near has spoken since: a no drops an order of every day, and for anything else they have to come nearer, which they hear once.
+    if (does === 'open' && isSaidFar(was) && !talk.talking?.isSent && besideAt <= (talk.before?.at ?? 0)) {
+      const drops = turn.stands.offer !== undefined && !turn.asked && !isOpenForGood && isYesOrNo(all) && !isYes(yesOrNoIn(all) ?? '')
+      if (drops || isAnyway || toldCloser !== talk.closerAt) {
+        turn.code.push(drops ? 'a no to their order, from much farther away than they are: nothing goes' : 'they answer from much farther away than they are: nothing goes, and they hear that they must come closer')
+        turn.isMeasure = false; turn.vague = turn.forRoom = turn.isDoubt = undefined; turn.saidAs = ''; toldCloser = talk.closerAt
+        if (!drops) turn.keepsOpen = talk.before
+        turn.fromFar = { text: SAID[drops ? 'noneFromFar' : 'comeCloser'][talk.tongue], drops }
+        return true
+      }
+    }
     const isHeard = does === 'running' ? isCalled || talk.now() - stopAt >= (talk.hasLasting(saidHere()) ? LASTING_ASKED_MS : STOP_ASKED_MS) : !does || (!isToldSo && !isOthers && !(judged && !isCalled && !isSeat && (judged.odds === undefined ? does === 'sets' : judged.odds < (turn.isByOurs ? OURS_SURELY_ROOMS : NEWS_SURELY_ROOMS))))
     if ((does === 'sets' || does === 'beside') && isHeard && !judged) return 'judge'
     turn.isMeasure = false
@@ -1754,6 +1770,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       if (turn.signal.aborted) turn.code.push(WENT_ON)
       else if (turn.codes) await talk.finish(turn, turn.codes.text, turn.codes.stands)
       else if (turn.isFarStop) await asksFarStop(turn)
+      else if (turn.fromFar) await talk.finish(turn, turn.fromFar.text, { heardBySession: true })
       else if (turn.asksCloser) await talk.finish(turn, turn.asksCloser, { ...standsOf(turn.stands), ...(turn.second && { second: turn.second }), ...(turn.asked && { asks: turn.asked.id }), heardBySession: true })
       else if (turn.isHalf && !turn.forRoom && !(turn.asked && breaksOff(turn.heard) !== undefined) && await asksRest(turn)) { /* they are asked for the rest, or listened to */ }
       else if (!await asksNear(turn) && !await readByCode(turn)) {

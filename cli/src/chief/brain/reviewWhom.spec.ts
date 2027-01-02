@@ -258,7 +258,7 @@ describe('a judge that is wrong as it can be', () => {
   })
   it('N5 where one other voice was heard a yes from much farther away is asked about once, and does nothing', async () => {
     await known(false); odds = -6; expect(await say('they sat there for an hour', -33)).toBe(''); odds = 6
-    await puts(); expect([await say('yes', -34), await say('yes', -34)]).toEqual([expect.stringMatching(/^You sound far away\. .*\?$/), '']); expect(whose()).toEqual([])
+    await puts(); expect([await say('yes', -34), await say('yes', -34)]).toEqual([expect.stringMatching(/^You sound far away\. .*\?$/), 'Come a little closer and say yes.']); expect(whose()).toEqual([])
     expect(await say('yes', -22)).toMatch(/[Ss]ent/); expect(whose()).toHaveLength(1)
   })
   // Another Chief asks its person something, two desks from here: code alone took any question for theirs, as at home.
@@ -402,6 +402,7 @@ describe('a judge that is wrong as it can be', () => {
     talk.line({ heard: { id: 'half', text: 'tell Shelf to use the short title', unsure: 'tell Shelf to use the short title'.split(' '), loud: -20 } })
     await devices.until(() => devices.clips.some(({ text }) => /^Shall I tell Shelf/.test(text)))
     expect(await say('Yes.', -34)).toMatch(/^You sound far away\. .*\?$/)
+    expect(await say('Yes, the short title.', -34)).toBe('Come a little closer and say yes.')
     for (const words of ['Yes, the short title.', 'tell Site to wait', 'tell Site to wait']) expect(await say(words, -34)).toBe('')
     expect(whose()).toEqual([])
     await say('Yes.', -20); expect(whose()).toEqual([expect.stringMatching(/^Shelf: .*short title/i)])
@@ -463,11 +464,11 @@ describe('a judge that is wrong as it can be', () => {
       await theirs('how is Site', -19); await beside(-36); odds = -6; await say('they sat there for an hour', -36); odds = 6
       expect([await isDoubted(-36), await isDoubted(-19)]).toEqual([true, false])
     })
-    it('L3 and where they sit down farther away from it, their own agents by their names teach it that', async () => {
+    it('L3 and where they sit down farther away from it, what they say of their own agents right behind a touch teaches it that', async () => {
       for (const _ of [1, 2, 3]) await theirs('how is Site', -19)
       odds = -6; await say('they sat there for an hour', -30); odds = 6
       expect(await isDoubted(-30)).toBe(true); await say('Yes, open it.', -30)
-      for (let i = 0; i < 12; i++) await say(i % 2 ? 'how is Shelf' : 'how is Site', -30)
+      for (let i = 0; i < 12; i++) { if (i % 2 === 0) { talk.line({ over: 'silence' }); await new Promise((done) => setTimeout(done, 5)); talk.line({ touch: 'talk' }) } await say(i % 2 ? 'how is Shelf' : 'how is Site', -30) }
       expect(await isDoubted(-30)).toBe(false)
     })
   })
@@ -518,7 +519,7 @@ describe('a judge that is wrong as it can be', () => {
   it.each([['No, Shelf.', /^Shall I tell Shelf: start the build\?$/], ['No, tell Shelf.', /^Shall I tell Shelf: start the build\?$/]])('N23c "%s" puts the name right from near, and not from there', async (words, says) => {
     await heardThem()
     await say('Tell Site to start the build.', -33)
-    expect(await say(words, -33)).toBe(''); expect(await say(words, -20)).toMatch(says)
+    expect(await say(words, -33)).toBe('Come a little closer and say yes.'); expect(await say(words, -20)).toMatch(says)
   })
   it('N24 a soft yes of their own opens the talk to nobody else', async () => {
     await heardThem()

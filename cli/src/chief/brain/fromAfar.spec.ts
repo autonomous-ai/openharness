@@ -480,8 +480,30 @@ describe('they themselves, farther away', () => {
     expect(sent()).toEqual([])
   })
   it.each(ABOUT_)('their yes with its name, from there, is asked each time too, %s', async (_, about) => {
-    await known(); await about(); await asked(); for (const _ of [1, 2, 3]) expect(await say('Yes, Chief.', -29)).toMatch(CLOSER)
+    await known(); await about(); await asked(); expect(await say('Yes, Chief.', -29)).toMatch(CLOSER); for (const _ of [1, 2]) expect(await say('Yes, Chief.', -29)).toBe(COME)
     expect(sent()).toEqual([])
+  })
+  // "You sound far away. Shall I tell Garden ...?" "Yes." from where they sat, and nothing for the rest of the talk, 8 of 8 (2027-01-02).
+  const COME = 'Come a little closer and say yes.'
+  it.each(ABOUT_)('who answers that question from there hears once that they must come closer, and their yes from near sends and teaches, %s', async (_, about) => {
+    await known(); await about(); expect(await order(1, -29)).toMatch(CLOSER)
+    expect([await say('Yes.', -29), await say('Yes.', -29)]).toEqual([COME, '']); expect(sent()).toEqual([])
+    await say('Yes.'); expect(sent()).toHaveLength(1); await order(2, -29); expect(sent()).toHaveLength(2)
+  })
+  it('to what cannot be taken back too', async () => {
+    await known(); await asked(); expect(await say('Yes.', -29)).toMatch(/12 old photos/)
+    expect([await say('Yes.', -29), await say('Yes, delete them.', -29)]).toEqual([COME, '']); expect(sent()).toEqual([])
+    await say('Yes.'); await say('Yes.'); expect(sent()).toHaveLength(1)
+  })
+  it.each(['No, the other one.', 'No, Garden.'])('"%s" from there as well', async (words) => {
+    await known(); await order(1, -29); expect(await say(words, -29)).toBe(COME); expect(sent()).toEqual([])
+  })
+  it.each(ABOUT_)('their no from there drops the order, and that is said, %s', async (_, about) => {
+    await known(); await about(); await order(1, -29); expect(await say('No.', -29)).toMatch(/^(?:Okay, n|N)othing sent\.$/)
+    await say('Yes.'); expect(sent()).toEqual([])
+  })
+  it('but not what an agent asks, nor what cannot be taken back', async () => {
+    await known(); await opened(); await say('Yes.', -29); await say('No.', -29); await say('The blue one.'); expect(sent()).toHaveLength(1)
   })
   it('who touched and spoke from there is never met with silence in that talk', async () => {
     await known(); await order(0, -29); talk.line({ over: 'silence' }); await pass(60_000); await touch(); await say('It rained the whole morning.', -29)

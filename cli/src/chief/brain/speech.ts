@@ -1036,6 +1036,10 @@ export const noYesSaid = (then: string, tongue: Tongue): string => `${tongue ===
 export const SAID = {
   forMe: { en: '[curious] Was that for me?', vi: '[curious] Câu vừa rồi là cho Chief à?' },
   closer: { en: '[calm] You sound far away. {question}', vi: '[calm] Nghe xa quá. {question}' },
+  /** Who answers "You sound far away. Shall I ...?" from where they sit does not know that it has to be said from nearer. */
+  comeCloser: { en: '[calm] Come a little closer and say yes.', vi: '[calm] Lại gần hơn một chút rồi nói có nhé.' },
+  /** Their no from there, to an order that waits for their yes. */
+  noneFromFar: { en: '[calm] Okay, nothing sent.', vi: '[calm] Được, chưa gửi gì cả.' },
   sayCloser: { en: 'Could you say that again, closer to me?', vi: 'Lại gần nói lại giúp nhé?' },
   open: { en: 'Got it. Still open: {question}', vi: 'Nghe rồi. Vẫn còn câu này: {question}' },
   openStill: { en: 'Got it. That question is still open.', vi: 'Nghe rồi. Câu hỏi đó vẫn còn.' },

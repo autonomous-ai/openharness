@@ -268,6 +268,8 @@ export interface Answering extends Turn {
   isToChief?: true
   /** From much farther away than they are: what they hear of it, and nothing else comes of it. */
   asksCloser?: string
+  /** To their answer from there to that question: what they hear, and [drops] that the order is gone. What was asked stands on otherwise. */
+  fromFar?: { text: string; drops: boolean }
   /** From there it was asked or said while a question of Chief's stood before them: that stands on behind it. */
   keepsOpen?: Before
   /** From there, and nothing came of it: none of it is theirs, and nothing of it stands with their next words. */
