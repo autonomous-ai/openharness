@@ -8,7 +8,7 @@ import { openNotes } from './notes.js'
 import type { Session } from './session.js'
 import { LIMITS, openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder, obeys, readsSent } from './testing/fakes.js'
-import { nearer, openRoom, toWhom, type Overheard } from './toWhom.js'
+import { nearer, openRoom, toWhom, wasForMe, type Overheard } from './toWhom.js'
 
 
 describe('a judge that is wrong as it can be', () => {
@@ -298,6 +298,22 @@ describe('a judge that is wrong as it can be', () => {
     await taps(); await say('Daniel, what does it cost by the sea?', -21)
     odds = 6; asked.length = 0; expect(await named('Yes.', -21)).toBe('I see.')
     expect(asked.join()).toContain('what does it cost by the sea'); expect(whose()).toEqual([])
+  })
+  it.each(['Yes, it was.', 'It was.', 'Yeah, that was for you.', 'Yes, for you.', 'Of course it was.', 'That was for you, yes.', 'Đúng rồi.', 'Ừ, cho Chief đó.', 'Cho em đấy.'])('N9i also in more words than a yes: "%s"', async (yes) => {
+    await taps(); await say('Daniel, what does it cost by the sea?', -21)
+    odds = 6; asked.length = 0; await named(yes, -21)
+    expect(asked.join()).toContain('what does it cost by the sea'); expect(whose()).toEqual([])
+  })
+  it.each(["No, it wasn't.", 'It was not.', "It wasn't for you.", 'Not for you.', 'No, that was for Daniel.', 'Không, nói với Daniel.', 'Không phải đâu.'])('N9j and a no in more words: "%s"', async (no) => {
+    await taps(); await say('Daniel, what does it cost by the sea?', -21)
+    odds = 6; asked.length = 0; expect(await named(no, -21)).toMatch(/^(?:Noted|Ghi nhận rồi)\.$/)
+    expect(asked).toEqual([]); expect(whose()).toEqual([])
+  })
+  it.each([['Yes, what does it cost in June?', undefined], ["It isn't ready yet.", undefined], ['It was a long day.', undefined], ['Not today.', undefined], ['No, tell him to wait.', undefined], ['It was.', true], ['Not really.', false]] as const)('N9l and no more than those: "%s"', (words, is) => { expect(wasForMe(words)).toBe(is) })
+  it.each(['Yes.', 'Yes, it was.'])('N9k but not one from further away: "%s"', async (yes) => {
+    await taps(); await say('Daniel, what does it cost by the sea?', -21)
+    odds = -5; asked.length = 0; expect(await named(yes, -34)).toBe('')
+    expect(asked).toEqual([]); expect(whose()).toEqual([])
   })
   it('N9e what would go by those words is asked first', async () => {
     await taps(); expect(await say('Daniel, tell Shelf to use the short title', -21)).toBe('Was that for me?')

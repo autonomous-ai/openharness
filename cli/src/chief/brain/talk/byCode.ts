@@ -14,7 +14,7 @@ import { yesTo } from '../../decide/yesTo.js'
 import { asksMode, MODE_SAID } from '../../decide/mode.js'
 import { REST } from './self.js'
 import { asSaid, bareWords, callsChief, withJoin } from '../lead.js'
-import { SURELY } from '../toWhom.js'
+import { SURELY, wasForMe } from '../toWhom.js'
 import { type Exchange, LATELY_MS, type Stands, took } from '../brief.js'
 import { answersOpen, NO_STOP, callsSaid, changeOf, meantSaid, isChange, isDismay, isForNext, isNoAfterAll, isStopping, lastOf, mayLeave, needless, neverMinds, notForIt, onlyNo, saysWait, startles, STOP_MS, stopping, stopsThat, stopsWhatWent, stopsWhom, stopWork, wantsBack, wantsNone, isOnlyHowMany } from '../change.js'
 import { asBehind, behindOf, forOther, goesOn, otherMeant, turnsRound } from '../behindIt.js'
@@ -2846,7 +2846,7 @@ export function openByCode(talk: Talking): ByCode {
       const off = talk.decisions.get(later), said = off ? askThen(turn, off, undefined, 'they said yes to that', (until) => hoursSaid(until, talk.now(), talk.tongue)) : SAID.sure[talk.tongue]
       return did('they want it put off, as Chief had offered', () => talk.finish(turn, said, { goesOn: true }))
     }
-    if (stands.forMe !== undefined && isNo(heard)) return did('that was not for Chief: nothing is done with it', () => talk.finish(turn, SAID.okay[talk.tongue]))
+    if (stands.forMe !== undefined && (isNo(heard) || (wasForMe(heard) === false && !mentioned(talk.reader.agents(), heard).some(({ score }) => score >= NAMED)))) return did('that was not for Chief: nothing is done with it', () => talk.finish(turn, SAID.okay[talk.tongue]))
     // Not later: "no, wait with it" had been sent for that no.
     if (later && asked && (isNo(heard) || (AFTER_NO.test(heard) && !content(heard.replace(AFTER_NO, '')).length))) return did('they do not want it put off: it is put to them again', () => talk.finish(turn, questionsIn(asked.spoken) || asked.spoken, { asks: asked.id }))
     // "The other one is Shop, right?" "Yes.": what was asked is known, and it goes also where no model answers (2026-12-31).

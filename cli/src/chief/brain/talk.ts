@@ -68,7 +68,7 @@ import { asksOnly } from './deadline.js'
 import { wantsTime } from './time.js'
 import { steers } from './steers.js'
 import { lastingIn, lastingOf } from './lasting.js'
-import { calledOf, isFarBelow, isNoneOf, nearer, openRoom, SURELY, usualOf, type Overheard } from './toWhom.js'
+import { calledOf, isFarBelow, isNoneOf, nearer, openRoom, SURELY, usualOf, wasForMe, type Overheard } from './toWhom.js'
 import { setsLoudness } from './volume.js'
 import { loudness } from './volume.js'
 import { speaksOfIt } from './could.js'
@@ -1249,7 +1249,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       if (last) last = { ...last, asks: ofIts, advice: undefined }
     }
     // A yes to "Was that for me?": those words are theirs, and answered. What they would send is asked first.
-    const isForMe = last?.forMe !== undefined && isYesOrNo(whole ?? heard) && isYes(yesOrNoIn(whole ?? heard) ?? '')
+    const isForMe = last?.forMe !== undefined && nearer(loud, louds()) > FAR && (wasForMe(whole ?? heard) ?? (isYesOrNo(whole ?? heard) && isYes(yesOrNoIn(whole ?? heard) ?? '')))
     if (isForMe) {
       heard = last!.forMe!
       unsure = heard.split(/\s+/)
