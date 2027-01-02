@@ -1355,7 +1355,7 @@ export class ChiefPro {
       return
     }
     const id = randomUUID(), loud = this.port.loud(), since = this.stopped, at = performance.now()
-    if (this.desk.tell({ perhaps: { id, text, silentMs: Math.round(at - since), ...((this.isLate || this.isFarther) && { late: true as const }), ...doubts(unsure), ...loudness(loud), ...(!this.port.hasSpeech() && { speechless: true as const }) } })) {
+    if (this.desk.tell({ perhaps: { id, text, silentMs: Math.round(at - since), ...((this.isLate || this.isFarther) && { late: true as const }), ...doubts(unsure), ...loudness(loud) } })) {
       this.heardSounds = this.heardSounds.filter(({ at }) => at > since)
       this.perhaps = { id, text, isFinal: false, unsure, loud, since, at, known: {}, reads: 0 }
       // Their own low voice is not somebody else's: where Chief does not say that it was (`room`), it is theirs, and the Pro hears of it.
@@ -1386,7 +1386,7 @@ export class ChiefPro {
     const { id, text, unsure, loud, isFinal, isHeard, known } = this.perhaps
     if (!isFinal && !(isHeard && known.asks && !unsure.length)) return undefined
     this.told = { id, text, ...(!isFinal && { mayChange: true }) }
-    this.heard(text, 0, undefined, unsure, false, loud, undefined, false, this.port.hasSpeech())
+    this.heard(text, 0, undefined, unsure, false, loud)
     return text
   }
 
@@ -1428,8 +1428,8 @@ export class ChiefPro {
   /** What a note to Chief says, [ms] after its end, '' when nothing was made out of it. Whatever was being said is over: they
    *  talked. [known]: what `ended` said of it. [unsure]: the words of it that are doubted. [isLate]: it came after `listensOn`.
    *  [loud]: how loud the voice in it was, in dB of full scale. [of]: the talk it was recorded in.
-   *  [tooMany]: the recording was rejected by the speech rate check, or no word was made out of its speech, so Chief may ask again without seeing the words. [hasSpeech]: as the port's, of all of it. */
-  heard(text: string, ms?: number, known?: string, unsure: string[] = [], isLate = false, loud?: number, of: object | null = this.current, tooMany = false, hasSpeech = true): void {
+   *  [tooMany]: the recording was rejected by the speech rate check, or no word was made out of its speech, so Chief may ask again without seeing the words. */
+  heard(text: string, ms?: number, known?: string, unsure: string[] = [], isLate = false, loud?: number, of: object | null = this.current, tooMany = false): void {
     // What was told as it ended is acted on by now, and said over again it is nothing new. Chief is told all of any other under the same id, and
     // knows by that what it did already (talk.ts).
     if (!tooMany && known !== undefined && moreIn(text, known) === '') {
@@ -1458,7 +1458,7 @@ export class ChiefPro {
     else this.speaks(false)
     if (!isBeside) this.listens = 0
     const note = isAll ? perhaps.id : known !== undefined && this.told?.text === known ? this.told.id : randomUUID()
-    const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure), ...(text && loudness(loud)), ...(text && !hasSpeech && { speechless: true as const }), ...(tooMany && { tooMany: true as const }), ...(known === undefined && this.told?.mayChange && this.told.id === note && { mayChange: true as const }) } })
+    const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure), ...(text && loudness(loud)), ...(tooMany && { tooMany: true as const }), ...(known === undefined && this.told?.mayChange && this.told.id === note && { mayChange: true as const }) } })
     // Made out after their talk was over: Chief has them, and no talk begins with them that the Pro knows nothing of.
     if (text && !this.talk && of) return
     if (text) this.goes('they').turns++

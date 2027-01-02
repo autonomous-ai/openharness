@@ -32,7 +32,7 @@ afterEach(async () => { await talk.close(); decisions.stop() })
 
 const say = async (text: string, isFar?: true, loud = isFar ? -36 : -25): Promise<string> => {
   const from = devices.clips.length, ends = devices.ends
-  talk.line({ heard: { id: `v${++voices}`, text, loud, ...(isFar && { speechless: true as const }) } })
+  talk.line({ heard: { id: `v${++voices}`, text, loud } })
   await devices.until(() => devices.clips.length > from || devices.ends > ends)
   while (talk.turn()) await new Promise((done) => setImmediate(done))
   return devices.clips.slice(from).map((clip) => clip.text).join(' ')
@@ -54,30 +54,6 @@ const asks = async (): Promise<void> => {
   expect(await say('We sat there for an hour.')).toContain('Do you want to hear it?')
   mind = '<say>[calm] I see.</say>'
 }
-
-describe('far off in the room', () => {
-  const ROOM = ['Copy that.', 'What is up? Let me know. Please', 'We can meet at three.', 'Did you bring the ladder?']
-  it.each(ROOM)('"%s" gets no word', async (words) => {
-    expect(await say(words, true)).toBe('')
-  })
-  it.each(ROOM)('nor "%s" behind a question of Chief\'s, and what waits stays open', async (words) => {
-    await asks()
-    expect(await say(words, true)).toBe('')
-    expect(decisions.open()).toHaveLength(1)
-  })
-  it('nor one that goes on about the same', async () => {
-    expect(await say('Is the ladder in the van?', true)).toBe('')
-    expect(await say('The ladder is in the van.', true)).toBe('')
-  })
-  it('and a yes from there answers nothing before it is read back', async () => {
-    for (const words of ROOM) await say(words, true)
-    await puts()
-    // The first behind a touch is theirs.
-    await say('Say that again.')
-    expect(await say('Sure.', true)).toMatch(/\?/)
-    expect(decisions.open()).toHaveLength(1)
-  })
-})
 
 // Somebody in the room, right behind a talk: five words, 11 dB under the voice Chief had just talked with, were answered, as the judge had them for Chief's (2026-12-31).
 describe('a much softer voice right behind a talk', () => {
@@ -114,9 +90,9 @@ describe('who talks with Chief is heard, however softly', () => {
   it.each(['What is up? Let me know. Please', 'We can meet at three.'])('"%s" as near as before is answered', async (words) => {
     expect(await say(words)).not.toBe('')
   })
-  it.each([-33, undefined])('and so are words with no speech in them that are not that far below (%s dB)', async (loud) => {
+  it.each([-33, undefined])('and so are words that are not that far below (%s dB)', async (loud) => {
     const from = devices.clips.length
-    talk.line({ heard: { id: 'soft', text: 'We can meet at three.', speechless: true, ...(loud !== undefined && { loud }) } })
+    talk.line({ heard: { id: 'soft', text: 'We can meet at three.', ...(loud !== undefined && { loud }) } })
     await devices.until(() => devices.clips.length > from)
   })
   it.each(['Chief, what is next?', 'What did Falcon say?', 'Is Falcon done with the long test?'])('"%s" calls it, or an agent', async (words) => {
@@ -130,7 +106,7 @@ describe('who talks with Chief is heard, however softly', () => {
     await asks()
     const from = codes.length
     await say(words, true)
-    expect(codes.slice(from).join('\n')).not.toMatch(/nobody speaks in it/)
+    expect(codes.slice(from).join('\n')).not.toMatch(/for the room/)
   })
   it('what they say in the same words once more', async () => {
     expect(await say('What do I have today?', true)).toBe('')
@@ -168,10 +144,10 @@ describe('who talks with Chief is heard, however softly', () => {
 })
 
 it('a far voice that alone holds the microphone open is told to be the room\'s, and one that names an agent is not', async () => {
-  talk.line({ perhaps: { id: 'far', text: 'We can meet at three.', loud: -36, speechless: true, late: true } })
+  talk.line({ perhaps: { id: 'far', text: 'We can meet at three.', loud: -36, late: true } })
   await new Promise((done) => setImmediate(done))
   expect(devices.rooms).toEqual(['far'])
-  talk.line({ perhaps: { id: 'named', text: 'Is Falcon done?', loud: -36, speechless: true, late: true } })
+  talk.line({ perhaps: { id: 'named', text: 'Is Falcon done?', loud: -36, late: true } })
   await new Promise((done) => setImmediate(done))
   expect(devices.rooms).toEqual(['far'])
 })
@@ -181,12 +157,12 @@ it.each([
   ['a no with more', () => {}, 'No, wait until Monday.'],
 ] as const)('but none of theirs that is that soft: %s', async (_, before, text) => {
   await before()
-  talk.line({ perhaps: { id: 'theirs', text, loud: -36, speechless: true, late: true } })
+  talk.line({ perhaps: { id: 'theirs', text, loud: -36, late: true } })
   await new Promise((done) => setImmediate(done))
   expect(devices.rooms).toEqual([])
 })
 it('a pause of theirs that was too soft to tell is judged by all of it, once it is over', async () => {
-  talk.line({ perhaps: { id: 'one', text: 'We can meet at three.', loud: -36, speechless: true } })
+  talk.line({ perhaps: { id: 'one', text: 'We can meet at three.', loud: -36 } })
   const from = devices.clips.length
   talk.line({ heard: { id: 'one', text: 'We can meet at three.', loud: -25 } })
   await devices.until(() => devices.clips.length > from)

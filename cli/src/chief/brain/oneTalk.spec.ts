@@ -390,33 +390,6 @@ describe('others were heard here, and Chief begins: what they say to its own que
   })
 })
 
-// No voice is known yet in a talk that Chief began: what was said across the room was answered, and a "Sure." from there went to the agent (2026-12-31).
-describe('far off in the room, in a talk that Chief began', () => {
-  const hears = async (text: string, loud: number, speechless?: true): Promise<string> => {
-    const from = devices.clips.length
-    talk.line({ heard: { id: `v${++voices}`, text, loud, ...(speechless && { speechless }) } })
-    await pass(50)
-    return devices.clips.length > from ? devices.clips.at(-1)!.text : ''
-  }
-  beforeEach(async () => {
-    await there('Beta')
-    talk.line({ touch: 'talk' }); await pass(50)
-    for (const words of ['Chief, how is it going?', 'Chief, what is next?', 'Chief, how is it going?']) await hears(words, -25)
-    talk.line({ over: 'silence' })
-    waits('Poster 10'); talk.changed()
-    for (let n = 0; n < 40 && !/Poster 10/.test(last()); n++) await pass(30_000)
-    expect(last()).toMatch(/Poster 10/)
-  })
-  it('what is said there gets no word, and a yes from there sends nothing', async () => {
-    expect(await hears('We can meet at three.', -36, true)).toBe('')
-    await hears('Sure.', -36, true)
-    await hears('Sure.', -36, true)
-    expect(devices.sends).toEqual([])
-  })
-  it('and who sits with it is answered', async () => {
-    expect(await hears('Yes.', -25)).not.toBe('')
-  })
-})
 it('words that come before any talk is on are heard as any', async () => {
   await start()
   talk.line({ heard: { id: `v${++voices}`, text: 'Chief, how is it going?', loud: -25 } }); await pass(50)

@@ -1051,40 +1051,6 @@ describe('what is said to Chief on a dial whose language is Vietnamese', () => {
   })
 })
 
-// As recorded in an office on 2026-12-31: words were made out of people far off, with no speech in the sound.
-describe('words that Chief hears behind theirs', () => {
-  it.each([
-    ['far off in the room', 'a sentence with pauses', 400, true], ['the person, a third as loud', 'a sentence with pauses', 800, undefined],
-  ] as const)('come with whether anybody speaks in it by its sound: %s', async (_name, family, rms, speechless) => {
-    const server = new WebSocketServer({ port: 0, host: '127.0.0.1' })
-    let got = 0
-    onTestFinished(() => new Promise<void>((resolve) => { for (const client of server.clients) client.terminate(); server.close(() => resolve()) }))
-    await new Promise((resolve) => server.once('listening', resolve))
-    server.on('connection', (socket) => {
-      socket.send(JSON.stringify({ type: 'ready' }))
-      socket.on('message', (data: Buffer, isBinary: boolean) => {
-        if (isBinary) got += data.length
-        else if (JSON.parse(data.toString()).type === 'finalize') socket.send(JSON.stringify({ type: 'done', text: 'Copy that.' }))
-      })
-    })
-    const url = `ws://127.0.0.1:${(server.address() as AddressInfo).port}`
-    const { desk, greet, lines, port } = await plugged({ voiceStreamDial: () => ({ url, token: async () => 'token' }) }), heard = () => lines.flatMap((line) => 'heard' in line ? [line.heard] : [])
-    await greet()
-    const says_ = async (sound: Buffer, uploadId: string, n: number) => {
-      const from = got
-      port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId })
-      port.pcm(sound)
-      await vi.waitFor(() => expect(got - from).toBe(sound.length))
-      port.say({ t: 'voice.end', uploadId })
-      await vi.waitFor(() => expect(heard()).toHaveLength(n))
-    }
-    await says_(sentence(), 'u1', 1)
-    desk.end(true, heard()[0]!.id)
-    await says_(spoken(family, { rms, room: 270 }), 'u2', 2)
-    expect(heard().map((one) => [one.text, one.speechless])).toEqual([['Copy that.', undefined], ['Copy that.', speechless]])
-  })
-})
-
 // "Yes, … but not today." again: the Pro's ear took what came after the pause for nothing, and ended the recording inside of it (2026-12-30).
 describe('a note to Chief that the Pro ended while they still spoke', () => {
   // So little more that the words are not too few for it.

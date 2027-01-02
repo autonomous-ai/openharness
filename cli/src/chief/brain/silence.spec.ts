@@ -78,20 +78,6 @@ describe('the four of 2026-12-31', () => {
     expect(await say('What time does George have for opening now.')).not.toBe('')
     expect(devices.sends).toEqual([])
   })
-  it('who is far off, and by the sound of it does not speak to it, gets no word', async () => {
-    gives = '<say>[calm] Garden is still at work on the map.</say>'
-    const asks = async (id: string, loud: number): Promise<void> => { talk.line({ heard: { id, text: 'How is Garden doing?', ms: 2_000, loud } }); await pass(8_000) }
-    // Who had it before spoke lower than who has it now.
-    talk.line({ touch: 'talk' }); await pass(100)
-    for (const id of ['low1', 'low2', 'low3']) await asks(id, -36)
-    talk.line({ over: 'silence' }); await pass(120_000)
-    talk.line({ touch: 'talk' }); await pass(100); await asks('near', -25)
-    odds = -1; gives = '<say></say>'
-    const from = devices.clips.length
-    talk.line({ heard: { id: 'far', text: 'Did you bring the ladder?', ms: 2_000, loud: -36, speechless: true } }); await pass(8_000)
-    expect(devices.clips.slice(from).map((one) => one.text).filter(Boolean)).toEqual([])
-    expect(devices.sends).toEqual([])
-  })
   it('where the judge is sure that it is the room\'s, it is, and the reason is written', async () => {
     await wasMany(); await opens(); odds = -2.5
     expect(await say('Can we take the early train then?')).toBe('')

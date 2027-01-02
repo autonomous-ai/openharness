@@ -3980,7 +3980,7 @@ export class CableSession {
       if (missed) chief?.notHeard(missed.why, { until: missed.until })
       const level = segments?.level(), loud = level && loudnessOf(level.loud), said = theirs?.(words, !!segments?.isOther) ?? words
       if (note?.to !== undefined) chief?.noteSaid(note.talk, words, { ms, loud, spokenMs: level?.spoken ?? 0, isHeard: level?.heard ?? false })
-      else chief?.heard(said, ms, note?.known, doubted?.(said, !!segments?.isOther) ?? unsure, note?.isLate, loud, note?.talk, tooMany, level?.speech)
+      else chief?.heard(said, ms, note?.known, doubted?.(said, !!segments?.isOther) ?? unsure, note?.isLate, loud, note?.talk, tooMany)
       chief?.tellsWhy()
       return sent
     }
