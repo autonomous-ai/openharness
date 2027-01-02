@@ -1301,7 +1301,7 @@ export function openByCode(talk: Talking): ByCode {
     if (said.is === 'later' && !it.own && !isIdea(asked!) && turn.toldNow === 'send' && waitsForWork(turn.heard)) { said.is = 'own'; turn.code.push('they want time for it, and its agent to know that') }
     // "I want to keep the soups.", read as "Keep them": all of it would be kept, and nobody had said so.
     if (!it.own && !isIdea(asked!) && typeof said.is === 'number' && said.is !== asked!.yes && keepsPart(withoutOrders(turn.whole ?? turn.heard, talk.reader.agents(), asked!), matterOf(asked!))) { said.is = 'own'; delete said.asks; turn.code.push('they want a part of it kept, which that option does not say: their own words go') }
-    // The reader is not told which words are doubted: "Chop, navy." may be for another, and words of their own may be an option that was misheard.
+    // The reader is not told which words are doubted: "Chop, navy." may be for another, and "Navy and dark green" is for two of the options.
     if (!plainly && !it.own && !isIdea(asked!) && !said.asks && (typeof said.is === 'number' || said.is === 'own') && turn.put?.how !== 'back' && doubtsAnswer(talk.reader.agents(), asked!, turn.heard, turn.unsure, said.is)) { said.asks = true; turn.code.push('a word of it may have been heard wrong, and whom it is for, or which option it is, cannot be told') }
     const { is, asks } = said, { heard } = turn, { q, own } = it, rest = turn.rest || undefined
     turn.code.push(`to what they were asked, that is ${typeof is === 'number' ? `"${q.options[is]}"` : { own: 'an answer in their own words', later: 'that they want time for it', over: 'that it is not needed any more', else: 'no answer' }[is]}${asks ? ', and nobody is sure of it' : ''}`)

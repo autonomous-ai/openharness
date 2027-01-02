@@ -93,22 +93,20 @@ export function doubtsWhom(agents: ChiefAgent[], to: readonly ChiefAgent[], { he
   })
 }
 
-/** The one option of [d] that [heard] names, in a word or a number that no other option has, or that their yes or no is. Undefined: it fits none of them, or two. */
-function optionNamed({ options, yes, no }: Decision, heard: string): number | undefined {
+/** Whether [heard] names two of the options, or more, each in a word or a number that no other of them has. */
+function namesTwo({ options }: Decision, heard: string): boolean {
   const tokens = (text: string): Set<string> => { const all = withDigits(text); return new Set([...content(all), ...all.match(/\d+/gu) ?? []]) }
-  const said = tokens(heard), ways = options.map(tokens), named = ways.flatMap((way, at) => ([...way].some((one) => said.has(one) && ways.every((other) => other === way || !other.has(one))) ? [at] : []))
-  if (named.length) return named.length === 1 ? named[0] : undefined
-  const first = plain(heard.slice(0, heard.length - afterYes(heard).length))
-  return first === '' ? undefined : isNo(first) ? no : isYes(first) ? yes : undefined
+  const said = tokens(heard), ways = options.map(tokens)
+  return ways.filter((way) => [...way].some((one) => said.has(one) && ways.every((other) => other === way || !other.has(one)))).length > 1
 }
-/** Whether an answer to [d] is asked back for a word that the recognizer doubts. As with an order, what can be taken back goes: "Navy, sent to Shop." says the very pick, so that they can put it
- *  right. It is asked where every word is doubted, where the doubt is about whom it is for, "Chop, navy.", and where nobody took it for an option ([picked]) and it fits none of them, or two.
- *  To an idea of Chief's own every doubt counts, as their yes is the order. */
+/** Whether an answer to [d] is asked back for a word that the recognizer doubts. As with an order, what can be taken back goes: "Navy, sent to Shop." and "Told Shop: make it purple." say what
+ *  went, so that they can put it right. It is asked where every word is doubted, where the doubt is about whom it is for, "Chop, navy.", and where nobody took it for one option ([picked]) and it
+ *  names two. To an idea of Chief's own every doubt counts, as their yes is the order. */
 export function doubtsAnswer(agents: ChiefAgent[], d: Decision, heard: string, unsure: string[] | undefined, picked?: number | 'own' | null): boolean {
   if (!isShaky(heard, unsure)) return false
   if (isIdea(d) || isAllDoubted(heard, unsure) || doubtsWhom(agents, agents.filter(({ id }) => id === d.agent), { heard, message: heard, unsure })) return true
-  const option = typeof picked === 'number' ? picked : optionNamed(d, heard), called = /^\s*([\p{L}\p{M}\p{N}'’-]+),/u.exec(heard)?.[1]
-  if (option === undefined) return true
+  if (typeof picked !== 'number' && namesTwo(d, heard)) return true
+  const called = /^\s*([\p{L}\p{M}\p{N}'’-]+),/u.exec(heard)?.[1]
   // Who is called first, by a word that is of no option and only sounds like a name.
   return called !== undefined && isShaky(called, unsure) && !isYesOrNo(called) && !d.options.some((one) => shares(one, called)) && agents.some((agent) => !isItsName(agents, { agent, heard: called }) && heardAs(called, namesOf(agents).get(agent.id)?.say ?? agent.name) >= ALIKE)
 }

@@ -27,11 +27,17 @@ const GOES: Row[] = [
   [CONES, 'The waffle ones, and put them by the door.', ['waffle'], 1],
   [SIDES, 'Yes, on the thick paper.', ['Yes,'], 0], [SIDES, 'Yes, on the thick paper.', ['Yes,'], undefined], [SIDES, 'No, one side, it saves ink.', ['No,'], 1],
   [MANY, 'Fifty flyers, on the thick paper.', ['Fifty'], 1], [MANY, 'Fifty flyers, on the thick paper.', ['Fifty'], undefined], [MANY, '50 flyers, on the thick paper.', ['50'], 1],
+  [MANY, 'Sixty flyers, on the thick paper.', ['Sixty'], undefined],
+]
+/** Words that name no option. Only a reader of answers knows them for one: with none they are asked about, a word doubted or not. */
+const OWN: Row[] = [
+  [COLOUR, 'Make it purple.', ['purple.'], undefined], [COLOUR, 'Make it purple, with a thin border.', ['thin'], undefined], [SIDES, 'Only on the back.', ['back.'], undefined], [CONES, 'The cheap ones, with the blue sleeves.', ['cheap'], 0],
 ]
 const ASKED: Row[] = [
-  // Every word of it, whom it is for, and what fits no option, or two.
+  // Every word of it, whom it is for, and what fits two options.
   [COLOUR, 'Navy.', ['Navy.'], 0], [COLOUR, 'Chop, navy with white letters.', ['Chop,'], 0],
-  [COLOUR, 'Make it purple.', ['purple.'], undefined], [SIDES, 'Only on the back.', ['back.'], undefined], [COLOUR, 'Navy and dark green, in stripes.', ['green,'], undefined], [MANY, 'Sixty flyers, on the thick paper.', ['Sixty'], undefined],
+  [COLOUR, 'Navy and dark green, in stripes.', ['green,'], undefined], [COLOUR, 'Navy and dark green, in stripes.', ['stripes.'], undefined], [COLOUR, 'Make it purple.', ['Make', 'it', 'purple.'], undefined],
+  [DRAFTS, 'Only the ones from May.', ['May.'], undefined],
   [DRAFTS, 'Yes, delete them, the ones from May too.', ['May'], 0], [DRAFTS, 'Yes, delete them, all four.', ['four.'], 0], [DRAFTS, 'Yes, delete them, all four.', ['Yes,'], 0],
 ]
 const nameOf = ([asks, heard, unsure, option]: Row): [string, Row] => [`"${heard}" to "${asks.question}", with "${unsure.join(' ')}" doubted, taken for ${option === undefined ? 'words of their own' : `"${asks.options[option]}"`}`, [asks, heard, unsure, option]]
@@ -83,11 +89,11 @@ describe.each([['the talk\'s model alone', false], ['a reader of answers', true]
     const line = await said(row)
     expect([devices.sends, line.includes('?')]).toEqual([[], true])
   })
-  // Code knows no option by that, so it goes only where a reader took it for one.
-  it('words that name no option by themselves are what the reader takes them for', async () => {
-    const line = await said([CONES, 'The cheap ones, with the blue sleeves.', ['cheap'], 0])
-    expect([devices.sends.length, line.includes('?')]).toEqual(withReader ? [1, false] : [0, true])
-    if (withReader) expect(line).toContain('Paper cones')
+  it.each(OWN.map(nameOf))('is what it is with no word doubted: %s', async (_, row) => {
+    const line = await said(row), went = devices.sends.map(({ text }) => text)
+    await talk.close(); decisions.stop(); await begin(withReader)
+    expect([await said([row[0], row[1], [], row[3]]), devices.sends.map(({ text }) => text)]).toEqual([line, went])
+    expect([went.length, line.includes('?'), hears(line, row)]).toEqual(withReader ? [1, false, true] : [0, true, true])
   })
   it('a doubted yes is heard as one, where nothing else says which way it went', async () => {
     expect(await said([SIDES, 'Yes, on the thick paper.', ['Yes,'], undefined])).toBe('Told Shop: yes, on the thick paper.')
