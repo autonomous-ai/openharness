@@ -520,6 +520,29 @@ describe('"the same" goes as what it is', () => {
     tells = [['bakery', same]]; const said = await say(heard)
     expect([said, went()]).toEqual([said, [`bakery: ${told}`, `docs: ${told}`]])
   })
+  it.each(['Bakery too.', 'Same for bakery.', 'Now bakery.', 'And bakery.', 'The same goes for bakery.', 'Bakery as well, please.', 'And the same for bakery too.', 'Tell bakery too.', 'Bakery next.'])('right behind it, and only who it is for: "%s"', async (heard) => {
+    tells = [['garden', 'Print the map.']]; await say('Tell garden to print the map.')
+    tells = [['bakery', 'Do the same.']]; const said = await say(heard)
+    expect([said, went()]).toEqual(['Told bakery: print the map.', ['bakery: Print the map.', 'garden: Print the map.']])
+  })
+  it('so a delete is read back for that one', async () => {
+    tells = [['garden', 'Delete the old lists.']]; await say('Tell garden to delete the old lists.'); await say('Yes.')
+    tells = [['bakery', 'Do the same.']]; expect(await say('Bakery too.')).toBe('Should I ask bakery to delete the old lists?')
+  })
+  it.each([['Garden printed the map, tell bakery to do the same.', 'Print the map.'], ['Garden has already moved the chairs, so tell bakery to do the same.', 'Move the chairs.'], ['Garden made a list, and tell bakery to do the same.', 'Make a list.'], ['Garden stopped the pump, tell bakery to do the same.', 'Stop the pump.'], ['Garden prints the map, tell bakery to do the same.', 'Print the map.'], ['Garden is printing the map, tell bakery to do the same.', 'Print the map.']])('what the other did is to be done: "%s"', async (heard, does) => {
+    tells = [['bakery', 'Do the same.']]
+    const said = await say(heard)
+    expect([said, went()]).toEqual([said, [`bakery: ${does}`]])
+  })
+  it.each([['Bakery should do the same.'], ['Bakery too.']])('of an "it" that only the other knows they are asked what: "%s"', async (heard) => {
+    tells = [['garden', 'Make it blue.']]; await say('Garden, make it blue.')
+    tells = [['bakery', 'Do the same.']]; const said = await say(heard)
+    expect([said, went()]).toEqual(['Do the same what?', ['garden: Make it blue.']])
+  })
+  it('and where nobody can say that, nothing goes', async () => {
+    tells = [['bakery', 'Do the same.']]
+    expect([await say('Garden flumped the map, tell bakery to do the same.'), went()]).toEqual(['Do the same what?', []])
+  })
   it.each<[string, Tell[]]>([
     // What that one is to do stands behind it, or nobody told the other anything.
     ['Tell docs to print the list, and tell bakery to do the same with the menu.', [['docs', LIST], ['bakery', 'Do the same with the menu.']]], ['Tell bakery to do the same as last week.', [['bakery', 'Do the same as last week.']]], ['Tell bakery to do the same.', [['bakery', 'Do the same.']]],

@@ -1380,7 +1380,8 @@ Chief to devices:
   Where the model tells one of them alone, or nobody, they are asked for who is left (`sameFor`): "Should I ask Bakery to print the map?".
   Only who stands behind the order counts: in "send the map to Shop, and Bakery too" Shop is whom it goes to, and "the docs too" is one more thing.
   Bakery hears nothing of Garden, so "the same" goes to it as what it is (`theSameFor`, `brain/theSame.ts`): "print the map", also where the model wrote "Do the same." or "Làm y vậy.", and where Garden was told that
-  in what they said just before, within two minutes. With more behind it ("the same with the menu") it goes as they said it.
+  in what they said just before, within two minutes, and "Bakery too.", "Same for Bakery." or "Now Bakery." is all they say now. With more behind it ("the same with the menu") it goes as they said it.
+  "Garden printed the map, tell Bakery to do the same." is "print the map" to Bakery. Where that cannot be said as an order, or is of an "it" that only Garden knows ("Make it blue."), nothing goes and they are asked what.
   "… and let Bakery know" and "… and tell Bakery about it" are for Garden to do, and never lost.
 - **What "it" is.** "Tell Garden to print the map and ask Bakery how long it takes." asks Bakery how long it takes to print the map: it had heard of no map. Behind a question ("Ask Garden how many pages there are and ask Bakery how long it takes.") it is left as they said it.
 - **A clock is no agent's** (`brain/ownClock.ts`): of "Garden, water the plants, and set a timer for ten minutes." Garden gets what is its own, without the timer, in the order, in what is read back and in the quote of what was said; they hear "Told Garden:

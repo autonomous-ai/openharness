@@ -851,12 +851,12 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     all?.set(one, its)
     try { return await run(() => { all?.delete(one); if (turn) turn.wentAt = Date.now(); isJudged() }) } finally { all?.delete(one); isJudged() }
   }
-  /** "… and tell Bakery to do the same": with what that is, from the start, so that it is judged and read back by it. */
-  const asTheSame = <T extends { agents: string[]; message: string; isById?: boolean; isSure?: boolean }>(turn: Turn | undefined, input: T): T => {
+  /** "… and tell Bakery to do the same": with what that is, from the start, so that it is judged and read back by it. Undefined: nobody can say what that is. */
+  const asTheSame = <T extends { agents: string[]; message: string; isById?: boolean; isSure?: boolean }>(turn: Turn | undefined, input: T): T | undefined => {
     if (!turn || turn.isOffered || input.isById || input.isSure) return input
     const to = input.agents.flatMap((one) => { const found = findAgent(reader.agents(), one); return found.ok ? [found.agent.id] : [] }), last = turn.talk?.at(-1), isNew = last?.t !== undefined && Date.now() - Date.parse(last.t) < JUST_HAD_MS
     const message = to.length && to.length === input.agents.length ? theSameFor(reader.agents(), aloudOf(turn.earlier, turn.heard), to, input.message, isNew ? last.sent : undefined) : undefined
-    return message === undefined ? input : { ...input, message }
+    return message === 'unknown' ? undefined : message === undefined ? input : { ...input, message }
   }
   /** One after the other, each alone, what an order for several has for each of them. A yes to all of it is the yes to each part. */
   const eachAlone = async (turn: Turn, input: Parameters<Delivery['tell']>[1], to: string[], each: ReadonlyArray<{ agents: string[]; message: string }>, isJudged: () => void): Promise<Delivered> => {
@@ -1447,6 +1447,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
     ahead(turn, input_) {
       if (!turn || turn.signal.aborted || turn.isOffered || turn.currentFact) return
       const input = asTheSame(turn, input_)
+      if (!input) return
       const found = input.agents.map((one) => findAgent(reader.agents(), one)), to = [...new Set(found.flatMap((one) => (one.ok ? one.agent : [])))], message = righted(input.message.trim()), words = quotedIn(turn, input.words)
       if (found.some(({ ok }) => !ok) || !to.length || !message || words === undefined) return
       const aloud = aloudOf(turn.earlier, turn.heard), key = orderKey(to, message, words, aloud), before = (turn.checks ??= new Map())
@@ -1465,7 +1466,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced, las
       // Kept with the turn by what is asked: the same question is not asked again, and another is.
       if (!isAlone(turn)) void settledIn(turn, to.map(({ id }) => id), { message: orderIn(message) })
     },
-    tell: (turn, input_) => { const filled = asTheSame(turn, input_); return judging(turn, filled, async (isJudged) => {
+    tell: async (turn, input_) => {
+      const filled = asTheSame(turn, input_)
+      if (!filled) { if (turn) turn.lacks ??= { of: input_.message, to: [] }; return no('What the same is this agent cannot know: they said it of another one. Nothing was sent. Ask in one short question what it is to do, by the name of the thing.') }
+      return judging(turn, filled, async (isJudged) => {
       let input = filled
       // What is judged is known by this, whatever its words become below.
       const judgedAs = input
