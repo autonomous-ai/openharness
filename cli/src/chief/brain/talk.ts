@@ -2161,7 +2161,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       const promised = askedAt !== undefined && (talk.toldOf(needs[0].id)?.at ?? 0) < askedAt
       const [bright] = ideas.length === every.length ? talk.ideaRows().filter(({ id }) => id === all[0]) : []
       // What waits for them comes first: several, or anything as they come back. What is done by then is told once that is through.
-      const isThen = !again && needs.length > 0 && (needs.length > 1 || back !== undefined), told = isThen ? [] : owed, isOver = isThen ? owed.filter((one) => talk.isOldNews(one)) : []
+      const isThen = !again && needs.length > 0 && (needs.length > 1 || back !== undefined), told = talk.firstOf(owed, isThen), isOver = isThen ? owed.filter((one) => talk.isOldNews(one) && !told.includes(one)) : []
       const isQuietOver = !again && back?.isQuiet === true && !told.length && (needs.length > 0 || leaves.length > 0)
       // A promised question or a retry has its own opening. Keep news for the next welcome.
       const lateNews = isBack && !again && !promised && !isQuietOver && !(bright && !back?.finished) ? talk.late.notes() : []
@@ -2217,7 +2217,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       talk.before = { ...its, text: clip.text, at: talk.now(), step: clip.step }
       const kept: Exchange = { t: iso(talk.now()), heard: '', said: clip.text, stands: its, began: [...ids.filter((id) => !owed.some((one) => one.id === id) || told.some((one) => one.id === id)), ...lateNews.map((one) => one.id)], moment, ...(finishes.length && { told: finishes }), ...(told.length > 1 && said.includes(talk.owedSaid(told)) && { counted: told.slice(0, -1).map(({ id }) => id) }), ...await brokeIn() }
       talk.keep(kept, false)
-      if (told.length && !asks.length && !leaves.length) talk.opensWith(clip.id, told, kept)
+      if (told.length) talk.opensWith(clip.id, told, kept)
       return ids
     },
     held(id, why) {
@@ -2553,6 +2553,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           talk.trace({ kind: 'touch', title: 'Tapped the light: they lead', code: [`${talk.decisions.open().length} wait`] })
         } else {
           if (talk.talking) talk.talking.isStopped = true
+          talk.shutOver()
           talk.trace({ kind: 'touch', title: 'Touched to stop', ...(talk.before?.step && { from: [talk.before.step] }), code: ['whatever was being said or thought ends here'] })
         }
         if (left && talk.talking) talk.talking.canceled = left

@@ -653,7 +653,7 @@ describe('the answer to what Chief asked for them', () => {
     talk.line({ touch: 'talk' })
     expect(await say('What did Falcon say?')).toContain('40 pages')
   })
-  it.each<[string, number, number]>([['', 0, 0], ['', 600, 0], ['Mm.', 2_500, 0], ['Not now.', 0, 0], ['Not now.', 600, 0], ['Stop.', 600, 0], ['What?', 0, 1], ['What?', 600, 1], ['Sorry, what did it say?', 600, 1]])('"%s" %d ms into one: %d more in all', async (words, ms, n) => {
+  it.each<[string, number, number]>([['', 0, 1], ['', 600, 1], ['Mm.', 2_500, 0], ['Not now.', 0, 0], ['Not now.', 600, 0], ['Stop.', 600, 0], ['What?', 0, 1], ['What?', 600, 1], ['Sorry, what did it say?', 600, 1]])('"%s" %d ms into one: %d more in all', async (words, ms, n) => {
     const from = await begunAndCut(ms); says = ''
     if (words) { await say(words); if (devices.clips.length > from) await heardAll() }
     talk.line({ speaking: true }); await pass(5_000); if (devices.clips.length > from) await heardAll()
@@ -930,6 +930,78 @@ describe('the answer to what Chief asked for them', () => {
     const from = devices.clips.length
     answers(ROWS[0].answer); await pass(60_000)
     expect(clips(from)).toBe('')
+  })
+})
+
+/** A sound of the room cut the news 0.2 s after it began, the Pro did not take the next, a question came as the talk was over, and the news was told nowhere (2027-01-02). */
+describe('news that was cut before a whole sentence of it was heard', () => {
+  const LONG = 'The map is printed twice, once for the hall and once for the garden gate by the wall.', SAID_LONG = `Falcon says: ${LONG}`
+  /** It is said over an open microphone, and cut [ms] into its sound (0: before any). */
+  const cutAt = async (ms: number): Promise<void> => { const { id } = devices.clips.at(-1)!; if (ms) { talk.line({ speaks: { id, voice: 1, began: 1 } }); await pass(ms) } talk.line({ said: { id, ok: false } }) }
+  const begun = async (answer = LONG): Promise<number> => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    const from = devices.clips.length
+    talk.line({ speaking: true }); answers(answer); await pass(4_000)
+    return from
+  }
+  const times = (from: number): number => clips(from).split('printed twice').length - 1
+  const asksHarbor = (): void => {
+    reader.write(harbor, 'agent', 'Blue or red?', { state: 'asking' })
+    decisions.add({ kind: 'choice', agent: harbor.id, message: 9, question: 'Blue or red?', spoken: 'Harbor asks: blue or red?', topic: 'The ink', options: ['Blue', 'Red'], pick: -1, why: '', facts: [], sure: 0.9 } as never)
+  }
+  it.each([[200, 2], [3_000, 2], [5_500, 2], [7_500, 1]])('comes once more, %d ms into it: %d in all', async (ms, n) => {
+    const from = await begun(); says = ''
+    await cutAt(ms); await say('Mm.'); talk.line({ speaking: true }); await pass(10_000); if (n > 1) await heardAll(); await over(); await pass(10 * 60_000)
+    expect(times(from)).toBe(n)
+  })
+  it('two times at most, also where no word was made out, and then it is there as they ask what else there is', async () => {
+    const from = await begun(); says = 'I do not know.'
+    for (let n = 0; n < 4; n++) { if (times(from) > n) await cutAt(200); talk.line({ speaking: false }); talk.line({ speaking: true }); await pass(5_000) }
+    await over(); await pass(10 * 60_000)
+    expect(times(from)).toBe(2)
+    talk.line({ touch: 'talk' }); await pass(50)
+    expect(await say('What else?')).toContain('printed twice')
+  })
+  it('one that the Pro did not take is no such time, as nothing of it was heard', async () => {
+    await asks(ROWS[0].question, ROWS[0].first); await heardAll()
+    const from = devices.clips.length
+    devices.takes = () => false; talk.line({ speaking: true }); answers(LONG); await pass(4_000)
+    for (let n = 0; n < 3; n++) { talk.line({ speaking: false }); talk.line({ speaking: true }); await pass(5_000) }
+    devices.takes = () => true
+    talk.line({ speaking: false }); talk.line({ speaking: true }); await pass(5_000)
+    expect(clips(from)).toBe(SAID_LONG)
+    await cutAt(200); talk.line({ speaking: false }); talk.line({ speaking: true }); await pass(5_000)
+    expect(times(from)).toBe(2)
+  })
+  it('comes before what is newer, and that behind it', async () => {
+    await begun()
+    await cutAt(200); const from = devices.clips.length
+    const said = 'All forty letters are sorted by street.'
+    reads_ = (text) => (text.includes(said) ? JSON.stringify({ done: 'yes', said: 'all forty letters are sorted by street', words: '' }) : undefined)
+    says = ''; does = async () => { await delivery.tell(talk.turn()!, { agents: ['Harbor'], message: 'Sort the letters.', words: 'Tell Harbor to sort the letters.' }) }
+    await say('Tell Harbor to sort the letters.'); reader.write(harbor, 'person', devices.sends.at(-1)!.text, { state: 'working' }); await pass(300)
+    reader.write(harbor, 'agent', said, { state: 'idle' }); await pass(2_500)
+    await heardAll(); talk.line({ speaking: true }); await pass(4_000)
+    expect(clips(from).split(' | ').at(-1)).toBe(SAID_LONG)
+    await heardAll(); talk.line({ speaking: true }); await pass(4_000)
+    expect(clips(from).split(' | ').at(-1)).toContain('forty letters')
+  })
+  it.each([[false], [true]])('is said as the talk is over and a question waits, before that (they are just back: %s)', async (isBack) => {
+    await begun(); await cutAt(0); talk.line({ speaking: true }); devices.takes = () => false; await pass(4_000)
+    const from = devices.clips.length, left = new Date().toISOString(), was = reader.presence()
+    asksHarbor()
+    if (isBack) reader.goes({ ...was, there: false, since: left, lastWord: left, deskAt: left })
+    await over(); if (isBack) await pass(30 * 60_000)
+    devices.takes = () => true; const now = new Date().toISOString()
+    if (isBack) { reader.goes({ ...was, there: true, since: now, lastWord: left, deskAt: now, wentAt: left }); reader.touches() }
+    await pass(3 * 60_000)
+    if (isBack) expect(clips(from)).toMatch(/^Welcome back/)
+    expect(clips(from)).toContain('printed twice')
+    if (clips(from).includes('ink')) expect(clips(from).indexOf('printed twice')).toBeLessThan(clips(from).indexOf('ink'))
+  })
+  it('is none that they touched to stop', async () => {
+    const from = await begun(); await cutAt(200); talk.line({ touch: 'stop' }); talk.line({ speaking: true }); await pass(20_000); await over(); await pass(10 * 60_000)
+    expect(times(from)).toBe(1)
   })
 })
 
